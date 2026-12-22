@@ -544,6 +544,16 @@ STALE_CHECK = '    if ideal["shape_digest"] != digest:\n'  # 形の検査が、�
 CROSSING_CALL = '    crossing = "" if problems else _crossing(track)\n'  # 形の検査が、自己交差を見る所
 EMPTY_RUN = "            if not outside and (start == end or not _points_between(start, end, track.ds, track.n)):\n"  # 形の検査が、効かない区間を見る所
 IDEAL_STEP_CHECK = "    if not IDEAL_STEP_MIN_M <= step <= IDEAL_STEP_MAX_M:\n"  # 形の検査が、理想ラインの点の間隔を見る所
+# 周回判定とラップ、目標速度、世界への組み込みの、壊す所。
+RACE_PY = "clipping_point/cp_core/race.py"
+IDEAL_LINE_PY = "clipping_point/cp_core/ideal_line.py"
+LAP_JUMP = "        if moved > JUMP_M or moved < -JUMP_M:\n"  # 周回判定が、置き直しを見る所
+LAP_WAIT_LINE = "            return (floor(before / self._length) + 1) * self._length\n"  # ライン待ちの、次の門を決める所
+LAP_BACKED_UP = "        if self.gate != WAIT_LINE and after < self._last_gate() - half:\n"  # 半周を超える逆走を見る所
+LAP_CROSS_TIME = "                time_s = (since + (target - before) / moved * (tick - since)) / TICK_HZ\n"  # 門を越えた時刻の補間
+LAP_VALID_ONLY = "            if self.lap_valid:\n                self.last_ms = lap_ms\n"  # 有効な周だけを、直近のラップとベストに入れる所
+SIM_LAPS = "        self.lap_events = self.laps.update(query.s, self.tick)\n"  # 世界が、毎tick、周回判定を進める所
+SIM_VOID_LAP = "        self.laps.void_lap()\n"  # コース中央へ戻した周を、無効にする所
 MESH_BAND = "    return (*((near,) if here_m > MESH_MIN_BAND_M else ()), *((far,) if there_m > MESH_MIN_BAND_M else ()))\n"  # 芝の帯の、幅が無い断面の扱い
 
 
@@ -604,14 +614,14 @@ SIM_FIELD_X = '    ("x_mm", MM, COMPARE_NEAR),  # 位置\n'  # 要約の項目�
 SIM_QUANTIZE = "            summary[name] = round(values[name] * scale) if scale else values[name]\n"  # 世界が、要約の値を量子化する所
 SIM_COMPARE_RULES = "    kinds = {name: kind for name, _, kind in SUMMARY_FIELDS}\n"  # 世界が、項目ごとの比べ方の表を作る所
 SIM_WALL_HIT = "            if not self.on_wall:\n                self.wall_hits += 1  # 当たり始めだけを数える\n"  # 世界が、壁に当たった回数を数える所
-SIM_ODOMETER = "        if 0.0 < moved <= ODOMETER_MAX_STEP_M:\n"  # 世界が、前へ進んだ分だけを、進行距離に足す所
+SIM_ODOMETER = "        if 0.0 < moved <= ODOMETER_MAX_STEP_M:\n"  # 世界が、前へ進んだ分だけを、走った距離に足す所
 SIM_QUERY_AFTER_PUSH = "            query = course.query(x, z, query.index)\n"  # 世界が、押し戻した後の位置で、照会し直す所
 SIM_TICK = "        self.tick += 1\n"  # 世界が、tick を数える所（step の終わり）
 # 世界が、標準の乱数を読む（毎tick、乱数を、照会を取り直した回数に足す）。同じ入力でも、回すたびに、要約が変わる。
 SIM_READS_RANDOM = SIM_TICK + "        import random\n\n        self.requery_count += random.getrandbits(20)\n"
 APP_TRACK_ID = 'TRACK_ID = "test_loop"\n'  # アプリの、コースの id の定数
 CAR_MASS = '"mass_kg": 960.0'  # 実物の車の、質量（走りに効く値）
-DRIVE_FLOOR_ODOMETER = '("odometer_mm", ">=", 230_000)'  # 走る台本の筋書きの、進行距離の下限
+DRIVE_FLOOR_ODOMETER = '("odometer_mm", ">=", 230_000)'  # 走る台本の筋書きの、走った距離の下限
 CAR_VIEW_GEAR_CHECK = '        if _whole("gear", self.gear) == 0:\n'  # 仮の表示の車の値が、ギアを検査する所
 # ブラウザ版でだけ、台本の筋書きの、最後の更新で、世界を進めた直後に、世界の値を、外から動かす文の頭
 # （回すtick数は tools/budgets.json の web_script_ticks。最後の更新の中では、回した更新の数は、まだ、それより1つ少ない）。
@@ -1368,6 +1378,11 @@ CASES = [
         [rep(APP_PY, LOAD_DATA, LOAD_DATA + "    if js is not None:\n    " + ENTRY_NOT_ON_DISK)],
         WEB_PROBE, {1}, "failed=probe.data_tables",
     ),
+    # ブラウザ版でだけ、定義データの読み込みが、線（budgets の web_data_ms_max）を超えて遅い（読み込みの直後に、線の1.5倍の空回し）。
+    (
+        "web_data_load_over_the_time_line", [rep(APP_PY, LOAD_DATA, LOAD_DATA + busy_on_web(load_budgets()["web_data_ms_max"] * 3 // 2, "    "))],
+        WEB_PROBE, {1}, "probe.data_ms",  # 毎秒の回数の線も、環境の抜けで、一緒に外れることがある
+    ),
     # --- 車両モデル：test（狙ったテストに絞る） ---
     # 止める力の頭打ち（タイヤの制動力と横力）を外す。極低速で、ヨーレートが毎tick反転して、静止しない。
     (
@@ -1427,6 +1442,19 @@ CASES = [
         "test_vehicle_yaw_error_sign_flipped", [rep(VEHICLE_PY, "        self.yaw_err = r - yaw_ref\n", "        self.yaw_err = yaw_ref - r\n")],
         tool("test", "-k", "vehicle and output_quantities"), {1}, "reason=failed",
     ),
+    # --- 周回判定とラップ、目標速度：test ---
+    # 置き直し（1 tickに40 mを超える変化）を見ない。飛んだ周を、数えてしまうか、門が後ろに残る。
+    ("test_race_jump_is_not_seen", [rep(RACE_PY, LAP_JUMP, "        if False:\n")], tool("test", "-k", "test_race and a_jump"), {1}, "reason=failed"),
+    # ライン待ちの次の門を、いつも最初のライン（進行距離0）にする（試作の形。1周ぶん逆走した後に、余分に走るまで数えない）。
+    ("test_race_waiting_line_is_never_moved", [rep(RACE_PY, LAP_WAIT_LINE, "            return 0.0\n")], tool("test", "-k", "test_race and nearest_line"), {1}, "reason=failed"),
+    # 半周を超える逆走で、ライン待ちに戻さない（同じ詰み）。
+    ("test_race_backing_up_is_not_seen", [rep(RACE_PY, LAP_BACKED_UP, "        if False:\n")], tool("test", "-k", "test_race and backing_up"), {1}, "reason=failed"),
+    # 越えた時刻を、tickの中で補間しない。
+    ("test_race_crossing_time_is_the_end_of_the_tick", [rep(RACE_PY, LAP_CROSS_TIME, "                time_s = tick / TICK_HZ\n")], tool("test", "-k", "test_race and interpolated"), {1}, "reason=failed"),
+    # 無効の周を、ベストに入れる。
+    ("test_race_voided_lap_becomes_the_best", [rep(RACE_PY, LAP_VALID_ONLY, LAP_VALID_ONLY.replace("if self.lap_valid:", "if True:"))], tool("test", "-k", "test_race and voided_lap"), {1}, "reason=failed"),
+    # 目標速度の、出力に掛ける割合を変える（理想のラップが、試作の値から外れる）。
+    ("test_ideal_line_power_share_changed", [rep(IDEAL_LINE_PY, "POWER_USE = 0.92 ", "POWER_USE = 1.0 ")], tool("test", "-k", "ideal_line and lap_of_the_prototype"), {1}, "reason=failed"),
     # --- 操作補正：test ---
     # 後退に入らない（後退へ入る指示を、出さない）。壁に正面から当たって止まると、抜けられない（詰み）。
     ("test_controls_never_asks_for_reverse", [rep(CONTROLS_PY, ASK_REVERSE, NEVER_ASK_REVERSE)], tool("test", "-k", "controls and asks_for_reverse"), {1}, "reason=failed"),
@@ -1520,7 +1548,7 @@ CASES = [
     ),
     # 壁に当たった回数を、当たっているtickごとに数える（押し付けられている間も、増える）。
     ("test_sim_wall_hits_counted_on_every_tick", [rep(SIM_PY, SIM_WALL_HIT, "            self.wall_hits += 1\n")], tool("test", "-k", "sim and pressed_against"), {1}, "reason=failed"),
-    # 進行距離から、後ろへ動いた分を引く。
+    # 走った距離から、後ろへ動いた分を引く。
     ("test_sim_distance_shrinks_when_backing_up", [rep(SIM_PY, SIM_ODOMETER, "        if moved <= ODOMETER_MAX_STEP_M:\n")], tool("test", "-k", "sim and backs_up"), {1}, "reason=failed"),
     # 壁に押し戻した後の位置で、照会し直さない（要約の横のずれが、押し戻す前の、壁の外の値のまま）。
     (
@@ -1538,7 +1566,12 @@ CASES = [
         [rep(APP_PY, DRAW_FRAME, DRAW_FRAME.replace("car_view(self.sim)", "car_view(Sim(WORLD_SEED, self.data, CAR_ID, TRACK_ID))"))],
         tool("test", "-k", "screens and app_shows_the_car"), {1}, "reason=failed",
     ),
+    # 世界が、周回判定を進めない。コース中央へ戻した周を、無効にしない。
+    ("test_sim_lap_counter_is_never_updated", [rep(SIM_PY, SIM_LAPS, "        pass\n")], tool("test", "-k", "sim and lap_counter_at_the_end"), {1}, "reason=failed"),
+    ("test_sim_return_to_center_keeps_the_lap_valid", [rep(SIM_PY, SIM_VOID_LAP, "")], tool("test", "-k", "sim and return_to_center_puts"), {1}, "reason=failed"),
     # --- 世界への組み込み：fingerprint（指紋の写しと、筋書きの走行の下限） ---
+    # 周回判定を進めない（test の側は、上の test_sim_lap_counter_is_never_updated）。車が動く3つの筋書きの、進行距離と門が違う。
+    ("fingerprint_lap_counter_is_never_updated", [rep(SIM_PY, SIM_LAPS, "        pass\n")], FINGERPRINT, {1}, "failed=world env="),
     # 1 tickの中を、1回だけで積分する（test の側は test_vehicle_one_substep）。
     ("fingerprint_vehicle_one_substep", [rep(VEHICLE_PY, "SUBSTEPS = 2\n", "SUBSTEPS = 1\n")], FINGERPRINT, {1}, "failed=world"),
     # 壁の押し戻しを外す（test の側は test_track_wall_does_not_push_out）。壁の台本の下限（壁に当たった回数）も、満たさない。

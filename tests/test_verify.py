@@ -33,7 +33,8 @@ FLOW_WORDS = "camera or flow or fixtures or screens or fingerprint"
 RENDER_WORDS = "palette or mesh or car_shape or camera or render or canvas or screens or ui_check or fixtures or tour"
 INPUT_WORDS = "input_frame or input_script or input_pyxel or input_trace or controls or profile"
 VEHICLE_WORDS = "vehicle or sim or fingerprint"
-TRACK_WORDS = "track or sim or fingerprint or datadefs or data_files"
+TRACK_WORDS = "track or ideal_line or sim or fingerprint or datadefs or data_files"
+RACE, RACE_WORDS = "レース進行", "test_race or sim or fingerprint"
 WEB_WORDS = "web_bridge or input_web or storage or profile"
 # どの分野にも当たらない見本。設計のモジュールの表に出てこない名前にする（本物のファイルと重ならないように）。
 NO_AREA_CODE = "clipping_point/cp_core/zz_no_area.py"
@@ -130,7 +131,7 @@ def test_verify_palette_mesh_and_car_shape_files_map_to_the_render_area():
     for path in ("tools/scene_reference.py", "tests/test_scene_reference.py", "tools/claude/make_palette.py"):
         assert names_of(path) == [TOOLS_AREA], path
     # 並びは、計画の表の順。
-    assert [a.name for a in verify.AREAS] == [VEHICLE, TRACK, INPUT, RENDER, FLOW, UI, WEB, LOOP, RECORDS, TOOLS_AREA]
+    assert [a.name for a in verify.AREAS] == [VEHICLE, TRACK, INPUT, RACE, RENDER, FLOW, UI, WEB, LOOP, RECORDS, TOOLS_AREA]
 
 
 def readers_of(needle: str) -> list:
@@ -214,11 +215,19 @@ def test_verify_vehicle_and_track_files_map_to_their_areas_and_follow_the_plan_t
     assert kind == "focused" and step_names(plan) == ["check", "test", "run", "run-drive", "run-wall"] and not_yet == ["drive"]
     assert plan[1][1][-2:] == ["-k", VEHICLE_WORDS]
     # 計画の表の「コース」：テストの絞りは、コース、世界、指紋、データ。足す手順は run、tour、drive（と、run-drive、run-wall）。
-    for path in ("clipping_point/cp_core/track.py", "tests/test_track.py"):
+    for path in (
+        "clipping_point/cp_core/track.py", "tests/test_track.py", "clipping_point/cp_core/ideal_line.py", "tests/test_ideal_line.py", "tests/reference_cars.py",
+    ):
         assert names_of(path) == [TRACK], path
     plan, kind, not_yet = verify.plan_for([area(TRACK)], [], focused=True)
     assert kind == "focused" and step_names(plan) == ["check", "test", "run", "run-drive", "run-wall", "tour"] and not_yet == ["drive"]
     assert plan[1][1][-2:] == ["-k", TRACK_WORDS]
+    # 計画の表の「レース進行」：テストの絞りは、レース、世界、指紋。足す手順は run、screen-check、race-sim（と、run-drive、run-wall）。
+    for path in ("clipping_point/cp_core/race.py", "tests/test_race.py"):
+        assert names_of(path) == [RACE], path
+    plan, kind, not_yet = verify.plan_for([area(RACE)], [], focused=True)
+    assert kind == "focused" and step_names(plan) == ["check", "test", "screen-check", "run", "run-drive", "run-wall"] and not_yet == ["race-sim"]
+    assert plan[1][1][-2:] == ["-k", RACE_WORDS]
     # 並びは、計画の表の順（車両、コース、操作補正と入力、…）。
     assert [a.name for a in verify.AREAS][:3] == [VEHICLE, TRACK, INPUT]
     areas, unknown = verify.areas_for(["tests/test_controls.py", "clipping_point/cp_core/track.py", "clipping_point/cp_core/vehicle.py"])

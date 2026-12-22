@@ -292,8 +292,8 @@ def test_scene_reference_words_for_the_measured_times_and_the_scene_numbers():
     assert scene_reference.perf_words({"perf": perf}) == "update_ms=0.07/0.11/0.9 render_ms=2.5/3.4/5.9 cycles_over_tick=0"
     assert scene_reference.perf_words({}) == "update_ms=None/None/None render_ms=None/None/None cycles_over_tick=None"
     assert scene_reference.perf_words({"perf": None}) == scene_reference.perf_words(None)
-    stats = {"triangles_drawn": 2972, "build_ms": 9.4, "mesh_ms": 2.5, "boot_ms": 131.2, "page_ms": None, "chunks": 12}
-    assert scene_reference.stats_words({"scene_stats": stats}) == "triangles=2972 build_ms=9.4 mesh_ms=2.5 boot_ms=131.2 page_ms=None"
-    assert scene_reference.stats_words({}) == "triangles=None build_ms=None mesh_ms=None boot_ms=None page_ms=None"
+    stats = {"triangles_drawn": 2972, "build_ms": 9.4, "mesh_ms": 2.5, "boot_ms": 131.2, "page_ms": None, "data_ms": 21.4, "chunks": 12}
+    assert scene_reference.stats_words({"scene_stats": stats}) == "triangles=2972 build_ms=9.4 mesh_ms=2.5 boot_ms=131.2 page_ms=None data_ms=21.4"
+    assert scene_reference.stats_words({}) == "triangles=None build_ms=None mesh_ms=None boot_ms=None page_ms=None data_ms=None"
     for words in (scene_reference.perf_words({"perf": perf}), scene_reference.stats_words({"scene_stats": stats})):
         assert all("=" in word for word in words.split())  # どの語も「名=値」（道具が、頭に筋書きの名を付けて並べる）

@@ -6,6 +6,7 @@ paths:
   - "tools/claude/make_test_loop.py"
   - "tools/claude/ideal_bake.py"
   - "tools/claude/track_file.py"
+  - "tools/claude/track_map.py"
   - "tests/test_track.py"
 ---
 
@@ -43,6 +44,7 @@ paths:
 
 - テスト `tests/test_track.py`：形の検査の1つずつ。コースのファイルの全部が、補助が作る文と同じ。アカネ・ショートの制御点、路肩、理想ラインが、設計時の試作（`spikes/track/`）と同じ。
 - 作業の補助 `python3 tools/claude/make_akane.py`、`make_test_loop.py`（`--write` で書く、`--check` で照らす。どちらも約1秒）。selftest-break が `--check` を回す。
+- 俯瞰図 `python3 tools/claude/track_map.py <コースの id> [--around S]`（`out/track/` のPNG）：コースの形、路肩、通過点、コーナーを変えたら、描いて、目で見る。帯の重なり、壁の欠け、理想ラインの飛びは、形の検査では分からない。
 
 ## 落とし穴
 

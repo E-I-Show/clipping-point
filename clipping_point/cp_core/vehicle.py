@@ -113,6 +113,11 @@ class CarSpec:
     slip_speed_floor: float  # 出す量：滑り角の計算で、前後の速度をこれ未満にしない（m/s）
     limit_min_speed: float  # 出す量：限界を超えたか（on_limit）を見る、速さの下限（m/s）
     yaw_ref_min_speed: float  # 出す量：ヨーレートの目標を、路面が支えられる値で切る、速さの下限（m/s）
+    # 目標速度の計算（cp_core/ideal_line.py）だけが使う値。車の動きの式には、使わない。
+    power_w: float  # 最高出力（W）
+    pace_lateral_g: float  # 横の限界（重力加速度の倍数。測った最大横加速度）
+    pace_brake_g: float  # 制動の限界（同じ）
+    pace_traction_g: float  # 駆動の限界（同じ）
 
 
 def _curve(points: tuple, rpm: float) -> float:
@@ -152,7 +157,7 @@ def spec_from_entry(entry: dict) -> CarSpec:
     """定義データの車の項目（読み込み検査を通ったもの。GameData.entry("cars", id)）から、車の値を作る。"""
     body, engine, drivetrain, lsd = entry["body"], entry["engine"], entry["drivetrain"], entry["lsd"]
     tires, suspension, brakes, aero = entry["tires"], entry["suspension"], entry["brakes"], entry["aero"]
-    rest, outputs = entry["rest"], entry["outputs"]
+    rest, outputs, pace = entry["rest"], entry["outputs"], entry["pace"]
     mass, wheelbase, track, cg_height = body["mass_kg"], body["wheelbase_m"], body["track_m"], body["cg_height_m"]
     cg_to_front = wheelbase * (1.0 - body["front_weight"])
     cg_to_rear = wheelbase * body["front_weight"]
@@ -235,6 +240,10 @@ def spec_from_entry(entry: dict) -> CarSpec:
         slip_speed_floor=outputs["slip_speed_floor_m_s"],
         limit_min_speed=outputs["limit_min_speed_m_s"],
         yaw_ref_min_speed=outputs["yaw_ref_min_speed_m_s"],
+        power_w=engine["power_ps"] * PS_TO_W,
+        pace_lateral_g=pace["lateral_g"],
+        pace_brake_g=pace["brake_g"],
+        pace_traction_g=pace["traction_g"],
     )
 
 

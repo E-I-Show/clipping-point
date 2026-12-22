@@ -13,6 +13,7 @@
 | `make_akane.py` | アカネ・ショート（`clipping_point/data/tracks/akane_short.json`）を、部品の並び（直線と円弧）から作る。`--write` で書き、`--check` で、ファイルの全体と照らす（selftest-break が回す） | コースの形、路肩、通過点を変える時 |
 | `make_test_loop.py` | 仮の周回路（`clipping_point/data/tracks/test_loop.json`）と、試験用データのコース（`testpacks/extreme/tracks/wide_test_loop.json`）を、寸法の式から作る。`--write` と `--check` は、上と同じ | 仮の周回路の寸法を変える時（指紋の写しが動く） |
 | `ideal_bake.py`、`track_file.py` | 上の2つが使う部品。理想ラインの計算と、コースのファイルの組み立て（書く、照らす） | 単独では回さない |
+| `track_map.py` | コースの俯瞰図（舗装、縁石、芝、グラベル、壁、中心線と向き、理想ライン、スタートの枠、通過点、コーナーの名）を、`out/track/<コースの id>.png` に描く。`--around S` で、その所のまわりだけを大きく描く。合否は出さない（目で見る） | コースの形、路肩、理想ライン、通過点、コーナーを変えた時 |
 | `make_drive_scripts.py` | 走る台本（`tools/input_script_drive.json`）と、壁の台本（`tools/input_script_wall.json`）を作る。簡単な追従で世界を回しながら、入力を段に丸めて書き出し、台本として読み直して、同じ要約になることと、指紋の筋書きの走行の下限を確かめる。`--write` で書く。`--lap` は、1周のtickを出す。道具とテストは、これを読まない | 世界の式か、車、コース、操作補正の値を変えて、台本が走行の下限を満たさなくなった時。書いたら、指紋の写しを取り直す。段1の「運転役と drive」の区切りで、運転役の周回に置き換える |
 
 ## 区切りのレビュー

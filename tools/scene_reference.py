@@ -222,12 +222,12 @@ def perf_words(result: dict) -> str:
 
 
 def stats_words(result: dict) -> str:
-    """最後の1行に出す、場面の数（結果の scene_stats。直近に描いた三角形の数、場面を組む時間、メッシュを作る時間、起動にかかった時間。ms）。
-    判定には、使わない。"""
+    """最後の1行に出す、場面の数（結果の scene_stats。直近に描いた三角形の数、場面を組む時間、メッシュを作る時間、起動にかかった時間、
+    定義データを読む時間。ms）。ここでは、判定しない（data_ms の線は、ブラウザ版の煙テストの probe が見る）。"""
     stats = result.get("scene_stats") if isinstance(result, dict) and isinstance(result.get("scene_stats"), dict) else {}
     return (
         f"triangles={stats.get('triangles_drawn')} build_ms={stats.get('build_ms')} mesh_ms={stats.get('mesh_ms')} "
-        f"boot_ms={stats.get('boot_ms')} page_ms={stats.get('page_ms')}"
+        f"boot_ms={stats.get('boot_ms')} page_ms={stats.get('page_ms')} data_ms={stats.get('data_ms')}"
     )
 
 

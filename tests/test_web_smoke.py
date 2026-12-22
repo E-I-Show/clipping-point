@@ -117,6 +117,8 @@ def result(**changes) -> dict:
         "data": {"tables": dict(DATA_TABLES), "warnings": 0, "pack": None, "namespace": "main"},
         # 3Dの絵。判定用の実描画の値。
         "scene": {**SCENE, "probes": dict(SCENE["probes"])},
+        # 場面の数と、起動にかかった時間。線で見るのは、定義データを読む時間（data_ms）だけ。
+        "scene_stats": {"triangles_drawn": 2972, "boot_ms": 900.0, "page_ms": 4200.0, "data_ms": 90.5},
     }
     return {**base, **changes}
 
@@ -396,6 +398,10 @@ def test_web_smoke_probe_result_line_must_be_exactly_one_and_readable():
         (with_perf(update_ms_p95=None), "update_ms_p95"),
         (with_perf(render_ms_p95=12.1), "render_ms_p95"),
         (with_perf(render_ms_p95=True), "render_ms_p95"),
+        # 定義データを読む時間。測れていない結果（古い形）も、合格にしない。
+        (result(scene_stats={"data_ms": 200.1}), "data_ms"),
+        (result(scene_stats={"data_ms": None}), "data_ms"),
+        (result(scene_stats=None), "data_ms"),
     ],
 )
 def test_web_smoke_probe_each_value_off_the_line_fails_under_its_own_name(res, name):
@@ -404,7 +410,7 @@ def test_web_smoke_probe_each_value_off_the_line_fails_under_its_own_name(res, n
 
 def test_web_smoke_probe_values_on_the_line_pass():
     on_the_line = with_perf(updates_per_s=59, renders_per_s=29, update_ms_p95=4, render_ms_p95=12)
-    assert probe_failed(on_the_line) == []
+    assert probe_failed(on_the_line) == [] and probe_failed(result(scene_stats={"data_ms": 200})) == []
     # 環境の抜けで、実描画の回数が減っていても、毎秒の回数が線の上なら、通る（回数の幅は、置かない）。
     bursts = frozenset(start + step for start in ENV_SKIPS if start < 580 for step in range(3))  # 続けて3回の抜けを、28か所
     fewer = with_cycles(result(), with_skips(bursts), renders_per_s=29)
@@ -573,7 +579,7 @@ def test_web_smoke_probe_scene_checks_come_right_after_the_data_checks_and_befor
     names = [name for name, _, _ in web_smoke.judge_probe(probe_page(), SHA, result(), {"tick": TICKS}, TICKS, WARMUP, BUDGETS, DATA_TABLES)]
     at, count = names.index("data_namespace"), len(SCENE_CHECKS)
     assert count == 7 and names[at + 1:at + 1 + count] == SCENE_CHECKS == list(web_smoke.scene_reference.SCENE_CHECKS)
-    assert names[at + 1 + count:] == ["gate_mismatch", "gate_clock", "perf_renders", *web_smoke.TIMING_CHECKS]
+    assert names[at + 1 + count:] == ["gate_mismatch", "gate_clock", "perf_renders", *web_smoke.TIMING_CHECKS, "data_ms"]
     assert all(names.count(name) == 1 for name in SCENE_CHECKS)
 
 
@@ -833,8 +839,8 @@ def drive_summary() -> dict:
 
 PERIODS = input_reference.summary_periods()
 LAP_MM = PERIODS["s_mm"]
-NEAR_FIELDS = ("x_mm", "z_mm", "vx_mm_s", "vz_mm_s", "yaw_rate_e5", "steer_e5", "rpm", "lateral_mm", "odometer_mm", "top_speed_mm_s")
-EXACT_FIELDS = ("tick", "input_digest", "seed", "rng_ai", "car", "track", "gear", "surface", "shifts", "wall_hits", "reverse_count", "requery_count")
+NEAR_FIELDS = ("x_mm", "z_mm", "vx_mm_s", "vz_mm_s", "yaw_rate_e5", "steer_e5", "rpm", "lateral_mm", "odometer_mm", "top_speed_mm_s", "progress_mm", "last_lap_ms", "best_lap_ms")
+EXACT_FIELDS = ("tick", "input_digest", "seed", "rng_ai", "car", "track", "gear", "surface", "shifts", "wall_hits", "reverse_count", "requery_count", "laps", "gate")
 
 
 def differences(got, want, tolerance: int = SIM_TOLERANCE) -> list:
@@ -889,8 +895,9 @@ def test_web_smoke_distance_along_the_track_is_compared_around_the_lap():
     assert differences({**summary, "s_mm": 1}, {**summary, "s_mm": LAP_MM - 1}) == []
     assert len(differences({**summary, "s_mm": 2}, {**summary, "s_mm": LAP_MM - 1})) == 1
     assert len(differences({**summary, "s_mm": 0}, {**summary, "s_mm": LAP_MM // 2})) == 1  # 半周の違い
-    # 進行距離は、折り返さない（1周ぶんの違いは、違い）。
-    assert len(differences({**summary, "odometer_mm": summary["odometer_mm"] + LAP_MM}, summary)) == 1
+    # 走った距離と、進行距離は、折り返さない（1周ぶんの違いは、違い）。
+    for name in ("odometer_mm", "progress_mm"):
+        assert len(differences({**summary, name: summary[name] + LAP_MM}, summary)) == 1
 
 
 @pytest.mark.parametrize("bad", [258687.0, "258687", None, True, [258687]])

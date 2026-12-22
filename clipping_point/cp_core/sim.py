@@ -1,24 +1,28 @@
 """世界の状態と1 tickの進行（純Python）。
 
-世界は、tick を数え、受け取った入力フレームを畳み込み、用途ごとの乱数の流れを持ち、車1台を、コースの上で走らせる（段0 区切り9。
-ほかの3台は、段1の「車両モデル」、周回判定とラップは、段1の「コースデータと照会」の区切り）。
+世界は、tick を数え、受け取った入力フレームを畳み込み、用途ごとの乱数の流れを持ち、車1台を、コースの上で走らせて、周回とラップを数える
+（ほかの3台は、段1の「車両モデル」の区切り）。
 作るとき：種、読み込んだ定義（cp_core.datadefs の GameData）、車の id、コースの id を受ける（既定の値は、置かない。決めるのは、アプリと道具）。
   定義は、ここで1度だけ引く（車の項目、コースの項目、操作補正の項目）。毎tickは引かない。無い id は、分かる文の ValueError。
   車は、コースのスタート位置に、止まった状態で置く。
 1 tickの順（step）：
   入力の要約値 → 操作補正（cp_core.controls）→ 車両モデル（cp_core.vehicle）→ 照会（cp_core.track）→ 壁の押し戻し → 走った距離と走行の数え
+  → tick を1進める → 周回判定（cp_core.race）
   車両モデルと操作補正へ渡す、路面の摩擦係数は、前のtickの照会の路面の種類から引く（車1台に1つ。始まりは、スタート位置の照会）。
   照会には、前回の区間の番号を渡す（世界が持つ）。壁に押し戻されたtickは、押し戻した後の位置で、もう1度、前回の区間つきで照会する
   （要約と、次のtickの路面は、押し戻した後の位置の値）。
 走行の数え（どれも、要約に入る。走行が成り立っていることを、要約だけで判定するための値）：
   走った距離    コースに沿った距離の、前へ進んだ分だけを積み上げる（1周で折り返さない。後ろへ動いた分は、引かない）。
                 1 tickで ODOMETER_MAX_STEP_M を超えて変わった分は、足さない。周回の判定と順位には使わない
-                （使うのは、後退で減る「進行距離」。まだ無い。段1の「コースデータと照会」の区切りで、別に持つ）
+                （使うのは、後退で減る「進行距離」。周回判定（laps）が、別に持つ）
   最高速        tickの終わりの速さの、いちばん大きい値
   変速の回数    tickの前後で、ギアが変わった回数（ATの上げ下げと、後退の出入り）
   壁に当たった回数  当たり始めを1回と数える（押し付けられている間は、増やさない）
   後退に入った回数  車が、後退へ入る指示を受けた回数
   照会を取り直した回数  照会が、前回の区間の近くで探し当てられず、全部を探した回数（ふつうに走っていれば0。増えるのは、退行）
+周回（laps。cp_core.race の LapCounter）：進行距離、数えた周、次の門、ラップ。要約に入れるのは、数えた周、次の門、進行距離、
+  直近のラップ、ベスト。直近のtickの出来事（周の始まり、通過点、周の終わりなど）は lap_events。
+コース中央へ戻す（return_to_center）：いまの所の、中心線の上へ、コースの向きで、止めて置く。その周は、無効になる。
 世界の要約（summary）が、指紋。決まった筋書きで回した要約を、ふるまいの写し（tests/snapshots/fingerprint.json）と比べる
 （tools/fingerprint.py と tests/test_fingerprint.py）。要約は、整数と文字列だけの、入れ子の無い辞書。車の状態は、量子化した整数
 （round(値 × 倍率)。入力フレームの量子化と同じ形）で入れる。小数を、そのまま入れない。
@@ -26,7 +30,7 @@
 """
 from math import pi
 
-from cp_core import controls, track, vehicle
+from cp_core import controls, race, track, vehicle
 from cp_core.datadefs import GameData
 from cp_core.input_frame import DIGEST_START, InputFrame, fold, quantize
 from cp_core.rng import PURPOSES, RngSet
@@ -65,11 +69,16 @@ SUMMARY_FIELDS = (
     ("wall_hits", 0, COMPARE_EXACT),  # 壁に当たった回数
     ("reverse_count", 0, COMPARE_EXACT),  # 後退に入った回数
     ("requery_count", 0, COMPARE_EXACT),  # 照会を取り直した回数
+    ("laps", 0, COMPARE_EXACT),  # 数えた周の数
+    ("gate", 0, COMPARE_EXACT),  # 次に通る門（0はライン待ち、1〜は通過点の番号、通過点の数＋1は、周を終えるライン）
+    ("progress_mm", MM, COMPARE_NEAR),  # 進行距離（後退すると減る。ラインの手前から始まると、負から）
+    ("last_lap_ms", 0, COMPARE_NEAR),  # 直近の、有効なラップ（ミリ秒の整数。無ければ0）
+    ("best_lap_ms", 0, COMPARE_NEAR),  # 有効なラップの、いちばん速い値（同じ）
 )
 HEADING_TURN_E5 = round(2.0 * pi * E5)  # 要約の向き（heading_e5）の、1周の長さ
-# 走った距離に足す、1 tickの変化の上限（m）。これを超える変化は、走った分ではない（1 tickに40 mは、毎秒2,400 m。置き直しや、
-# 照会が別の道へ飛んだ分を、走った距離に入れないための守り。値を合わせる対象ではない）。
-ODOMETER_MAX_STEP_M = 40.0
+# 走った距離に足す、1 tickの変化の上限（m）。これを超える変化は、走った分ではない（置き直しや、照会が別の道へ飛んだ分を、走った距離に
+# 入れないための守り）。周回判定が、置き直しと見る線と、同じ値。
+ODOMETER_MAX_STEP_M = race.JUMP_M
 
 
 def summary_compare() -> dict:
@@ -118,6 +127,7 @@ class Sim:
         self.wall_hits = 0  # 壁に当たった回数
         self.reverse_count = 0  # 後退に入った回数
         self.requery_count = 0  # 照会を取り直した回数
+        self.recoveries = 0  # コース中央へ戻した回数（要約には入れない）
         # --- 直近の照会の値。_settle() が置く ---
         self.segment = 0  # 前回の区間の番号（次の照会へ渡す）
         self.s = 0.0  # コースに沿った距離（m）
@@ -127,6 +137,9 @@ class Sim:
         self.on_wall = False  # 直近のtickで、壁に当たっていたか
         x, z, heading = self.track.start_pose()
         self._settle(x, z, heading, 0.0)
+        # --- 周回 ---
+        self.laps = race.LapCounter(self.track, self.s, self.tick)  # 進行距離、数えた周、次の門、ラップ
+        self.lap_events = ()  # 直近のtickの、周回の出来事（cp_core.race の LapEvent の組）
 
     def _settle(self, x: float, z: float, heading: float, speed: float) -> None:
         """車を置いて、その位置を、前回の区間なしで照会する（全部を探す。取り直しには数えない）。操作補正の状態は、始まりに戻す。"""
@@ -145,9 +158,20 @@ class Sim:
 
         テストと道具が、世界を、決めた場面から回すための口（芝の上、壁の前、など）。出荷するコードの、ふつうの道では、使わない。
         前回の区間は、捨てる（離れた所へ置き直した後に、別の道の区間を渡さないため）。tick、入力の要約値、走行の数えは、変えない
-        （置き直した分は、走った距離に入らない）。
+        （置き直した分は、走った距離に入らない）。周回判定は、次のtickの照会で、動いた分を見る（race.JUMP_M を超えていれば、ライン待ちに戻る）。
         """
         self._settle(x, z, heading, speed)
+
+    def return_to_center(self) -> None:
+        """コース中央へ戻す。いまのコースに沿った距離の、中心線の上へ、コースの向きで、止めて置く。tick は進めない。
+
+        壁や路肩で動けなくなった時の口。操作（ポーズメニュー）は、段1の「仮の画面とタイムアタック、MT」の区切りでつなぐ。
+        コースに沿った距離は変わらないので、進行距離も、走った距離も、変わらない。いまの周は、無効になる（ライン待ちの間は、何も変わらない）。
+        """
+        x, z, heading = self.track.pose_at(self.s)
+        self._settle(x, z, heading, 0.0)
+        self.laps.void_lap()
+        self.recoveries += 1
 
     def step(self, frame: InputFrame) -> None:
         """世界を1 tick進める。frame は、このtickの入力フレーム（必須）。"""
@@ -205,6 +229,8 @@ class Sim:
         self.surface = surface
         self.mu = course.surface(surface).mu  # 次のtickの、操作補正と車両モデルへ渡す
         self.tick += 1
+        # --- 周回判定。このtickの終わりの、コースに沿った距離を渡す ---
+        self.lap_events = self.laps.update(query.s, self.tick)
 
     def summary_periods(self) -> dict:
         """折り返して比べる項目（COMPARE_WRAP）の、1周の長さ（量子化した整数）。{項目の名: 長さ}。"""
@@ -217,7 +243,7 @@ class Sim:
         乱数の流れの状態は、用途ごとの「rng_<用途の名>」に、16桁の16進の文字列で入れる
         （64ビットの整数を、JavaScriptを通っても欠けない形にする）。
         """
-        car = self.car
+        car, laps = self.car, self.laps
         values = {
             "tick": self.tick, "input_digest": self.input_digest, "seed": self.seed,
             "car": self.car_id, "track": self.track_id,
@@ -227,6 +253,7 @@ class Sim:
             "s_mm": self.s, "lateral_mm": self.lateral,
             "odometer_mm": self.odometer, "top_speed_mm_s": self.top_speed,
             "shifts": self.shifts, "wall_hits": self.wall_hits, "reverse_count": self.reverse_count, "requery_count": self.requery_count,
+            "laps": laps.laps, "gate": laps.gate, "progress_mm": laps.progress, "last_lap_ms": laps.last_ms or 0, "best_lap_ms": laps.best_ms or 0,
         }
         summary = {}
         for name, scale, _ in SUMMARY_FIELDS:

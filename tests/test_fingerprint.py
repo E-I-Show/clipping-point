@@ -147,10 +147,10 @@ def test_fingerprint_drive_and_wall_scenarios_meet_their_floors():
     for scenario in (DRIVE_SCENARIO, WALL_SCENARIO):
         assert scenario.floors and fingerprint.floor_problems(scenario, fingerprint.summary_of(scenario)) == []
     assert fingerprint.floor_lines(fingerprint.current_scenarios()) == []
-    # 走る台本：進行距離、最高速、変速の回数、最後に舗装の上、壁に当たっていない、照会を取り直していない。
+    # 走る台本：走った距離、最高速、変速の回数、最後に舗装の上、壁に当たっていない、照会を取り直していない。
     assert {name for name, _, _ in DRIVE_SCENARIO.floors} == {"odometer_mm", "top_speed_mm_s", "shifts", "surface", "wall_hits", "requery_count"}
     assert ("requery_count", "==", 0) in DRIVE_SCENARIO.floors and ("wall_hits", "==", 0) in DRIVE_SCENARIO.floors
-    # 壁の台本：壁に当たった回数、後退に入った回数、最後に前進に戻っている、最後の進行距離。
+    # 壁の台本：壁に当たった回数、後退に入った回数、最後に前進に戻っている、最後の走った距離。
     assert {name for name, _, _ in WALL_SCENARIO.floors} == {"wall_hits", "reverse_count", "gear", "odometer_mm"}
     # 下限は、要約の項目の名で書いてある。
     names = set(fingerprint.summary_of(NO_SCRIPT_SCENARIO))
@@ -399,7 +399,7 @@ def test_fingerprint_check_says_the_environment_changed_first_when_the_world_dif
 
 
 def with_an_unmet_floor() -> tuple:
-    """筋書きの一覧の、台本なしの筋書きに、満たせない下限（止まったままの車に、進行距離1 mm以上）を足したもの。"""
+    """筋書きの一覧の、台本なしの筋書きに、満たせない下限（止まったままの車に、走った距離1 mm以上）を足したもの。"""
     stuck = dataclasses.replace(NO_SCRIPT_SCENARIO, floors=(("odometer_mm", ">=", 1),))
     return tuple(stuck if scenario is NO_SCRIPT_SCENARIO else scenario for scenario in fingerprint.SCENARIOS)
 

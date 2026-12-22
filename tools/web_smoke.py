@@ -22,6 +22,7 @@
            往復の見本と比べる。ふつうの保存（名前空間 main）の鍵が、できていないことも見る。
            定義データ：結果の data の、表ごとの件数が、道具が定義データのファイルを自分で読んで数えた件数と同じ、警告が0件、
            試験用データを重ねていない（null）、設定を読んだ保存の口の名前空間が main。数え方と確かめは tools/data_reference.py。
+           読み込みと検査にかかった時間（結果の scene_stats の data_ms。確かめの名も data_ms）が、budgets の web_data_ms_max 以内。
            3Dの絵：結果の scene（アプリが、結果を出す直前に、判定用の実描画で数えた値）の確かめ7つ（backdrop、scene3d、mirror、palette、
            scene_same、back_ink、back_live。判定の関数は tools/scene_reference.py。道具 run と同じ）。何も押さないので、車は、スタート位置のまま。
   script   window.CP_PROBE に、回すtick数、道具の台本（tools/input_script_smoke.json）、入力の跡の件数の上限を置いて開く。
@@ -57,8 +58,8 @@ script、gamepad、storage_blocked は、処理時間と回数の線を見ない
 世界の要約の突き合わせ（デスクトップ版とブラウザ版。probe の sim、script の sim と sim_reference、drive の sim と sim_reference の
 5つとも、同じ関数 summary_check で比べる）：
   浮動小数の結果は、デスクトップ版とブラウザ版で一致しない前提。項目ごとの比べ方は、世界（cp_core/sim.py の SUMMARY_FIELDS）から引く。
-  完全一致（tick、入力の要約値、種、乱数の流れの状態、車とコースの id、ギア、路面の種類、回数の項目）、
-  許容差つき（位置、速度、ヨーレート、実舵角、回転数、横のずれ、進行距離、最高速。量子化の刻みで、tools/budgets.json の
+  完全一致（tick、入力の要約値、種、乱数の流れの状態、車とコースの id、ギア、路面の種類、回数の項目、周の数と門）、
+  許容差つき（位置、速度、ヨーレート、実舵角、回転数、横のずれ、走った距離、最高速、進行距離、ラップ。量子化の刻みで、tools/budgets.json の
   web_summary_tolerance まで）、折り返した差（向きと、コースに沿った距離。1周で折り返した差が、同じ許容差まで）。
   比べ方の表に無い項目が、要約にあれば、見ずに通さない（2。incomplete=<筋書き>.summary_field_without_rule）。
   最後の1行の probe_gap=、script_gap=、drive_gap= は、量子化する項目の、デスクトップ版との差の最大（許容差の余裕を見るための値）。
@@ -352,7 +353,15 @@ def judge_probe(
         # 3Dの絵。何も押さないので、車は、スタート位置のまま（向きの符号の誤りを拾うのは、走行の場面の筋書き drive）。
         *scene_checks(result, budgets, want_palette, palette_why),
         *timing_checks(result, budgets),
+        load_time_check(result, budgets),
     ]
+
+
+def load_time_check(result: dict, budgets: dict) -> tuple:
+    """定義データを読んで検査するのにかかった時間（結果の scene_stats の data_ms）の、線の確かめ。起動ごとに1度だけの値なので、probe だけで見る。"""
+    stats = result.get("scene_stats") if isinstance(result.get("scene_stats"), dict) else {}
+    data_ms, data_max = stats.get("data_ms"), budgets["web_data_ms_max"]
+    return "data_ms", is_number(data_ms) and data_ms <= data_max, f"定義データの読み込みが {data_ms} ms（{data_max} ms以内のはず）"
 
 
 def judge_drive(

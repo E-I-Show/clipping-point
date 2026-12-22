@@ -191,7 +191,7 @@ def test_datadefs_real_table_definitions_are_cars_tracks_assists_cameras_and_pal
         assert table.fields["name"].max_len == datadefs.NAME_MAX == 14  # 車名もコース名も、14字まで
         assert type(table.fields["data_version"]) is Int
         assert (table.fields["data_version"].low, table.fields["data_version"].high) == (1, None)  # データの版は、1以上の整数
-    assert list(TABLES["cars"].fields)[3:] == ["body", "steering", "engine", "drivetrain", "lsd", "tires", "suspension", "brakes", "aero", "rest", "outputs", "shape"]
+    assert list(TABLES["cars"].fields)[3:] == ["body", "steering", "engine", "drivetrain", "lsd", "pace", "tires", "suspension", "brakes", "aero", "rest", "outputs", "shape"]
     assert list(TABLES["tracks"].fields)[3:] == [
         "layout", "table", "surfaces", "wall", "line", "grid", "checkpoints_s_m", "sides_default", "sides", "corners", "mesh", "ideal", "control_points",
     ]
@@ -248,6 +248,7 @@ def test_datadefs_values_that_would_divide_by_zero_cannot_be_zero():
         ("body", ("mass_kg", "wheelbase_m", "track_m", "front_weight", "yaw_inertia_k")),
         ("engine", ("power_ps", "redline_rpm", "torque_step_rpm", "rpm_smooth_s")),
         ("drivetrain", ("reverse_gear", "final_gear", "wheel_radius_m")),
+        ("pace", ("lateral_g", "brake_g", "traction_g")),
         ("tires", ("mu", "peak_slip_rad", "curve_c", "low_speed_reg_m_s")),
         ("suspension", ("load_transfer_s",)),
         ("outputs", ("slip_speed_floor_m_s",)),
@@ -1409,9 +1410,9 @@ def test_datadefs_generated_broken_cases_are_built_from_the_key_paths_and_fixed_
             assert {name.rsplit(f" {path} ", 1)[1] for name in GENERATED if name.startswith(f"{table} {path} ")} == want, (table, path)
     # 実物の表の定義の、数の鍵の数（足したら、ここも変える。鍵が、規則ごと消えていないこと）。
     numbers = [path for table in TABLES.values() for path in key_paths(table.fields) if type(rules_along(table.fields, path)[-1][1]) is Num]
-    # 車の63（うち仮の形の7）、操作補正の11、カメラの7。コースの40は、表の刻み2、路面の種類12、壁2、ライン1、スタートの枠3、路肩の既定3と区間5、
+    # 車の66（うち仮の形の7、目標速度の限界の3）、操作補正の11、カメラの7。コースの40は、表の刻み2、路面の種類12、壁2、ライン1、スタートの枠3、路肩の既定3と区間5、
     # コーナー2、メッシュ4（路面を割る数は、整数）、理想ライン1、制御点5。
-    assert len(numbers) == 63 + 40 + 11 + 7
+    assert len(numbers) == 66 + 40 + 11 + 7
 
 
 # --- 項目をまたぐ検査の口（TableDef.check）。作り物の表の定義で、呼ばれる条件と、問題の行の形を見る ---
@@ -1605,7 +1606,8 @@ def test_datadefs_broken_case_guard_collects_the_key_paths_down_to_the_nested_ke
         "reverse", "reverse.stop_speed_m_s", "reverse.brake_hold_s", "reverse.pedal_press_min",
     ]
     car_paths = key_paths(TABLES["cars"].fields)
-    assert car_paths[:5] == ["id", "name", "data_version", "body", "body.mass_kg"] and len(car_paths) == 72 + 8  # 仮の形（shape）と、その7つの寸法
+    assert car_paths[:5] == ["id", "name", "data_version", "body", "body.mass_kg"] and len(car_paths) == 72 + 8 + 4  # 仮の形（shape）と、その7つの寸法。目標速度の限界（pace）と、その3つ
+    assert [path for path in car_paths if path.startswith("pace")] == ["pace", "pace.lateral_g", "pace.brake_g", "pace.traction_g"]
     assert {"engine.torque_curve", "engine.torque_curve.rpm", "engine.torque_curve.ratio", "drivetrain.gears", "outputs.yaw_ref_min_speed_m_s"} <= set(car_paths)
     assert car_paths[-8:] == [
         "shape", "shape.height_m", "shape.body_top_m", "shape.roof_front_m", "shape.roof_rear_m", "shape.roof_inset_m",

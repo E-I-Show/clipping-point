@@ -16,7 +16,8 @@ paths:
 - アクセルとブレーキは0〜1。範囲の外、NaN、負の摩擦係数は `ValueError`（黙って丸めない）。
 - 角度は rad、左が正（舵角、ヨーレート、車体座標の横の速度）。座標と単位は、根の `CLAUDE.md` の「土台の方針」。
 - 車の値と式の値（タイヤの式、LSD、ATの変速点、変速時間、エンジンブレーキ）は、全部、定義データの車の項目に置く。`vehicle.py` に置く数は、物理の定数、単位の換算、`SUBSTEPS`、0で割らないための守りだけ。
-- 車の項目は、入れ子（`body`、`steering`、`engine`、`drivetrain`、`lsd`、`tires`、`suspension`、`brakes`、`aero`、`rest`、`outputs`）。鍵の名の終わりに単位を付ける（`_kg`、`_m`、`_rad`、`_s`、`_rpm`、`_ps`、`_n`、`_m_s`、`_m2`）。
+- 車の項目は、入れ子（`body`、`steering`、`engine`、`drivetrain`、`lsd`、`pace`、`tires`、`suspension`、`brakes`、`aero`、`rest`、`outputs`）。鍵の名の終わりに単位を付ける（`_kg`、`_m`、`_rad`、`_s`、`_rpm`、`_ps`、`_n`、`_m_s`、`_m2`）。
+- `pace`（横、制動、駆動の限界）は、目標速度の計算だけが使う（`race.md`）。車の挙動の式では読まない。
 - 0で割ることになる値（質量、重量配分、ホイールベース、タイヤの半径など）は、表の定義の範囲で0を外す。
 - 車の値（`CarSpec`）は書き換えられない。項目から作るのは `spec_from_entry()`。車（`Car`）は、車の値を受けて作る。
 - 位置と速度を外から置くときは `Car.relocate()`（車体座標の速度も置き直す）か `Car.reset()`。属性を直に書かない（次のtickの駆動系が、1 tick古い速度を読む）。
@@ -34,7 +35,7 @@ paths:
 
 ## Xを足したらYも
 
-- 車の項目に鍵を足したら、`CAR_FIELDS`、`CarSpec`、`spec_from_entry()`、実物の `cars.json`（`_notes` に「仮の値：」）、`testpacks/extreme/cars.json` の2台に足す。壊した場合は、`tests/test_datadefs.py` が鍵の道から作る。
+- 車の項目に鍵を足したら、`CAR_FIELDS`、`CarSpec`、`spec_from_entry()`、実物の `cars.json`（`_notes` に「仮の値：」）、`testpacks/extreme/cars.json` の2台、固定の写し（`tests/reference_cars.py`）に足す。壊した場合は、`tests/test_datadefs.py` が鍵の道から作る。
 - 車の項目の `shape`（仮の形の寸法。描画用で、走りに効かない）は、`CarSpec` に入れない。読むのは `cp_core/car_shape.py`（決まりは `render.md`）。車の項目をまたぐ検査は、`datadefs.car_problems()` が、車の値の矛盾と、仮の形の寸法の矛盾を、続けて呼ぶ。
 - 式を変えたら、`tests/test_vehicle.py` の参照値（`MIXED`）を置き直し、指紋の写しを取り直す（単独のコミット）。`STRAIGHT` は、試作の値。変わるのは、舵0・全開の直進に効く式を変えたときだけ。
 - 車の値を変えたら、設計の表の値（0-100 km/h、最高速、制動距離、最大横加速度）のテストを見る。データの版の扱いは `data.md`。

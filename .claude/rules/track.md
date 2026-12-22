@@ -6,7 +6,7 @@ paths:
 
 # コース（cp_core/track.py。表、照会、壁、メッシュ用の数値）
 
-コースの項目の形、形の検査、理想ライン、コースのファイルを作る補助は `.claude/rules/track-data.md`。
+コースの項目の形、形の検査、理想ライン、コースのファイルを作る補助は `.claude/rules/track-data.md`。周回判定、目標速度は `race.md`。
 
 ## 約束
 

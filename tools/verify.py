@@ -100,10 +100,15 @@ AREAS = (
     Area(
         # コースの表、照会、壁の押し戻し、形の検査（段0 区切り9）。コースの形（clipping_point/data/tracks/ の下）は、
         # 下の「メインループと世界の状態」に並べてある（全部を回す）。
+        # 理想ラインの読みと、目標速度、理想のラップ（cp_core/ideal_line.py。段1の「コースデータと照会」）も、ここ。車の項目の固定の写し
+        # （tests/reference_cars.py）は、そのテストが使う。
         "コース",
-        ("clipping_point/cp_core/track.py", "tests/test_track.py"),
+        (
+            "clipping_point/cp_core/track.py", "clipping_point/cp_core/ideal_line.py",
+            "tests/test_track.py", "tests/test_ideal_line.py", "tests/reference_cars.py",
+        ),
         # 計画の表のテストの絞りは「コース、世界、指紋、データ」。データは、読み込み検査（datadefs）と、ファイルを読む所（data_files）。
-        "track or sim or fingerprint or datadefs or data_files",
+        "track or ideal_line or sim or fingerprint or datadefs or data_files",
         # 計画の表は run、tour、drive。drive は段1の「運転役と drive」の区切りで作る（いまは NOT_YET）。run-drive と run-wall を足した（上の「車両」と同じ理由）。
         ("run", "run-drive", "run-wall", "tour", "drive"),
     ),
@@ -122,6 +127,16 @@ AREAS = (
         # 計画の表は run、drive、web-smoke。drive は段1の「運転役と drive」の区切りで作る（いまは NOT_YET）。run-drive と run-wall を足した（上の「車両」と同じ理由。
         # 操作補正の、舵の上限と、後退の出入りを、アプリを通して通すのは、この2つの回）。
         ("run", "run-drive", "run-wall", "drive", "web-smoke"),
+    ),
+    Area(
+        # 計画の表の「レース進行」。いまは、周回判定とラップ（cp_core/race.py。段1の「コースデータと照会」）だけ。順位は、段3の「レース進行」の区切りで足す。
+        "レース進行",
+        ("clipping_point/cp_core/race.py", "tests/test_race.py"),
+        # 計画の表のテストの絞りは「レース、世界、指紋」。race だけにすると、入力の跡のテスト（trace）にも当たるので、ファイルの名で絞る。
+        "test_race or sim or fingerprint",
+        # 計画の表は run、screen-check、race-sim。race-sim は段3で作る（いまは NOT_YET）。run-drive と run-wall を足した（上の「車両」と同じ理由。
+        # ラインと通過点を越えるのは、走る台本の回だけ）。
+        ("run", "run-drive", "run-wall", "screen-check", "race-sim"),
     ),
     Area(
         # 計画の表の「描画」（段0 区切り10）。色の役割（cp_core/palette.py）、メッシュ用の数値の型と面の向きの決まり（cp_core/mesh.py）、

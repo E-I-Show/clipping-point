@@ -68,7 +68,9 @@ def test_vehicle_spec_is_built_from_the_shipped_entry_and_cannot_be_changed():
     assert made.half_length == 2.1 and made.half_width == 0.85
     # トルクの表は、最高出力が power_ps になる倍率を掛けてある。
     power = max(torque * index * made.torque_step * 2.0 * math.pi / 60.0 for index, torque in enumerate(made.torque_table))
-    assert power / vehicle.PS_TO_W == pytest.approx(145.0)
+    assert power / vehicle.PS_TO_W == pytest.approx(145.0) and made.power_w == pytest.approx(power)
+    # 目標速度の計算（cp_core/ideal_line.py）だけが使う値。
+    assert (made.pace_lateral_g, made.pace_brake_g, made.pace_traction_g) == (0.91, 0.92, 0.5)
     with pytest.raises(AttributeError):
         made.mass = 1.0
     with pytest.raises(TypeError):

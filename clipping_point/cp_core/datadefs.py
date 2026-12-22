@@ -207,6 +207,8 @@ CAR_FIELDS = {
         "shift_down_k": Num(0.1, 0.95), "shift_down_first_k": Num(0.1, 0.95), "shift_time_s": Num(0.0, 2.0),
     }),
     "lsd": Obj({"lock": Num(0.0, 1.0), "coupling_n_s_per_m": Num(0.0, 100000.0), "preload_n": Num(0.0, 10000.0), "ramp": Num(0.0, 2.0)}),
+    # 目標速度と理想のラップの計算（cp_core/ideal_line.py）に使う、車の限界（重力加速度の倍数）。車の動きには効かない。
+    "pace": Obj({"lateral_g": Num(0.1, 3.0), "brake_g": Num(0.1, 3.0), "traction_g": Num(0.05, 3.0)}),
     "tires": Obj({
         "mu": Num(0.1, 3.0), "grip_front": Num(0.1, 2.0), "grip_rear": Num(0.1, 2.0), "peak_slip_rad": Num(0.02, 0.6),
         "curve_c": Num(1.05, 1.95), "ellipse_k": Num(0.0, 1.0), "spin_k": Num(0.0, 50.0), "slide_force": Num(0.1, 1.0),

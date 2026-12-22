@@ -711,6 +711,22 @@ def test_track_files_are_the_ones_the_helpers_write():
         assert counts[:-1] == [20] * (len(rows) - 1) and sum(counts) == len(made["ideal"]["offsets_m"])
 
 
+def test_track_map_paints_the_bands_where_they_are_and_is_not_mirrored():
+    # 俯瞰図（tools/claude/track_map.py）。目で見る絵が、コースの表のとおりであること。右が +x、上が +z。
+    track_map = helper("track_map")
+    picture = track_map.draw(akane(), akane_entry())
+    for s, lateral, want in ((280.0, 2.0, "asphalt"), (280.0, 6.3, "kerb"), (280.0, 7.6, "grass"), (280.0, 13.0, "gravel"), (280.0, -8.5, "grass"), (280.0, 25.0, "ground"), (820.0, -7.0, "grass")):
+        assert picture.color_at(*akane().pose_at(s, lateral)[:2]) == want, (s, lateral)
+    assert picture.color_at(*akane().slot_pose(3)[:2]) == "slot" and picture.color_at(0.0, 2.0) == "line"
+    left, up = picture.place(0.0, 0.0), picture.place(10.0, 20.0)
+    assert (up[0] - left[0], up[1] - left[1]) == pytest.approx((10.0 * picture.scale, -20.0 * picture.scale))
+    data = picture.png()
+    assert data.startswith(b"\x89PNG\r\n\x1a\n") and data.endswith(b"IEND\xaeB`\x82") and int.from_bytes(data[16:20], "big") == picture.width
+    # 名に使う字が、全部ある。
+    used = {letter for entry in (akane_entry(), loop_entry()) for row in entry["corners"] for letter in row["name"] + entry["name"]}
+    assert used <= set(track_map.FONT)
+
+
 def test_track_control_points_of_the_test_loop_are_the_ones_the_formula_gives():
     # 定義データの制御点は、手で書かない。寸法（直線、半径、緩和区間）から作った点と、同じ。試験用データのコースも、同じ点。
     make_test_loop = helper("make_test_loop")

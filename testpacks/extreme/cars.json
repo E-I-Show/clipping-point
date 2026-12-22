@@ -57,6 +57,11 @@
         "preload_n": 300.0,
         "ramp": 0.25
       },
+      "pace": {
+        "lateral_g": 0.91,
+        "brake_g": 0.92,
+        "traction_g": 0.5
+      },
       "tires": {
         "mu": 1.0,
         "grip_front": 1.0,
@@ -155,6 +160,11 @@
         "coupling_n_s_per_m": 4000.0,
         "preload_n": 300.0,
         "ramp": 0.25
+      },
+      "pace": {
+        "lateral_g": 0.91,
+        "brake_g": 0.92,
+        "traction_g": 0.5
       },
       "tires": {
         "mu": 1.0,

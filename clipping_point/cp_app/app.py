@@ -44,7 +44,8 @@ trace_max が1以上のときだけ、入力の跡を取り（cp_app/input_trace
   判定用の実描画（scene_report()）                  結果を書く直前に、裏画面を、いまの世界で描き直し、判定用の柱と印を置いて、別の絵へ4枚描いて、
                                                     画素を数える（cp_app/render.py の Scene.judge）。結果の scene に入れる。形と確かめは tools/scene_reference.py。
                                                     柱と印と、判定用の絵は、検証の口があるときにだけ作る（Scene.build(probes=self.checked)）
-結果の scene_stats には、場面を組んだときの数（三角形の数、塊の数、組むのにかかった時間）、直近に描いた数、起動にかかった時間を入れる（報告のための値）。
+結果の scene_stats には、場面を組んだときの数（三角形の数、塊の数、組むのにかかった時間）、直近に描いた数、起動にかかった時間、
+定義データを読んで検査するのにかかった時間（data_ms）を入れる（報告のための値。線で見るのは、ブラウザ版の data_ms だけ）。
 
 保存。保存先は、起動時に main() が選ぶ（cp_app/storage_select.py）。ブラウザ版は localStorage（試し書きが通らなければメモリ）。
 デスクトップ版は、どの起動でも次の環境変数を読む。相対パスは、起動時に ValueError。
@@ -138,6 +139,7 @@ class App:
     def __init__(
         self, selected: storage_select.Selected, data, scene: render.Scene, run_config: RunConfig | None = None,
         probe: web_bridge.Probe | None = None, js=None, boot_started_s: float | None = None, page_s: float | None = None,
+        data_s: float | None = None,
     ) -> None:
         self.run_config = run_config
         self.probe = probe  # ブラウザ版で外から渡された、回すtick数などの指定。無ければ None
@@ -146,11 +148,12 @@ class App:
         # 検証の口があるか（画面なしで回す口か、ブラウザ版の外から渡す値）。全部をためる測り方、保存の往復、判定用の柱と印は、
         # これが True のときだけ作る。ふつうの起動には、効かない。
         self.checked = run_config is not None or probe is not None
-        # 起動にかかった時間。main() の始まりの実時間（秒）と、ブラウザ版の、ページを開いてから main() が始まるまでの時間（秒）。
-        # どちらも、表示と報告にだけ使う。世界（Sim）へは渡さない。
+        # 起動にかかった時間。main() の始まりの実時間（秒）と、ブラウザ版の、ページを開いてから main() が始まるまでの時間（秒）と、
+        # 定義データを読んで検査するのにかかった時間（秒）。どれも、表示と報告にだけ使う。世界（Sim）へは渡さない。
         self.boot_started_s = boot_started_s
         self.boot_s = None  # main() の始まりから、最初の更新まで（秒）。最初の更新で決まる
         self.page_s = page_s
+        self.data_s = data_s
         # 読み込んだ定義（cp_core.datadefs の GameData）。読み込み検査は、main() で済んでいる。
         self.data = data
         # 世界。読み込んだ定義と、車とコースの id から作る（定義は、世界が、ここで1度だけ引く）。無い id は、分かる文の例外で、ここで止まる。
@@ -333,10 +336,9 @@ class App:
         return self.scene.judge(render.read_pixels(self.back), rects, car.x, car.z, car.heading, before)
 
     def scene_stats(self) -> dict:
-        """結果に足す、場面の数（三角形の数、塊の数、組むのにかかった時間、直近に描いた数）と、起動にかかった時間（ms）。報告のための値。"""
-        boot_ms = None if self.boot_s is None else round(self.boot_s * 1000.0, 3)
-        page_ms = None if self.page_s is None else round(self.page_s * 1000.0, 3)
-        return {**self.scene.stats, "boot_ms": boot_ms, "page_ms": page_ms}
+        """結果に足す、場面の数（三角形の数、塊の数、組むのにかかった時間、直近に描いた数）と、起動にかかった時間（ms）。"""
+        spans = {"boot_ms": self.boot_s, "page_ms": self.page_s, "data_ms": self.data_s}
+        return {**self.scene.stats, **{name: None if span_s is None else round(span_s * 1000.0, 3) for name, span_s in spans.items()}}
 
     # --- 画面なしで回す口 ---
     def finish_run(self, config: RunConfig) -> None:
@@ -417,7 +419,9 @@ def main() -> None:
     selected = storage_select.select(js, os.environ)
     # 定義データを読んで、読み込み検査を通す。問題があれば、全部を並べた例外（DataError）で、ここで止まる（巡回の口でも読む）。
     # デスクトップ版は、どの起動でも CP_DATA_PACK を読む（試験用データを重ねる。置き場が無ければ、ここで ValueError）。
+    data_started_s = time.perf_counter()
     data = data_files.load(os.environ, js)
+    data_s = time.perf_counter() - data_started_s  # 読むのと検査にかかった時間（結果の scene_stats の data_ms）
     # 3Dの場面。ここでは、作るだけ（Pyxelの物は、Pyxelを始めた後に、アプリか、巡回の口が、build() で組む）。
     scene = render.Scene(pyxel, data, CAR_ID, TRACK_ID)
     # 巡回の口。デスクトップ版で、CP_TOUR があるときだけ。ブラウザ版では読まない。
@@ -426,4 +430,4 @@ def main() -> None:
         tour.run(pyxel, tour_config, scene)
         # pyxel.quit() は常に終了コード0で終わり、失敗を消すので使わない。
         sys.exit(0)
-    App(selected, data, scene, read_run_config(os.environ), web_bridge.read_probe(js), js, boot_started_s, page_s).run()
+    App(selected, data, scene, read_run_config(os.environ), web_bridge.read_probe(js), js, boot_started_s, page_s, data_s).run()
