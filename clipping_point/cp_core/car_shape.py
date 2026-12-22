@@ -19,7 +19,7 @@ from cp_core import mesh
 from cp_core.vehicle import WHEELS
 
 BODY, ROOF, WHEEL = "body", "roof", "wheel"  # 部品の名
-# 部品の、色の役割の名（cp_core/palette.py の ROLES）。車ごとの色の表は、段1。
+# 部品の、色の役割の名（cp_core/palette.py の ROLES）。車ごとの色の表は、段1の「走行画面」の区切り。
 PART_ROLES = {BODY: "red", ROOF: "glass", WHEEL: "tire"}
 # 判定用の印（左右と前後の向きの目印）。調整する値ではなく、検証の決め（道具の判定の余裕 tools/budgets.json と、対で決める）。
 MARK_RIGHT, MARK_NOSE = "mark_right", "mark_nose"  # 印の名（部品の名。結果の鍵にも使う）

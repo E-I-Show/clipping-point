@@ -1,6 +1,7 @@
 """道具と検査をわざと壊して、落ちることを確かめる。
 
   python3 tools/selftest_break.py [--only 名前の頭] [--jobs N]
+  python3 tools/selftest_break.py --plant-only [--only 名前の頭]     壊す所が当たるかだけを見る（数秒。全体の検証の手順 selftest-plants）
 
 件ごとに、要るファイルだけを out/selftest/ の下へ一時に複製し、複製の上で1か所壊し、
 複製の中の道具を1本回して、終了コードと最後の1行の語を期待と比べる。作業ツリーは書き換えない。
@@ -10,11 +11,16 @@
 壊したのに落ちない件（終了コードが違う、落ちた理由が違う）が1つでもあれば1。
 壊さない件（control）は0で通ること。何でも落とす道具になっていないことの確かめ。
 終了コード：0＝全件が期待どおり、1＝期待と違う件がある、2＝壊す所が見つからず回せない件がある・件が0。
+--plant-only は、道具を回さない。複製を1つだけ作り、全部の件の壊し方を順に当てて、1件ごとに、触った所を元へ戻す。当たらない件は、
+全部並べて2（コードを直して、壊す所の文字が古くなったことを、全件（約20分）を回す前に見つけるため）。
+期待の語の中の件数（steps=、scenarios=、checks=、commands=）は、数字を直に書かず、道具の側の数から組み立てる（下の「件数」）。
 道具か検査の決まりに触れた区切りと、段の仕上げで回す。新しい検査を足したら、ここに壊す件を足す。
 """
 import argparse
 import base64
+import hashlib
 import json
+import os
 import shutil
 import struct
 import sys
@@ -26,10 +32,13 @@ from pathlib import Path
 
 import data_reference
 import fingerprint
+import frame_rate
 import input_reference
 import scene_reference
 import screen_check
 import tour as tour_tool
+import verify
+import web_smoke
 from _common import FAIL, INCOMPLETE, OK, OUT, ROOT, child_env, finish, load_budgets, run
 
 from cp_core import profile, storage  # noqa: E402 - cp_core への道は、input_reference が足す
@@ -71,6 +80,7 @@ FILE_STORAGE_PY = "clipping_point/cp_app/storage_file.py"
 WEB_STORAGE_PY = "clipping_point/cp_app/storage_web.py"
 SELECT_PY = "clipping_point/cp_app/storage_select.py"
 RUN_TOOL_PY = "tools/run.py"
+FRAME_RATE_PY = "tools/frame_rate.py"
 FINGERPRINT_JSON = fingerprint.FINGERPRINT_SNAPSHOT  # 指紋の写し
 SCHEMA_JSON = fingerprint.SCHEMA_SNAPSHOT  # 保存する項目の一覧の写し
 SKIP_ALL_HOOK = (
@@ -113,7 +123,11 @@ EXIT_0_TEST = "import os\n\n\ndef test_zz_exit():\n    os._exit(0)\n"
 STALE_WEB_RESULT = {
     "ticks": 240, "renders": 120, "sim": input_reference.sim_summary(None, 240), "platform": "emscripten", "python": "3.14.2",
     "input_source": "adapter", "adapter_reads": 240, "direct_reads": 240, "warmup_ticks": 60,
-    "perf": {"updates": 180, "renders": 90, "updates_per_s": 60.0, "renders_per_s": 30.0, "update_ms_p95": 0.1, "render_ms_p95": 0.2},
+    # draw() の呼び出しごとの記し（慣らしの後から、最後のtickの前の周期まで）は、抜けも食い違いも無い形。実描画の数は、下の回数と合う。
+    "perf": {
+        "updates": 180, "renders": 90, "updates_per_s": 60.0, "renders_per_s": 30.0, "update_ms_p95": 0.1, "render_ms_p95": 0.2,
+        "with_warmup": {"updates": 240, "renders": 120}, "cycles": frame_rate.steady_cycles(61, 239),
+    },
     "storage": {"backend": "localstorage", "ok": True, "notice": "", "detail": ""},
     "data": STALE_DATA,
     "scene": STALE_SCENE,
@@ -241,7 +255,8 @@ CHECK, TEST, RUN, RUN_RT, EXPORT = tool("check"), tool("test"), tool("run"), too
 # テストのファイルを丸ごと消す形にしない（規則ファイルの当て先の空振りが先に落ちて、件数の下限まで届かない）。
 FEWER_TESTS = rep("tests/test_sim.py", "def test_sim_starts_at_tick_zero():", "def no_longer_collected():")
 IN_UPDATE = "        self.sim.step(frame)\n"
-IN_DRAW = "        if self.gate.should_render(time.perf_counter() * 1000.0):\n"
+IN_DRAW = "        if self.gate.should_render(gate_ms):\n"
+GATE_TIME = "        gate_ms = time.perf_counter() * 1000.0\n"  # 間引きの判定へ渡す時刻を読む所
 PRESENT = "        pyxel.blt(0, 0, self.back, 0, 0, SCREEN_W, SCREEN_H)\n"
 EXECUTE = "        execute(canvas.commands, self.back)\n"
 QUIT_EARLY = IN_UPDATE + "        if self.ticks == 5:\n            pyxel.quit()\n"
@@ -268,10 +283,12 @@ METER_RENDER = "                self.meter.on_render(started_s, ended_s)\n"
 DRAW_ENDED = "            ended_s = time.perf_counter()\n"  # draw() の中の、実描画の終わりの時刻を読む所（update() の同じ文は、字下げが浅い）
 # 実描画のある周期を、実描画の始まりから20 msたつまで、空回しで延ばす（ブラウザ版でだけ。終わりの時刻を読んだ後に置くので、
 # 測る区間の外。更新と実描画の時間の線には掛からない）。周期は、1 tickの長さ 16.7 ms を超え、実描画が何 ms でも、約20 msで一定。
-# 段0 区切り10の途中までは、3Dの実描画（ブラウザ版で約5 ms）に、15 msを足す形だった。足す形は、ほかの仕事で実描画が伸びた回に、
-# 周期が25 msに近づいて、実時間を渡していても、毎秒の実描画が29回を下回った（実測：周期が約25 msで、毎秒26.5〜27.8回）。
+# 重くしただけなら、判断は決まりのとおりで、毎秒30回を保つ（作り物の周期の列で見る。tests/test_fixed_loop.py）。
+# 重くするのは、実描画の8回に1回だけ。毎回重くすると、環境が遅い回に、どの呼び出しにも更新が2回以上入り、tickの決まりだけで足りて、
+# 実時間を渡さなくても差が出ない（実測：食い違いが61件の回と、0件の回があった）。軽い周期の後の1回だけが遅れれば、遅れは1つ後の
+# 呼び出しで知らされるので、30 ms以上たっていて、更新が1回だけの呼び出しが、必ずできる。
 HEAVY_FRAME = DRAW_ENDED + (
-    "            if sys.platform == 'emscripten':\n"
+    "            if sys.platform == 'emscripten' and self.renders % 8 == 0:\n"
     "                while time.perf_counter() < started_s + 0.020:\n"
     "                    pass\n"
 )
@@ -343,9 +360,11 @@ SCREENS_SYNTAX_ERROR = rep(SCREENS_PY, SCREEN_DEF, SCREEN_DEF.replace(" -> None:
 FINGERPRINT = tool("fingerprint")
 # 指紋のテストだけに絞る。絞らないと、定数を数字で固定している入力フレームのテストが先に落ちて、指紋のテストが効いているかを見られない。
 TEST_FINGERPRINT = tool("test", "-k", "fingerprint")
+TEST_FRAME_RATE = tool("test", "-k", "frame_rate")  # 毎秒の回数の判定のテスト
 # この道具（tools/selftest_break.py）の、件の回し方のテストだけを回す。壊す所は、時間に頼る件の判定と、件の分け方。
 SELFTEST_PY = "tools/selftest_break.py"
 TEST_SELFTEST_TOOL = tool("test", "-k", "selftest_tool")
+PLANT_ONLY = tool("selftest_break", "--plant-only")  # 壊す所が当たるかだけを、全部の件について見る（複製の中で、もう1度複製する）
 SELFTEST_IS_TIMED = '    return "web_smoke.py" in words or "verify.py" in words or "--realtime" in words\n'
 SELFTEST_SPLIT = "    return [case for case in cases if not is_timed(case[2])], [case for case in cases if is_timed(case[2])]\n"
 # ハッシュの種を変えた別プロセスどうしを比べるテストだけに絞る（指紋の写しと比べるテストを入れない。集合の順に頼ったことだけで落ちる形にする）。
@@ -651,6 +670,39 @@ CAMERA_NOT_FLIPPED = rep(RENDER_PY, CAMERA_FLIP, "        eye, look = pose.eye, 
 # 車を、いつも隠す。
 CAR_NEVER_SHOWN = rep(RENDER_PY, SHOW_CAR, "            node.visible = False\n")
 
+# --- 件数 ---
+# 期待の語の中の件数。数字を、件の行に直に書かない（件数が変わるたびに、数十か所を直すことになる）。道具の側から数えられるものは、数える。
+SCENARIO_COUNT = len(fingerprint.SCENARIOS)  # 指紋の筋書きの数（道具の台本、台本なし、走る台本、壁の台本、…）
+WEB_SCENARIO_WORDS = f"scenarios={len(web_smoke.SCENARIOS)} " + " ".join(f"{name}=ok" for name in web_smoke.SCENARIOS)
+# 画面の描画命令の数。変種ごと（ふつうの値、極端な値）と、合わせた数。
+COMMANDS = {
+    variant: sum(shot["commands"] for shot in json.loads(STALE_TOUR_RESULT)["shots"] if shot["variant"] == variant) for variant in ("typical", "extreme")
+}
+ALL_COMMANDS = sum(COMMANDS.values())
+# 道具 run の確かめの数。道具の側に、数の定数は無い（確かめは、回しながら組み立てる）。確かめを足したら、ここだけを直す。
+# どの回にもある確かめが、CHECKS_PACK。指紋の写しと照らす回は、1つ多い。走行の下限のある台本の回も、1つ多い。
+CHECKS_PACK = 26  # 試験用データを重ねた回（指紋は照らさない）
+CHECKS_RUN = CHECKS_PACK + 1  # 既定の回
+CHECKS_DRIVE = CHECKS_PACK + 2  # 走る台本の回、壁の台本の回
+CHECKS_PACK_DRIVE = CHECKS_PACK + 1  # 試験用データを重ねて、走る台本を回す回
+
+
+def verify_steps(*names) -> list:
+    """全体の検証の道具を、名を挙げた手順だけで回すコマンド。"""
+    return tool("verify", "--steps", ",".join(names))
+
+
+def verify_words(names, *failed) -> str:
+    """全体の検証の道具の、最後の1行にあるはずの語（手順の数、通った数、落ちた数、落ちた手順の名）。failed の順は、全体の検証の順。"""
+    return f"steps={len(names)} ok={len(names) - len(failed)} failed={len(failed)}" + (f" failed_steps={','.join(failed)}" if failed else "")
+
+
+# 全体の検証の道具が、手順の落ち方を正しく数えることを見る件の組。落とす手順と、その前後の、軽い手順だけ（丸ごと回すのは control_verify_all）。
+STEPS_AROUND_TEST = ("check", "test", "fingerprint")
+STEPS_AROUND_RUN = ("screen-check", "run", "run-realtime", "run-pack", "run-drive", "run-wall", "tour")
+STEPS_AROUND_SCREENS = ("fingerprint", "screen-check", "run", "tour", "export")
+STEPS_AROUND_FINGERPRINT = ("check", "fingerprint", "screen-check", "run", "run-pack", "run-drive", "run-wall", "export")
+
 # (名前, 壊し方の並び, 回す道具, 期待する終了コード, 最後の1行にあるはずの語)
 CASES = [
     # --- 壊さない件。0で通ること ---
@@ -667,25 +719,25 @@ CASES = [
     ("control_export", [], EXPORT, {0}, "export: OK"),
     ("control_export_leaves_out_caches", [add("clipping_point/cp_core/__pycache__/sim.cpython-313.pyc", "x")], EXPORT, {0}, "export: OK"),
     ("control_fetch_runtime_check", [], FETCH_CHECK, {0}, "fetch_runtime: OK"),
-    ("control_web_smoke", [], WEB, {0}, "web_smoke: OK scenarios=6 shipped=ok probe=ok script=ok gamepad=ok storage_blocked=ok drive=ok"),
+    ("control_web_smoke", [], WEB, {0}, "web_smoke: OK " + WEB_SCENARIO_WORDS),
     ("control_web_smoke_short_probe", [], WEB_PROBE, {0}, "web_smoke: OK scenarios=1 probe=ok"),
-    ("control_web_heavy_frame_keeps_30_renders", [rep(APP_PY, DRAW_ENDED, HEAVY_FRAME)], WEB_PROBE, {0}, "web_smoke: OK scenarios=1 probe=ok"),
     ("control_verify_list", [], tool("verify", "--list"), {0}, "verify: OK mode=list"),
-    ("control_verify_all", [], VERIFY_ALL, {0}, "verify: OK mode=all steps=12 ok=12 failed=0"),
+    ("control_verify_all", [], VERIFY_ALL, {0}, "verify: OK mode=all " + verify_words(verify.STEPS)),
+    ("control_verify_steps", [], tool("verify", "--steps", "screen-check,check"), {0}, "verify: OK mode=steps " + verify_words(("check", "screen-check"))),
+    ("control_selftest_plant_only", [], PLANT_ONLY, {0}, "selftest_break: OK mode=plant_only cases="),
     ("control_screen_check", [], SCREEN, {0}, "screen_check: OK screens=2/2 violations=0 not_checked=0"),
     ("control_screen_check_only_one_screen", [], tool("screen_check", "--only", "placeholder"), {0}, "screen_check: OK screens=2/2 violations=0 not_checked=0"),
-    # 命令の数は、ふつうの値で16（文字9、下地の矩形5、縁だけの矩形1、線1）、極端な値で18（知らせの1行と、その下地）。3Dの絵は、3枚。
-    ("control_tour", [], TOUR, {0}, "tour: OK shots=2/2 commands=34 scenes=3/3 problems=0"),
+    # 命令の数は、画面と見本データから数える（上の「件数」）。3Dの絵は、3枚。
+    ("control_tour", [], TOUR, {0}, f"tour: OK shots=2/2 commands={ALL_COMMANDS} scenes=3/3 problems=0"),
     # 画面を1つだけ回す。3Dの絵は、回さない。
-    ("control_tour_only_one_screen", [], tool("tour", "--only", "placeholder"), {0}, "tour: OK shots=2/2 commands=34 scenes=0/0 problems=0"),
+    ("control_tour_only_one_screen", [], tool("tour", "--only", "placeholder"), {0}, f"tour: OK shots=2/2 commands={ALL_COMMANDS} scenes=0/0 problems=0"),
     # 3Dの絵だけを回す。画面は、回さない。
     ("control_tour_only_the_scenes", [], TOUR_SCENES, {0}, "tour: OK shots=0/0 commands=0 scenes=3/3 problems=0"),
     # 期待の語は `env=` で止める（下の、世界の式や設定の項目を変える件も同じ）。環境の値（Pythonの版、数学関数の試し値）が、
     # 指紋の写しと違うだけで、この道具を落とさない。env=same になることは、一時の置き場で取り直して照らすテスト（tests/test_fingerprint.py）が見る。
-    # 筋書きは4本（道具の台本、台本なし、走る台本、壁の台本）。
-    ("control_fingerprint", [], FINGERPRINT, {0}, "fingerprint: OK scenarios=4 fields=6 problems=0 env="),
+    ("control_fingerprint", [], FINGERPRINT, {0}, f"fingerprint: OK scenarios={SCENARIO_COUNT} fields=6 problems=0 env="),
     # 環境の値（Pythonの版、数学関数の試し値）だけが、指紋の写しと違っても、合否は変えない。最後の1行に出すだけ。
-    ("control_fingerprint_passes_when_only_the_environment_changed", OTHER_ENVIRONMENT, FINGERPRINT, {0}, "fingerprint: OK scenarios=4 fields=6 problems=0 env=changed"),
+    ("control_fingerprint_passes_when_only_the_environment_changed", OTHER_ENVIRONMENT, FINGERPRINT, {0}, f"fingerprint: OK scenarios={SCENARIO_COUNT} fields=6 problems=0 env=changed"),
     ("control_test_fingerprint_passes_when_only_the_environment_changed", OTHER_ENVIRONMENT, TEST_FINGERPRINT, {0}, "test: OK"),
     ("control_web_smoke_storage_blocked", [], WEB_BLOCKED, {0}, "web_smoke: OK scenarios=1 storage_blocked=ok blocked_save=memory"),
     # 指紋の筋書きに無い回し方（回すtick数が違う）。指紋の確かめを外して、通る。
@@ -693,14 +745,14 @@ CASES = [
     # 定義データの読み込み検査だけを回す。調べた組は、出荷するデータと、試験用データ（extreme）を重ねたものの2つ。
     ("control_check_data", [], CHECK_DATA, {0}, "check: OK data=2 problems=0"),
     # 試験用データを重ねて回す。重ねた名と、保存の名前空間（pack_extreme）が結果に出る。指紋は照らさない（確かめは1つ少ない）。
-    ("control_run_pack", [], RUN_PACK, {0}, "pack=extreme namespace=pack_extreme save=file checks=26 problems=0 fingerprint=skipped not_yet="),
-    # 重ねずに回す。重ねた名は無く、保存の名前空間は main。確かめは26（3Dの絵の判定の6つを含む）。
-    ("control_run_reports_no_pack", [], RUN, {0}, "pack=none namespace=main save=file checks=27 problems=0 not_yet="),
+    ("control_run_pack", [], RUN_PACK, {0}, f"pack=extreme namespace=pack_extreme save=file checks={CHECKS_PACK} problems=0 fingerprint=skipped not_yet="),
+    # 重ねずに回す。重ねた名は無く、保存の名前空間は main。
+    ("control_run_reports_no_pack", [], RUN, {0}, f"pack=none namespace=main save=file checks={CHECKS_RUN} problems=0 not_yet="),
     # 走る台本の回と、壁の台本の回（全体の検証の run-drive と run-wall）。指紋の写しと、筋書きの走行の下限を照らす（確かめは1つ多い）。
-    ("control_run_drive", [], RUN_DRIVE, {0}, "pack=none namespace=main save=file checks=28 problems=0 not_yet="),
-    ("control_run_wall", [], RUN_WALL, {0}, "pack=none namespace=main save=file checks=28 problems=0 not_yet="),
+    ("control_run_drive", [], RUN_DRIVE, {0}, f"pack=none namespace=main save=file checks={CHECKS_DRIVE} problems=0 not_yet="),
+    ("control_run_wall", [], RUN_WALL, {0}, f"pack=none namespace=main save=file checks={CHECKS_DRIVE} problems=0 not_yet="),
     # 試験用データを重ねて、走る台本を回す。指紋は照らさないが、筋書きが同じなので、走行の下限は見る。
-    ("control_run_pack_drive_checks_the_floor", [], RUN_PACK_DRIVE, {0}, "pack=extreme namespace=pack_extreme save=file checks=27 problems=0 fingerprint=skipped not_yet="),
+    ("control_run_pack_drive_checks_the_floor", [], RUN_PACK_DRIVE, {0}, f"pack=extreme namespace=pack_extreme save=file checks={CHECKS_PACK_DRIVE} problems=0 fingerprint=skipped not_yet="),
     # 指紋の写しを取り直しても、変わらない（いまの写しは、いまのコードの値）。期待の語に、変わったファイルの名を入れない
     # （環境の値が、写しを取ったときと違うと、fingerprint.json だけが変わる）。
     ("control_fingerprint_update", [], tool("fingerprint", "--update"), {0}, "fingerprint: OK updated=2 changed="),
@@ -844,29 +896,51 @@ CASES = [
     ("web_render_time_counted_twice", [rep(APP_PY, METER_RENDER, METER_RENDER + METER_RENDER)], WEB_PROBE, {1}, "failed=probe.perf_renders"),
     # ブラウザ版でだけ、更新の中で抜けないループに入る。ページが返らなくなる。集めた分の結果は残り、合格にはならない。
     ("web_browser_hangs_in_update", [rep(APP_PY, IN_UPDATE, IN_UPDATE + HANG_ON_WEB)], [*WEB_SHIPPED, "--timeout", "20"], {1}, "failed=shipped.unresponsive"),
-    # アプリが実時間を RenderGate へ渡さない。デスクトップ版の道具では見えず、ブラウザ版の実描画の回数で見える。
-    # 差が出るのは、実描画のある周期が1周期（16.7 ms）に収まらないときだけ。重い周期を足して確かめる
-    # （重くしただけなら毎秒30回のまま通ることは、control_web_heavy_frame_keeps_30_renders で見る）。
+    # アプリが実時間を RenderGate へ渡さない。デスクトップ版の道具では見えず、ブラウザ版の、間引きの判断の食い違いで見える
+    # （道具が、アプリの残した時刻で、決まりを回し直す。tools/frame_rate.py）。差が出るのは、実描画のある周期が1周期（16.7 ms）に
+    # 収まらないときだけ。重い周期を足して確かめる。期待の語は、落ちた確かめの名（最後の1行には、いつも gate_mismatch=N が出る）。
     (
         "web_gate_gets_no_real_time",
         [rep(APP_PY, DRAW_ENDED, HEAVY_FRAME), rep(APP_PY, IN_DRAW, "        if self.gate.should_render():\n")],
-        WEB_PROBE, {1}, "failed=probe.renders",
+        WEB_PROBE, {1}, "failed=probe.gate_mismatch",
     ),
+    # アプリが、実時間を秒で渡す（ミリ秒との取り違え）。軽い周期では、判断も回数も変わらない。別に読んだ時刻との差で見える。
+    ("web_gate_gets_seconds", [rep(APP_PY, GATE_TIME, "        gate_ms = time.perf_counter()\n")], WEB_PROBE, {1}, "probe.gate_clock"),
+    # 毎秒の回数の判定の値（測り直しの回数）が、道具の値に無い。黙って、判定を外さない。
+    ("web_rate_budget_left_out", [drop_line(BUDGETS_JSON, '"web_rate_attempts_max": 3,')], WEB_PROBE, {2}, "scenarios=0 reason=no_rate_budgets"),
+    # 毎秒の回数の判定そのもの（tools/frame_rate.py）を壊す。ブラウザは使わず、作り物の列のテストが拾う。
+    # アプリの抜けを、環境の抜けに数える。判断の食い違いがあっても、測り直す。環境の抜けが上限まで続いても、2にしない。
+    ("test_frame_rate_blames_the_environment_for_a_heavy_app", [rep(FRAME_RATE_PY, "if length_ms is None or length_ms >= FRAME_MS:", "if length_ms is None:")], TEST_FRAME_RATE, {1}, "reason=failed"),
+    ("test_frame_rate_measures_again_after_a_wrong_decision", [rep(FRAME_RATE_PY, "    if reading.mismatches != 0:\n", "    if False:\n")], TEST_FRAME_RATE, {1}, "reason=failed"),
+    ("test_frame_rate_rule_without_the_30ms_part", [rep(FRAME_RATE_PY, "(ticks >= 1 and waited_ms >= RENDER_AFTER_MS)", "False")], TEST_FRAME_RATE, {1}, "reason=failed"),
+    ("test_web_smoke_slow_environment_passes", [rep(WEB_SMOKE_PY, "            return None, facts, SLOW_ENVIRONMENT\n", '            return [], facts, ""\n')], tool("test", "-k", "web_smoke_rates"), {1}, "reason=failed"),
+    # アプリが、draw() の呼び出しごとの記しを残さない。守りのテストが拾う（ブラウザ版では、gate_mismatch と gate_clock が落ちる）。
+    ("test_app_keeps_no_record_of_the_draw_calls", [drop_line(APP_PY, "self.meter.on_cycle(")], tool("test", "-k", "fixed_loop"), {1}, "reason=failed"),
     # --- verify：1本落ちても最後まで回し、失敗にする。回らなかった手順も失敗に数える ---
+    # 落とす手順と、その前後の、軽い手順だけの組で回す（verify --steps）。手順の落ち方の数え方は、全体の検証と同じ道を通る。
     (
         "verify_one_step_fails",
         [rep("tests/test_sim.py", "    assert make().tick == 0\n", "    assert make().tick == 1\n")],
-        VERIFY_ALL, {1}, "steps=12 ok=11 failed=1 failed_steps=test",
+        verify_steps(*STEPS_AROUND_TEST), {1}, "mode=steps " + verify_words(STEPS_AROUND_TEST, "test"),
     ),
     # 道具 run のファイルを消す。run、run --realtime、run --pack、走る台本の回、壁の台本の回は、起動できない（回らなかった手順）。
-    # 道具 run の関数のテスト（tests/test_run_tool.py）も、道具を読み込めずに落ちるので、test も落ちる。
-    ("verify_step_cannot_run", [rm("tools/run.py")], VERIFY_ALL, {1}, "steps=12 ok=6 failed=6 failed_steps=test,run,run-realtime,run-pack,run-drive,run-wall"),
-    # 全体の検証の中で、screen-check と tour が落ちる（文字を、画面の外に置く。突き合わせのテストも落ちる）。
-    ("verify_screen_check_and_tour_fail", [TEXT_OFF_SCREEN], VERIFY_ALL, {1}, "steps=12 ok=9 failed=3 failed_steps=test,screen-check,tour"),
-    # 全体の検証の中で、指紋の照合（fingerprint）が落ちる（世界の式を変える。指紋のテストと、run の指紋の確かめも落ちる）。
-    # web-smoke は、ブラウザ版とデスクトップ版を比べるので、通る（どちらも、同じ変えた式で回る）。指紋の写しと比べる手順だけが落ちる
+    (
+        "verify_step_cannot_run", [rm("tools/run.py")],
+        verify_steps(*STEPS_AROUND_RUN), {1}, "mode=steps " + verify_words(STEPS_AROUND_RUN, "run", "run-realtime", "run-pack", "run-drive", "run-wall"),
+    ),
+    # screen-check と tour が落ちる（文字を、画面の外に置く）。間の run は、通る。
+    (
+        "verify_screen_check_and_tour_fail", [TEXT_OFF_SCREEN],
+        verify_steps(*STEPS_AROUND_SCREENS), {1}, "mode=steps " + verify_words(STEPS_AROUND_SCREENS, "screen-check", "tour"),
+    ),
+    # 指紋の照合（fingerprint）が落ちる（世界の式を変える。run の、指紋の確かめも落ちる）。指紋の写しと比べる手順だけが落ちる
     # （走る台本の回と、壁の台本の回も、指紋の写しと比べる）。試験用データを重ねて回す手順（run-pack）は、指紋を照らさないので、通る。
-    ("verify_fingerprint_step_fails", [WORLD_FORMULA], VERIFY_ALL, {1}, "steps=12 ok=6 failed=6 failed_steps=test,fingerprint,run,run-realtime,run-drive,run-wall"),
+    (
+        "verify_fingerprint_step_fails", [WORLD_FORMULA],
+        verify_steps(*STEPS_AROUND_FINGERPRINT), {1}, "mode=steps " + verify_words(STEPS_AROUND_FINGERPRINT, "fingerprint", "run", "run-drive", "run-wall"),
+    ),
+    # 知らない手順の名。黙って飛ばさず、何も回さない。
+    ("verify_unknown_step_name", [], tool("verify", "--steps", "check,web_smoke"), {2}, "mode=steps steps=0 reason=unknown_step"),
     ("verify_nothing_asked", [], tool("verify"), {2}, "reason=nothing_asked"),
     # 複製は、gitの作業ツリーの根でない（親のリポジトリの下にある）。親の変更を読んで回さない。
     ("verify_touched_outside_a_git_work_tree", [], tool("verify", "--touched"), {2}, "reason=git_failed"),
@@ -995,23 +1069,23 @@ CASES = [
     # --- 巡回：tour（実物の画素と照らす。問題があれば1） ---
     # 文字の幅の計算を小さく間違える。screen_check は通る（control_screen_check_passes_with_text_metrics_too_small）。
     # 文字の命令は、ふつうの値で9つ、極端な値で10（知らせの1行）。合わせて19。
-    ("tour_text_metrics_too_small", [FONT_TOO_NARROW], TOUR, {1}, "shots=2/2 commands=34 scenes=3/3 problems=19 failed=ink_outside"),
+    ("tour_text_metrics_too_small", [FONT_TOO_NARROW], TOUR, {1}, f"shots=2/2 commands={ALL_COMMANDS} scenes=3/3 problems=19 failed=ink_outside"),
     # 実行の側で、縁だけの矩形を、命令より2ピクセル広く描く。
-    ("tour_outline_drawn_wider_than_its_command", [rep(EXECUTE_PY, EXEC_RECTB, EXEC_RECTB.replace("command.w,", "command.w + 2,"))], TOUR, {1}, "shots=2/2 commands=34 scenes=3/3 problems=2 failed=ink_outside"),
+    ("tour_outline_drawn_wider_than_its_command", [rep(EXECUTE_PY, EXEC_RECTB, EXEC_RECTB.replace("command.w,", "command.w + 2,"))], TOUR, {1}, f"shots=2/2 commands={ALL_COMMANDS} scenes=3/3 problems=2 failed=ink_outside"),
     # 実行の側で、文字の命令を描かない。全体の絵は空にならないので、命令ごとに照らさないと見えない。
-    ("tour_text_commands_not_drawn", [rep(EXECUTE_PY, EXEC_TEXT, "            pass\n")], TOUR, {1}, "shots=2/2 commands=34 scenes=3/3 problems=19 failed=no_ink"),
+    ("tour_text_commands_not_drawn", [rep(EXECUTE_PY, EXEC_TEXT, "            pass\n")], TOUR, {1}, f"shots=2/2 commands={ALL_COMMANDS} scenes=3/3 problems=19 failed=no_ink"),
     # 実行の側で、線を、命令より1ピクセル下に描く。
     (
         "tour_line_drawn_at_another_place",
         [rep(EXECUTE_PY, EXEC_LINE, EXEC_LINE.replace("command.y1 + oy,", "command.y1 + oy + 1,").replace("command.y2 + oy,", "command.y2 + oy + 1,"))],
-        TOUR, {1}, "shots=2/2 commands=34 scenes=3/3 problems=4 failed=ink_outside,no_ink",
+        TOUR, {1}, f"shots=2/2 commands={ALL_COMMANDS} scenes=3/3 problems=4 failed=ink_outside,no_ink",
     ),
     # 画面が、余白へ描く（線が、画面の右へ4ピクセル出る）。はみ出しの検査も数える。
     ("tour_screen_draws_into_the_margin", [rep(SCREENS_PY, UNDER_BAR, UNDER_BAR.replace("SCREEN_W - 1", "SCREEN_W + 3"))], TOUR, {1}, "problems=4 failed=margin_ink,violation"),
-    ("tour_overflow_only_in_extreme_variant", [TEXT_TOO_LONG_WHEN_EXTREME], TOUR, {1}, "shots=2/2 commands=34 scenes=3/3 problems=1 failed=violation"),
+    ("tour_overflow_only_in_extreme_variant", [TEXT_TOO_LONG_WHEN_EXTREME], TOUR, {1}, f"shots=2/2 commands={ALL_COMMANDS} scenes=3/3 problems=1 failed=violation"),
     # --- 巡回：tour（回り切れなければ2。合格にしない） ---
-    # ふつうの値を飛ばして、極端な値（命令は18）だけを回す。
-    ("tour_one_variant_skipped", [rep(TOUR_APP_PY, TOUR_VARIANTS, TOUR_VARIANTS.replace("VARIANTS:", "VARIANTS[1:]:"))], TOUR, {2}, "shots=1/2 commands=18 scenes=3/3 problems=0 incomplete=missing_shot"),
+    # ふつうの値を飛ばして、極端な値だけを回す。
+    ("tour_one_variant_skipped", [rep(TOUR_APP_PY, TOUR_VARIANTS, TOUR_VARIANTS.replace("VARIANTS:", "VARIANTS[1:]:"))], TOUR, {2}, f"shots=1/2 commands={COMMANDS['extreme']} scenes=3/3 problems=0 incomplete=missing_shot"),
     (
         "tour_exception_midway",
         [rep(TOUR_APP_PY, TOUR_VARIANTS, TOUR_VARIANTS + "            if variant == 'extreme':\n                raise RuntimeError('planted')\n")],
@@ -1061,7 +1135,7 @@ CASES = [
     (
         "control_tour_both_app_switches_pass_without_the_check",
         [TOUR_BOTH_SWITCHES, rep(TOUR_APP_PY, '    if env.get("CP_SMOKE", ""):\n', "    if False:\n")],
-        TOUR, {0}, "tour: OK shots=2/2 commands=34 scenes=3/3 problems=0",
+        TOUR, {0}, f"tour: OK shots=2/2 commands={ALL_COMMANDS} scenes=3/3 problems=0",
     ),
     # --- 保存の口と保存する項目：test ---
     # 封筒のチェックサムを見ない。1ビットの違いを、壊れた値にしなくなる。
@@ -1095,8 +1169,8 @@ CASES = [
     # --- 指紋：test（指紋のテストだけに絞る）、fingerprint、run ---
     # 世界の式を変える（入力の要約値の畳み込みの定数）。参照（いまのコードで計算し直す値）との確かめは通り、指紋の写しとの確かめだけが落ちる。
     ("test_world_formula_changed", [WORLD_FORMULA], TEST_FINGERPRINT, {1}, "reason=failed"),
-    # 問題は、筋書きごとに1件（入力の要約値）。筋書きは4本。
-    ("fingerprint_world_formula_changed", [WORLD_FORMULA], FINGERPRINT, {1}, "scenarios=4 fields=6 problems=4 failed=world env="),
+    # 問題は、筋書きごとに1件（入力の要約値）。
+    ("fingerprint_world_formula_changed", [WORLD_FORMULA], FINGERPRINT, {1}, f"scenarios={SCENARIO_COUNT} fields=6 problems={SCENARIO_COUNT} failed=world env="),
     ("run_world_formula_changed", [WORLD_FORMULA], RUN, {1}, "failed=fingerprint not_yet="),
     ("run_realtime_world_formula_changed", [WORLD_FORMULA], RUN_RT, {1}, "failed=fingerprint not_yet="),
     # 乱数の式を変える。流れの状態（要約の rng_ai）が変わる。
@@ -1128,9 +1202,9 @@ CASES = [
     ("run_round_trip_is_not_run", [rep(APP_PY, SELFCHECK_CALL, "None")], RUN, {1}, "failed=save,save_file not_yet="),
     # 保存の往復の終わりに、既定値で書き直す。ファイルはあり、封筒も読める。落ちるのは、道具が本体を往復の見本と比べる所だけ
     # （ほかの save_file の件は、ファイルが無いか、封筒が読めないかで落ちる。「封筒が読めれば合格」の道具では、この件だけが通ってしまう）。
-    ("run_round_trip_ends_with_the_defaults", [ROUND_TRIP_ENDS_WITH_DEFAULTS], RUN, {1}, "save=file checks=27 problems=1 failed=save_file not_yet="),
+    ("run_round_trip_ends_with_the_defaults", [ROUND_TRIP_ENDS_WITH_DEFAULTS], RUN, {1}, f"save=file checks={CHECKS_RUN} problems=1 failed=save_file not_yet="),
     # デスクトップ版が、保存のファイルの置き場を読まない（メモリの保存先になる）。
-    ("run_save_directory_is_ignored", [rep(SELECT_PY, SAVE_DIR_READ, '    directory = ""\n')], RUN, {1}, "save=memory checks=27 problems=2 failed=save,save_file not_yet="),
+    ("run_save_directory_is_ignored", [rep(SELECT_PY, SAVE_DIR_READ, '    directory = ""\n')], RUN, {1}, f"save=memory checks={CHECKS_RUN} problems=2 failed=save,save_file not_yet="),
     # 道具が、置き場を相対パスで渡す。アプリは、起動時に例外にする（pyxel.init が作業ディレクトリを変えるため）。
     ("run_save_directory_is_relative", [rep(RUN_TOOL_PY, SAVE_DIR_ENV_ARG, '**{storage_select.SAVE_DIR_ENV: "saves"})')], RUN, {1}, "reason=app_exit_code"),
     # 巡回の口でも、置き場の環境変数を読む（相対パスなら、起動時に例外）。
@@ -1210,18 +1284,18 @@ CASES = [
     ("run_data_is_not_loaded_at_start", [rep(APP_PY, LOAD_DATA, NO_DATA_AT_START)], RUN, {1}, "reason=app_exit_code"),
     # アプリが読み込んだ定義に、ファイルに無い車が1台ある。起動して、最後まで回る。落ちるのは、表ごとの件数が、道具が、定義データの
     # ファイルを自分で読んで数えた件数と違う、という確かめだけ。
-    ("run_data_tables_differ_from_the_files", [rep(APP_PY, LOAD_DATA, LOAD_DATA + ENTRY_NOT_ON_DISK)], RUN, {1}, "checks=27 problems=1 failed=data_tables not_yet="),
+    ("run_data_tables_differ_from_the_files", [rep(APP_PY, LOAD_DATA, LOAD_DATA + ENTRY_NOT_ON_DISK)], RUN, {1}, f"checks={CHECKS_RUN} problems=1 failed=data_tables not_yet="),
     # --- 試験用データを重ねて回す：run --pack extreme ---
     # 試験用データが壊れている。重ねない run は通り（上の check の件と対）、重ねた run は、起動時の例外で落ちる。
     ("control_run_passes_with_a_broken_test_pack", [PACK_NAME_TOO_LONG], RUN, {0}, "run: OK driver=flip input=script"),
     ("run_pack_test_pack_broken", [PACK_NAME_TOO_LONG], RUN_PACK, {1}, "reason=app_exit_code"),
     # デスクトップ版が、重ねる口（CP_DATA_PACK）を読まない。重ねていない結果が返る。
-    ("run_pack_variable_is_not_read", [rep(DATA_FILES_PY, READ_PACK_ENV, '        name = ""\n')], RUN_PACK, {1}, "pack=none namespace=main save=file checks=26 problems=3 failed=data_tables,data_pack,data_namespace fingerprint=skipped"),
+    ("run_pack_variable_is_not_read", [rep(DATA_FILES_PY, READ_PACK_ENV, '        name = ""\n')], RUN_PACK, {1}, f"pack=none namespace=main save=file checks={CHECKS_PACK} problems=3 failed=data_tables,data_pack,data_namespace fingerprint=skipped"),
     # 重ねたのに、アプリが、設定を読む保存の口へ、名前空間を渡さない。結果の名前空間が main になる。段0の起動は、設定を書かないので、
     # 保存のファイルでは分からない（save_main は通る）。落ちるのは、結果の名前空間の確かめだけ。
-    ("run_pack_namespace_is_not_passed_to_the_settings_store", [NAMESPACE_NOT_PASSED], RUN_PACK, {1}, "pack=extreme namespace=main save=file checks=26 problems=1 failed=data_namespace fingerprint=skipped"),
+    ("run_pack_namespace_is_not_passed_to_the_settings_store", [NAMESPACE_NOT_PASSED], RUN_PACK, {1}, f"pack=extreme namespace=main save=file checks={CHECKS_PACK} problems=1 failed=data_namespace fingerprint=skipped"),
     # 上の件の対。同じ壊し方でも、重ねない run は通る（重ねて回す手順が要る理由）。守りのテスト（app.py のソースを読む）は落ちる。
-    ("control_run_passes_when_the_namespace_is_not_passed", [NAMESPACE_NOT_PASSED], RUN, {0}, "pack=none namespace=main save=file checks=27 problems=0 not_yet="),
+    ("control_run_passes_when_the_namespace_is_not_passed", [NAMESPACE_NOT_PASSED], RUN, {0}, f"pack=none namespace=main save=file checks={CHECKS_RUN} problems=0 not_yet="),
     ("test_app_does_not_pass_the_namespace_to_the_settings_store", [NAMESPACE_NOT_PASSED], tool("test", "-k", "data_files and namespace"), {1}, "reason=failed"),
     # 試験用データの置き場が無い、置き場にファイルが1つも無い、無い名。回り切れない（2）。重ねずに回して、合格にしない。
     ("run_pack_directory_deleted", [rm_tree(PACK_DIR)], RUN_PACK, {2}, "reason=no_such_pack"),
@@ -1365,7 +1439,7 @@ CASES = [
     ("test_sim_surface_grip_is_not_passed_on", [rep(SIM_PY, SIM_SURFACE_MU, "        pass\n")], tool("test", "-k", "sim and surface_grip_follows"), {1}, "reason=failed"),
     # 世界の要約から、車の項目を1つ落とす（位置の x）。指紋の写しとも、違う（筋書きごとに1件）。
     ("test_sim_summary_drops_a_car_item", [rep(SIM_PY, SIM_FIELD_X, "")], tool("test", "-k", "sim and field_table"), {1}, "reason=failed"),
-    ("fingerprint_summary_drops_a_car_item", [rep(SIM_PY, SIM_FIELD_X, "")], FINGERPRINT, {1}, "scenarios=4 fields=6 problems=4 failed=world env="),
+    ("fingerprint_summary_drops_a_car_item", [rep(SIM_PY, SIM_FIELD_X, "")], FINGERPRINT, {1}, f"scenarios={SCENARIO_COUNT} fields=6 problems={SCENARIO_COUNT} failed=world env="),
     # 要約に、小数をそのまま入れる（量子化しない）。
     (
         "test_sim_summary_holds_floats", [rep(SIM_PY, SIM_QUANTIZE, SIM_QUANTIZE.replace("round(values[name] * scale)", "values[name] * scale"))],
@@ -1414,24 +1488,24 @@ CASES = [
     # 走行の下限を、届かない値に上げる。世界の要約は、指紋の写しと同じ。それでも、下限を満たさなければ、落とす。
     (
         "fingerprint_floor_not_met_with_the_same_snapshot", [rep(FINGERPRINT_PY, DRIVE_FLOOR_ODOMETER, '("odometer_mm", ">=", 999_000)')],
-        FINGERPRINT, {1}, "scenarios=4 fields=6 problems=1 failed=floor env=",
+        FINGERPRINT, {1}, f"scenarios={SCENARIO_COUNT} fields=6 problems=1 failed=floor env=",
     ),
     # 車の値を1つ変える（質量。走りに効く値）。道具 run は、参照（いまのデータで計算し直す値）とは合い、指紋の写しとの確かめだけが落ちる。
     ("fingerprint_car_value_changed", [rep(CARS_JSON, CAR_MASS, '"mass_kg": 1000.0')], FINGERPRINT, {1}, "failed=world"),
-    ("run_car_value_changed", [rep(CARS_JSON, CAR_MASS, '"mass_kg": 1000.0')], RUN, {1}, "checks=27 problems=1 failed=fingerprint not_yet="),
+    ("run_car_value_changed", [rep(CARS_JSON, CAR_MASS, '"mass_kg": 1000.0')], RUN, {1}, f"checks={CHECKS_RUN} problems=1 failed=fingerprint not_yet="),
     # コースの制御点を1つ動かす（1本目の直線の途中。走る台本が通る所）。読み込み検査は通る（check_data_track_radius_too_small は、8 m動かす）。
     ("fingerprint_track_point_moved", [rep(LOOP_JSON, LOOP_POINT, LOOP_POINT.replace('"z_m": 0.0', '"z_m": 0.5'))], FINGERPRINT, {1}, "failed=world"),
     ("control_check_data_passes_with_a_track_point_moved_a_little", [rep(LOOP_JSON, LOOP_POINT, LOOP_POINT.replace('"z_m": 0.0', '"z_m": 0.5'))], CHECK_DATA, {0}, "check: OK data=2 problems=0"),
     # --- 世界への組み込み：run（走る台本の回、壁の台本の回、車とコースの id） ---
     # 走る台本を、アクセルを踏まない台本に替える。アプリを通した回でも、指紋の写しと、走行の下限で落ちる。
-    ("run_drive_script_does_not_drive", DRIVE_SCRIPT_DOES_NOT_DRIVE, RUN_DRIVE, {1}, "checks=28 problems=2 failed=fingerprint,floor not_yet="),
+    ("run_drive_script_does_not_drive", DRIVE_SCRIPT_DOES_NOT_DRIVE, RUN_DRIVE, {1}, f"checks={CHECKS_DRIVE} problems=2 failed=fingerprint,floor not_yet="),
     # 試験用データを重ねた回は、指紋を照らさない。筋書きが同じなら、走行の下限は見る。
-    ("run_pack_drive_script_does_not_drive", DRIVE_SCRIPT_DOES_NOT_DRIVE, RUN_PACK_DRIVE, {1}, "checks=27 problems=1 failed=floor fingerprint=skipped"),
+    ("run_pack_drive_script_does_not_drive", DRIVE_SCRIPT_DOES_NOT_DRIVE, RUN_PACK_DRIVE, {1}, f"checks={CHECKS_PACK_DRIVE} problems=1 failed=floor fingerprint=skipped"),
     # アプリのコースの id を、試験用データ（extreme）にだけあるコースに変える。重ねた回は、起動して回る（コースの形は、同じ）。
     # 要約の、車とコースの id が、道具の既定と違う（参照と、アプリの世界が、別のコースで回っている）。
     (
         "run_pack_app_track_id_differs_from_the_tools", [rep(APP_PY, APP_TRACK_ID, 'TRACK_ID = "wide_test_loop"\n')],
-        RUN_PACK, {1}, "checks=26 problems=2 failed=sim,sim_ids fingerprint=skipped",
+        RUN_PACK, {1}, f"checks={CHECKS_PACK} problems=2 failed=sim,sim_ids fingerprint=skipped",
     ),
     # 上の件の対。同じ id のまま、重ねずに回すと、その id のコースが無い。起動時に、例外で止まる（分かる文は tests/test_sim.py が見る）。
     ("run_app_track_id_is_not_in_the_data", [rep(APP_PY, APP_TRACK_ID, 'TRACK_ID = "wide_test_loop"\n')], RUN, {1}, "reason=app_exit_code"),
@@ -1473,6 +1547,14 @@ CASES = [
     ("test_selftest_timed_cases_run_in_the_pool", [rep(SELFTEST_PY, SELFTEST_SPLIT, "    return cases, []\n")], TEST_SELFTEST_TOOL, {1}, "reason=failed"),
     # 壊す所の文字列の定数と、同じ名の定数を、もう1つ足す（前の定数を使う件が、別の所を壊すか、壊す所を見つけられなくなる）。
     ("test_selftest_constant_assigned_twice", [app(SELFTEST_PY, '\nIN_UPDATE = "        pass\\n"\n')], TEST_SELFTEST_TOOL, {1}, "reason=failed"),
+    # 壊す所が当たるかを見る形（--plant-only）。コードを、意味を変えずに書き直して、壊す所の文字を古くする。当たらない件は、この文字を使う
+    # web_gate_gets_seconds と、この件の2つ（全部を並べる）。
+    (
+        "selftest_plant_only_finds_the_stale_cases", [rep(APP_PY, GATE_TIME, "        gate_ms = 1000.0 * time.perf_counter()\n")],
+        PLANT_ONLY, {2}, " plant_errors=2",
+    ),
+    # 件ごとに、元へ戻さない。後の件の当たりが、前の件の壊し方に頼る。複製の全体を、始めと比べる所が拾う。
+    ("selftest_plant_only_does_not_put_back", [rep(SELFTEST_PY, "        backup.restore()\n", "")], PLANT_ONLY, {2}, "reason=not_restored"),
     # --- 縦切りの描画（段0 区切り10の前半）：純Pythonの部品。test（狙ったテストに絞る） ---
     # カメラ。後方と前方を取り違える。
     ("test_camera_back_and_ahead_swapped", CAMERA_BACK_AND_AHEAD_SWAPPED, tool("test", "-k", "camera and chase"), {1}, "reason=failed"),
@@ -1572,7 +1654,7 @@ CASES = [
     # 巡回（コーナーの途中と、壁の近く）が、模型の印の位置で拾う。
     ("control_run_passes_with_the_heading_sign_flipped", [HEADING_SIGN_FLIPPED], RUN, {0}, "run: OK driver=flip input=script"),
     ("run_drive_heading_sign_flipped", [HEADING_SIGN_FLIPPED], RUN_DRIVE, {1}, "problems=1 failed=mirror not_yet="),
-    ("tour_heading_sign_flipped", [HEADING_SIGN_FLIPPED], TOUR, {1}, "shots=2/2 commands=34 scenes=3/3 problems=2 failed=mirror"),
+    ("tour_heading_sign_flipped", [HEADING_SIGN_FLIPPED], TOUR, {1}, f"shots=2/2 commands={ALL_COMMANDS} scenes=3/3 problems=2 failed=mirror"),
     # カメラの目と注視点だけ、z を反転しない。既定の run（z は、ほぼ0）は、通る。走る台本の回（z は、約78 m）は、カメラが、別の所を見る。
     ("control_run_passes_when_the_camera_is_not_flipped", [CAMERA_NOT_FLIPPED], RUN, {0}, "run: OK driver=flip input=script"),
     ("run_drive_camera_is_not_flipped", [CAMERA_NOT_FLIPPED], RUN_DRIVE, {1}, "failed=scene3d,mirror not_yet="),
@@ -1619,11 +1701,11 @@ CASES = [
     ("web_scene_budget_left_out", [rep(BUDGETS_JSON, SCENE_CAR_BUDGET, "")], WEB_DRIVE, {2}, "scenarios=0 reason=no_scene_budgets"),
     # --- 縦切りの描画：tour（3Dの絵） ---
     # 車を描かない。3枚とも、車の画素が0。
-    ("tour_scene_car_is_not_drawn", [CAR_NEVER_SHOWN], TOUR, {1}, "shots=2/2 commands=34 scenes=3/3 problems=3 failed=scene3d"),
+    ("tour_scene_car_is_not_drawn", [CAR_NEVER_SHOWN], TOUR, {1}, f"shots=2/2 commands={ALL_COMMANDS} scenes=3/3 problems=3 failed=scene3d"),
     # 3Dの絵を、1枚飛ばす。3Dの絵を、保存しない。
     (
         "tour_scene_one_is_skipped", [rep(TOUR_APP_PY, TOUR_SCENE_LOOP, TOUR_SCENE_LOOP.replace("SCENE_SHOTS:", "SCENE_SHOTS[1:]:"))],
-        TOUR, {2}, "shots=2/2 commands=34 scenes=2/3 problems=0 incomplete=missing_shot",
+        TOUR, {2}, f"shots=2/2 commands={ALL_COMMANDS} scenes=2/3 problems=0 incomplete=missing_shot",
     ),
     ("tour_scene_picture_is_not_saved", [rep(TOUR_APP_PY, TOUR_SCENE_SAVE, "    pass\n")], TOUR, {2}, "scenes=0/3 problems=0 incomplete=no_image"),
     # --- 縦切りの描画：test（偽の Pyxel で回すテストと、守りのテスト。狙ったテストに絞る） ---
@@ -1665,6 +1747,8 @@ def plant(work: Path, faults) -> None:
             text = target.read_text(encoding="utf-8")
             if text.count(rest[0]) != 1:
                 raise RuntimeError(f"{path}: 壊す所が {text.count(rest[0])} か所に当たった（1か所のはず）")
+            if rest[0] == rest[1]:
+                raise RuntimeError(f"{path}: 置き換えても、文が変わらない（壊し方の元の文字が、古くなっている）")
             target.write_text(text.replace(rest[0], rest[1]), encoding="utf-8")
         elif kind == "append":
             target.write_text(target.read_text(encoding="utf-8") + rest[0], encoding="utf-8")
@@ -1701,6 +1785,84 @@ def plant(work: Path, faults) -> None:
             target.write_text(("=" if text[0] != "=" else "#") + text[1:], encoding="utf-8")
         else:
             raise RuntimeError(f"知らない壊し方：{kind}")
+
+
+class Backup:
+    """1件ぶんの、壊す前の姿。壊し方が触る所だけを覚えて、元へ戻す（壊す所が当たるかだけを見る形で、複製を使い回すため）。
+
+    覚えるのは、ファイル（中身）、リンク（指す先。中身は触らない）、ディレクトリ（下のファイルの全部）、無い（いちばん上の、無いディレクトリ）。
+    """
+
+    def __init__(self, work: Path) -> None:
+        self.work = work
+        self.saved = []  # (道, 種類, 中身)。覚えた順
+
+    def keep(self, faults) -> None:
+        """faults の触る所を、壊す前に、全部覚える。"""
+        for kind, path, *_ in faults:
+            for target in sorted(self.work.glob(path)) if kind == "delete_glob" else [self.work / path]:
+                self._keep_one(target)
+
+    def _keep_one(self, target: Path) -> None:
+        if target.is_symlink():
+            self.saved.append((target, "link", os.readlink(target)))
+        elif target.is_dir():
+            self.saved.append((target, "tree", {p.relative_to(target): p.read_bytes() for p in target.rglob("*") if p.is_file()}))
+        elif target.is_file():
+            self.saved.append((target, "file", target.read_bytes()))
+        else:
+            while not target.parent.exists():
+                target = target.parent
+            self.saved.append((target, "missing", None))
+
+    def restore(self) -> None:
+        """覚えた所を、逆の順に、元へ戻す。"""
+        for target, kind, content in reversed(self.saved):
+            if target.is_symlink() or target.is_file():
+                target.unlink()
+            elif target.is_dir():
+                shutil.rmtree(target)
+            if kind == "link":
+                target.symlink_to(content, target_is_directory=True)
+            elif kind == "file":
+                target.write_bytes(content)
+            elif kind == "tree":
+                target.mkdir()
+                for rel, data in content.items():
+                    (target / rel).parent.mkdir(parents=True, exist_ok=True)
+                    (target / rel).write_bytes(data)
+
+
+def tree_state(work: Path) -> dict:
+    """複製の中の、全部のファイルの中身の要約値と、リンクの指す先。リンクの中へは入らない。"""
+    state = {}
+    for folder, dirs, names in os.walk(work):
+        for name in [*names, *dirs]:
+            path = Path(folder) / name
+            if path.is_symlink():
+                state[path.relative_to(work).as_posix()] = "-> " + os.readlink(path)
+            elif path.is_file():
+                state[path.relative_to(work).as_posix()] = hashlib.sha256(path.read_bytes()).hexdigest()
+    return state
+
+
+def plant_only(cases: list, work: Path) -> tuple:
+    """道具を回さずに、全部の件の壊し方を、1つの複製（work）に、順に当てる。返すのは ([(件の名, 当たらなかった理由)], 戻し切れなかった道の並び)。
+
+    1件ごとに、触った所を元へ戻す（当たらなかった件も）。最後に、複製の全体が、始めと同じかを見る（戻し漏れがあると、後の件の当たりが、
+    前の件の壊し方に頼る）。
+    """
+    before, errors = tree_state(work), []
+    for name, faults, *_ in cases:
+        backup = Backup(work)
+        backup.keep(faults)
+        try:
+            plant(work, faults)
+        except (RuntimeError, OSError) as exc:
+            errors.append((name, str(exc)))
+        backup.restore()
+    after = tree_state(work)
+    return errors, sorted(path for path in before.keys() | after.keys() if before.get(path) != after.get(path))
 
 
 def copy_repo(work: Path) -> None:
@@ -1798,10 +1960,26 @@ def print_row(row: dict) -> None:
     print(f"[{row['verdict']}] {row['case']:40s} exit={row['exit']} expected={row['expected_exit']}  {row['last_line'][:150]}", flush=True)
 
 
+def main_plant_only(cases: list) -> int:
+    """--plant-only。壊す所が当たらない件を全部並べる。1件でもあれば、回り切れない（2）。"""
+    with tempfile.TemporaryDirectory(dir=SCRATCH, prefix="plant-only-") as tmp:
+        work = Path(tmp) / "repo"
+        copy_repo(work)
+        errors, not_restored = plant_only(cases, work)
+    for name, why in errors:
+        print(f"[{VERDICT_PLANT_ERROR}] {name:40s} {why}")
+    summary = f"mode=plant_only cases={len(cases)} planted={len(cases) - len(errors)} plant_errors={len(errors)}"
+    if not_restored:
+        print(f"  selftest_break: 複製を、元へ戻し切れていない：{', '.join(not_restored[:8])}")
+        summary += f" reason=not_restored paths={len(not_restored)}"
+    return finish("selftest_break", INCOMPLETE if errors or not_restored else OK, summary)
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="道具と検査をわざと壊して、落ちることを確かめる")
     ap.add_argument("--only", default="", metavar="PREFIX", help="名前がこの語で始まる件だけ回す")
     ap.add_argument("--jobs", type=int, default=None, metavar="N", help="時間に頼らない件を、同時に回す数（既定は tools/budgets.json の selftest_jobs）")
+    ap.add_argument("--plant-only", action="store_true", help="壊す所が当たるかだけを、全部の件について見る（道具は回さない。数秒）")
     args = ap.parse_args()
     cases = [case for case in CASES if case[0].startswith(args.only)]
     if not cases:
@@ -1815,6 +1993,8 @@ def main() -> int:
     if missing:
         return finish("selftest_break", INCOMPLETE, f"cases=0 missing={','.join(missing)}")
     SCRATCH.mkdir(parents=True, exist_ok=True)
+    if args.plant_only:
+        return main_plant_only(cases)
     free, timed = split_cases(cases)
     print(f"  selftest_break: jobs={jobs} parallel_cases={len(free)} one_by_one_cases={len(timed)}", flush=True)
     rows = run_cases(cases, jobs, report=print_row)

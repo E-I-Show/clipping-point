@@ -15,7 +15,7 @@ from cp_ui.screens import MS_DIGITS, RATE_DIGITS, RPM_DIGITS, SECONDS_DIGITS, SP
 
 VARIANTS = ("typical", "extreme")
 # 仮の値：極端な値に使う、tick と実描画の回数（7桁。毎秒60 tickで約46時間ぶん）。表示の桁の上限は、まだ決めていない。
-# 定義データから極端な値を導く形にする時（段0 区切り8より後）に合わせる。
+# 仮の表示を、桁を決めた表示に置き換える段1の「HUD」の区切りで合わせる。
 BIGGEST_COUNT = 9_999_999
 # 極端な値に使う、速度（km/h）と回転数。仮の表示の桁（cp_ui.screens の SPEED_DIGITS、RPM_DIGITS）を、いっぱいに使う値
 # （999 と 99,999。実物の車は、時速213 km、毎分7,200回転まで）。桁を変えると、ここも付いて変わる。

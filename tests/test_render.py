@@ -844,8 +844,11 @@ def test_render_app_renders_in_every_due_cycle_and_hands_the_back_buffer_before_
     # 守りのテスト。周期の中の実描画：draw() は、間引きの条件（should_render）の直下で、render() を1回呼ぶ（ほかの条件の下に置かない）。
     # 結果を書く直前の描き直しが、裏画面を描くので、ここを消しても、3Dと2Dの確かめ（scene_same、back_ink）は通る。
     draw = app_method("draw")
-    gates = [statement for statement in draw.body if isinstance(statement, ast.If)]
-    assert len(gates) == 1 and "self.gate.should_render(" in ast.unparse(gates[0].test) and not gates[0].orelse
+    # draw() の直下の条件は、2つだけ。間引きの条件と、全部をためる測り方へ渡す所（検証の口があるときだけ。ここでは描かない）。
+    conditions = [statement for statement in draw.body if isinstance(statement, ast.If)]
+    assert [ast.unparse(statement.test) for statement in conditions] == ["self.gate.should_render(gate_ms)", "self.meter is not None"]
+    gates = conditions[:1]
+    assert not gates[0].orelse
     in_gate = [
         statement.value for statement in gates[0].body
         if isinstance(statement, ast.Expr) and isinstance(statement.value, ast.Call) and is_self_attribute(statement.value.func, "render")

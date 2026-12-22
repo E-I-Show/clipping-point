@@ -39,8 +39,8 @@ from _common import APP, FAIL, INCOMPLETE, OK, OUT, child_env, finish, load_budg
 WORK = OUT / "tour"
 # 割り切り：画像のファイルは、あることと、大きさだけを見る（PNGを読み戻す道具を、入れていない）。画面の絵の中身（全部の命令を描いた絵か
 # どうか）は、偽の Pyxel のテスト（tests/test_tour.py）と、保存した画像を目で見ることに任せる。3Dの絵は、保存の直前の絵の画素を、
-# 判定用の実描画の3枚目と照らす（確かめ scene_same）。ファイルの中身を読み戻して照らすかは、走行画面のHUDを作る段1の
-# 「走行画面」の区切りで見直す。
+# 判定用の実描画の3枚目と照らす（確かめ scene_same）。ファイルの中身を読み戻して照らすかは、2Dの表示が増える段1の
+# 「HUD」の区切りで見直す。
 IMAGE_SIZE = (640, 480)  # 保存する画像の大きさ。画面（320×240）の2倍
 # 3Dの絵で回す確かめ（tools/scene_reference.py の SCENE_CHECKS から、2Dの描画命令の画素の確かめ back_ink と、周期の中の実描画の
 # 確かめ back_live を外したもの。外す名は、scene_reference.NOT_FOR_SHOTS の1か所）。

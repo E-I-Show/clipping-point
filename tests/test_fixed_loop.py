@@ -14,7 +14,8 @@ def test_fixed_loop_app_passes_real_time_to_the_gate():
     # 引数を落としても例外にならず（既定は None）、デスクトップ版の道具も、ブラウザ版の煙テストも通ってしまう。差が出るのは、
     # 実描画のある周期が、1 tickの長さ（16.7 ms）を超えるときだけ。段0 区切り10で載った走行の場面では、超えるのは、
     # ブラウザ版の600〜840 tickに0〜1回（実測。結果の perf の cycles_over_tick）で、実描画の回数には、出ない。
-    # 見るのは「引数が1つある」ことだけ。実描画が重い場面ができた段で、煙テストの実描画の回数で見える形に置き換えるかを、見直す。
+    # 煙テストは、判断の食い違い（tools/frame_rate.py の gate_mismatch）で見る。それでも、軽い場面では、食い違いが出ない回がある。
+    # ここで見るのは、渡す値と、記しへ渡す値が、同じ名（gate_ms）であることと、別の読みが、そこから取られていないこと。
     tree = ast.parse(APP_PY.read_text(encoding="utf-8"))
     draws = [
         node
@@ -34,6 +35,21 @@ def test_fixed_loop_app_passes_real_time_to_the_gate():
 
     assert len(gate_calls(draws[0])) == 1
     assert all(len(call.args) + len(call.keywords) == 1 for call in gate_calls(tree))
+    # draw() の呼び出しごとの記し（on_cycle）。間引きへ渡した、その値を渡す。検証の口があるときだけ（全部をためる測り方があるとき）。
+    assert ast.unparse(gate_calls(draws[0])[0].args[0]) == "gate_ms"
+    records = [
+        node for node in ast.walk(draws[0])
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "on_cycle"
+    ]
+    assert len(records) == 1 and [ast.unparse(arg) for arg in records[0].args[:3]] == ["gate_ms", "clock_ms", "self.cycle_start_s"]
+    guards = [node for node in draws[0].body if isinstance(node, ast.If) and records[0] in ast.walk(node)]
+    assert [ast.unparse(node.test) for node in guards] == ["self.meter is not None"]
+    values = {
+        node.targets[0].id: ast.unparse(node.value) for node in ast.walk(draws[0])
+        if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name)
+    }
+    assert values["gate_ms"] == "time.perf_counter() * 1000.0"
+    assert values["before_ms"] == values["after_ms"] == "self.read_clock_ms()"  # 渡した値の写しでなく、別に読む
 
 
 def drive_gate(pattern: str, divisor: int = 2) -> list:
@@ -129,6 +145,55 @@ def test_fixed_loop_tick_rule_alone_skips_a_late_frame():
             gate.on_tick()
         rendered.append(gate.should_render(now_ms))
     assert rendered == [True, False, True]
+
+
+FRAME_MS = 1000.0 / TICK_HZ
+
+
+def browser_renders(gate: RenderGate, heavy_ms: float, frames: int = 1800, skipped=frozenset(), light_ms: float = 1.0) -> int:
+    """ブラウザ版の周期の、作り物。画面の更新（60 Hz）を frames 回ぶん進め、実描画した回数を返す。時計は使わない。
+
+    アプリの呼び出しの長さは、実描画する周期が heavy_ms、しない周期が light_ms。1回の更新に収まらなければ、次に呼ばれるのは、終わった後の
+    画面の更新。skipped は、ブラウザが抜かした画面の更新の番号（環境の抜け）。更新の数の決め方は、Pyxel 3.0.1 のブラウザ版の写し：
+    遅れた分を、1つ後の呼び出しで知らせる（spikes/frameloop の試作のモデルと同じ）。
+    """
+    renders, frame, last_ms, next_ms = 0, 0, 0.0, 0.0
+    while frame < frames:
+        if frame in skipped:
+            frame += 1
+            continue
+        now_ms = frame * FRAME_MS + 0.4  # 時計は、画面の更新の少し後に読む
+        ticks = max(1, round((next_ms - last_ms) / FRAME_MS))
+        last_ms, next_ms = next_ms, next_ms + FRAME_MS
+        while next_ms <= now_ms:
+            next_ms += FRAME_MS
+        for _ in range(ticks):
+            gate.on_tick()
+        rendered = gate.should_render(now_ms)
+        renders += rendered
+        frame += 1 + int((heavy_ms if rendered else light_ms) / FRAME_MS)
+    return renders
+
+
+def test_fixed_loop_heavy_20ms_cycles_keep_30_renders_per_second_only_with_the_real_time():
+    # 実描画する周期が20 msで続く（1 tickの長さ 16.7 ms を超える）。実時間を渡していれば、毎秒30回のまま。渡さないと、毎秒20回ほどに落ちる。
+    seconds = 1800 / TICK_HZ
+    assert browser_renders(RenderGate(), heavy_ms=20.0) >= 29.9 * seconds
+    assert browser_renders(RenderGate(RENDER_DIVISOR, None), heavy_ms=20.0) <= 21.0 * seconds
+    # 軽い周期（6 ms）では、どちらでも毎秒30回。渡し忘れは、軽い場面の回数には出ない。
+    assert browser_renders(RenderGate(), heavy_ms=6.0) == browser_renders(RenderGate(RENDER_DIVISOR, None), heavy_ms=6.0) == 30 * seconds
+
+
+@pytest.mark.parametrize("heavy_ms", [6.0, 20.0])
+def test_fixed_loop_skipped_screen_updates_cost_at_most_one_render_each(heavy_ms):
+    # 環境の抜けが混じる列。抜け1回で動く実描画は、多くて1回（まとめて減らない）。抜けの後の追い付きで、1回多く描くこともある。
+    skipped = frozenset(range(45, 1800, 45))  # 0.75秒に1回、39回
+    whole, with_skips = browser_renders(RenderGate(), heavy_ms), browser_renders(RenderGate(), heavy_ms, skipped=skipped)
+    assert len(skipped) == 39 and whole >= 897
+    assert abs(with_skips - whole) <= len(skipped)
+    # 続けて抜けても、抜けた後は、すぐに毎秒30回へ戻る。
+    burst = browser_renders(RenderGate(), heavy_ms, skipped=frozenset(range(600, 612)))
+    assert abs(burst - whole) <= 12
 
 
 def test_fixed_loop_time_rule_does_not_fire_on_a_75hz_display():

@@ -1,0 +1,48 @@
+---
+paths:
+  - "tools/web_smoke.py"
+  - "tools/frame_rate.py"
+  - "tests/test_web_smoke.py"
+  - "tests/test_frame_rate.py"
+---
+
+# ブラウザ版の煙テスト（筋書きと線）
+
+ブラウザ連携、ブラウザの実行役、ランタイムの写しは `.claude/rules/web.md`。
+
+## 約束
+
+- 開くのは `tools/export.py` が作った `dist/clipping_point.html` そのもの（同じバイト列）。煙テスト用に作り直したHTMLを開かない。値は、ページを開く前に差し込むスクリプトで外から渡す。
+- ランタイムの写しが無い、node が無い、ビルドできない、完了の合図が出ないときは2。合格にしない。ページが返らないとき（失敗の種類 `unresponsive`）は1。
+- 線の判定に使うのは、慣らしを除いた値。慣らしを入れた値も、結果の1行（`with_warmup`）に出す。
+- 毎秒の回数の線は、環境の抜け（アプリは軽いのに、ブラウザかコンテナが画面の更新を抜かすこと）で外れることがある。道具が自分で測り直す（合わせて3回まで）のは、外れた確かめが毎秒の回数の2本だけで、アプリの間引きの判断の食い違い（`gate_mismatch`）が0、アプリの抜けが上限以下、環境の抜けが1回以上のときだけ。1回でも満たせば合格。3回とも外れたら2（`reason=slow_environment`）。ほかの確かめが1つでも外れたら、その場で1。手で回し直して、合格にしない。
+- 間引きの判断は、アプリが `draw()` の呼び出しごとに残した値（結果の `perf` の `cycles`）から、`tools/frame_rate.py` が、自分で書いた式で回し直して見る。アプリの `RenderGate` を読み込まない（同じ誤りを写さないため）。
+- 世界の要約の、デスクトップ版との突き合わせ（probe の `sim`、script と drive の `sim` と `sim_reference`）は、1つの関数（`summary_check()`）で、項目ごとに比べる（完全一致、許容差つき、折り返した差。比べ方の表は `cp_core/sim.py` の `SUMMARY_FIELDS`）。表に無い項目が要約にあれば、見ずに通さず、2にする。
+- 筋書き `script` は、同じ値で、もう1度開き、2回の要約が、完全に同じことを見る（`sim_repeat`）。
+- 筋書き `shipped` は、画面の色の数も見る（3Dの絵が載っている。`web_shipped_colors_min`）。
+- 筋書き `drive`（走行の場面）は、走る台本を、指紋の筋書き `drive_900` と同じtick数で回す（走行の下限が掛かる）。線と、3Dの絵の確かめ（`render.md`。向きの符号の誤りを拾う）を見る。線を見るのは `probe` と `drive`。
+
+## 値を読む口
+
+- `tools/budgets.json` の `web_` で始まる値：毎秒の回数と時間の4つは、計画の通過条件の線（仮の値ではない）。回すtick数、慣らし、毎秒の回数の判定の3つ（測る回数、アプリの抜けの上限、時計の差の上限）、見続ける秒数、時間切れ、要約の許容差（`web_summary_tolerance`。量子化の刻みで数える）は、仮の値。
+- 要約の、デスクトップ版との差の最大（許容差の余裕）：最後の1行の `probe_gap=`、`script_gap=`、`drive_gap=`。比べる関数は `tools/input_reference.py` の `summary_differences()`
+- 測った回数と、抜けの数：最後の1行の `probe_attempts=`、`drive_attempts=`、`env_skips=`、`app_skips=`（drive の値は、頭に `drive_`。回どうしは「/」で並べる）。数え方は `tools/frame_rate.py` の頭の注
+- 結果の `data`（`tables`、`warnings`、`pack`、`namespace`）：筋書き `probe` が、道具が自分で数えた件数（`tools/data_reference.py`）と照らす。ブラウザ版は、試験用データを重ねない（`pack` は null、`namespace` は `main`）。決まりは `.claude/rules/data.md`
+- 結果：`out/web_smoke/`（筋書きごとのJSONと、画面のPNG。走行の絵は `drive.png`）
+
+## Xを足したらYも
+
+- 筋書きを足したら、`web_smoke.py` の `SCENARIOS` と判定の関数、`tests/test_web_smoke.py`、`tools/selftest_break.py` の壊す件に足す。
+- 世界の要約に項目を足したら、`SUMMARY_FIELDS` に比べ方を書く（無いと、probe と script が2になる）。
+
+## テストと道具
+
+- テスト `tests/test_web_smoke.py`：判定の関数（失敗の種類ごと、線を外れた値ごと）、node が無い場合、取得と照合（一時の置き場と偽の取得の関数で通す）。ブラウザもネットワークも使わない。
+- テスト `tests/test_frame_rate.py`：毎秒の回数の判定（作り物の、呼び出しの列）。
+- 道具 web-smoke（`python3 tools/web_smoke.py [--only 筋書きの名] [--ticks N] [--timeout 秒]`）：筋書きは6本（名は `SCENARIOS`）で、約90秒（`script` は、2度開く）。入力の2本の決まりは `input.md`、保存は `save.md`。
+- 道具 selftest-break の `web_` と `fetch_` で始まる件：ブラウザ版でだけ起きる崩れを、web-smoke が拾うこと。
+
+## 落とし穴
+
+- ブラウザ版は実時間で回る。600 tickを測るのに10秒かかる。時計は0.1 ms刻み。
+- 要約の、デスクトップ版との差は、段0 区切り9と10の実測では0。走行の絵の画素も、同じ（`drive_picture=same`）。それでも、位置や速度に完全一致を求めない（丸めの境目で、1刻み違いうる）。回数の項目は、許容差つきにしない。

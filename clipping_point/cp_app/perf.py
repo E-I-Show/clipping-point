@@ -5,7 +5,9 @@
 測り方は、2つある。
   処理時間の輪（PerfRing）  直近の決まった回数ぶん（更新は UPDATE_RING 回、実描画は RENDER_RING 回）だけを持つ。ふつうの起動でも回し、
                             画面に出す、平均と最大と、毎秒の回数に使う。上限のないリストに、ためない
-  全部をためる測り方（PerfMeter）  検証の口があるときだけ使う。煙テストの線の判定（95%点、毎秒の回数）に使う。要約には、平均と最大も出す
+  全部をためる測り方（PerfMeter）  検証の口があるときだけ使う。煙テストの線の判定（95%点、毎秒の回数）に使う。要約には、平均と最大も出す。
+                            draw() の呼び出しごとの記し（on_cycle()。要約の cycles）も残す。毎秒の回数が、アプリのせいで落ちたのか、
+                            環境のせいで落ちたのかを、道具（tools/frame_rate.py）が見分けるため
 処理時間の輪の値を、仮の表示の、処理時間の値（cp_core.flow の PerfView）にするのは view_of()。表示の桁（cp_ui.screens の
 MS_DIGITS、RATE_DIGITS、SECONDS_DIGITS）を超えた値は、桁いっぱいに頭打ちにして渡す（例外にしない）。
 """
@@ -147,6 +149,9 @@ class PerfMeter:
         self._render_ms: list = []
         self._renders_in_warmup = 0  # 慣らしの間の実描画の数
         self._cycle_ms: list = []  # 実描画のある周期の長さ（ms）。直前の更新の始まりから、実描画の終わりまで
+        self._draw_calls: list = []  # 慣らしの後の、draw() の呼び出しごとの (渡した時刻, 別に読んだ時刻, 周期の長さ, tick数, 実描画したか)
+        self._updates_seen = 0  # 前の draw() の呼び出しまでに数えた、更新の数
+        self._renders_seen = 0  # 同じく、実描画の数
 
     def on_update(self, start_s: float, end_s: float) -> None:
         """更新1回ごとに呼ぶ。"""
@@ -163,9 +168,40 @@ class PerfMeter:
         cycle_start_s = self._update_starts_s[-1] if self._update_starts_s else start_s
         self._cycle_ms.append((end_s - cycle_start_s) * 1000.0)
 
+    def on_cycle(self, gate_ms, clock_ms: float, cycle_start_s, end_s: float) -> None:
+        """draw() の呼び出しごとに1度、draw() の終わりに呼ぶ。実描画したかどうかに、よらない。
+
+        gate_ms は、間引きの判定（should_render()）へ渡した、その値（ms。渡していなければ None）。clock_ms は、同じ時計を別に読んだ値（ms）。
+        cycle_start_s は、前の draw() の後の、最初の更新の始まり（秒。更新が無かった呼び出しは None）。end_s は、draw() の終わり（秒）。
+        tick数と、実描画したかは、前の呼び出しからの、更新（on_update）と実描画（on_render）の数で決める。慣らしの間の呼び出しは、残さない。
+        """
+        ticks, renders = len(self._update_ms) - self._updates_seen, len(self._render_ms) - self._renders_seen
+        self._updates_seen, self._renders_seen = len(self._update_ms), len(self._render_ms)
+        if len(self._update_ms) <= self.warmup_ticks:
+            return
+        length_ms = None if cycle_start_s is None else (end_s - cycle_start_s) * 1000.0
+        self._draw_calls.append((gate_ms, clock_ms, length_ms, ticks, renders > 0))
+
+    def _cycle_rows(self) -> list:
+        """要約の cycles。draw() の呼び出しごとの [渡した時刻, 別に読んだ時刻, 周期の長さ, tick数, 実描画したか]。
+
+        時刻は、別に読んだ時刻の最初の値からの差（ms、小数2桁）。渡した時刻も、同じ値から引く（2つの時刻の差が、そのまま残るように）。
+        """
+        base_ms = self._draw_calls[0][1] if self._draw_calls else 0.0
+
+        def since_base(value_ms):
+            return None if value_ms is None else round(value_ms - base_ms, 2)
+
+        return [
+            [since_base(gate_ms), since_base(clock_ms), None if length_ms is None else round(length_ms, 2), ticks, rendered]
+            for gate_ms, clock_ms, length_ms, ticks, rendered in self._draw_calls
+        ]
+
     def report(self) -> dict:
         """要約。頭の慣らしを除いた値と、除かない値（with_warmup）。
 
+        cycles は、慣らしの後から、最後のtickの前の周期までの、draw() の呼び出しごとの記し（_cycle_rows()）。最後のtickの周期は、
+        入らない（要約は、最後のtickの更新の中で作るので、その周期の draw() は、まだ呼ばれていない）。読むのは tools/frame_rate.py。
         cycles_over_tick は、実描画のある周期（直前の更新の始まりから、実描画の終わりまで）が、1 tickの長さ（1/60秒）を超えた回数。
         cycle_ms_max は、その周期の最大（アプリが実時間を、実描画の判定へ渡していないと、こういう周期で、実描画の回数が落ちる。
         規則ファイル sim-core.md）。
@@ -175,4 +211,5 @@ class PerfMeter:
             self._update_starts_s[skip_u:], self._update_ms[skip_u:], self._render_starts_s[skip_r:], self._render_ms[skip_r:], self._cycle_ms[skip_r:],
         )
         measured["with_warmup"] = summarize(self._update_starts_s, self._update_ms, self._render_starts_s, self._render_ms, self._cycle_ms)
+        measured["cycles"] = self._cycle_rows()
         return measured

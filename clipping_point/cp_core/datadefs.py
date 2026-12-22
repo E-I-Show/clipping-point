@@ -239,7 +239,7 @@ TRACK_FIELDS = {
     }),
     "control_points": ListOf(Obj({"x_m": Num(-track.MAX_LENGTH_M, track.MAX_LENGTH_M), "z_m": Num(-track.MAX_LENGTH_M, track.MAX_LENGTH_M)}), track.MIN_POINTS, 2000),
 }
-# 操作補正の項目の鍵。意味は cp_core/controls.py の ControlParams。いまは、仮の1組だけ（段階と既定の組は、段1）。
+# 操作補正の項目の鍵。意味は cp_core/controls.py の ControlParams。いまは、仮の1組だけ（段階と既定の組は、段1の「操作補正とアシスト」の区切り）。
 STEER_SET_FIELDS = {"limit_ka": Num(0.0, 5.0), "limit_km": Num(0.0, 2.0), "full_time_s": Num(0.01, 5.0)}
 ASSIST_FIELDS = {
     ID_KEY: Ident(),
@@ -365,7 +365,7 @@ def _parse_json(text: str) -> tuple:
     # 出ない（その表を参照する側には「無い id への参照」が並ぶ）。後勝ちの値で検査を続けると、誤った値を検査して、原因と違う行が
     # 並ぶので、続けない。問題の行は、ファイルと鍵の名までで、何番目の項目かは出ない（標準のJSONの読みは、場所を渡さない）。
     # 表が大きくなって、問題の行だけでは直す所を見つけにくくなった時に見直す。段0 区切り9で、車の値とコースの形が入ったが、
-    # 車は1台、コースは1本なので、ファイルと鍵の名で足りている。4車種とアカネ・ショートが入る段1で、もう一度見る。
+    # 車は1台、コースは1本なので、ファイルと鍵の名で足りている。4車種がそろう段1の「車両モデル」の区切りで、もう一度見る。
     found = []
 
     def pairs(items):

@@ -17,6 +17,7 @@ import urllib.error
 import pytest
 
 import fingerprint
+import frame_rate
 import input_reference
 import web_smoke
 from conftest import ROOT
@@ -28,9 +29,9 @@ from cp_core.input_frame import BUTTONS, QUANTIZED_FIELDS, button_bits
 fetch_runtime = web_smoke.fetch_runtime  # tools/web/ の中。web_smoke が読み込んだものを使う
 SHA = "a" * 64
 BUDGETS = json.loads((ROOT / "tools" / "budgets.json").read_text(encoding="utf-8"))
-TOLERANCE = BUDGETS["web_renders_tolerance"]
 TICKS, WARMUP = 660, 60
 RENDERS, MEASURED_RENDERS = TICKS // 2, (TICKS - WARMUP) // 2
+CYCLES = frame_rate.steady_cycles(WARMUP + 1, TICKS - 1)  # draw() の呼び出しごとの記し。慣らしの後から、最後のtickの前の周期まで
 # 台本を渡す筋書きと、偽のコントローラーの筋書きの値。
 SCRIPT_VALUE, SCRIPT = input_reference.load_script(input_reference.SMOKE_SCRIPT)
 SCRIPT_TICKS = BUDGETS["web_script_ticks"]
@@ -105,7 +106,7 @@ def result(**changes) -> dict:
         "platform": "emscripten",
         "python": "3.14.2",
         "pyxel": "3.0.1",
-        "perf": {**measured, "with_warmup": whole},
+        "perf": {**measured, "with_warmup": whole, "cycles": CYCLES},
         # 台本を渡さない筋書き。入力アダプタと直読みを、1 tickに1度ずつ呼んでいる。
         "input_source": "adapter",
         "adapter_reads": TICKS,
@@ -126,6 +127,42 @@ def with_scene(**changes) -> dict:
 
 def with_perf(**changes) -> dict:
     return result(perf={**result()["perf"], **changes})
+
+
+def with_skips(at_calls, cycles=CYCLES, length_ms=None) -> list:
+    """cycles の、at_calls 番目の呼び出しを抜いたもの（画面の更新の抜け）。抜けた分の更新は、次の呼び出しで、続けて行う。判断は、決まりのとおり。
+
+    length_ms を渡すと、抜けの直前の周期の長さを、その値にする（1 tickの長さ以上なら、アプリの抜け）。
+    """
+    rows, ticks, since_render, rendered_ms = [], 0, 0, -1000.0
+    for index, (_, clock_ms, length, _, _) in enumerate(cycles):
+        ticks += 1
+        if index in at_calls:
+            if length_ms is not None:
+                rows[-1][2] = length_ms
+            continue
+        since_render += ticks
+        rendered = since_render >= 2 or clock_ms - rendered_ms >= 30.0
+        if rendered:
+            since_render, rendered_ms = 0, clock_ms
+        rows.append([clock_ms, clock_ms, length, ticks, rendered])
+        ticks = 0
+    return rows
+
+
+def with_cycles(base: dict, cycles: list, **perf_changes) -> dict:
+    """cycles を差し替えた結果。実描画の回数（全部、慣らしを除いた分、測った回数）は、cycles と、つじつまを合わせる。"""
+    perf, renders = base["perf"], sum(row[4] for row in cycles)
+    total = base["renders"] - perf["renders"] + renders
+    return {**base, "renders": total, "perf": {**perf, "renders": renders, "cycles": cycles, "with_warmup": {**perf["with_warmup"], "renders": total}, **perf_changes}}
+
+
+ENV_SKIPS = frozenset(range(20, 590, 20))  # 環境の抜けを入れる、呼び出しの番号（29回）
+
+
+def slow_result(base: dict, **perf_changes) -> dict:
+    """環境の抜けで、実描画の毎秒の回数だけが、線に届かなかった結果（測り直してよい形）。"""
+    return with_cycles(base, with_skips(ENV_SKIPS, base["perf"]["cycles"]), **{"renders_per_s": 28.7, **perf_changes})
 
 
 def with_storage(**changes) -> dict:
@@ -333,15 +370,21 @@ def test_web_smoke_probe_result_line_must_be_exactly_one_and_readable():
         (result(direct_reads=2 * TICKS), "direct_reads"),
         (result(direct_reads=None), "direct_reads"),
         (result(sim={"tick": TICKS + 1}), "sim"),
-        (result(renders=220), "renders"),
-        (result(renders=660), "renders"),
-        (result(renders=RENDERS + TOLERANCE + 1), "renders"),
-        (result(renders=RENDERS - TOLERANCE - 1), "renders"),
-        (result(renders=None), "renders"),
+        # 実描画の回数と、時間を測った回数。1回でも違えば、落とす（回数そのものに、幅は置かない）。
+        (result(renders=220), "perf_renders"),
+        (result(renders=RENDERS + 1), "perf_renders"),
+        (result(renders=RENDERS - 1), "perf_renders"),
+        (result(renders=None), "perf_renders"),
+        (with_perf(with_warmup=None), "perf_renders"),
         (with_perf(updates=599), "measured_ticks"),
-        (with_perf(renders=MEASURED_RENDERS + TOLERANCE + 1), "perf_renders"),
-        (with_perf(renders=MEASURED_RENDERS - TOLERANCE - 1), "perf_renders"),
+        (with_perf(renders=MEASURED_RENDERS + 1), "perf_renders"),
+        (with_perf(renders=MEASURED_RENDERS - 1), "perf_renders"),
         (with_perf(renders=2 * MEASURED_RENDERS), "perf_renders"),
+        # アプリの間引きの判断と、間引きへ渡した時刻（中身は tests/test_frame_rate.py）。
+        (with_cycles(result(), [[*row[:4], False] if index == 100 else row for index, row in enumerate(CYCLES)]), "gate_mismatch"),
+        (with_perf(cycles=[[row[0] + 1.5, *row[1:]] if index == 7 else row for index, row in enumerate(CYCLES)]), "gate_clock"),
+        (with_perf(cycles=[[None, *row[1:]] for row in CYCLES]), "gate_clock"),
+        (with_perf(cycles=[[row[0] / 1000.0, *row[1:]] for row in CYCLES]), "gate_clock"),
         (with_perf(renders=0), "perf_renders"),
         (with_perf(renders=None), "perf_renders"),
         (with_perf(updates_per_s=58.9), "updates_per_s"),
@@ -359,13 +402,13 @@ def test_web_smoke_probe_each_value_off_the_line_fails_under_its_own_name(res, n
     assert probe_failed(res) == [name]
 
 
-@pytest.mark.parametrize("sign", [1, -1])
-def test_web_smoke_probe_values_on_the_line_pass(sign):
-    on_the_line = result(
-        renders=RENDERS + sign * TOLERANCE,
-        perf={**result()["perf"], "renders": MEASURED_RENDERS + sign * TOLERANCE, "updates_per_s": 59, "renders_per_s": 29, "update_ms_p95": 4, "render_ms_p95": 12},
-    )
+def test_web_smoke_probe_values_on_the_line_pass():
+    on_the_line = with_perf(updates_per_s=59, renders_per_s=29, update_ms_p95=4, render_ms_p95=12)
     assert probe_failed(on_the_line) == []
+    # 環境の抜けで、実描画の回数が減っていても、毎秒の回数が線の上なら、通る（回数の幅は、置かない）。
+    bursts = frozenset(start + step for start in ENV_SKIPS if start < 580 for step in range(3))  # 続けて3回の抜けを、28か所
+    fewer = with_cycles(result(), with_skips(bursts), renders_per_s=29)
+    assert fewer["renders"] < RENDERS - 10 and probe_failed(fewer) == []
 
 
 def test_web_smoke_probe_judges_the_measured_values_not_the_ones_with_the_warmup():
@@ -376,7 +419,10 @@ def test_web_smoke_probe_judges_the_measured_values_not_the_ones_with_the_warmup
 
 def test_web_smoke_probe_without_perf_fails_every_timing_check():
     names = probe_failed(result(perf=None))
-    assert names == ["measured_ticks", "perf_renders", *web_smoke.TIMING_CHECKS]
+    assert names == ["measured_ticks", "gate_mismatch", "gate_clock", "perf_renders", *web_smoke.TIMING_CHECKS]
+    # draw() の呼び出しごとの記しだけが無い（空の）結果も、合格にしない。
+    for cycles in (None, []):
+        assert probe_failed(with_perf(cycles=cycles)) == ["gate_mismatch", "gate_clock", "perf_renders"]
 
 
 def test_web_smoke_probe_summary_must_equal_the_desktop_one():
@@ -527,7 +573,7 @@ def test_web_smoke_probe_scene_checks_come_right_after_the_data_checks_and_befor
     names = [name for name, _, _ in web_smoke.judge_probe(probe_page(), SHA, result(), {"tick": TICKS}, TICKS, WARMUP, BUDGETS, DATA_TABLES)]
     at, count = names.index("data_namespace"), len(SCENE_CHECKS)
     assert count == 7 and names[at + 1:at + 1 + count] == SCENE_CHECKS == list(web_smoke.scene_reference.SCENE_CHECKS)
-    assert names[at + 1 + count:] == ["renders", "perf_renders", *web_smoke.TIMING_CHECKS]
+    assert names[at + 1 + count:] == ["gate_mismatch", "gate_clock", "perf_renders", *web_smoke.TIMING_CHECKS]
     assert all(names.count(name) == 1 for name in SCENE_CHECKS)
 
 
@@ -1021,7 +1067,7 @@ def test_web_smoke_probe_scenario_is_incomplete_when_a_summary_has_a_field_witho
     # 表にある項目だけなら、判定まで進む（最後の1行に、デスクトップ版との差の最大を出す）。
     fake_openings(monkeypatch, [result(sim=dict(desktop))], desktop)
     checks, facts, reason = web_smoke.scenario_probe(args, BUDGETS, SHA, {"periods": PERIODS})
-    assert reason == "" and "sim" not in failed(checks) and facts[0].endswith(" probe_gap=0")
+    assert reason == "" and "sim" not in failed(checks) and facts[-1].endswith(" probe_gap=0")
 
 
 def test_web_smoke_script_python_error_and_input_warning_are_reported():
@@ -1335,14 +1381,16 @@ DRIVE = next(scenario for scenario in fingerprint.SCENARIOS if scenario.name == 
 DRIVE_VALUE, DRIVE_SCRIPT = fingerprint.load_scenario_script(DRIVE)
 DRIVE_TICKS = DRIVE.ticks
 DRIVE_SIM = input_reference.sim_summary(DRIVE_SCRIPT, DRIVE_TICKS)  # 走る台本を回した、世界の要約（参照）
-DRIVE_LINES = ["renders", "perf_renders", *web_smoke.TIMING_CHECKS]
+DRIVE_LINES = ["gate_mismatch", "gate_clock", "perf_renders", *web_smoke.TIMING_CHECKS]
+DRIVE_CYCLES = frame_rate.steady_cycles(WARMUP + 1, DRIVE_TICKS - 1)
 
 
 def drive_result(**changes) -> dict:
     """問題の無い、走行の場面の筋書きの結果。台本から読み、慣らしの後の840 tickを測っている。"""
     measured = {"updates": DRIVE_TICKS - WARMUP, "renders": (DRIVE_TICKS - WARMUP) // 2, "span_s": 13.98, "updates_per_s": 60.0, "renders_per_s": 29.97, "update_ms_p95": 0.3, "render_ms_p95": 6.0}
     base = result(
-        ticks=DRIVE_TICKS, renders=DRIVE_TICKS // 2, sim=dict(DRIVE_SIM), perf={**measured, "with_warmup": dict(measured)},
+        ticks=DRIVE_TICKS, renders=DRIVE_TICKS // 2, sim=dict(DRIVE_SIM),
+        perf={**measured, "with_warmup": {**measured, "renders": DRIVE_TICKS // 2}, "cycles": DRIVE_CYCLES},
         input_source="script", adapter_reads=0, direct_reads=0,
     )
     return {**base, **changes}
@@ -1402,7 +1450,9 @@ def test_web_smoke_drive_summary_is_compared_field_by_field_with_the_desktop_and
     [
         (drive_result(platform="linux"), "platform"),
         (drive_result(ticks=DRIVE_TICKS - 1), "ticks"),
-        (drive_result(renders=DRIVE_TICKS // 2 - TOLERANCE - 1), "renders"),
+        (drive_result(renders=DRIVE_TICKS // 2 - 1), "perf_renders"),
+        (with_cycles(drive_result(), [[*row[:4], True] if index == 201 else row for index, row in enumerate(DRIVE_CYCLES)]), "gate_mismatch"),
+        (drive_result(perf={**drive_result()["perf"], "cycles": [[None, *row[1:]] for row in DRIVE_CYCLES]}), "gate_clock"),
         (drive_result(perf={**drive_result()["perf"], "updates": DRIVE_TICKS}), "measured_ticks"),
         (drive_result(perf={**drive_result()["perf"], "renders": 0}), "perf_renders"),
         (drive_result(perf={**drive_result()["perf"], "updates_per_s": 58.9}), "updates_per_s"),
@@ -1424,12 +1474,17 @@ def test_web_smoke_drive_palette_that_the_tool_could_not_read_does_not_pass():
 
 
 def fake_drive_openings(monkeypatch, res, desktop) -> list:
-    """web_smoke の、ページを開く所と、デスクトップ版を回す所を、偽物に替える。返すのは、開いた (名, 差し込むスクリプト) の記録。"""
-    opened = []
+    """web_smoke の、ページを開く所と、デスクトップ版を回す所を、偽物に替える。返すのは、開いた (名, 差し込むスクリプト) の記録。
+
+    res は、結果の辞書（何度開いても同じ）か、開いた順の結果の並び（測り直しの確かめ）。
+    """
+    opened, pages = [], []
 
     def open_with_probe(name, timeout_s, init_script, html_sha256, extra=()):
         opened.append((name, init_script))
-        return (page(untilAt=20000), res, None, "") if res is not None else (None, None, None, "no_runner_result")
+        pages.append(name)
+        seen = res[len(pages) - 1] if isinstance(res, list) else res
+        return (page(untilAt=20000), seen, None, "") if seen is not None else (None, None, None, "no_runner_result")
 
     def desktop_result(name, ticks, script_path=None):
         opened.append(("desktop", name, ticks, script_path))
@@ -1458,8 +1513,10 @@ def test_web_smoke_drive_scenario_passes_the_script_and_the_warmup_and_takes_no_
     value = json.loads(init_script[len(f"window.{web_bridge.PROBE_NAME} = "):-1])
     assert value == {"ticks": DRIVE_TICKS, "warmup_ticks": BUDGETS["web_probe_warmup_ticks"], "script": DRIVE_VALUE}  # 入力の跡は、取らない
     # 最後の1行に出す値。絵の要約値が、デスクトップ版の参照と同じ。
-    assert len(facts) == 1
-    words = dict(word.split("=", 1) for word in facts[0].split())
+    # 測った回数と、抜けの数も出す（1回で通った）。
+    assert facts[0] == "drive_attempts=1 drive_gate_mismatch=0 drive_env_skips=0 drive_app_skips=0 drive_rates=60.0:29.97"
+    assert len(facts) == 2
+    words = dict(word.split("=", 1) for word in " ".join(facts).split())
     assert words["drive_ticks"] == str(DRIVE_TICKS) and words["drive_gap"] == "0" and words["drive_picture"] == "same"
     assert words["drive_update_ms_p95"] == "0.3" and words["drive_render_ms_p95"] == "6.0"
     assert all(word.startswith("drive_") for word in words)
@@ -1470,7 +1527,7 @@ def test_web_smoke_drive_scenario_says_when_the_picture_differs_from_the_desktop
     desktop = {"ticks": DRIVE_TICKS, "sim": dict(DRIVE_SIM), "scene": {**SCENE, "digest": SCENE["digest"] + 1}}
     fake_drive_openings(monkeypatch, drive_result(), desktop)
     checks, facts, reason = run_drive_scenario()
-    assert reason == "" and failed(checks) == [] and "drive_picture=differs" in facts[0]
+    assert reason == "" and failed(checks) == [] and "drive_picture=differs" in facts[-1]
     assert web_smoke.picture_word(drive_result(), {"sim": {}}) == "unknown"
     assert web_smoke.picture_word({"scene": {"digest": True}}, desktop) == "unknown"
 
@@ -1487,6 +1544,117 @@ def test_web_smoke_drive_scenario_is_incomplete_when_the_summary_has_a_field_wit
     fake_drive_openings(monkeypatch, drive_result(sim=strange), {"ticks": DRIVE_TICKS, "sim": dict(DRIVE_SIM), "scene": dict(SCENE)})
     assert run_drive_scenario() == (None, [], "summary_field_without_rule")
     assert "tyre_temp_c" in capsys.readouterr().out
+
+
+# --- 毎秒の回数の測り直し（環境の抜けだけが原因のとき。中身の判定は tests/test_frame_rate.py） ---
+DRIVE_DESKTOP = {"ticks": DRIVE_TICKS, "sim": dict(DRIVE_SIM), "scene": dict(SCENE)}
+SLOW_DRIVE = slow_result(drive_result())  # 環境の抜けで、毎秒の回数だけが外れた回
+
+
+def pages_of(opened: list) -> list:
+    return [entry[0] for entry in opened if entry[0] != "desktop"]
+
+
+def test_web_smoke_rates_that_only_the_environment_missed_are_measured_again_until_one_passes(monkeypatch, capsys):
+    opened = fake_drive_openings(monkeypatch, [SLOW_DRIVE, drive_result()], DRIVE_DESKTOP)
+    checks, facts, reason = run_drive_scenario()
+    # 2回目が、全部の確かめを通った。デスクトップ版は、1度だけ回す。2回目は、別の名の結果ファイルに書く（1回目の結果を、読み直さない）。
+    assert reason == "" and failed(checks) == [] and pages_of(opened) == ["drive", "drive_2"]
+    assert opened[0][0] == "desktop" and len(opened) == 3 and opened[1][1] == opened[2][1]
+    assert facts[0] == "drive_attempts=2 drive_gate_mismatch=0/0 drive_env_skips=29/0 drive_app_skips=0/0 drive_rates=60.0:28.7/60.0:29.97"
+    out = capsys.readouterr().out
+    assert "1 回目：実描画が毎秒 28.7 回" in out and "測り直す（2 回目" in out  # 外れた回の値も、読める
+
+
+def test_web_smoke_rates_missed_every_time_are_incomplete_not_a_failure_and_not_a_pass(monkeypatch, capsys):
+    limit = BUDGETS["web_rate_attempts_max"]
+    assert limit == 3
+    opened = fake_drive_openings(monkeypatch, [SLOW_DRIVE] * limit, DRIVE_DESKTOP)
+    checks, facts, reason = run_drive_scenario()
+    assert checks is None and reason == web_smoke.SLOW_ENVIRONMENT == "slow_environment"
+    assert pages_of(opened) == ["drive", "drive_2", "drive_3"]
+    assert "drive_attempts=3 " in facts[0] and "drive_env_skips=29/29/29 " in facts[0] and facts[0].endswith("drive_rates=60.0:28.7/60.0:28.7/60.0:28.7")
+    assert "3 回測っても" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    "res, names",
+    [
+        # 毎秒の回数のほかの確かめも外れた（処理時間、走行の要約、3Dの絵）。
+        (slow_result(drive_result(), render_ms_p95=12.1), ["renders_per_s", "render_ms_p95"]),
+        (slow_result(drive_result(sim={**DRIVE_SIM, "shifts": DRIVE_SIM["shifts"] + 1})), ["sim", "sim_reference", "renders_per_s"]),
+        (slow_result(drive_result(scene={**SCENE, "track": 0})), ["scene3d", "renders_per_s"]),
+        # 判断の食い違い。抜けがあっても、アプリのせい。
+        (with_cycles(drive_result(), [[*row[:4], False] if index % 6 == 0 else row for index, row in enumerate(DRIVE_CYCLES)], renders_per_s=20.0), ["gate_mismatch", "renders_per_s"]),
+        # アプリの抜けが、上限を超えた（抜けの直前の周期が、1 tickの長さ以上）。
+        (with_cycles(drive_result(), with_skips(ENV_SKIPS, DRIVE_CYCLES, length_ms=20.0), renders_per_s=28.7), ["renders_per_s"]),
+        # 抜けが無いのに、毎秒の回数が線に届かない。
+        (drive_result(perf={**drive_result()["perf"], "renders_per_s": 28.7}), ["renders_per_s"]),
+        # 毎秒の回数が、測れていない。
+        (slow_result(drive_result(), updates_per_s=None), ["updates_per_s", "renders_per_s"]),
+    ],
+)
+def test_web_smoke_other_ways_to_miss_the_rate_fail_at_once_without_measuring_again(monkeypatch, capsys, res, names):
+    opened = fake_drive_openings(monkeypatch, [res, drive_result()], DRIVE_DESKTOP)
+    checks, facts, reason = run_drive_scenario()
+    assert reason == "" and failed(checks) == names and pages_of(opened) == ["drive"] and facts[0].startswith("drive_attempts=1 ")
+    said_why = "測り直してよい条件に当たらない" in capsys.readouterr().out
+    assert said_why is (set(names) <= set(web_smoke.TIMING_CHECKS))
+
+
+def test_web_smoke_a_second_attempt_that_fails_for_another_reason_is_a_failure(monkeypatch, capsys):
+    broken = drive_result(scene={**SCENE, "track": 0})
+    fake_drive_openings(monkeypatch, [SLOW_DRIVE, broken, drive_result()], DRIVE_DESKTOP)
+    checks, facts, reason = run_drive_scenario()
+    assert reason == "" and failed(checks) == ["scene3d"] and "drive_attempts=2 " in facts[0]
+    # 2回目の結果が取れなければ、回り切れない。1回目の値は、出す。
+    fake_drive_openings(monkeypatch, [SLOW_DRIVE, None], DRIVE_DESKTOP)
+    checks, facts, reason = run_drive_scenario()
+    assert (checks, reason) == (None, "no_runner_result") and len(facts) == 1 and facts[0].startswith("drive_attempts=1 ")
+    capsys.readouterr()
+
+
+def test_web_smoke_probe_is_measured_again_under_its_own_name(monkeypatch, capsys):
+    desktop = input_reference.sim_summary(None, TICKS)
+    good = result(sim=dict(desktop))
+    opened = []
+
+    def open_with_probe(name, timeout_s, init_script, html_sha256, extra=()):
+        opened.append((name, extra))
+        return probe_page(), [slow_result(good), good][len(opened) - 1], None, ""
+
+    monkeypatch.setattr(web_smoke, "open_with_probe", open_with_probe)
+    monkeypatch.setattr(web_smoke, "desktop_reference", lambda name, ticks, script_path=None: desktop)
+    args = argparse.Namespace(timeout=30, ticks=TICKS)
+    checks, facts, reason = web_smoke.scenario_probe(args, BUDGETS, SHA, {"periods": PERIODS})
+    # 偽のページの HTML の要約値と、パレットは、合っている形。2回目も、localStorage を読ませる。
+    assert reason == "" and failed(checks) == [] and opened == [("probe", ("--local-storage", storage_web.PREFIX)), ("probe_2", ("--local-storage", storage_web.PREFIX))]
+    assert facts[0] == "probe_attempts=2 gate_mismatch=0/0 env_skips=29/0 app_skips=0/0 rates=60.0:28.7/60.0:30.05"
+    capsys.readouterr()
+
+
+def main_with_runner(monkeypatch, capsys, tmp_path, outcome: tuple) -> tuple:
+    """main() を、筋書き drive の関数だけ偽物にして回す。返すのは (終了コード, 最後の1行)。ビルドもブラウザも、使わない。"""
+    html = tmp_path / "game.html"
+    html.write_text("<html></html>", encoding="utf-8")
+    monkeypatch.setattr(web_smoke, "WORK", tmp_path / "work")
+    monkeypatch.setattr(web_smoke, "HTML", html)
+    monkeypatch.setattr(web_smoke, "run", lambda cmd, **kwargs: (0, "", ""))
+    monkeypatch.setattr(web_smoke.shutil, "which", lambda name: "/usr/bin/node")
+    monkeypatch.setattr(fetch_runtime, "check_mirror", lambda sums: ([], []))
+    monkeypatch.setitem(web_smoke.RUNNERS, "drive", lambda args, budgets, html_sha256, context: outcome)
+    monkeypatch.setattr(sys, "argv", ["web_smoke.py", "--only", "drive"])
+    return web_smoke.main(), last_line(capsys)
+
+
+def test_web_smoke_slow_environment_is_2_with_its_reason_and_the_values_in_the_last_line(monkeypatch, capsys, tmp_path):
+    code, line = main_with_runner(monkeypatch, capsys, tmp_path, (None, ["drive_attempts=3"], web_smoke.SLOW_ENVIRONMENT))
+    assert code == 2 and line.startswith("web_smoke: INCOMPLETE scenarios=1 drive=incomplete drive_attempts=3 ")
+    assert line.endswith(" incomplete=drive.slow_environment reason=slow_environment")
+    code, line = main_with_runner(monkeypatch, capsys, tmp_path, ([("sim", True, "")], ["drive_attempts=2"], ""))
+    assert code == 0 and line == "web_smoke: OK scenarios=1 drive=ok drive_attempts=2 checks=1 problems=0"
+    code, line = main_with_runner(monkeypatch, capsys, tmp_path, (None, [], "no_runner_result"))
+    assert code == 2 and "reason=" not in line
 
 
 def test_web_smoke_desktop_reference_is_the_summary_of_the_desktop_result(monkeypatch):
@@ -1517,6 +1685,13 @@ def test_web_smoke_without_the_scene_budgets_is_2_before_anything_is_opened(monk
     # 3Dの絵の判定の下限が、道具の値に無い（数でない）。判定を、黙って外さない。
     code, line = guarded_main(monkeypatch, capsys, argv, scene_track_min_px=None)
     assert code == 2 and "reason=no_scene_budgets" in line and "scenarios=0" in line
+
+
+@pytest.mark.parametrize("name", frame_rate.BUDGET_KEYS)
+def test_web_smoke_without_the_rate_budgets_is_2_before_anything_is_opened(monkeypatch, capsys, name):
+    # 測り直しの回数と、上限が、道具の値に無い。黙って、測り直さない（何度でも測り直す）形にしない。
+    code, line = guarded_main(monkeypatch, capsys, ["--only", "drive"], **{name: None})
+    assert code == 2 and "scenarios=0 reason=no_rate_budgets" in line
 
 
 def test_web_smoke_drive_too_short_a_warmup_window_is_2_before_anything_is_opened(monkeypatch, capsys):

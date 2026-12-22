@@ -30,7 +30,7 @@ paths:
 - `storage_file`、`storage_web`、`storage_select` は、pyxel と js をimportしない。js と環境の辞書は、引数で受ける。
 - 知らせの文は、全部 `cp_core/storage.py` の定数に置く。一度に出すのは、多くて1つ（保存先の切り替えが先）。
 - 保存の往復（`profile.selfcheck`）は、検証の口のときだけ、名前空間 `selfcheck` で回す。`main` に触れない。段0のふつうの起動は、保存しない。
-- ふつうの保存の名前空間は `main`。試験用データを重ねている間は `pack_<名>`（`GameData.save_namespace`。決まりは `.claude/rules/data.md`）。アプリは、設定を読む保存の口（`App.store`）を1つだけ作り、そこへ渡す。往復の名前空間は、変えない。
+- ふつうの保存の名前空間は `main`。試験用データを重ねている間は `pack_<名>`（`GameData.save_namespace`。決まりは `.claude/rules/packs.md`）。アプリは、設定を読む保存の口（`App.store`）を1つだけ作り、そこへ渡す。往復の名前空間は、変えない。
 
 ## 値を読む口
 

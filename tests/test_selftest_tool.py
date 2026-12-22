@@ -2,13 +2,19 @@
 
 見るのは、時間に頼る件（ブラウザ版の煙テスト、本番と同じ経路の run、全体の検証）と、頼らない件の分け方と、回す順：
 頼らない件は、同時に何件かずつ。頼る件は、頼らない件が全部終わった後に、1件ずつ（並列に回すと、毎秒の回数や、処理時間の線が揺れる）。
+壊す所が当たるかだけを見る形（--plant-only）は、小さな複製（tmp_path）に、見本の件を当てて見る。期待の語の中の件数の組み立ても、ここ。
 件を実際に回して、壊したら落ちることは、道具 selftest-break そのものが見る。
 """
 import ast
+import re
 import threading
 from pathlib import Path
 
+import pytest
+
+import fingerprint
 import selftest_break as selftest
+import verify
 from _common import load_budgets
 
 PY = selftest.PY
@@ -66,6 +72,123 @@ def test_selftest_tool_no_constant_is_assigned_twice():
 def test_selftest_tool_default_number_of_jobs_is_a_positive_integer():
     jobs = load_budgets()["selftest_jobs"]
     assert type(jobs) is int and jobs >= 1
+
+
+# --- 期待の語の中の件数 ---
+def test_selftest_tool_counts_in_the_expected_words_are_not_written_by_hand():
+    # 守りのテスト。手順、筋書き、確かめ、描画命令の数を、件の行に直に書かない（件数が変わるたびに、数十か所を直すことになる）。
+    # 0件（何も回していない）と、筋書きを1本だけ回す件の1は、数が変わらないので、書いてよい。
+    source = Path(selftest.__file__).read_text(encoding="utf-8")
+    assert re.findall(r"\b(?:steps|checks|commands)=[1-9]\d*", source) == []
+    assert re.findall(r"\bscenarios=(?!1\b)[1-9]\d*", source) == []
+    # 数え方が、空振りしていない。
+    assert selftest.SCENARIO_COUNT == len(fingerprint.SCENARIOS) >= 4 and selftest.ALL_COMMANDS == sum(selftest.COMMANDS.values()) > 20
+    assert all(count > 0 for count in selftest.COMMANDS.values())
+    words = {name: needle for name, _, _, _, needle in selftest.CASES}
+    assert words["control_verify_all"] == f"verify: OK mode=all steps={len(verify.STEPS)} ok={len(verify.STEPS)} failed=0"
+    assert selftest.verify_words(("check", "test", "run"), "test", "run") == "steps=3 ok=1 failed=2 failed_steps=test,run"
+
+
+def test_selftest_tool_only_one_case_runs_the_whole_verification():
+    # 全体の検証（約130秒）を丸ごと回す件は、1つだけ。手順の落ち方を見る件は、名を挙げた手順だけを回す。
+    assert [name for name, _, cmd, _, _ in selftest.CASES if cmd == selftest.VERIFY_ALL] == ["control_verify_all"]
+    for name, _, cmd, _, _ in selftest.CASES:
+        if "--steps" in cmd and name != "verify_unknown_step_name":
+            assert verify.plan_steps(cmd[-1])[1] == [], name
+
+
+# --- 壊す所が当たるかだけを見る形（--plant-only） ---
+def small_repo(root: Path) -> Path:
+    """壊す件の見本を当てる、小さな複製。ファイル、ディレクトリ、リンク（ランタイムの写しの代わり。指す先は、複製の外）。"""
+    outside = root / "outside"
+    outside.mkdir()
+    (outside / "runtime.wasm").write_text("runtime\n", encoding="utf-8")
+    work = root / "repo"
+    for rel, text in {"a.py": "one\ntwo\nthree\n", "b.txt": "b\n", "pack/x.json": "{}\n", "pack/deep/y.json": "[]\n", "tests/test_1.py": "1\n", "tests/test_2.py": "2\n"}.items():
+        (work / rel).parent.mkdir(parents=True, exist_ok=True)
+        (work / rel).write_text(text, encoding="utf-8")
+    (work / ".cache").symlink_to(outside, target_is_directory=True)
+    return work
+
+
+def planted(name: str, *faults) -> tuple:
+    return (name, list(faults), [PY, "tools/check.py"], {1}, "")
+
+
+EVERY_KIND = [
+    planted("replace", selftest.rep("a.py", "two\n", "2\n")),
+    planted("append", selftest.app("a.py", "four\n")),
+    planted("write_into_a_missing_directory", selftest.add("out/run/result.json", "{}\n")),
+    planted("write_bytes", selftest.add_bytes("out/shots/x.png", b"\x89PNG")),
+    planted("delete", selftest.rm("b.txt")),
+    planted("delete_the_link", selftest.rm(".cache")),
+    planted("delete_tree", selftest.rm_tree("pack")),
+    planted("delete_glob", selftest.rm_glob("tests/test_*.py")),
+    planted("drop_line", selftest.drop_line("a.py", "three")),
+    planted("first_char", selftest.first_char("a.py")),
+    planted("delete_then_write", selftest.rm("b.txt"), selftest.add("b.txt", "new\n")),
+    planted("two_places_in_one_file", selftest.rep("a.py", "one", "1"), selftest.rep("a.py", "two", "2")),
+    planted("write_twice_under_one_missing_directory", selftest.add("out/a.txt", "a"), selftest.add("out/deep/b.txt", "b")),
+]
+
+
+def test_selftest_tool_plant_only_puts_everything_back_after_each_case(tmp_path):
+    work = small_repo(tmp_path)
+    before = selftest.tree_state(work)
+    assert len(before) == 7 and before[".cache"] == "-> " + str(tmp_path / "outside")
+    # どの件も、前の件の壊し方が残っていれば、当たらない（同じ所を、2度ずつ通す）。
+    errors, not_restored = selftest.plant_only(EVERY_KIND + [(name + "_again", *rest) for name, *rest in EVERY_KIND], work)
+    assert (errors, not_restored) == ([], [])
+    assert selftest.tree_state(work) == before
+    assert (tmp_path / "outside" / "runtime.wasm").read_text(encoding="utf-8") == "runtime\n"  # リンクの先（本物の写し）には、触れない
+
+
+def test_selftest_tool_plant_only_lists_every_case_that_does_not_hit_and_still_puts_back(tmp_path):
+    work = small_repo(tmp_path)
+    before = selftest.tree_state(work)
+    cases = [
+        EVERY_KIND[0],
+        planted("no_such_text", selftest.rep("a.py", "zero", "0")),
+        planted("two_hits", selftest.rep("a.py", "e\n", "E\n")),  # one と three の2か所
+        planted("nothing_changes", selftest.rep("a.py", "one", "one")),  # 元の文字が古くなって、置き換えが、何もしない
+        planted("first_fault_hits_and_the_second_does_not", selftest.rep("a.py", "one", "1"), selftest.rep("b.txt", "zero", "0")),
+        planted("no_such_file", selftest.app("missing.py", "x")),
+        planted("already_there", selftest.add("b.txt", "x")),
+        planted("no_such_line", selftest.drop_line("a.py", "zero")),
+        planted("glob_hits_nothing", selftest.rm_glob("nothing/*.py")),
+        planted("tree_is_missing", selftest.rm_tree("no_such_dir")),
+        EVERY_KIND[1],
+    ]
+    errors, not_restored = selftest.plant_only(cases, work)
+    assert [name for name, _ in errors] == [entry[0] for entry in cases[1:-1]] and all(why for _, why in errors)
+    assert not_restored == [] and selftest.tree_state(work) == before
+
+
+def test_selftest_tool_plant_only_notices_what_was_not_put_back(tmp_path, monkeypatch):
+    work = small_repo(tmp_path)
+    monkeypatch.setattr(selftest.Backup, "restore", lambda self: None)
+    errors, not_restored = selftest.plant_only([EVERY_KIND[0], EVERY_KIND[2]], work)
+    assert errors == [] and not_restored == ["a.py", "out/run/result.json"]
+
+
+@pytest.mark.parametrize(
+    "result, code, tail",
+    [
+        (([], []), 0, "selftest_break: OK mode=plant_only cases=2 planted=2 plant_errors=0"),
+        (([("replace", "壊す所が 0 か所に当たった")], []), 2, "selftest_break: INCOMPLETE mode=plant_only cases=2 planted=1 plant_errors=1"),
+        (([], ["a.py"]), 2, "selftest_break: INCOMPLETE mode=plant_only cases=2 planted=2 plant_errors=0 reason=not_restored paths=1"),
+    ],
+)
+def test_selftest_tool_plant_only_last_line_and_exit_code(tmp_path, monkeypatch, capsys, result, code, tail):
+    monkeypatch.setattr(selftest, "SCRATCH", tmp_path)
+    monkeypatch.setattr(selftest, "copy_repo", lambda work: work.mkdir())
+    monkeypatch.setattr(selftest, "plant_only", lambda cases, work: result)
+    monkeypatch.setattr(selftest, "run_cases", lambda *args, **kwargs: pytest.fail("道具を回した"))
+    monkeypatch.setattr(selftest, "CASES", EVERY_KIND[:2])
+    monkeypatch.setattr("sys.argv", ["selftest_break.py", "--plant-only"])
+    assert selftest.main() == code
+    out = capsys.readouterr().out.strip().splitlines()
+    assert out[-1] == tail and (len(result[0]) == 0 or "replace" in out[0])
 
 
 # --- 回す順 ---

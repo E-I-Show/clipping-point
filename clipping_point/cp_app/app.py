@@ -37,7 +37,9 @@ Pyxelの描画関数を呼ぶ所は、3つに分ける。背景と3Dは cp_app/r
 trace_max が1以上のときだけ、入力の跡を取り（cp_app/input_trace.py）、更新のたびに tick の印（window.CP_PROBE_TICK）を置く。
 
 検証の口（CP_SMOKE か window.CP_PROBE があること。self.checked）があるときだけ行うこと。ふつうの起動には、効かない。
-  全部をためる測り方（cp_app/perf.py の PerfMeter）  更新と実描画の全部の時間をためて、結果の perf に要約を入れる（線の判定は、ブラウザ版だけ）
+  全部をためる測り方（cp_app/perf.py の PerfMeter）  更新と実描画の全部の時間をためて、結果の perf に要約を入れる（線の判定は、ブラウザ版だけ）。
+                                                    draw() の呼び出しごとに、間引きへ渡した時刻と、同じ時計を別に読んだ値などを残し、
+                                                    結果の perf の cycles に入れる（形は cp_app/perf.py。読むのは tools/frame_rate.py）
   保存の往復                                        下の「保存」
   判定用の実描画（scene_report()）                  結果を書く直前に、裏画面を、いまの世界で描き直し、判定用の柱と印を置いて、別の絵へ4枚描いて、
                                                     画素を数える（cp_app/render.py の Scene.judge）。結果の scene に入れる。形と確かめは tools/scene_reference.py。
@@ -94,7 +96,7 @@ FAST_FPS = 1000
 # レースを作る段3で、レースの通し番号と設定から決める形に見直す。
 WORLD_SEED = 0
 # 割り切り：車とコースは、いつも、この id（車1台、仮の周回路1本）。選ぶ画面が、まだ無い。
-# 車とコースを選ぶ画面を作る段1で、選んだ id を渡す形に見直す。道具の既定（tools/input_reference.py）と、同じ値にする。
+# 仮の選択の画面を作る段1の「仮の画面とタイムアタック、MT」の区切りで、選んだ id を渡す形に見直す。道具の既定（tools/input_reference.py）と、同じ値にする。
 CAR_ID = "kazane"
 TRACK_ID = "test_loop"
 
@@ -158,7 +160,7 @@ class App:
         # 設定を読む保存の口。名前空間は、読み込んだ定義から取る（試験用データを重ねている間は pack_<名>。ふだんの保存に触れない）。
         self.store = SaveStore(selected.backend, data.save_namespace)
         loaded = profile.load_settings(self.store)
-        self.settings = loaded.settings  # 設定。使う所（音、変速、アシスト、視点）は、段1から作る
+        self.settings = loaded.settings  # 設定。使う所（アシスト、視点、変速、音）は、段1の「操作補正とアシスト」の区切りから作る
         # 知らせの1行。一度に出すのは、多くて1つ。保存先の切り替えを先にする。仮の表示に出す。
         self.notice = selected.notice or loaded.notice
         # 保存の往復は、検証の口のときだけ回す（名前空間 selfcheck。ふつうの鍵には触れない）。返るのは (通ったか, 失敗の理由)。
@@ -169,6 +171,7 @@ class App:
         self.update_ring, self.render_ring = PerfRing(UPDATE_RING), PerfRing(RENDER_RING)
         # 全部をためる測り方は、検証の口があるときだけ。慣らしは、外から渡された値（デスクトップ版は0）。世界（Sim）へは渡さない。
         self.meter = PerfMeter(probe.warmup_ticks if probe is not None else 0) if self.checked else None
+        self.cycle_start_s = None  # 前の draw() の後の、最初の更新の始まり（秒）。全部をためる測り方へ渡す。更新が、まだ無ければ None
         # 入力の跡も、外から頼まれたときだけ取る。世界（Sim）へは渡さない。
         self.trace = InputTrace(probe.trace_max) if probe is not None and probe.trace_max >= 1 else None
         # 台本。デスクトップ版は環境変数から、ブラウザ版は外から渡す値から。無ければ、入力アダプタから読む。
@@ -264,6 +267,8 @@ class App:
         self.update_ring.add(started_s, ended_s)
         if self.meter is not None:
             self.meter.on_update(started_s, ended_s)
+            if self.cycle_start_s is None:
+                self.cycle_start_s = started_s  # 前の draw() の後の、最初の更新
         config = self.run_config
         if config is not None and self.ticks >= config.ticks:
             self.finish_run(config)
@@ -274,7 +279,11 @@ class App:
     # --- Pyxelが毎周期呼ぶ。実描画は毎秒30回に間引く ---
     def draw(self) -> None:
         # 実時間は見た目の判断（間引き）にだけ使う。世界へは渡さない。
-        if self.gate.should_render(time.perf_counter() * 1000.0):
+        # 前と後の read_clock_ms() は、間引きへ渡した値と照らすための、別の読み。
+        before_ms = self.read_clock_ms()
+        gate_ms = time.perf_counter() * 1000.0
+        after_ms = self.read_clock_ms()
+        if self.gate.should_render(gate_ms):
             self.renders += 1
             started_s = time.perf_counter()
             self.render()
@@ -285,6 +294,16 @@ class App:
                 self.meter.on_render(started_s, ended_s)
         # 裏画面を画面へ写すのは毎回。描かない周期でも、Pyxelが性能表示とカーソルを画面に描き足すため。
         pyxel.blt(0, 0, self.back, 0, 0, SCREEN_W, SCREEN_H)
+        if self.meter is not None:
+            # draw() の呼び出し1回の記し（実描画しなかった呼び出しも）。検証の口があるときだけ。世界へは渡さない。
+            # 別に読んだ値は、前と後のうち、近いほう。読みと読みの間で機械に止められると、片方だけが離れる（実測で 2 ms）。
+            clock_ms = min(before_ms, after_ms, key=lambda value_ms: abs(value_ms - gate_ms))
+            self.meter.on_cycle(gate_ms, clock_ms, self.cycle_start_s, time.perf_counter())
+            self.cycle_start_s = None
+
+    def read_clock_ms(self):
+        """実時間（ms）。間引きへ渡した値と照らすための、別の読み。検証の口があるときだけ読む（無ければ None）。"""
+        return time.perf_counter() * 1000.0 if self.meter is not None else None
 
     def render(self) -> None:
         """実描画。裏画面へ、背景 → 3D（根の draw を1回）→ 2Dの描画命令 の順に描く。画面へ写すのは draw()。"""

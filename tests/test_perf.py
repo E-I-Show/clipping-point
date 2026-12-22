@@ -64,6 +64,7 @@ def test_perf_without_warmup_both_views_agree():
     feed(meter, 120)
     report = meter.report()
     whole = report.pop("with_warmup")
+    assert report.pop("cycles") == []  # draw() の呼び出しごとの記しは、on_cycle() を呼ばなければ、空
     assert report == whole
 
 
@@ -243,6 +244,55 @@ def test_perf_cycles_over_one_tick_leave_the_warmup_out():
     assert report["cycles_over_tick"] == 0 and report["with_warmup"]["cycles_over_tick"] == 2
     empty = PerfMeter().report()
     assert empty["cycles_over_tick"] == 0 and empty["cycle_ms_max"] is None
+
+
+# --- draw() の呼び出しごとの記し（結果の perf の cycles。毎秒の回数の判定に使う） ---
+def feed_calls(meter: PerfMeter, calls: list, base_s: float = 100.0) -> None:
+    """calls は、呼び出しごとの (更新の数, 実描画したか, 呼び出しの時刻 ms)。更新1回は 0.5 ms、実描画は 5 ms。draw() は、呼び出しの時刻の 1 ms 後に始まる。"""
+    for updates, rendered, at_ms in calls:
+        now_s = base_s + at_ms / 1000.0
+        for index in range(updates):
+            meter.on_update(now_s + index * 0.0005, now_s + (index + 1) * 0.0005)
+        draw_s = now_s + 0.001
+        if rendered:
+            meter.on_render(draw_s, draw_s + 0.005)
+        end_s = draw_s + (0.005 if rendered else 0.0)
+        meter.on_cycle(draw_s * 1000.0 + 0.04, draw_s * 1000.0, now_s if updates else None, end_s)
+
+
+def test_perf_cycles_are_one_row_for_each_call_of_draw_with_or_without_a_render():
+    meter = PerfMeter()
+    feed_calls(meter, [(1, True, 0.0), (1, False, 16.7), (2, True, 50.0), (0, False, 51.0)])
+    # [渡した時刻, 別に読んだ時刻, 周期の長さ, tick数, 実描画したか]。時刻は、別に読んだ時刻の最初の値からの差（小数2桁）。2つの時刻の差は、残る。
+    assert meter.report()["cycles"] == [
+        [0.04, 0.0, 6.0, 1, True], [16.74, 16.7, 1.0, 1, False], [50.04, 50.0, 6.0, 2, True], [51.04, 51.0, None, 0, False],
+    ]
+
+
+def test_perf_cycles_leave_the_warmup_out_and_start_from_the_first_call_after_it():
+    meter = PerfMeter(warmup_ticks=2)
+    feed_calls(meter, [(1, True, 0.0), (1, False, 16.7), (1, True, 33.3), (1, False, 50.0)])
+    report = meter.report()
+    assert report["cycles"] == [[0.04, 0.0, 6.0, 1, True], [16.74, 16.7, 1.0, 1, False]]
+    # 実描画した行の数が、慣らしを除いた、時間を測った回数と同じ（道具の確かめ perf_renders）。
+    assert sum(row[4] for row in report["cycles"]) == report["renders"] == 1
+    assert "cycles" not in report["with_warmup"]
+
+
+def test_perf_cycles_do_not_hold_the_call_that_follows_the_last_tick():
+    # 結果は、最後のtickの更新の中で作る。その周期の draw() は、まだ呼ばれていない。
+    meter = PerfMeter()
+    feed_calls(meter, [(1, True, 0.0), (1, False, 16.7)])
+    meter.on_update(100.0333, 100.0338)
+    assert len(meter.report()["cycles"]) == 2
+
+
+def test_perf_cycles_keep_a_time_that_was_not_passed_or_was_passed_in_seconds():
+    meter = PerfMeter()
+    for gate_ms in (None, 2.0):
+        meter.on_update(2.0, 2.0005)
+        meter.on_cycle(gate_ms, 2000.0, 2.0, 2.001)
+    assert [row[:2] for row in meter.report()["cycles"]] == [[None, 0.0], [-1998.0, 0.0]]  # 秒で渡した値は、大きく離れて見える
 
 
 # --- 処理時間の輪の値を、仮の表示の、処理時間の値にする ---

@@ -15,7 +15,7 @@
            アプリがコンソールへ出す結果の1行と完了の合図を待つ。見るもの：上に加えて、回したtick、
            入力の出どころが入力アダプタで、入力アダプタと直読みを呼んだ回数が回したtickと同じ（時間の線が、入力を読んだ更新の値であること）、
            世界の要約がデスクトップ版と合う（項目ごとの比べ方。下の「世界の要約の突き合わせ」）、
-           実描画の回数、更新と実描画の毎秒の回数、更新1回と実描画1回の時間（95%点）、
+           アプリの間引きの判断（下の「毎秒の回数の判定」）、更新と実描画の毎秒の回数、更新1回と実描画1回の時間（95%点）、
            ブラウザ版であること（sys.platform が emscripten）、Pythonの版。線は tools/budgets.json。
            保存：保存先の名が localstorage、保存の往復が通っている、知らせの1行が空。道具が、ブラウザの localStorage の
            往復の鍵（clippingpoint/selfcheck.settings）の値を自分で読み（ブラウザの実行役が、結果に入れる）、base64 と封筒を開けて、
@@ -41,10 +41,19 @@
   drive    走行の場面。window.CP_PROBE に、走る台本（tools/input_script_drive.json。指紋の筋書き drive_900 と同じ台本、同じtick数）と、
            慣らしを置いて開く。入力の跡は、取らない。見るもの：ブラウザ版であること、回したtick、入力の出どころが台本、
            世界の要約がデスクトップ版（同じ台本を渡して回した）と合い、参照とも合う（項目ごとの比べ方）、走行の下限（指紋の筋書き
-           drive_900 の下限を、そのまま。tools/fingerprint.py）、実描画の回数、更新と実描画の毎秒の回数、更新1回と実描画1回の時間（95%点）、
+           drive_900 の下限を、そのまま。tools/fingerprint.py）、アプリの間引きの判断、更新と実描画の毎秒の回数、更新1回と実描画1回の時間（95%点）、
            3Dの絵の確かめ7つ（車が、コーナーの中まで走った所。向きは約2.37 rad、z は約78 m。向きの符号の誤りと、反転の付け忘れを拾う）。
            画面の絵は out/web_smoke/drive.png（目で見る）。
 script、gamepad、storage_blocked は、処理時間と回数の線を見ない（見るのは probe と drive）。慣らしは0。
+毎秒の回数の判定（probe と drive。中身は tools/frame_rate.py）：
+  コンテナのブラウザは、画面の更新を抜かすことがあり（環境の抜け）、その分だけ、実描画の回数が減る。アプリが draw() の呼び出しごとに残した
+  値（結果の perf の cycles）から、アプリの間引きの判断が決まりと1回も違わないこと（gate_mismatch）、間引きへ渡した時刻が正しいこと
+  （gate_clock）を見て、抜けを、環境の抜けと、アプリの抜けに分ける。
+  毎秒の回数の線（更新59回、実描画29回）だけが外れ、判断の食い違いが無く、アプリの抜けが少なく、環境の抜けがあるときだけ、測り直す
+  （1回目を合わせて web_rate_attempts_max 回まで。結果のファイルは <筋書き>_2.json など）。1回でも線を満たせば合格。
+  上限まで測っても届かなければ、2（reason=slow_environment）。ほかの確かめが1つでも外れたら、その場で1。
+  最後の1行の probe_attempts= と drive_attempts= は、測った回数。gate_mismatch=、env_skips=、app_skips=、rates=（更新:実描画の毎秒の回数）は、
+  probe の、回ごとの値（回どうしは「/」で並べる）。drive の値は、頭に drive_ が付く。
 世界の要約の突き合わせ（デスクトップ版とブラウザ版。probe の sim、script の sim と sim_reference、drive の sim と sim_reference の
 5つとも、同じ関数 summary_check で比べる）：
   浮動小数の結果は、デスクトップ版とブラウザ版で一致しない前提。項目ごとの比べ方は、世界（cp_core/sim.py の SUMMARY_FIELDS）から引く。
@@ -56,7 +65,8 @@ script、gamepad、storage_blocked は、処理時間と回数の線を見ない
 終了コード：0＝合格、1＝問題あり、2＝回り切れない（ランタイムの写しが無い・照合が合わない、node が無い、
 ビルドできない、デスクトップ版の参照が取れない、道具の参照の世界を作れない、ブラウザの実行役の結果が無い、完了の合図が出ない、
 台本が読めない、回すtick数が台本の合計より短い、偽のコントローラーの予定の区間に判定するtickが無い、
-偽のコントローラーのスクリプトが読めない、保存先に触れると例外にするスクリプトが読めない、世界の要約に、比べ方の表に無い項目がある）。
+偽のコントローラーのスクリプトが読めない、保存先に触れると例外にするスクリプトが読めない、世界の要約に、比べ方の表に無い項目がある、
+測り直しの上限まで測っても、環境の抜けで、毎秒の回数の線に届かない）。
 2を合格にしない。
 ページが返らない（Pythonが主スレッドを握ったまま。失敗の種類 unresponsive）は、1にする。
 線の判定に使うのは、慣らし（頭の測らないtick）を除いた値。慣らしを入れた値は、最後の1行の with_warmup= に
@@ -82,6 +92,7 @@ from dataclasses import dataclass
 
 import data_reference
 import fingerprint
+import frame_rate
 import input_reference
 import scene_reference
 from _common import APP, DIST, FAIL, INCOMPLETE, OK, OUT, TOOLS, child_env, finish, load_budgets, run, show_tail
@@ -170,7 +181,8 @@ FAILURE_KINDS = {
     "request_failed": "読み込みの失敗がある",
     "http_status": "400以上の応答がある",
 }
-TIMING_CHECKS = ("updates_per_s", "renders_per_s", "update_ms_p95", "render_ms_p95")
+TIMING_CHECKS = (*frame_rate.RATE_CHECKS, "update_ms_p95", "render_ms_p95")  # 線の確かめの名。頭の2つ（毎秒の回数）だけが、測り直しの対象
+SLOW_ENVIRONMENT = "slow_environment"  # 測り直しの上限まで測っても、環境の抜けで、毎秒の回数の線に届かない（回り切れない）
 
 
 def is_number(value) -> bool:
@@ -277,26 +289,28 @@ def scene_checks(result: dict, budgets: dict, want_palette, palette_why: str = "
     return scene_reference.scene_checks(result, budgets, want_palette, f"（読めなかった：{palette_why}）" if palette_why else "")
 
 
-def timing_checks(result: dict, ticks: int, warmup_ticks: int, budgets: dict) -> list:
-    """実描画の回数と、処理時間と回数の4本の線の確かめ。probe と drive が、同じ関数で見る。線は tools/budgets.json。"""
+def timing_checks(result: dict, budgets: dict) -> list:
+    """アプリの間引きの判断、実描画の回数の一致、処理時間と回数の4本の線の確かめ。probe と drive が、同じ関数で見る。線は tools/budgets.json。
+
+    間引きの判断（gate_mismatch、gate_clock）は、tools/frame_rate.py が、アプリの残した cycles から見る。実描画の回数そのものに幅は置かない
+    （環境の抜けで揺れる。アプリの判断が1回も違わず、毎秒の回数が線の上なら、回数は合っている）。
+    """
     perf = result.get("perf") if isinstance(result.get("perf"), dict) else {}
-    renders, tolerance = result.get("renders"), budgets["web_renders_tolerance"]
-    measured_renders, measured_ticks = perf.get("renders"), ticks - warmup_ticks
+    whole = perf.get("with_warmup") if isinstance(perf.get("with_warmup"), dict) else {}
+    reading = frame_rate.read(result)
+    renders, timed_renders, measured_renders = result.get("renders"), whole.get("renders"), perf.get("renders")
     ups, rps = perf.get("updates_per_s"), perf.get("renders_per_s")
     update_ms, render_ms = perf.get("update_ms_p95"), perf.get("render_ms_p95")
     ups_min, rps_min = budgets["web_updates_per_s_min"], budgets["web_renders_per_s_min"]
     update_max, render_max = budgets["web_update_ms_p95_max"], budgets["web_render_ms_p95_max"]
     return [
+        *frame_rate.gate_checks(reading, budgets),
         (
-            "renders",
-            type(renders) is int and abs(renders - ticks // 2) <= tolerance,
-            f"実描画が {renders} 回（{ticks // 2} 回の前後 {tolerance} 回のはず。毎秒30回）",
-        ),
-        (
-            # 時間を測る所が、実描画のたびに1度だけ呼ばれていること（数える所の付け間違いを拾う）。
+            # 時間を測る所が、実描画のたびに1度だけ呼ばれていること（数える所の付け間違いを拾う）。全部の回数と、慣らしを除いた回数の両方。
             "perf_renders",
-            type(measured_renders) is int and abs(measured_renders - measured_ticks // 2) <= tolerance,
-            f"時間を測った実描画が {measured_renders} 回（慣らしを除いて {measured_ticks // 2} 回の前後 {tolerance} 回のはず）",
+            type(renders) is int and renders == timed_renders and type(measured_renders) is int and measured_renders == reading.renders,
+            f"実描画の回数と、時間を測った回数が違う（全部で、実描画 {renders} 回、測った回数 {timed_renders} 回。"
+            f"慣らしを除いて、実描画した呼び出し {reading.renders} 回、測った回数 {measured_renders} 回）",
         ),
         ("updates_per_s", is_number(ups) and ups >= ups_min, f"更新が毎秒 {ups} 回（{ups_min} 回以上のはず）"),
         ("renders_per_s", is_number(rps) and rps >= rps_min, f"実描画が毎秒 {rps} 回（{rps_min} 回以上のはず）"),
@@ -337,7 +351,7 @@ def judge_probe(
         *data_reference.data_checks(result, data_tables, None, f"（数えられなかった：{data_why}）" if data_why else ""),
         # 3Dの絵。何も押さないので、車は、スタート位置のまま（向きの符号の誤りを拾うのは、走行の場面の筋書き drive）。
         *scene_checks(result, budgets, want_palette, palette_why),
-        *timing_checks(result, ticks, warmup_ticks, budgets),
+        *timing_checks(result, budgets),
     ]
 
 
@@ -368,7 +382,7 @@ def judge_drive(
         ("floor", not below, "。".join(below)),
         # 3Dの絵。車は、コーナーの中まで走っている（向きが、0、π/2、π から離れ、z が0でない）。
         *scene_checks(result, budgets, want_palette, palette_why),
-        *timing_checks(result, ticks, warmup_ticks, budgets),
+        *timing_checks(result, budgets),
     ]
 
 
@@ -674,22 +688,59 @@ def scenario_shipped(args, budgets: dict, html_sha256: str, context: dict) -> tu
     return judge_shipped(page, html_sha256, budgets), [f"canvas_ink={canvas.get('ink')}", f"canvas_colors={canvas.get('colors')}"], ""
 
 
+def measure(name: str, budgets: dict, open_once, prefix: str = "") -> tuple:
+    """処理時間と回数の線を見る筋書きを開く。毎秒の回数だけが、環境の抜けで外れたら、上限（budgets の web_rate_attempts_max）まで測り直す。
+
+    open_once は、ページの名（結果のファイルの名になる。2回目からは <名>_2、<名>_3）を受けて1度開き、(確かめ, 結果, 値の並び, 回り切れない理由)
+    を返す関数。1回でも、全部の確かめが合えば合格。測り直してよい条件（tools/frame_rate.py の頭の注）に当たらない外れ方なら、その場で、
+    その回の確かめを返す（問題あり）。上限まで測っても届かなければ、回り切れない（slow_environment）。
+    返すのは、筋書きの関数と同じ (確かめ, 最後の1行に出す値, 回り切れない理由)。値の頭に、測った回数と、全部の回の値を足す。
+    """
+    limit, tries = budgets[frame_rate.BUDGET_ATTEMPTS], []
+    while True:
+        attempt = len(tries) + 1
+        checks, result, facts, reason = open_once(name if attempt == 1 else f"{name}_{attempt}")
+        if checks is None or result is None:
+            return checks, [frame_rate.attempt_words(name, tries, prefix)] if tries else [], reason
+        reading = frame_rate.read(result)
+        tries.append((result, reading))
+        facts = [frame_rate.attempt_words(name, tries, prefix), *facts]
+        failed = [check for check, ok, _ in checks if not ok]
+        why_not = frame_rate.why_not_again(failed, result, reading, budgets)
+        if why_not:
+            if failed and set(failed) <= set(TIMING_CHECKS):
+                print(f"  web_smoke: [{name}] 外れたのは処理時間と回数の線だけ。測り直してよい条件に当たらないので、失敗とする（{why_not}）。")
+            return checks, facts, ""
+        for check, ok, message in checks:
+            if not ok:
+                print(f"  web_smoke: [{name}] {attempt} 回目：{message}。環境の抜けが {reading.env_skips} 回、アプリの抜けが {reading.app_skips} 回")
+        if attempt >= limit:
+            print(f"  web_smoke: [{name}] {limit} 回測っても、環境の抜けで、毎秒の回数の線に届かない。機械が空いているときに、もう1度回す。")
+            return None, facts, SLOW_ENVIRONMENT
+        print(f"  web_smoke: [{name}] 測り直す（{attempt + 1} 回目。{limit} 回まで）")
+
+
 def scenario_probe(args, budgets: dict, html_sha256: str, context: dict) -> tuple:
-    """回すtick数を渡して開く。処理時間と回数の線を見る。"""
-    warmup_ticks = budgets["web_probe_warmup_ticks"]
+    """回すtick数を渡して開く。処理時間と回数の線を見る。環境の抜けで、毎秒の回数だけが外れたら、測り直す（measure()）。"""
     desktop_sim = desktop_reference("probe", args.ticks)
     if desktop_sim is None:
         return None, [], "no_desktop_reference"
+    return measure("probe", budgets, lambda page_name: open_probe(page_name, args, budgets, html_sha256, context, desktop_sim))
+
+
+def open_probe(page_name: str, args, budgets: dict, html_sha256: str, context: dict, desktop_sim: dict) -> tuple:
+    """筋書き probe を1度開いて確かめる。返すのは (確かめ, 結果, 値の並び, 回り切れない理由)。"""
+    warmup_ticks = budgets["web_probe_warmup_ticks"]
     init_script = probe_script({"ticks": args.ticks, "warmup_ticks": warmup_ticks})
     # 終わった後の localStorage の中身（鍵の頭が合うもの）を、ブラウザの実行役に読ませる。道具が、保存の往復の値を自分で照らす。
-    page, result, checks, reason = open_with_probe("probe", args.timeout, init_script, html_sha256, ("--local-storage", storage_web.PREFIX))
+    page, result, checks, reason = open_with_probe(page_name, args.timeout, init_script, html_sha256, ("--local-storage", storage_web.PREFIX))
     if result is None:
-        return checks, [], reason
+        return checks, None, [], reason
     # 世界の要約に、比べ方の表に無い項目があれば、見ずに通さない（回り切れない）。
     strange = summary_fields_without_rule(result.get("sim"), desktop_sim)
     if strange:
         print(f"  web_smoke: [probe] 世界の要約に、比べ方の表（cp_core/sim.py の SUMMARY_FIELDS）に無い項目がある：{strange}")
-        return None, [], "summary_field_without_rule"
+        return None, None, [], "summary_field_without_rule"
     periods = context["periods"]
     perf = result.get("perf") if isinstance(result.get("perf"), dict) else {}
     whole = perf.get("with_warmup") if isinstance(perf.get("with_warmup"), dict) else {}
@@ -707,7 +758,7 @@ def scenario_probe(args, budgets: dict, html_sha256: str, context: dict) -> tupl
     # パレットの32色。道具が、定義データのファイルを自分で読む（ブラウザ版は、試験用データを重ねない）。
     want_palette, palette_why = scene_reference.expected_palette()
     checks = judge_probe(page, html_sha256, result, desktop_sim, args.ticks, warmup_ticks, budgets, data_tables, data_why, periods, want_palette, palette_why)
-    return checks, [fact], ""
+    return checks, result, [fact], ""
 
 
 def scenario_script(args, budgets: dict, html_sha256: str, context: dict) -> tuple:
@@ -771,21 +822,28 @@ def picture_word(result: dict, desktop: dict) -> str:
 
 
 def scenario_drive(args, budgets: dict, html_sha256: str, context: dict) -> tuple:
-    """走行の場面。走る台本を渡して開き、処理時間と回数の線と、3Dの絵を見る。台本と筋書きは、main() が先に読んで検査したもの。"""
-    scenario, script_value, script = context["drive_scenario"], context["drive_script_value"], context["drive_script"]
-    warmup_ticks = budgets["web_probe_warmup_ticks"]
+    """走行の場面。走る台本を渡して開き、処理時間と回数の線と、3Dの絵を見る。台本と筋書きは、main() が先に読んで検査したもの。
+    環境の抜けで、毎秒の回数だけが外れたら、測り直す（measure()）。"""
+    scenario = context["drive_scenario"]
     desktop = desktop_result("drive", scenario.ticks, scenario.script)
     if desktop is None:
         return None, [], "no_desktop_reference"
+    return measure("drive", budgets, lambda page_name: open_drive(page_name, args, budgets, html_sha256, context, desktop), prefix="drive_")
+
+
+def open_drive(page_name: str, args, budgets: dict, html_sha256: str, context: dict, desktop: dict) -> tuple:
+    """筋書き drive を1度開いて確かめる。返すのは (確かめ, 結果, 値の並び, 回り切れない理由)。"""
+    scenario, script_value, script = context["drive_scenario"], context["drive_script_value"], context["drive_script"]
+    warmup_ticks = budgets["web_probe_warmup_ticks"]
     init_script = probe_script({"ticks": scenario.ticks, "warmup_ticks": warmup_ticks, "script": script_value})
-    page, result, checks, reason = open_with_probe("drive", args.timeout, init_script, html_sha256)
+    page, result, checks, reason = open_with_probe(page_name, args.timeout, init_script, html_sha256)
     if result is None:
-        return checks, [], reason
+        return checks, None, [], reason
     # 世界の要約に、比べ方の表に無い項目があれば、見ずに通さない（回り切れない）。
     strange = summary_fields_without_rule(result.get("sim"), desktop["sim"])
     if strange:
         print(f"  web_smoke: [drive] 世界の要約に、比べ方の表（cp_core/sim.py の SUMMARY_FIELDS）に無い項目がある：{strange}")
-        return None, [], "summary_field_without_rule"
+        return None, None, [], "summary_field_without_rule"
     periods = context["periods"]
     perf = result.get("perf") if isinstance(result.get("perf"), dict) else {}
     whole = perf.get("with_warmup") if isinstance(perf.get("with_warmup"), dict) else {}
@@ -802,7 +860,7 @@ def scenario_drive(args, budgets: dict, html_sha256: str, context: dict) -> tupl
     )
     want_palette, palette_why = scene_reference.expected_palette()
     checks = judge_drive(page, html_sha256, result, desktop["sim"], script, scenario, warmup_ticks, budgets, periods, want_palette, palette_why)
-    return checks, [fact], ""
+    return checks, result, [fact], ""
 
 
 RUNNERS = {
@@ -830,6 +888,11 @@ def main() -> int:
         if missing_budgets:
             print(f"  web_smoke: 3Dの絵の判定の下限と余裕が、道具の値（tools/budgets.json）に無い：{missing_budgets}")
             return finish("web_smoke", INCOMPLETE, "scenarios=0 reason=no_scene_budgets")
+        # 毎秒の回数の判定に要る、測り直しの回数と上限。無ければ、判定できない。
+        missing_budgets = frame_rate.missing_budgets(budgets)
+        if missing_budgets:
+            print(f"  web_smoke: 毎秒の回数の判定の値が、道具の値（tools/budgets.json）に無い：{missing_budgets}")
+            return finish("web_smoke", INCOMPLETE, "scenarios=0 reason=no_rate_budgets")
     if "probe" in names or "script" in names or "drive" in names:
         # 世界の要約を、デスクトップ版と突き合わせる筋書き。折り返して比べる項目の、1周の長さを、道具の既定の世界から引く
         # （定義データを、アプリと同じ読み方で読む。読めなければ、回り切れない）。
@@ -905,16 +968,14 @@ def main() -> int:
     checks_total = problems_total = 0
     for name in names:
         checks, scenario_facts, reason = RUNNERS[name](args, budgets, html_sha256, context)
+        facts += scenario_facts
         if checks is None:
             states[name] = INCOMPLETE
             incomplete.append(f"{name}.{reason}")
             continue
-        facts += scenario_facts
         bad = [(check, message) for check, ok, message in checks if not ok]
         for check, message in bad:
             print(f"  web_smoke: [{name}] {message}")
-        if bad and all(check in TIMING_CHECKS for check, _ in bad):
-            print(f"  web_smoke: [{name}] 外れたのは処理時間と回数の線だけ。単独で1度回し直し、それでも外れたら失敗とする（docs/plan.md の段0の通過条件）。")
         checks_total += len(checks)
         problems_total += len(bad)
         failed += [f"{name}.{check}" for check, _ in bad]
@@ -929,6 +990,8 @@ def main() -> int:
         summary += " failed=" + ",".join(failed)
     if incomplete:
         summary += " incomplete=" + ",".join(incomplete)
+        if any(entry.endswith("." + SLOW_ENVIRONMENT) for entry in incomplete):
+            summary += f" reason={SLOW_ENVIRONMENT}"
     (WORK / "summary.json").write_text(json.dumps({"states": {n: word[s] for n, s in states.items()}, "failed": failed, "incomplete": incomplete, "html_sha256": html_sha256}, indent=1) + "\n", encoding="utf-8")
     return finish("web_smoke", max(states.values()), summary)
 

@@ -1,9 +1,10 @@
 """検証の道具を決まった順に、1本ずつ回して、表を1つ出す。分野ごとの組の表は、ここの AREAS だけに持つ。
 
-  python3 tools/verify.py --all [--selftest]                 全体の検証（check → test → fingerprint → screen-check → run
-                                                             → run --realtime → run --pack extreme → run（走る台本）→ run（壁の台本）
-                                                             → tour → export → web-smoke）
+  python3 tools/verify.py --all [--selftest]                 全体の検証（check → test → selftest-break --plant-only → fingerprint
+                                                             → screen-check → run → run --realtime → run --pack extreme
+                                                             → run（走る台本）→ run（壁の台本）→ tour → export → web-smoke）
   python3 tools/verify.py --touched [--base REV] [--selftest] 変更したファイルから触れた分野を引いて回す
+  python3 tools/verify.py --steps 名,名                      名を挙げた手順だけを、全体の検証の順に回す（名は STEPS の鍵。知らない名は2）
   python3 tools/verify.py --list                             分野ごとの組の表を出す
 
 道具は並列に回さない（out/ と dist/ を取り合う）。1つ落ちても最後まで回し、落ちたものがあれば失敗にする。
@@ -14,7 +15,8 @@
 触れた分野は申告ではなく、ファイルから引く。どの分野にも当たらないファイルは「全部」として扱う。
 分野「検証の道具と検査の決まり」に触れたときは、--selftest を付けなくても selftest-break を回す。
 終了コード：0＝計画した手順が全部0で終わった、1＝落ちた手順・回らなかった手順がある、
-2＝何も回していない（変更したファイルが無い、gitが読めない、基点が見つからない、引数が無い）。
+2＝何も回していない（変更したファイルが無い、gitが読めない、基点が見つからない、引数が無い、知らない手順の名）。
+--steps は、道具を直している途中や、壊す件（tools/selftest_break.py）で使う。区切りの検証には使わない（回さない手順がある）。
 出荷するコードとテストの全ファイルが、どれかの分野に当たることは、tools/check.py の areas の節が見張る（分野の見張り）。
 分野の行は、その分野の最初のファイルを作る区切りで足す（足さないと check が落ちる）。
 組の中身は docs/plan.md の「検証の組」の表を元にする。違えた所は、AREAS の行の注に書く。
@@ -41,16 +43,18 @@ SUMMARY_MAX = 400  # 表に出す、道具の最後の1行の長さの上限
 STEPS = {
     "check": [PY, TOOLS / "check.py"],
     "test": [PY, TOOLS / "test.py"],
+    # 壊す件の、壊す所が当たるかだけを、全部の件について見る（道具は回さない。数秒）。コードを直して古くなった件を、全件を回す前に見つける。
+    "selftest-plants": [PY, TOOLS / "selftest_break.py", "--plant-only"],
     "fingerprint": [PY, TOOLS / "fingerprint.py"],  # 指紋と、保存する項目の一覧を、ふるまいの写しと照らす
     "screen-check": [PY, TOOLS / "screen_check.py"],
     "run": [PY, TOOLS / "run.py"],
     "run-realtime": [PY, TOOLS / "run.py", "--realtime"],
     # 試験用データ（testpacks/extreme/）を重ねて回す。重ねる口と、保存の名前空間の切り替えを、毎回通す。
-    # 巡回を重ねて回すのは、車名を出す画面ができる段1。
+    # 巡回を重ねて回すのは、車名を出す画面ができる段1の「仮の画面とタイムアタック、MT」の区切り。
     "run-pack": [PY, TOOLS / "run.py", "--pack", "extreme"],
     # 走る台本の回と、壁の台本の回（段0 区切り9）。画面なしの速い経路。アプリを通して、車が走る道（変速、芝、壁、後退のギアが、
     # 仮の表示の値になる道を含む）を、毎回通す。指紋の写しと、筋書きの走行の下限を照らす。tick数は、指紋の筋書き（tools/fingerprint.py）と同じ。
-    # まだ無い手順の drive（運転役の周回。段1）とは、別の手順。
+    # まだ無い手順の drive（運転役の周回。段1の「運転役と drive」の区切り）とは、別の手順。
     "run-drive": [PY, TOOLS / "run.py", "--script", TOOLS / "input_script_drive.json", "--ticks", "900"],
     "run-wall": [PY, TOOLS / "run.py", "--script", TOOLS / "input_script_wall.json", "--ticks", "780"],
     "tour": [PY, TOOLS / "tour.py"],
@@ -87,9 +91,9 @@ AREAS = (
         # 車両モデル（段0 区切り9）。車の値（clipping_point/data/cars.json）は、下の「メインループと世界の状態」に並べてある（全部を回す）。
         "車両",
         ("clipping_point/cp_core/vehicle.py", "tests/test_vehicle.py"),
-        # 計画の表のテストの絞りは「車両、世界、指紋、セッティングの順」。セッティングの順（段1）は、まだテストが無い。作る区切りで足す。
+        # 計画の表のテストの絞りは「車両、世界、指紋、セッティングの順」。セッティングの順は、まだテストが無い。段1の「セッティングの対応」の区切りで足す。
         "vehicle or sim or fingerprint",
-        # 計画の表は run、drive。drive は段1で作る（いまは NOT_YET）。計画の表に無い run-drive と run-wall を足した（段0 区切り9）。
+        # 計画の表は run、drive。drive は段1の「運転役と drive」の区切りで作る（いまは NOT_YET）。計画の表に無い run-drive と run-wall を足した（段0 区切り9）。
         # 既定の run（入力の跡の確かめ用の台本）では、車が、ほとんど動かない。アプリを通して車が走るのは、この2つの回だけ。
         ("run", "run-drive", "run-wall", "drive"),
     ),
@@ -100,7 +104,7 @@ AREAS = (
         ("clipping_point/cp_core/track.py", "tests/test_track.py"),
         # 計画の表のテストの絞りは「コース、世界、指紋、データ」。データは、読み込み検査（datadefs）と、ファイルを読む所（data_files）。
         "track or sim or fingerprint or datadefs or data_files",
-        # 計画の表は run、tour、drive。drive は段1で作る（いまは NOT_YET）。run-drive と run-wall を足した（上の「車両」と同じ理由）。
+        # 計画の表は run、tour、drive。drive は段1の「運転役と drive」の区切りで作る（いまは NOT_YET）。run-drive と run-wall を足した（上の「車両」と同じ理由）。
         ("run", "run-drive", "run-wall", "tour", "drive"),
     ),
     Area(
@@ -112,9 +116,10 @@ AREAS = (
             "tests/test_controls.py",
         ),
         # 計画の表のテストの絞りは「操作補正、保存する項目、セッティングの順」。保存する項目（profile）は、段0 区切り7で足した。
-        # 操作補正（controls）は、最小版を、段0 区切り9で足した（本体は、段1 区切り4）。セッティングの順（段1）は、まだテストが無い。
+        # 操作補正（controls）は、最小版を、段0 区切り9で足した（本体は、段1の「操作補正とアシスト」の区切り）。
+        # セッティングの順は、まだテストが無い（段1の「セッティングの対応」の区切り）。
         "input_frame or input_script or input_pyxel or input_trace or controls or profile",
-        # 計画の表は run、drive、web-smoke。drive は段1で作る（いまは NOT_YET）。run-drive と run-wall を足した（上の「車両」と同じ理由。
+        # 計画の表は run、drive、web-smoke。drive は段1の「運転役と drive」の区切りで作る（いまは NOT_YET）。run-drive と run-wall を足した（上の「車両」と同じ理由。
         # 操作補正の、舵の上限と、後退の出入りを、アプリを通して通すのは、この2つの回）。
         ("run", "run-drive", "run-wall", "drive", "web-smoke"),
     ),
@@ -160,7 +165,7 @@ AREAS = (
         "canvas or screens or ui_check or fixtures or tour",
         # 計画の表は screen-check と tour だけ。run を残した。tour は見本データで描くので、アプリが、画面の状態の名で
         # 画面の登録を引いて、表示用の値を渡して描く道（app.py の render()）を通すのは、run だけのため。
-        # 入力で画面を進める巡回を作る段1で見直す。
+        # 入力で画面を進める巡回を作る段1の「仮の画面とタイムアタック、MT」の区切りで見直す。
         ("run", "screen-check", "tour"),
     ),
     Area(
@@ -201,22 +206,32 @@ AREAS = (
         ALL,
     ),
     Area(
+        # 計画の表の「件数の下限とふるまいの写し」。テストを1件足す（件数の下限が上がる）か、写しを取り直すだけで、selftest-break の全件
+        # （約20分）が回らないように、下の「検証の道具と検査の決まり」から分けた（段1の準備）。テストの絞りは、写しを読むテスト
+        # （指紋の写しと、保存する項目の一覧は fingerprint、正本の要約値の写しは canon_guard）。件数の下限を見るのは、全部を回した test だけ。
+        "件数の下限とふるまいの写し",
+        ("tests/count_floor.txt", "tests/snapshots/**"),
+        "fingerprint or canon_guard",
+        ("fingerprint",),
+    ),
+    Area(
         # 計画の表の「検証の道具、検査の決まり（はみ出しの検査、データの検査、見本データ）」の行。
         # 道具そのもの（tools/**）は、まとめて当てる。はみ出しの検査と見本データは、「画面（2D）」にも並べてある。
         # 指紋のテスト（tests/test_fingerprint.py）は、道具 fingerprint の関数も見るので、「メインループと世界の状態」にも、ここにも並べる。
         # 道具 run の、保存のファイルを読む関数のテスト（tests/test_run_tool.py）は、道具の側なので、ここに並べる。
         # 読み込み検査の決まり（cp_core/datadefs.py と、そのテスト。計画の表の「データの検査」）は、「メインループと世界の状態」にも、ここにも並べる。
         # 道具 check の data の節の関数のテスト（tests/test_check_tool.py）と、道具が定義データを自分で数える所のテスト
-        # （tests/test_data_reference.py）、3Dの絵の判定の関数のテスト（tests/test_scene_reference.py）は、道具の側なので、ここに並べる。
+        # （tests/test_data_reference.py）、3Dの絵の判定の関数のテスト（tests/test_scene_reference.py）、毎秒の回数の判定のテスト
+        # （tests/test_frame_rate.py）は、道具の側なので、ここに並べる。
         # 実物の定義データと試験用データ（中身の値）は、ここには並べない（値を合わせるたびに selftest-break を回さない）。
         # selftest-break の壊す件は、実物の定義データの文字を壊す所に使う。id と表示名を変えたら、壊す件も確かめる（.claude/rules/data.md）。
         "検証の道具と検査の決まり",
         (
-            "tools/**", "tests/conftest.py", "tests/count_floor.txt", "tests/snapshots/**", "tests/test_arch_guard.py",
+            "tools/**", "tests/conftest.py", "tests/test_arch_guard.py",
             "tests/test_rules_guard.py", "tests/test_canon_guard.py", "tests/test_export_inspect.py", "tests/test_verify.py",
             "tests/test_web_smoke.py", "tests/test_claude_tools.py", "tests/test_screen_tools.py", "tests/test_fingerprint.py",
             "tests/test_run_tool.py", "tests/test_check_tool.py", "tests/test_data_reference.py", "tests/test_selftest_tool.py",
-            "tests/test_scene_reference.py",
+            "tests/test_scene_reference.py", "tests/test_frame_rate.py",
             "clipping_point/cp_ui/check.py", "clipping_point/cp_ui/fixtures.py", "tests/test_ui_check.py", "tests/test_fixtures.py",
             "clipping_point/cp_core/datadefs.py", "tests/test_datadefs.py",
             "pytest.ini", "requirements-dev.txt",
@@ -286,6 +301,15 @@ def plan_for(areas: list, unknown: list, focused: bool = FOCUS_ENABLED, selftest
     if selftest or any(area.selftest for area in areas):
         plan.append((SELFTEST, list(SELFTEST_CMD)))
     return plan, "full" if full else "focused", not_yet
+
+
+def plan_steps(text: str) -> tuple:
+    """--steps の名の並び（コンマ区切り）から、回す手順を決める。返すのは (手順の一覧, 知らない名の一覧)。
+
+    順は、書いた順でなく、全体の検証の順。同じ名を2度書いても、1度だけ回す。空の名（コンマの続き、空の文字列）も、知らない名に数える。
+    """
+    names = [name.strip() for name in text.split(",")]
+    return [(name, list(cmd)) for name, cmd in STEPS.items() if name in names], [name for name in names if name not in STEPS]
 
 
 def last_line(out: str, err: str) -> str:
@@ -404,6 +428,7 @@ def main() -> int:
     mode = ap.add_mutually_exclusive_group()
     mode.add_argument("--all", action="store_true", help="全体の検証")
     mode.add_argument("--touched", action="store_true", help="変更したファイルから触れた分野を引いて回す")
+    mode.add_argument("--steps", default=None, metavar="NAMES", help=f"名を挙げた手順だけを回す（コンマ区切り。{', '.join(STEPS)}）")
     mode.add_argument("--list", action="store_true", help="分野ごとの組の表を出す")
     ap.add_argument("--base", default=None, metavar="REV", help="--touched の基点（既定は、直近の区切りのコミット）")
     ap.add_argument("--selftest", action="store_true", help="最後に selftest-break も回す")
@@ -414,6 +439,14 @@ def main() -> int:
     if args.all:
         plan, kind, not_yet = plan_for([], [], selftest=args.selftest)
         head = "mode=all"
+    elif args.steps is not None:
+        plan, strange = plan_steps(args.steps)
+        if strange:
+            print(f"  verify: 知らない手順の名：{strange}（使える名：{', '.join(STEPS)}）")
+            return finish("verify", INCOMPLETE, "mode=steps steps=0 reason=unknown_step")
+        if args.selftest:
+            plan.append((SELFTEST, list(SELFTEST_CMD)))
+        head, not_yet = "mode=steps", []
     elif args.touched:
         if not is_work_tree_root():
             return finish("verify", INCOMPLETE, "mode=touched steps=0 reason=git_failed (not the root of a git work tree)")
@@ -437,7 +470,7 @@ def main() -> int:
         plan, kind, not_yet = plan_for(areas, unknown, selftest=args.selftest)
         head = f"mode=touched({kind}) base={short} files={len(files)} areas={len(areas)} unknown={len(unknown)}"
     else:
-        return finish("verify", INCOMPLETE, "steps=0 reason=nothing_asked (--all | --touched | --list)")
+        return finish("verify", INCOMPLETE, "steps=0 reason=nothing_asked (--all | --touched | --steps | --list)")
 
     started = time.perf_counter()
     rows = run_plan(plan)

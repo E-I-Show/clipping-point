@@ -37,7 +37,7 @@ def select(js, env) -> Selected:
         state, _ = backend.probe()
         if state == PROBE_UNAVAILABLE:
             # 割り切り：試し書きが通らなかった理由（例外の型と文）は、画面にもコンソールにも出さない。
-            # 本物の通知を作る段1（画面の状態）で見直す。
+            # 本物の通知を作る段1の「仮の画面とタイムアタック、MT」の区切りで見直す。
             return Selected(MemoryBackend(), BACKEND_MEMORY, NOTICE_MEMORY_FALLBACK)
         return Selected(backend, BACKEND_WEB, "")
     directory = env.get(SAVE_DIR_ENV, "")
@@ -46,5 +46,5 @@ def select(js, env) -> Selected:
     if not os.path.isabs(directory):
         raise ValueError(f"{SAVE_DIR_ENV} must be an absolute path (pyxel.init changes the working directory)")
     # 割り切り：設計は「利用者データ用のディレクトリのファイル」。いまは、環境変数で置き場を渡されたときだけ、ファイルに持つ
-    # （デスクトップ版は、開発とテストにだけ使う。利用者のホームに、黙ってファイルを作らない）。設定の画面を作る段1で見直す。
+    # （デスクトップ版は、開発とテストにだけ使う。利用者のホームに、黙ってファイルを作らない）。段4で見直す。
     return Selected(FileBackend(directory), BACKEND_FILE, "")

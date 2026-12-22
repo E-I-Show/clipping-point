@@ -22,9 +22,11 @@ FLOW = "カメラと画面の状態"
 UI = "画面（2D）"
 WEB = "ブラウザ連携"
 LOOP = "メインループと世界の状態"
+RECORDS = "件数の下限とふるまいの写し"
 TOOLS_AREA = "検証の道具と検査の決まり"
 FULL_STEPS = [
-    "check", "test", "fingerprint", "screen-check", "run", "run-realtime", "run-pack", "run-drive", "run-wall", "tour", "export", "web-smoke",
+    "check", "test", "selftest-plants", "fingerprint", "screen-check", "run", "run-realtime", "run-pack", "run-drive", "run-wall", "tour", "export",
+    "web-smoke",
 ]
 UI_WORDS = "canvas or screens or ui_check or fixtures or tour"
 FLOW_WORDS = "camera or flow or fixtures or screens or fingerprint"
@@ -75,7 +77,7 @@ def test_verify_files_map_to_their_areas():
     assert names_of("clipping_point/cp_core/sim.py") == [LOOP]
     assert names_of("clipping_point/cp_app/app.py") == [LOOP]
     assert names_of("tools/web/webrun.js") == [TOOLS_AREA]
-    assert names_of("tests/snapshots/canon_digest.json") == [TOOLS_AREA]
+    assert names_of("tests/snapshots/canon_digest.json") == [RECORDS]
 
 
 def test_verify_screen_files_map_to_the_ui_area_and_the_checks_also_to_the_tools_area():
@@ -128,7 +130,7 @@ def test_verify_palette_mesh_and_car_shape_files_map_to_the_render_area():
     for path in ("tools/scene_reference.py", "tests/test_scene_reference.py", "tools/claude/make_palette.py"):
         assert names_of(path) == [TOOLS_AREA], path
     # 並びは、計画の表の順。
-    assert [a.name for a in verify.AREAS] == [VEHICLE, TRACK, INPUT, RENDER, FLOW, UI, WEB, LOOP, TOOLS_AREA]
+    assert [a.name for a in verify.AREAS] == [VEHICLE, TRACK, INPUT, RENDER, FLOW, UI, WEB, LOOP, RECORDS, TOOLS_AREA]
 
 
 def readers_of(needle: str) -> list:
@@ -245,15 +247,27 @@ def test_verify_save_and_rng_files_map_to_the_main_loop_area_and_the_browser_bac
 
 
 def test_verify_fingerprint_files_map_to_the_tools_area_and_the_test_to_the_world_area_too():
-    # 道具、ふるまいの写し、差し込むスクリプトは、道具の分野（selftest-break も回す）。
-    for path in (
-        "tools/fingerprint.py", "tests/snapshots/fingerprint.json", "tests/snapshots/profile_schema.json", "tools/web/block_storage.js",
-    ):
+    # 道具と、差し込むスクリプトは、道具の分野（selftest-break も回す）。
+    for path in ("tools/fingerprint.py", "tools/web/block_storage.js"):
         assert names_of(path) == [TOOLS_AREA], path
     # 指紋のテストは、世界の決定性と、道具の関数の両方を見る。
     assert names_of("tests/test_fingerprint.py") == [LOOP, TOOLS_AREA]
-    areas, unknown = verify.areas_for(["tests/snapshots/fingerprint.json"])
-    assert unknown == [] and step_names(verify.plan_for(areas, unknown)[0])[-1] == verify.SELFTEST
+
+
+def test_verify_the_count_floor_and_the_snapshots_do_not_bring_selftest_break():
+    # 計画の表の「件数の下限とふるまいの写し」。テストを1件足すか、写しを取り直すだけでは、selftest-break の全件（約20分）を回さない。
+    records = ("tests/count_floor.txt", "tests/snapshots/fingerprint.json", "tests/snapshots/profile_schema.json", "tests/snapshots/canon_digest.json")
+    for path in records:
+        assert names_of(path) == [RECORDS], path
+    areas, unknown = verify.areas_for(list(records))
+    assert [a.name for a in areas] == [RECORDS] and unknown == [] and area(RECORDS).selftest is False
+    assert step_names(verify.plan_for(areas, unknown)[0]) == FULL_STEPS  # いまは、どの分野でも全体
+    plan, kind, not_yet = verify.plan_for(areas, unknown, focused=True)
+    assert kind == "focused" and step_names(plan) == ["check", "test", "fingerprint"] and not_yet == []
+    assert plan[1][1][-2:] == ["-k", "fingerprint or canon_guard"]
+    # 道具か、道具のテストに触れれば、いままでどおり、最後に回す。
+    areas, unknown = verify.areas_for([*records, "tests/test_verify.py"])
+    assert step_names(verify.plan_for(areas, unknown)[0])[-1] == verify.SELFTEST
 
 
 def test_verify_data_files_map_to_the_main_loop_area_and_the_load_checks_to_the_tools_area_too():
@@ -301,8 +315,10 @@ def test_verify_runs_with_the_drive_script_and_the_wall_script_are_steps_of_the_
     assert "drive" in verify.NOT_YET and "run-drive" not in verify.NOT_YET and "run-wall" not in verify.NOT_YET
 
 
-def test_verify_fingerprint_is_a_step_of_the_full_verification_right_after_the_tests():
-    assert list(verify.STEPS)[:3] == ["check", "test", "fingerprint"]
+def test_verify_plant_only_and_fingerprint_are_steps_of_the_full_verification_right_after_the_tests():
+    assert list(verify.STEPS)[:4] == ["check", "test", "selftest-plants", "fingerprint"]
+    # 壊す所が当たるかだけを見る形。--plant-only を落とすと、全件（約20分）が回る。
+    assert [str(part) for part in verify.STEPS["selftest-plants"][1:]] == [str(ROOT / "tools" / "selftest_break.py"), "--plant-only"]
     assert [str(part) for part in verify.STEPS["fingerprint"][1:]] == [str(ROOT / "tools" / "fingerprint.py")]  # --update は付けない
     assert "fingerprint" not in verify.NOT_YET
 
@@ -414,8 +430,8 @@ def test_verify_focused_plan_does_not_repeat_a_word_two_areas_share():
 def test_verify_screen_check_and_tour_are_no_longer_waiting_to_be_built():
     assert "screen-check" in verify.STEPS and "tour" in verify.STEPS
     assert "screen-check" not in verify.NOT_YET and "tour" not in verify.NOT_YET
-    # 全体の検証での順：check → test → fingerprint → screen-check → run → run-realtime → run-pack → run-drive → run-wall
-    # → tour → export → web-smoke。
+    # 全体の検証での順：check → test → selftest-plants → fingerprint → screen-check → run → run-realtime → run-pack → run-drive
+    # → run-wall → tour → export → web-smoke。
     assert list(verify.STEPS) == FULL_STEPS
 
 
@@ -430,6 +446,53 @@ def test_verify_selftest_is_added_last_on_request_and_for_the_tools_area():
     assert step_names(verify.plan_for([], [], selftest=True)[0]) == [*FULL_STEPS, verify.SELFTEST]
     assert step_names(verify.plan_for([area(TOOLS_AREA)], [])[0]) == [*FULL_STEPS, verify.SELFTEST]
     assert step_names(verify.plan_for([area(UI)], [], focused=True, selftest=True)[0])[-1] == verify.SELFTEST
+
+
+# --- 名を挙げた手順だけを回す（--steps） ---
+def test_verify_named_steps_run_in_the_order_of_the_full_verification_and_once_each():
+    plan, strange = verify.plan_steps("tour, check,screen-check,check")
+    assert step_names(plan) == ["check", "screen-check", "tour"] and strange == []
+    assert [cmd for _, cmd in plan] == [verify.STEPS[name] for name in ("check", "screen-check", "tour")]  # コマンドは、全体の検証と同じ
+    assert plan[0][1] is not verify.STEPS["check"]  # 表の並びを、そのまま渡さない（書き換えが、表へ戻らない）
+    everything, strange = verify.plan_steps(",".join(FULL_STEPS))
+    assert step_names(everything) == FULL_STEPS and strange == []
+
+
+@pytest.mark.parametrize("text, strange", [("check,web_smoke", ["web_smoke"]), ("", [""]), ("check,,tour", [""]), ("drive", ["drive"]), ("selftest-break", ["selftest-break"])])
+def test_verify_unknown_named_steps_are_reported_not_skipped(text, strange):
+    # まだ無い手順（NOT_YET）も、知らない名。selftest-break は、--selftest で足す。
+    assert verify.plan_steps(text)[1] == strange
+
+
+def run_main(monkeypatch, capsys, tmp_path, argv: list, outcomes: dict) -> tuple:
+    """verify の main() を、道具を回さずに回す。outcomes は、手順の名ごとの終了コード（無ければ0）。返すのは (終了コード, 最後の1行, 回した手順の名)。"""
+    names = {str(cmd[1:]): name for name, cmd in [*verify.STEPS.items(), (verify.SELFTEST, verify.SELFTEST_CMD)]}
+    ran = []
+
+    def fake_plan(plan):
+        ran.extend(name for name, _ in plan)
+        assert all(names[str(cmd[1:])] == name for name, cmd in plan)
+        return [{"step": name, "exit": outcomes.get(name, 0), "seconds": 1.0, "summary": ""} for name, _ in plan]
+
+    monkeypatch.setattr(verify, "run_plan", fake_plan)
+    monkeypatch.setattr(verify, "OUT", tmp_path)
+    monkeypatch.setattr("sys.argv", ["verify.py", *argv])
+    code = verify.main()
+    return code, capsys.readouterr().out.strip().splitlines()[-1], ran
+
+
+def test_verify_steps_mode_says_so_and_counts_like_the_full_verification(monkeypatch, capsys, tmp_path):
+    code, line, ran = run_main(monkeypatch, capsys, tmp_path, ["--steps", "tour,check"], {})
+    assert code == 0 and ran == ["check", "tour"] and line.startswith("verify: OK mode=steps steps=2 ok=2 failed=0 seconds=") and "not_yet" not in line
+    code, line, ran = run_main(monkeypatch, capsys, tmp_path, ["--steps", "check,run,tour"], {"run": 2, "tour": "not-run"})
+    assert code == 1 and "mode=steps steps=3 ok=1 failed=2 failed_steps=run,tour" in line
+    code, line, ran = run_main(monkeypatch, capsys, tmp_path, ["--steps", "check", "--selftest"], {})
+    assert code == 0 and ran == ["check", verify.SELFTEST]
+    # 知らない名が1つでもあれば、何も回さずに2。
+    code, line, ran = run_main(monkeypatch, capsys, tmp_path, ["--steps", "check,nope"], {})
+    assert code == 2 and ran == [] and line == "verify: INCOMPLETE mode=steps steps=0 reason=unknown_step"
+    code, line, ran = run_main(monkeypatch, capsys, tmp_path, ["--all"], {})
+    assert code == 0 and ran == FULL_STEPS and f"mode=all steps={len(FULL_STEPS)} ok={len(FULL_STEPS)} failed=0" in line
 
 
 # --- 落ちた手順の数え方 ---
