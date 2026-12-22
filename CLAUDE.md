@@ -64,7 +64,7 @@ Pyxel 3.0の3D機能（Pyxel Cube）で作る、初代PS時代風ローポリゴ
 
 | すること | コマンド |
 | --- | --- |
-| 全体の検証（約150秒。check → test → selftest-break --plant-only → fingerprint → screen-check → run → run --app-default → run --realtime → run --pack extreme → run（走る台本）→ run（壁の台本）→ tour → export → web-smoke。`--selftest` を付けると約30分） | `python3 tools/verify.py --all [--selftest]` |
+| 全体の検証（約3分。check → test → selftest-break --plant-only → fingerprint → screen-check → run → run --app-default → run --realtime → run --pack extreme → run（走る台本）→ run（壁の台本）→ tour → export → web-smoke。`--selftest` を付けると約30分） | `python3 tools/verify.py --all [--selftest]` |
 | 変更したファイルから触れた分野を引いて回す（基点の既定は、直近の区切りのコミット） | `python3 tools/verify.py --touched [--base REV]` |
 | 名を挙げた手順だけを回す（途中の確かめ用。区切りの検証には使わない） | `python3 tools/verify.py --steps 名,名` |
 | 分野ごとの組の表を出す | `python3 tools/verify.py --list` |
@@ -185,7 +185,7 @@ Pyxel 3.0の3D機能（Pyxel Cube）で作る、初代PS時代風ローポリゴ
 | `.claude/rules/web.md` | ブラウザ連携（`cp_app/web_bridge.py`）、ブラウザの実行役とランタイムの写し（`tools/web/`）、そのテスト |
 | `.claude/rules/web-smoke.md` | ブラウザ版の煙テストの筋書きと線（`tools/web_smoke.py`）、毎秒の回数の判定（`tools/frame_rate.py`）、そのテスト |
 | `.claude/rules/input.md` | 入力フレームと台本（`cp_core/input_frame.py`、`input_script.py`）、入力アダプタ、直読み、入力の跡（`cp_app/input_pyxel.py`、`input_web.py`、`input_trace.py`）、台本からの参照（`tools/input_reference.py`）、偽のコントローラー、そのテスト |
-| `.claude/rules/controls.md` | 操作補正（`cp_core/controls.py`、`data/assists.json`）、走らせ方と開始の指定（`cp_core/options.py`）、そのテスト |
+| `.claude/rules/controls.md` | 操作補正とアシスト（`cp_core/controls.py`、`assist.py`、`data/assists.json`）、走らせ方と開始の指定（`cp_core/options.py`）、挙動の場面を回す部品（`tests/control_rig.py`）、そのテスト |
 | `.claude/rules/save.md` | 保存の口と保存する項目（`cp_core/storage.py`、`profile.py`）、保存先と、保存先を選ぶ所（`cp_app/storage_file.py`、`storage_web.py`、`storage_select.py`）、保存先に触れると例外にするスクリプト（`tools/web/block_storage.js`）、そのテスト |
 | `.claude/rules/data.md` | 定義データの読み込み検査（`cp_core/datadefs.py`）、ファイルを読む所（`cp_app/data_files.py`）、実物の定義データ（`clipping_point/data/`）、そのテスト |
 | `.claude/rules/packs.md` | 試験用データ（`testpacks/`）と、重ね方（`cp_core/datadefs.py`、`cp_app/data_files.py`） |

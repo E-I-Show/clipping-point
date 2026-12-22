@@ -11,7 +11,7 @@ from cp_core.flow import PERF_FIELDS, PERF_NOT_MEASURED, SCREEN_NAMES, START_SCR
 from cp_core.input_frame import NEUTRAL, InputFrame
 from cp_core.vehicle import REVERSE
 
-CAR = CarView(speed_kmh=87, gear=3, rpm=5200, x_dm=1234, z_dm=-56, surface="asphalt")
+CAR = CarView(speed_kmh=87, gear=3, rpm=5200, x_dm=1234, z_dm=-56, surface="asphalt", abs_active=False, tcs_active=True, counter=False)
 # 処理時間の値。更新1回が平均0.3 ms、最大1.2 ms。実描画1回が平均2.4 ms、最大4.1 ms。毎秒60回と30回。起動に1.2秒。PAGE は、測れていない。
 PERF = PerfView(3, 12, 24, 41, 600, 300, 12, None)
 
@@ -157,20 +157,21 @@ def test_flow_perf_view_does_not_raise_on_a_value_beyond_the_digits(field):
 
 
 # --- 車の値（表示用の値の一部） ---
-def test_flow_car_view_holds_integers_and_the_surface_name_only():
-    assert [field.name for field in dataclasses.fields(CarView)] == ["speed_kmh", "gear", "rpm", "x_dm", "z_dm", "surface"]
-    assert dataclasses.astuple(CAR) == (87, 3, 5200, 1234, -56, "asphalt")
-    assert all(type(value) in (int, str) for value in dataclasses.astuple(CAR))
-    assert CarView(0, REVERSE, 0, 0, 0, "grass").gear == -1  # 後退のギアは −1。位置は、負も、0もある
+def test_flow_car_view_holds_integers_the_surface_name_and_the_three_marks_only():
+    names = ["speed_kmh", "gear", "rpm", "x_dm", "z_dm", "surface", "abs_active", "tcs_active", "counter"]
+    assert [field.name for field in dataclasses.fields(CarView)] == names
+    assert dataclasses.astuple(CAR) == (87, 3, 5200, 1234, -56, "asphalt", False, True, False)
+    assert [type(value) for value in dataclasses.astuple(CAR)] == [int] * 5 + [str] + [bool] * 3
+    assert dataclasses.replace(CAR, speed_kmh=0, gear=REVERSE, x_dm=0).gear == -1  # 後退のギアは −1。位置は、負も、0もある
     assert (flow.KMH_PER_M_S, flow.DM_PER_M) == (3.6, 10)
 
 
 @pytest.mark.parametrize("change", [
     {"speed_kmh": 87.5}, {"speed_kmh": True}, {"gear": 3.0}, {"gear": "R"}, {"rpm": 5200.0}, {"rpm": None},
-    {"x_dm": 123.4}, {"z_dm": "-5.6"}, {"x_dm": False},
+    {"x_dm": 123.4}, {"z_dm": "-5.6"}, {"x_dm": False}, {"abs_active": 1}, {"tcs_active": None}, {"counter": 0.4},
 ])
-def test_flow_car_view_rejects_values_that_are_not_integers(change):
-    # 小数を、そのまま渡さない（丸めるのは、世界から作る所の1か所）。
+def test_flow_car_view_rejects_values_of_another_type(change):
+    # 小数を、そのまま渡さない（丸めるのは、世界から作る所の1か所）。作動の印は、真偽だけ（緩和の強さなどの数を、渡さない）。
     with pytest.raises(TypeError):
         dataclasses.replace(CAR, **change)
 
@@ -184,8 +185,18 @@ def test_flow_car_view_rejects_values_out_of_range(change):
 def test_flow_car_view_of_the_world_at_the_start():
     sim = input_reference.make_sim()
     view = car_view(sim)
-    assert view == CarView(speed_kmh=0, gear=1, rpm=850, x_dm=600, z_dm=0, surface="asphalt")
+    assert view == CarView(speed_kmh=0, gear=1, rpm=850, x_dm=600, z_dm=0, surface="asphalt", abs_active=False, tcs_active=False, counter=False)
     assert sim.summary() == input_reference.make_sim().summary()  # 世界は、書き換えない
+
+
+@pytest.mark.parametrize("name", ["abs_active", "tcs_active", "counter"])
+def test_flow_car_view_takes_each_mark_from_the_last_command_of_the_world(name):
+    sim = input_reference.make_sim()
+    sim.command = sim.command._replace(**{name: True})
+    view = car_view(sim)
+    assert {mark: getattr(view, mark) for mark in ("abs_active", "tcs_active", "counter")} == {
+        "abs_active": name == "abs_active", "tcs_active": name == "tcs_active", "counter": name == "counter",
+    }
 
 
 def test_flow_car_view_rounds_the_speed_to_whole_kmh_and_the_position_to_tenths_of_a_metre():

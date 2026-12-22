@@ -62,13 +62,18 @@ def _placeholder(variant: str) -> PlaceholderView:
             steer_analog=-1.0, steer_digital=-1, throttle_analog=1.0, throttle_digital=1, brake_analog=1.0, brake_digital=1,
             held=frozenset(BUTTONS), pressed=frozenset(BUTTONS),
         )
-        # 車の値は、桁をいっぱいに使う。ギアは後退（R）。位置は、コースの座標の上限の、負の側。路面は、いちばん長い名。
+        # 車の値は、桁をいっぱいに使う。ギアは後退（R）。位置は、コースの座標の上限の、負の側。路面は、いちばん長い名。作動の印は、3つとも出す。
         far = farthest_position_dm()
-        car = CarView(speed_kmh=FASTEST_KMH, gear=REVERSE, rpm=HIGHEST_RPM, x_dm=far, z_dm=far, surface=longest_surface())
+        car = CarView(
+            speed_kmh=FASTEST_KMH, gear=REVERSE, rpm=HIGHEST_RPM, x_dm=far, z_dm=far, surface=longest_surface(),
+            abs_active=True, tcs_active=True, counter=True,
+        )
         return PlaceholderView(tick=BIGGEST_COUNT, renders=BIGGEST_COUNT, frame=frame, notice=longest_notice(), car=car, perf=_perf(variant))
-    # ふつうの値は、知らせが無い（保存先が使えて、保存が読めた起動）。車は、舗装の上を、3速で走っている。
+    # ふつうの値は、知らせが無い（保存先が使えて、保存が読めた起動）。車は、舗装の上を、3速で走っている。作動の印は、無い。
     frame = InputFrame(steer_analog=0.5, steer_digital=1, throttle_analog=0.3, throttle_digital=1, held=frozenset({"up", "confirm"}))
-    car = CarView(speed_kmh=87, gear=3, rpm=5200, x_dm=1234, z_dm=-56, surface=SURFACE_ASPHALT)
+    car = CarView(
+        speed_kmh=87, gear=3, rpm=5200, x_dm=1234, z_dm=-56, surface=SURFACE_ASPHALT, abs_active=False, tcs_active=False, counter=False,
+    )
     return PlaceholderView(tick=120, renders=60, frame=frame, notice="", car=car, perf=_perf(variant))
 
 

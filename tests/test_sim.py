@@ -222,7 +222,7 @@ def test_sim_summary_is_a_copy_not_the_state():
 def test_sim_two_worlds_with_the_same_steps_agree():
     a, b = make(), make()
     for index in range(600):
-        frame = LEFT if index % 7 == 0 else GAS if index % 3 else NEUTRAL
+        frame = LEFT if index % 70 < 10 else NEUTRAL if index % 30 == 0 else GAS  # ペダルのキーは、踏み切るまでに0.28秒かかる
         a.step(frame)
         b.step(frame)
     assert a.summary() == b.summary()
@@ -457,7 +457,7 @@ def test_sim_surface_grip_follows_the_surface_one_tick_later(monkeypatch):
     car_step = vehicle.Car.step
 
     def recording_step(car, steer, throttle, brake, mu, **ground):
-        assert set(ground) == {"wheel_mu", "wheel_bump", "roll_extra", "slope_long", "slope_lat"}  # 倍率2つは、まだ渡さない（既定の1）
+        assert set(ground) == {"wheel_mu", "wheel_bump", "roll_extra", "slope_long", "slope_lat", "rear_brake_scale"}  # 空気抵抗の倍率は、まだ渡さない（既定の1）
         given.append((mu, ground["wheel_mu"], ground["wheel_bump"], ground["roll_extra"]))
         car_step(car, steer, throttle, brake, mu, **ground)
 
@@ -489,8 +489,9 @@ def test_sim_wheels_on_the_two_sides_of_an_edge_get_their_own_surface():
         place(sim, 100.0, lateral, turn=turn)
         assert sim.wheel_surfaces == want == wheel_names(sim), (lateral, turn)
         assert (sim.mu, sim.wheel_mu, sim.wheel_bump, sim.roll_extra) == ground_of(want)
-    # 左の輪だけを芝に乗せて、ブレーキを踏む。右の輪のほうが強く止まり、車の向きは、右（負）へ回る。
-    sim = make()
+    # 左の輪だけを芝に乗せて、ブレーキを踏む。右の輪のほうが強く止まり、車の向きは、右（負）へ回る。アシストOFF（ONは、芝の輪に合わせて
+    # ブレーキを絞るので、左右の差が小さく、ほとんど回らない。その線は tests/test_control_scenes.py）。
+    sim = Sim(0, game_data(), CAR_ID, TRACK_ID, input_reference.tool_options(assist=False))
     place(sim, 100.0, 6.0, speed=20.0)
     run(sim, BRAKE, 20)
     assert sim.car.yaw_rate < -0.02
@@ -597,21 +598,43 @@ def test_sim_controls_get_the_surface_grip_too(monkeypatch):
     seen = []
     step = controls.step
 
-    def recording(params, state, frame, speed, gear, max_steer, wheelbase, peak_slip, tire_mu, surface_mu):
-        seen.append((speed, gear, max_steer, wheelbase, peak_slip, tire_mu, surface_mu))
-        return step(params, state, frame, speed, gear, max_steer, wheelbase, peak_slip, tire_mu, surface_mu)
+    def recording(params, state, frame, car, spec, surface_mu):
+        seen.append((params, state, car, spec, car.speed, surface_mu))
+        return step(params, state, frame, car, spec, surface_mu)
 
     monkeypatch.setattr(controls, "step", recording)
     sim = make()
     place(sim, 20.0, 10.0, speed=12.0)  # 芝の上
-    spec = sim.spec
     sim.step(GAS)
-    assert seen == [(12.0, sim.car.gear, spec.max_steer, spec.wheelbase, spec.peak_slip, spec.tire_mu, GRASS_MU)]
+    assert seen == [(sim.control_params, sim.control, sim.car, sim.spec, 12.0, GRASS_MU)]
     # 左の輪だけが芝なら、4輪の平均（車の中心の所の路面の値ではない）。
     place(sim, 20.0, 5.9, speed=12.0)
     assert sim.surface == "asphalt"
     sim.step(GAS)
     assert seen[1][-1] == pytest.approx(0.5 * (ASPHALT_MU + GRASS_MU))
+
+
+def test_sim_gives_the_whole_command_to_the_car_and_keeps_the_last_one(monkeypatch):
+    # 後輪ブレーキの倍率も、車へ渡す（渡し忘れると、アシストが絞ったつもりで、後輪が効いたまま、旋回中のブレーキで巻き込む）。
+    given = []
+    car_step = vehicle.Car.step
+
+    def recording_step(car, steer, throttle, brake, mu, **ground):
+        given.append((steer, throttle, brake, ground["rear_brake_scale"]))
+        car_step(car, steer, throttle, brake, mu, **ground)
+
+    monkeypatch.setattr(vehicle.Car, "step", recording_step)
+    sim = make()
+    assert sim.command is controls.IDLE
+    place(sim, 40.0, -5.0, speed=30.0)
+    commands = []
+    for index in range(100):
+        sim.step(InputFrame(steer_analog=1.0) if index < 40 else InputFrame(steer_analog=1.0, brake_analog=1.0))
+        commands.append(sim.command)
+    assert given == [command[:4] for command in commands]
+    assert min(command.rear_brake for command in commands) < 0.8 and any(command.abs_active for command in commands)  # 後輪が横に使われて、倍率が下がった
+    place(sim, 40.0, 0.0)
+    assert sim.command is controls.IDLE  # 車を置き直すと、何もしない指令に戻る
 
 
 # --- 壁 ---

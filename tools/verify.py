@@ -96,9 +96,11 @@ AREAS = (
         "車両",
         # 挙動の場面と、グラベルからの脱出のテスト（tests/test_vehicle_handling.py）は、段1の「車両モデル」で足した。
         # 車の項目の固定の写し（tests/reference_cars.py）は、参照値のテストが使う（下の「コース」にも並べてある）。
-        ("clipping_point/cp_core/vehicle.py", "tests/test_vehicle.py", "tests/test_vehicle_handling.py", "tests/reference_cars.py"),
+        # 場面を回す部品（tests/control_rig.py）は、円に乗せる運転を、ここの場面のテストと、下の「操作補正と入力」の場面のテストが使う。
+        ("clipping_point/cp_core/vehicle.py", "tests/test_vehicle.py", "tests/test_vehicle_handling.py", "tests/reference_cars.py", "tests/control_rig.py"),
         # 計画の表のテストの絞りは「車両、世界、指紋、セッティングの順」。セッティングの順は、まだテストが無い。段1の「セッティングの対応」の区切りで足す。
-        "vehicle or sim or fingerprint",
+        # 操作補正の場面（control_scenes）を足した。車両の式を変えると、その合格の線も動く。
+        "vehicle or sim or fingerprint or control_scenes",
         # 計画の表は run、drive。drive は段1の「運転役と drive」の区切りで作る（いまは NOT_YET）。計画の表に無い run-drive と run-wall を足した（段0 区切り9）。
         # 既定の run（入力の跡の確かめ用の台本）では、車が、ほとんど動かない。アプリを通して車が走るのは、この2つの回だけ。
         ("run", "run-drive", "run-wall", "drive"),
@@ -122,16 +124,16 @@ AREAS = (
         "操作補正と入力",
         (
             "clipping_point/cp_core/input_frame.py", "clipping_point/cp_core/input_script.py", "clipping_point/cp_core/controls.py",
-            "clipping_point/cp_core/options.py",
+            "clipping_point/cp_core/assist.py", "clipping_point/cp_core/options.py",
             "clipping_point/cp_app/input_pyxel.py", "clipping_point/cp_app/input_trace.py",
             "tests/test_input_frame.py", "tests/test_input_script.py", "tests/test_input_pyxel.py", "tests/test_input_trace.py",
-            "tests/test_controls.py", "tests/test_options.py",
+            "tests/test_controls.py", "tests/test_control_scenes.py", "tests/control_rig.py", "tests/test_options.py",
         ),
         # 計画の表のテストの絞りは「操作補正、保存する項目、セッティングの順」。保存する項目（profile）は、段0 区切り7で足した。
-        # 操作補正（controls）は、最小版を、段0 区切り9で足した（本体は、段1の「操作補正とアシスト」の区切り）。
+        # 操作補正の式（controls）と、挙動の場面（control_scenes）は、段1 区切り3で、本体にした。アシスト（assist）の式のテストは、controls の中。
         # セッティングの順は、まだテストが無い（段1の「セッティングの対応」の区切り）。
-        # 走らせ方と開始の指定（options）は、段1の「操作補正とアシスト」の区切りで足した。
-        "input_frame or input_script or input_pyxel or input_trace or controls or options or profile",
+        # 走らせ方と開始の指定（options）は、段1 区切り3で足した。
+        "input_frame or input_script or input_pyxel or input_trace or controls or control_scenes or options or profile",
         # 計画の表は run、drive、web-smoke。drive は段1の「運転役と drive」の区切りで作る（いまは NOT_YET）。run-drive と run-wall を足した（上の「車両」と同じ理由。
         # 操作補正の、舵の上限と、後退の出入りを、アプリを通して通すのは、この2つの回）。run-default は、アプリの既定の走らせ方を通す、ただ1つの回。
         ("run", "run-default", "run-drive", "run-wall", "drive", "web-smoke"),
@@ -186,7 +188,7 @@ AREAS = (
             "tests/test_canvas.py", "tests/test_screens.py", "tests/test_ui_check.py", "tests/test_fixtures.py", "tests/test_tour.py",
             "tests/test_digits.py",
         ),
-        # 大きい数字（digits）は、段1の「操作補正とアシスト」の区切りで足した。
+        # 大きい数字（digits）は、段1 区切り3で足した。
         "canvas or screens or ui_check or fixtures or tour or digits",
         # 計画の表は screen-check と tour だけ。run を残した。tour は見本データで描くので、アプリが、画面の状態の名で
         # 画面の登録を引いて、表示用の値を渡して描く道（app.py の render()）を通すのは、run だけのため。

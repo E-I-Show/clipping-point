@@ -35,7 +35,7 @@ paths:
 - 車の値の型と、鍵の意味：`CarSpec` の注。表の定義は `cp_core/datadefs.py` の `CAR_FIELDS`
 - 状態（位置、向き、世界座標の速度、ヨーレート、実舵角、ならした車体加速度、ギア、回転数、変速の残りのtick数 `shift_left`、過給 `boost`）：`Car` の属性。まとめて比べるのは `Car.state()`
 - 変速の口：`shift_up()`、`shift_down()`、`shift_to_reverse()`（1速で、変速中でなければ受ける）、`shift_to_forward()`。受けたら True
-- 出す量（段1の操作補正とアシストが使う）：`wheel_util`（前後の使用率）、`wheel_sy`（横の使用率）、`body_slip`、`yaw_err`。輪の並びは `WHEELS`
+- 出す量（カウンターの緩和とアシストが使う）：`wheel_util`（前後の使用率）、`wheel_sy`（横の使用率）、`body_slip`、`yaw_err`。輪の並びは `WHEELS`
 - 後退のギアの番号：`REVERSE`（−1）。重力加速度：`GRAVITY`
 - 最高段の検査の比（上限の回転数に達する速さ ÷ 釣り合いの速さ）：`top_gear_share(車の項目)`
 - 設計の表の値からの幅（テストが使う）：`tools/budgets.json` の `vehicle_` で始まる値
@@ -51,7 +51,7 @@ paths:
 ## テストと道具
 
 - テスト `tests/test_vehicle.py`：性質（設計の表との近さ、止まること、運動エネルギーが増えない、AT、後退）は4台で、参照値は固定の写しで見る。過給、路面と傾きの口、範囲の外、矛盾の検査。
-- テスト `tests/test_vehicle_handling.py`：挙動の場面（段1の設計の「挙動の課題」）と、グラベルからの脱出（詰み）。線を緩めて通さない。
+- テスト `tests/test_vehicle_handling.py`：挙動の場面（段1の設計の「挙動の課題」）と、グラベルからの脱出（詰み。アシストONとOFF）。線を緩めて通さない。
 - 道具 selftest-break の `test_vehicle_` で始まる件。
 - 道具 `python3 tools/check.py --only data`：車の値の矛盾（`check_data_car_` で始まる壊す件）。
 

@@ -63,7 +63,7 @@ def capped_tenths(value, whole_digits: int):
 
 @dataclass(frozen=True)
 class CarView:
-    """仮の表示の、車の値（表示用の値の一部）。整数と文字列だけ。作るときに、型と範囲を検査する。世界から作るのは car_view()。"""
+    """仮の表示の、車の値（表示用の値の一部）。整数、文字列、真偽だけ。作るときに、型と範囲を検査する。世界から作るのは car_view()。"""
 
     speed_kmh: int  # 速度（km/h）。0以上
     gear: int  # ギア。後退は −1（表示は R）。前進は1〜。0は無い
@@ -71,8 +71,14 @@ class CarView:
     x_dm: int  # 位置の x（0.1 m 刻み。1234 は 123.4 m）
     z_dm: int  # 位置の z（0.1 m 刻み）
     surface: str  # 路面の種類（cp_core.track の SURFACES のどれか）
+    abs_active: bool  # アシストが、ブレーキを絞っている
+    tcs_active: bool  # アシストが、アクセルを絞っている
+    counter: bool  # カウンターの緩和で、舵の上限を広げている
 
     def __post_init__(self) -> None:
+        for name in ("abs_active", "tcs_active", "counter"):
+            if type(getattr(self, name)) is not bool:
+                raise TypeError(f"{name}={getattr(self, name)!r} must be bool")
         _count("speed_kmh", self.speed_kmh)
         if _whole("gear", self.gear) == 0:
             raise ValueError("gear=0 is not a gear (reverse is -1, forward gears start at 1)")
@@ -87,8 +93,9 @@ def car_view(sim) -> CarView:
     """世界（cp_core.sim の Sim）の、いまの状態から、仮の表示の車の値を作る。世界は、書き換えない。
 
     速度は km/h の整数、位置は 0.1 m 刻みの整数に丸める。後退のギア、芝の上、壁に当たっている間も、作れる。
+    作動の印（ABS、TCS、カウンター）は、直近のtickの、操作補正の指令（Sim.command）から取る。
     """
-    car = sim.car
+    car, command = sim.car, sim.command
     return CarView(
         speed_kmh=round(car.speed * KMH_PER_M_S),
         gear=car.gear,
@@ -96,6 +103,9 @@ def car_view(sim) -> CarView:
         x_dm=round(car.x * DM_PER_M),
         z_dm=round(car.z * DM_PER_M),
         surface=sim.surface,
+        abs_active=command.abs_active,
+        tcs_active=command.tcs_active,
+        counter=command.counter,
     )
 
 

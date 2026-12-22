@@ -39,7 +39,7 @@ paths:
 - 輪ごとの路面の種類（運転役と音が読む）：`Sim.wheel_surfaces`（並びは `vehicle.WHEELS`）。路面の高さと、傾きの角度（描画が読む。前が高い、左が高い、が正）：`Sim.height`、`pitch`、`roll`
 - 車を置き直す口（テストと道具用）：`Sim.place_car(x, z, 向き, 速さ)`。コース中央へ戻した回数：`Sim.recoveries`
 - 周回、門、ラップ：`Sim.laps`。直近のtickの出来事：`Sim.lap_events`
-- 走らせ方：`Sim.options`（要約には入れない。結果の `start` が、ここから取る）。操作補正の値：`Sim.control_params`
+- 走らせ方：`Sim.options`（要約には入れない。結果の `start` が、ここから取る）。操作補正の値：`Sim.control_params`。直近のtickの指令（車へ渡した量と、作動の印。要約には入れない）：`Sim.command`
 - 乱数の用途の名：`rng.py` の `PURPOSES`。世界の種と、既定の車とコースの id：`cp_app/app.py` の `WORLD_SEED`、`CAR_ID`、`TRACK_ID`
 
 ## Xを足したらYも

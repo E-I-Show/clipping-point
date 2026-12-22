@@ -8,7 +8,7 @@
 世界の式か、車、コース、操作補正の値を変えて、台本が成り立たなくなった時（指紋の筋書きの、走行の下限を満たさない）に、作り直す。
 作り直したら、指紋の写しを取り直す（単独のコミット）。自動の運転役の先取りではない。段1の「運転役と drive」の区切りで、運転役の周回に置き換える。
 走る台本（900 tick）：簡単な追従で、世界を回しながら作る。
-  舵       中心線からのずれと、向きの差と、先の曲率から、舵角を決めて、操作補正の舵の上限で割って、舵のアナログ値にする
+  舵       中心線からのずれと、向きの差と、先の曲率から、舵角を決めて、操作補正の舵の上限で割って、遊びの分を足して、舵のアナログ値にする
   ペダル   先の曲率から、曲がれる速さを決めて、そこまでに落とせる速さを超えていれば、ブレーキ。足りなければ、アクセル
   入力は、STEP_TICKS ごとに決め、舵は STEER_STEP、ペダルは PEDAL_STEP の段に丸める。丸めは、回しながら掛ける
   （世界へ渡すのは、丸めた後の入力。回した後で丸めると、書き出した台本は、別の走りになる）。
@@ -58,11 +58,11 @@ WALL_PHASES = (
     (105, {"throttle_analog": 0.4, "steer_digital": 1}),  # 左へ切って、左の壁のほうを向く（向きが、約90度変わる）
     (70, {"throttle_analog": 0.5}),  # そのまま、芝を渡って、壁に正面から当たる
     (40, {"brake_digital": 1}),  # 止まる
-    (45, {"brake_digital": 1}),  # 止まったまま、ブレーキを押し続けて、後退に入る
-    (140, {"brake_digital": 1, "steer_digital": 1}),  # 後ろへ進みながら、左へ切る（車体の向きは、右へ回って、コースの向きへ戻る）
+    (90, {"brake_digital": 1}),  # 止まったまま、ブレーキを押し続けて、後退に入り、まっすぐ下がる
+    (100, {"brake_digital": 1, "steer_digital": 1}),  # 後ろへ進みながら、左へ切る（車体の向きは、右へ回って、コースの向きへ戻る）
     (60, {"throttle_digital": 1}),  # アクセルで止まって、前進へ戻る
-    (60, {"throttle_analog": 0.5, "steer_analog": -0.2}),  # 少し右へ切って、向きを合わせる
-    (180, {"throttle_analog": 0.8}),  # コースを、前へ進む
+    (60, {"throttle_analog": 0.5, "steer_analog": -0.3}),  # 少し右へ切って、向きを合わせる
+    (175, {"throttle_analog": 0.8}),  # コースを、前へ進む
 )
 
 
@@ -95,8 +95,10 @@ def follow(sim) -> dict:
         - math.atan(LATERAL_GAIN * here.lateral / max(speed, LATERAL_SPEED_FLOOR_M_S))
         + spec.wheelbase * ahead
     )
-    limit = controls.steer_limit(params.analog_ka, params.analog_km, params, speed, spec.max_steer, spec.wheelbase, spec.peak_slip, spec.tire_mu, sim.mu)
-    steer = stepped(angle / limit, STEER_STEP, -1.0, 1.0)
+    share = angle / controls.steer_limit(params.analog_ka, params.analog_km, params, speed, spec, sim.mu)
+    # 操作補正は、遊びの外から全倒しの線までを、0〜1に伸ばす。その逆算（応答カーブは直線。道具の走らせ方の段階1）。
+    stick = math.copysign(params.stick_dead + min(abs(share), 1.0) * (params.steer_full - params.stick_dead), share)
+    steer = stepped(stick, STEER_STEP, -1.0, 1.0)
     # --- ペダル ---
     allowed = SPEED_CAP_M_S
     distance = 0.0

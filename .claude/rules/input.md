@@ -17,7 +17,7 @@ paths:
 
 # 入力の取り込み（入力フレーム、台本、入力アダプタ、直読み）
 
-操作補正は `.claude/rules/controls.md`。
+遊びの除去、応答カーブ、扱いの決めを含む操作補正は `.claude/rules/controls.md`。
 
 ## 約束
 

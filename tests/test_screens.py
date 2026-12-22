@@ -23,7 +23,7 @@ EVERYTHING = InputFrame(
     held=frozenset(BUTTONS), pressed=frozenset(BUTTONS),
 )
 # ふつうの車の値と、いちばん長くなる車の値（見本データの極端な値と同じ）。
-CAR = CarView(speed_kmh=87, gear=3, rpm=5200, x_dm=1234, z_dm=-56, surface="asphalt")
+CAR = CarView(speed_kmh=87, gear=3, rpm=5200, x_dm=1234, z_dm=-56, surface="asphalt", abs_active=False, tcs_active=False, counter=False)
 FAR_CAR = fixtures.build("placeholder", "extreme").car
 # ふつうの処理時間の値と、いちばん長くなる処理時間の値（見本データの極端な値と同じ）。
 PERF = PerfView(3, 12, 24, 41, 600, 300, 12, None)
@@ -35,7 +35,7 @@ PERF_AT, INPUT_AT, HELD_AT, CAR_AT = 3, 5, 6, 7
 CLEAR_TOP, CLEAR_BOTTOM = 44, 190
 # 下の帯の肩。ここに挙げた囲みだけが、CLEAR_BOTTOM より上へ、この範囲（左端, 上端, 右端, 下端）の内で、上がってよい。
 # 空けておくのは、y が44〜170の全幅と、170〜190の真ん中（x が68〜252）。
-SHOULDERS = {"speed": (252, 170, SCREEN_W, CLEAR_BOTTOM)}
+SHOULDERS = {"speed": (252, 170, SCREEN_W, CLEAR_BOTTOM), "marks": (0, 170, 68, CLEAR_BOTTOM)}
 
 
 def placeholder_canvas(
@@ -134,22 +134,22 @@ def test_screens_placeholder_leaves_the_middle_of_the_screen_to_the_3d_picture(n
         assert clear_of_the_middle(name, command.bounds), command
     for box in canvas.boxes:
         assert clear_of_the_middle(box.name, box.bounds), box.name
-    # 上の帯：題、tick と実描画の回数、処理時間。下の帯：入力の値、車の値、知らせ。下の帯の右の肩：大きい速度とギア。
+    # 上の帯：題、tick と実描画の回数、処理時間。下の帯：入力の値、車の値、知らせ。下の帯の右の肩：大きい速度とギア。左の肩：作動の印。
     above = [box.name for box in canvas.boxes if box.y + box.h <= CLEAR_TOP]
     below = [box.name for box in canvas.boxes if box.y >= CLEAR_BOTTOM]
     shoulders = [box.name for box in canvas.boxes if box.name not in (*above, *below)]
     assert above == ["title", "status", "perf"]
     assert below == ["input", "input_values", "car"] + (["notice"] if notice else [])
-    assert shoulders == ["speed"] == list(SHOULDERS)
+    assert shoulders == ["speed", "marks"] == list(SHOULDERS)
     # 肩が空けておく範囲：y が170より上は、全幅。170〜190は、x が68〜252。
     assert all(top == 170 and bottom == CLEAR_BOTTOM and (left >= 252 or right <= 68) for left, top, right, bottom in SHOULDERS.values())
 
 
 def test_screens_placeholder_puts_a_dark_rectangle_behind_the_text_of_every_box():
     # 仮の表示は、3Dの絵の上に重ねる。文字の後ろに、囲みごとに、暗い色の矩形を敷く（文字より先に描く。囲みの全体を覆う）。
-    canvas = placeholder_canvas(frame=EVERYTHING, notice="SAVE DATA UNREADABLE. USING DEFAULTS")
+    canvas = placeholder_canvas(frame=EVERYTHING, notice="SAVE DATA UNREADABLE. USING DEFAULTS", car=FAR_CAR)
     outer = [index for index, box in enumerate(canvas.boxes) if box.parent == SCREEN_BOX]
-    assert [canvas.boxes[index].name for index in outer] == ["title", "status", "perf", "speed", "input", "car", "notice"]
+    assert [canvas.boxes[index].name for index in outer] == ["title", "status", "perf", "speed", "marks", "input", "car", "notice"]
     for index in outer:
         box = canvas.boxes[index]
         inside = [
@@ -190,9 +190,9 @@ def test_screens_placeholder_has_two_lines_for_the_car():
 
 
 def test_screens_car_lines_show_reverse_as_r_and_the_surface_in_upper_case():
-    car = CarView(speed_kmh=12, gear=REVERSE, rpm=3000, x_dm=-5, z_dm=0, surface="grass")
+    car = CarView(speed_kmh=12, gear=REVERSE, rpm=3000, x_dm=-5, z_dm=0, surface="grass", abs_active=False, tcs_active=True, counter=False)
     assert car_lines(car) == ("SPEED  12 KM/H  GEAR R  RPM  3000", "POS X     -0.5 Z     +0.0  ON GRASS")
-    assert car_lines(CarView(0, 1, 850, 600, 0, "asphalt")) == ("SPEED   0 KM/H  GEAR 1  RPM   850", "POS X    +60.0 Z     +0.0  ON ASPHALT")
+    assert car_lines(CarView(0, 1, 850, 600, 0, "asphalt", False, False, False)) == ("SPEED   0 KM/H  GEAR 1  RPM   850", "POS X    +60.0 Z     +0.0  ON ASPHALT")
 
 
 @pytest.mark.parametrize("x_dm, text", [(0, "+0.0"), (5, "+0.5"), (-5, "-0.5"), (10, "+1.0"), (-19, "-1.9"), (1234, "+123.4"), (-200000, "-20000.0")])
@@ -204,7 +204,7 @@ def test_screens_car_position_is_written_from_whole_tenths_with_a_sign(x_dm, tex
 
 def test_screens_car_lines_keep_their_width_up_to_the_longest_values():
     # 値が変わっても、行の長さは変わらない（数字がちらつかない）。路面の名だけは、長さが違う。
-    cars = (CAR, FAR_CAR, CarView(0, 1, 0, 0, 0, "asphalt"), CarView(213, 5, 7200, -3, 15000, "asphalt"))
+    cars = (CAR, FAR_CAR, CarView(0, 1, 0, 0, 0, "asphalt", False, False, False), CarView(213, 5, 7200, -3, 15000, "asphalt", True, False, False))
     assert len({len(car_lines(car)[0]) for car in cars}) == 1 and len({len(car_lines(car)[1]) for car in cars}) == 1
     assert car_lines(FAR_CAR) == ("SPEED 999 KM/H  GEAR R  RPM 99999", "POS X -20000.0 Z -20000.0  ON ASPHALT")
 
@@ -292,10 +292,13 @@ def overlapping_texts(commands) -> list:
 
 
 def lines_too_close(canvas: Canvas) -> list:
-    """同じ囲みの中で、行の間隔が、1字の高さより詰まっている所の一覧（囲みの名, 上の行の y, 下の行の y）。"""
+    """同じ囲みの中で、行の間隔が、1字の高さより詰まっている所の一覧（囲みの名, 上の行の y, 下の行の y）。
+
+    同じ y の文字は、1つの行と数える（作動の印のように、横に並ぶ文字。横の重なりは、overlapping_texts() が見る）。
+    """
     close = []
     for index, box in enumerate(canvas.boxes):
-        rows = sorted(command.y for command in canvas.commands if command.kind == "text" and command.box == index)
+        rows = sorted({command.y for command in canvas.commands if command.kind == "text" and command.box == index})
         close += [(box.name, earlier, later) for earlier, later in zip(rows, rows[1:]) if later - earlier < FONT_H]
     return close
 
@@ -360,6 +363,25 @@ def test_screens_placeholder_speed_box_sits_right_above_the_input_box_and_holds_
     assert min(x for x, _, _, _ in big_text_bounds(316, "R")) - max(x + w for x, _, w, _ in big_text_bounds(296, "999")) >= 10
     # 4桁になっても（実物の車では、ならない）、囲みから出ない。
     assert find_violations(placeholder_canvas(car=dataclasses.replace(FAR_CAR, speed_kmh=9999))) == []
+
+
+# --- アシストとカウンターの、作動の印（下の帯の左の肩） ---
+def marks_of(**lit) -> list:
+    """囲み marks の中の文字と、その x。囲みが無ければ None。"""
+    canvas = placeholder_canvas(car=dataclasses.replace(CAR, **lit))
+    if "marks" not in [box.name for box in canvas.boxes]:
+        return None
+    return [(command.text, command.x) for command in canvas.commands if command.kind == "text" and canvas.boxes[command.box].name == "marks"]
+
+
+def test_screens_placeholder_shows_a_mark_for_each_help_that_is_working_and_keeps_its_place():
+    assert marks_of() is None  # 1つも無ければ、囲みも、下に敷く矩形も作らない
+    assert marks_of(abs_active=True) == [("ABS", 6)] and marks_of(tcs_active=True) == [("TCS", 24)] and marks_of(counter=True) == [("CNTR", 42)]
+    assert marks_of(abs_active=True, counter=True) == [("ABS", 6), ("CNTR", 42)]  # ほかの印が消えても、動かない
+    assert marks_of(abs_active=True, tcs_active=True, counter=True) == [("ABS", 6), ("TCS", 24), ("CNTR", 42)]
+    canvas = placeholder_canvas(car=FAR_CAR)
+    box = next(box for box in canvas.boxes if box.name == "marks")
+    assert box.bounds == (2, 180, 66, 9) == screens.MARKS_BOX and box.parent == SCREEN_BOX and find_violations(canvas) == []
 
 
 # --- 知らせの1行 ---

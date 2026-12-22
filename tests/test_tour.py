@@ -288,9 +288,9 @@ def test_tour_run_writes_one_entry_per_screen_and_variant(tmp_path):
     assert json.loads((tmp_path / "result.json").read_text(encoding="utf-8")) == result
     assert not (tmp_path / "result.json.tmp").exists()
     assert [(shot["screen"], shot["variant"]) for shot in result["shots"]] == [("placeholder", "typical"), ("placeholder", "extreme")]
-    # 命令の数は、ふつうの値で34（文字9、下地の矩形6、縁だけの矩形1、線1、大きい速度とギア「87」「3」の矩形17）。極端な値は45
-    # （知らせの1行の分、文字と下地の矩形が1つずつ多く、大きい速度とギア「999」「R」の矩形が26）。
-    for shot, commands in zip(result["shots"], (34, 45), strict=True):
+    # 命令の数は、ふつうの値で34（文字9、下地の矩形6、縁だけの矩形1、線1、大きい速度とギア「87」「3」の矩形17）。極端な値は49
+    # （知らせの1行の分、文字と下地の矩形が1つずつ多く、作動の印の分、文字が3つと下地の矩形が1つ多い。大きい速度とギア「999」「R」の矩形が26）。
+    for shot, commands in zip(result["shots"], (34, 49), strict=True):
         assert shot["commands"] == shot["checked"] == commands  # どの命令も、1つずつ照らしている
         assert shot["margin_ink"] == 0 and shot["screen_ink"] > 0
         assert shot["command_problems"] == [] and shot["violations"] == []
@@ -508,7 +508,7 @@ def test_tour_run_reports_commands_that_were_recorded_but_not_drawn(tmp_path):
     pyxel = FakePyxel()
     pyxel.image_type = NoText
     _, result = run_tour(tmp_path, pyxel)
-    assert problems_of(result) == [("text", "no_ink")] * 19  # 文字の命令は、ふつうの値で9つ、極端な値で10（知らせの1行）
+    assert problems_of(result) == [("text", "no_ink")] * 22  # 文字の命令は、ふつうの値で9つ、極端な値で13（知らせの1行と、作動の印の3つ）
     # 全体の数（余白の画素、画面が空でないこと）だけでは、見えない。
     assert all(shot["margin_ink"] == 0 and shot["screen_ink"] > 0 for shot in result["shots"])
 
@@ -533,7 +533,7 @@ def test_tour_run_reports_text_wider_than_the_computed_ink_box_even_on_a_filled_
     pyxel = FakePyxel()
     pyxel.image_type = WideGlyphs
     _, result = run_tour(tmp_path, pyxel)
-    assert problems_of(result) == [("text", "ink_outside")] * 19  # 文字の命令の全部（ふつうの値で9つ、極端な値で10）
+    assert problems_of(result) == [("text", "ink_outside")] * 22  # 文字の命令の全部（ふつうの値で9つ、極端な値で13）
     assert all(shot["margin_ink"] == 0 for shot in result["shots"])
 
 

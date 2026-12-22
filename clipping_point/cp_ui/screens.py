@@ -7,7 +7,7 @@
 色の番号は、役割の名（cp_core.palette）で引く。番号を、直に書かない。
 いまは起動時の仮の表示だけ。仮の表示は、3Dの絵の上に重ねる。上の帯と、下の帯に分け、画面の中ほどは、3Dの絵を隠さない。
 空けておくのは、y が44〜170の全幅と、170〜190の真ん中（x が68〜252）。下の帯の両肩だけが、170まで上がってよい（右の肩が、大きい速度とギアの
-囲み speed）。ほかの囲みは、上の帯が44より上、下の帯が190より下（tests/test_screens.py が見る）。
+囲み speed。左の肩が、作動の印の囲み marks）。ほかの囲みは、上の帯が44より上、下の帯が190より下（tests/test_screens.py が見る）。
 """
 from cp_core import palette
 from cp_core.flow import CarView, PerfView, PlaceholderView
@@ -34,6 +34,9 @@ SECONDS_DIGITS = 3  # 起動にかかった時間（秒）。999.9 まで
 SPEED_BOX = (252, 170, 66, 19)  # (x, y, 幅, 高さ)
 BIG_SCALE = 3  # 点の表（3×5）の倍率。1字が9×15画素
 SPEED_RIGHT, GEAR_RIGHT, BIG_TOP = 296, 316, 172  # 速度の右端、ギアの右端（どちらも、その画素を含まない）、字の上端
+# アシストとカウンターの、作動の印。囲み marks（下の帯のすぐ上の、左の肩）の中の、決まった所に置く（点いたり消えたりしても、ほかの印は動かない）。
+MARKS_BOX = (2, 180, 66, 9)  # (x, y, 幅, 高さ)
+MARKS = (("abs_active", "ABS", 6), ("tcs_active", "TCS", 24), ("counter", "CNTR", 42))  # (CarView の項目, 字, x)
 
 
 def _tenths(value: int) -> str:
@@ -77,6 +80,7 @@ def build_placeholder(canvas: Canvas, view: PlaceholderView) -> None:
 
     上の帯：タイトル、tick数と実描画の回数、処理時間の2行。下の帯：入力フレームの値の2行、車の値の2行、知らせの1行。
     下の帯の右の肩：速度（km/h）とギアの、大きい数字（走りながら読むため。文字の1行目と、同じ値）。
+    下の帯の左の肩：アシストがブレーキ（ABS）とアクセル（TCS）を絞っている印と、カウンターの緩和が効いている印（CNTR）。1つも無ければ、囲みも作らない。
     画面の中ほど（空けておく範囲は、このファイルの頭の注）には、何も置かない（3Dの絵を隠さない）。
     処理時間の2行は、実機で、人が読んで知らせるための表示（更新1回と実描画1回の時間、毎秒の回数、起動にかかった時間）。
     入力フレームの2行は、実機で、実物のコントローラーの値を見るための表示。
@@ -104,6 +108,13 @@ def build_placeholder(canvas: Canvas, view: PlaceholderView) -> None:
         canvas.rect(*SPEED_BOX, COL_PANEL)
         for text, right in ((str(view.car.speed_kmh), SPEED_RIGHT), (gear_text(view.car), GEAR_RIGHT)):
             big_text(canvas, right - big_text_width(text, BIG_SCALE), BIG_TOP, text, COL_TEXT, BIG_SCALE)
+    # --- 下の帯の、左の肩 ---
+    lit = [(x, text) for name, text, x in MARKS if getattr(view.car, name)]
+    if lit:
+        with canvas.box("marks", *MARKS_BOX):
+            canvas.rect(*MARKS_BOX, COL_PANEL)
+            for x, text in lit:
+                canvas.text(x, MARKS_BOX[1] + 2, text, COL_TEXT)
     # --- 下の帯 ---
     with canvas.box("input", 2, 190, SCREEN_W - 4, 19):
         canvas.rect(2, 190, SCREEN_W - 4, 19, COL_PANEL)

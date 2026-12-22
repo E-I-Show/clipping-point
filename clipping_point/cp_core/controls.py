@@ -1,23 +1,26 @@
-"""操作補正の最小版（純Python）。決まりは docs/design/overview.md の「入力と操作補正」。
+"""操作補正（純Python）。決まりは docs/design/overview.md の「入力と操作補正」と、docs/design/stage1.md の「操作補正とアシスト」の章。
 
-入力フレームから、車両モデルへ渡す、舵角の指令（rad）、アクセル、ブレーキ（0〜1）と、変速の指示を作る。毎tick、入力を読んだ直後、
-車両モデルの直前に、1回呼ぶ（step）。AI車は通らない。
-入っているもの（段0 区切り9）：
-  入力の合成    舵、アクセル、ブレーキのそれぞれで、デジタル値が0でなければデジタル値、そうでなければアナログ値を使う
-  車速に応じた最大舵角（舵の上限）
-                上限 = min(車の最大舵角, ka × L × a ÷ v² + km × αp)。L はホイールベース、v は車速、αp はタイヤが最大グリップを
+入力フレームから、車両モデルへ渡す、舵角の指令（rad）、アクセル、ブレーキ（0〜1）、後輪ブレーキの倍率と、変速の指示を作る。毎tick、入力を
+読んだ直後、車両モデルの直前に、1回呼ぶ（step）。車の状態は、前のtickを終えたもの。AI車は通らない（使うのは limit_steer_rate だけ）。
+1 tickの順：
+  扱いの決め    舵、アクセル、ブレーキのそれぞれで、デジタル値が0でなければデジタル、アナログ値が遊びを超えていればアナログ。
+                どちらでもなければ、直前の扱いを保つ（キーを離した舵が、アナログ操作の速さで戻らないように）
+  舵            遊びの除去 → 応答カーブ → 車速に応じた最大舵角（舵の上限）→ カウンターの緩和 → 切る速さ → 舵そのものの速さの上限
+    舵の上限    min(車の最大舵角, ka × L × a ÷ v² + km × αp)。L はホイールベース、v は車速、αp はタイヤが最大グリップを
                 出す滑り角。a は、その路面で出せる横加速度（路面の摩擦係数（下限つき）× タイヤの摩擦係数 × 重力加速度）。
                 車速が、決めた速さ未満なら、車の最大舵角。入力の全倒し（とキーの押しっぱなし）が、この上限に当たる
-  切る速さ      舵角の指令を、目標へ、決めた速さで近づける。速さは「舵の上限に対する割合」で決める（上限いっぱいを動く時間）
-  後退          ほぼ止まった状態で、ブレーキを押し続けると、後退へ入る指示を出す（アクセルを押している間は、数えない）。
-                後退中は、ブレーキの入力を後退の駆動、アクセルの入力を制動として渡す。舵の向きは、変えない（左へ切れば、
-                前輪は左を向く。後ろへ進むので、車体の向きは右へ回る）。後退中に、アクセルを押していて、ほぼ止まっていれば、
-                前進へ戻る指示を出す。「押している」は、合成した後のペダルの値が、線（pedal_press_min）以上のこと
-入れていないもの（段1の「操作補正とアシスト」の区切りで作り替える）：遊びの除去、応答カーブ、カウンターの緩和、デジタル操作の
-押し始めの遅さと戻りの速さ、踏む速さ、アシスト、「どちらでもなければ、直前の扱いを保つ」。値は、もう ControlParams にある。
-状態（ControlState）は、舵角の指令（前のtickの値）と、ブレーキを押し続けているtick数だけ。世界が持つ。後退中かは、持たない
-（車のギアから引く。世界が、車のギアを渡す）。後退へ入る指示を、車が受けなかったとき（1速でない、変速中）は、条件が続いていれば、
-次のtickに、また出る。
+    緩和        後軸が横の限界を超えて流れている間、流れる向きへ切ると、上限を「前輪を、前軸の進む向きへ向ける舵角 ＋ 余裕」まで広げる。
+                切る速さは、入力の向きに関わらず上げる（中央へ戻すときも）。車速では絞らない（中途半端に効かせると、何もしないより悪い）
+    切る速さ    「舵の上限に対する割合」で決める（上限いっぱいを動く時間）。キーは、押し始めを遅くし、離したときは、別の速さで戻す
+  ペダル        遊びの除去 → 応答カーブ → 踏む速さ
+  後退の入れ替え 後退中は、ブレーキの入力を後退の駆動、アクセルの入力を制動として渡す。舵の向きは、変えない（左へ切れば、
+                前輪は左を向く。後ろへ進むので、車体の向きは右へ回る）
+  アシスト      ONのときだけ、ペダルの量に上限を掛ける（cp_core/assist.py）
+  変速の指示    ほぼ止まった状態で、ブレーキを押し続けると、後退へ入る指示（アクセルを押している間は、数えない）。後退中に、アクセルを
+                押していて、ほぼ止まっていれば、前進へ戻る指示。「押している」は、合成した値（遊び、カーブ、踏む速さの前）が線
+                （pedal_press_min）以上で、遊びの中でないこと
+状態（ControlState）は、世界が、車1台に1つ持つ。車を置き直すと、作り直す。後退中かは、持たない（車のギアから引く）。後退へ入る指示を、
+車が受けなかったとき（1速でない、変速中）は、条件が続いていれば、次のtickに、また出る。
 値（ControlParams）は、定義データの表 assists の項目（id は DEFAULT_SET）と、走らせ方（cp_core.options の RunOptions）から、resolve() が作る。
 項目は、次の4つを持つ。
   items     調整項目（ITEMS の8つ）ごとの、画面に出す名（label）、両端の言葉（low、high）、段階1〜5の値の並び
@@ -25,16 +28,17 @@
   fixed     画面に出さない、固定の値
   reverse   後退の条件
 段階を値に引き直すのは、世界を作るときの1度だけ。毎tickの計算（step）は、段階も、ペダルの割り当ても見ない。
-いまの step() が読むのは、SPEED LOCK（ka、km）、STEER SPEED（全域を動く時間）、舵の上限の式の固定の値、後退の条件だけ。
 項目をまたぐ検査（段階の並び、対の順）は assist_problems()。読み込み検査（cp_core.datadefs の表の定義）が呼ぶ。
 """
 from dataclasses import dataclass
+from math import atan2
 from typing import NamedTuple
 
+from cp_core import assist
 from cp_core.fixed_loop import TICK_HZ
 from cp_core.input_frame import InputFrame
 from cp_core.options import PEDALS_R_STICK, RunOptions
-from cp_core.vehicle import GRAVITY, REVERSE
+from cp_core.vehicle import GRAVITY, REVERSE, Car, CarSpec
 
 DT = 1.0 / TICK_HZ  # 1 tick（秒）
 DEFAULT_SET = "default"  # 表 assists の、使う項目の id（項目は、この1つだけ）
@@ -134,17 +138,46 @@ class Command(NamedTuple):
     steer: float  # 舵角の指令（rad。左が正）
     throttle: float  # アクセル（0〜1）。後退中は、後ろ向きの駆動
     brake: float  # ブレーキ（0〜1）
+    rear_brake: float  # 後輪ブレーキの倍率（0〜1）。車両モデルの rear_brake_scale へ渡す
     shift: str  # 変速の指示（SHIFT_NONE、SHIFT_TO_REVERSE、SHIFT_TO_FORWARD）
+    abs_active: bool  # アシストが、ブレーキ（後輪の倍率を含む）を絞っている
+    tcs_active: bool  # アシストが、アクセルを絞っている
+    counter: bool  # カウンターの緩和で、舵の上限を広げている
+
+
+IDLE = Command(0.0, 0.0, 0.0, 1.0, SHIFT_NONE, False, False, False)  # 何もしない指令（世界の始まりと、車を置き直した所）
 
 
 class ControlState:
     """操作補正の状態。世界が、車1台に1つ持つ。"""
 
-    __slots__ = ("steer", "brake_hold_ticks")
+    __slots__ = (
+        "steer", "limit", "steer_is_digital", "steer_pressed", "steer_held_s", "counter_strength",
+        "throttle", "brake", "throttle_is_digital", "brake_is_digital", "brake_hold_ticks",
+        "brake_cap", "rear_brake_cap", "throttle_cap", "brake_sent", "throttle_sent",
+    )
 
     def __init__(self) -> None:
+        # --- 舵 ---
         self.steer = 0.0  # 舵角の指令（前のtickの値。rad）
+        self.limit = 0.0  # いまの舵の上限（緩和で広がった分も含む。rad）。運転役（段1の「運転役と drive」）が読む
+        self.steer_is_digital = False  # 舵の扱い。デジタルか（始まりはアナログ）
+        self.steer_pressed = 0  # 押しているキーの向き（−1、0、1）
+        self.steer_held_s = 0.0  # 同じ向きのキーを、押している長さ（秒）。逆側に残っている間は、数えない
+        self.counter_strength = 0.0  # カウンターの緩和の、滑りの強さ（0〜1）
+        # --- ペダル（踏む速さの後の量。アシストの前。後退中も、アクセルのペダルは throttle） ---
+        self.throttle = 0.0
+        self.brake = 0.0
+        self.throttle_is_digital = False  # ペダルごとの扱い。デジタルか（始まりはアナログ）
+        self.brake_is_digital = False
+        # --- 後退 ---
         self.brake_hold_ticks = 0  # ほぼ止まった状態で、ブレーキを押し続けているtick数
+        # --- アシスト（cp_core.assist が書き換える。OFF なら、始まりの値のまま） ---
+        self.brake_cap = 1.0  # ブレーキの量の上限（0〜1）
+        self.rear_brake_cap = 1.0  # 後輪ブレーキの倍率（0〜1）
+        self.throttle_cap = 1.0  # アクセルの量の上限（0〜1）
+        self.brake_sent = 0.0  # 前のtickに、車へ出したブレーキの量
+        self.throttle_sent = 0.0  # 同じく、アクセルの量
 
 
 def preset_levels(entry: dict) -> tuple:
@@ -244,69 +277,185 @@ def assist_problems(entry: dict) -> list:
     return problems
 
 
-def combine(frame: InputFrame) -> tuple:
-    """入力の合成。返すのは (舵 −1〜1、アクセル 0〜1、ブレーキ 0〜1、舵がデジタル操作か)。デジタル値が0でなければ、デジタル値を使う。"""
-    digital = frame.steer_digital != 0
-    return (
-        float(frame.steer_digital) if digital else frame.steer_analog,
-        1.0 if frame.throttle_digital else frame.throttle_analog,
-        1.0 if frame.brake_digital else frame.brake_analog,
-        digital,
-    )
+def without_dead_zone(value: float, dead: float, full: float) -> float:
+    """遊びの除去。大きさが dead 以下なら0、full 以上なら1。間は、直線で伸ばす。符号は、そのまま。"""
+    size = value if value >= 0.0 else -value
+    if size <= dead:
+        return 0.0
+    out = (size - dead) / (full - dead)
+    if out > 1.0:
+        out = 1.0
+    return out if value > 0.0 else -out
 
 
-def steer_limit(ka: float, km: float, params: ControlParams, speed: float, max_steer: float, wheelbase: float, peak_slip: float, tire_mu: float, surface_mu: float) -> float:
-    """車速に応じた最大舵角（rad）。引数の意味は step() と同じ。ka、km は、舵の上限の式の係数。"""
+def curve(value: float, k: float) -> float:
+    """応答カーブ。k が0なら直線。大きいほど、中央が穏やか（傾きは 1 − k）。0と±1は、動かない。"""
+    return value + k * (value * value * value - value)
+
+
+def limit_steer_rate(current: float, target: float, max_rate: float) -> float:
+    """舵角を、target へ近づける。1 tickで動くのは、max_rate（rad/s）まで。返すのは、次の舵角。AI車（段3）も、この関数を使う。"""
+    step_max = max_rate * DT
+    change = target - current
+    if change > step_max:
+        return current + step_max
+    if change < -step_max:
+        return current - step_max
+    return target
+
+
+def steer_limit(ka: float, km: float, params: ControlParams, speed: float, spec: CarSpec, surface_mu: float) -> float:
+    """車速に応じた最大舵角（rad）。ka、km は、式の係数。speed は、車速（m/s。0以上）。surface_mu は、路面の摩擦係数。"""
     if speed < params.limit_min_speed_m_s:
-        return max_steer
+        return spec.max_steer
     mu = surface_mu if surface_mu > params.limit_mu_min else params.limit_mu_min
-    limit = ka * wheelbase * (mu * tire_mu * GRAVITY) / (speed * speed) + km * peak_slip
-    return limit if limit < max_steer else max_steer
+    limit = ka * spec.wheelbase * (mu * spec.tire_mu * GRAVITY) / (speed * speed) + km * spec.peak_slip
+    return limit if limit < spec.max_steer else spec.max_steer
 
 
-def step(
-    params: ControlParams, state: ControlState, frame: InputFrame, speed: float, gear: int,
-    max_steer: float, wheelbase: float, peak_slip: float, tire_mu: float, surface_mu: float,
-) -> Command:
-    """操作補正を 1 tick 進める。state を書き換え、車両モデルへ渡す値を返す。
-
-    speed は、車速（m/s。0以上。世界座標での速度の大きさ）。gear は、車のギア（後退は REVERSE）。
-    max_steer は、車の最大舵角（rad）。wheelbase は、ホイールベース（m）。peak_slip は、タイヤが最大グリップを出す滑り角（rad）。
-    tire_mu は、タイヤの摩擦係数。surface_mu は、路面の摩擦係数。車の4つは、車の値（CarSpec）の同じ名の値。
-    """
-    steer_in, throttle_in, brake_in, digital = combine(frame)
-    # --- 舵。車速に応じた最大舵角を掛け、切る速さで近づける ---
+def _step_steer(params: ControlParams, state: ControlState, frame: InputFrame, car: Car, spec: CarSpec, surface_mu: float, steer_scale: float) -> bool:
+    """舵を 1 tick 進める（state.steer と state.limit を置く）。返すのは、カウンターの緩和で、上限を広げたか。"""
+    # --- 扱い：アナログかデジタルか。どちらの入力も無ければ、直前の扱いを保つ（キーを離した舵が、アナログの速さで戻らないように） ---
+    pressed = frame.steer_digital  # キーの向き（−1、0、1）
+    stick = without_dead_zone(frame.steer_analog, params.stick_dead, params.steer_full)
+    if pressed != 0:
+        state.steer_is_digital = True
+    elif stick != 0.0:
+        state.steer_is_digital = False
+    digital = state.steer_is_digital
     if digital:
-        limit = steer_limit(params.digital_ka, params.digital_km, params, speed, max_steer, wheelbase, peak_slip, tire_mu, surface_mu)
-        full_time = params.digital_full_time
+        wanted = float(pressed)
+        limit = steer_limit(params.digital_ka, params.digital_km, params, car.speed, spec, surface_mu)
+        gain, margin, fast = params.digital_counter_gain, params.digital_counter_margin, params.digital_counter_rate
     else:
-        limit = steer_limit(params.analog_ka, params.analog_km, params, speed, max_steer, wheelbase, peak_slip, tire_mu, surface_mu)
-        full_time = params.analog_full_time
+        wanted = curve(stick, params.analog_curve_k)
+        limit = steer_limit(params.analog_ka, params.analog_km, params, car.speed, spec, surface_mu)
+        gain, margin, fast = params.analog_counter_gain, params.analog_counter_margin, params.analog_counter_rate
+    # --- カウンターの緩和。後軸が、横の限界を超えて流れている間だけ ---
+    forward = car.vx
+    along = forward if forward > 1.0 else 1.0
+    rear_side = car.vy - spec.cg_to_rear * car.yaw_rate  # 後軸の、横の速度（左が正）。流れの向き
+    body_slip = car.body_slip
+    raw = 0.0
+    if (
+        gain > 0.0 and forward > params.counter_min_speed_m_s and body_slip * rear_side > 0.0
+        and (body_slip if body_slip >= 0.0 else -body_slip) > params.counter_slip_min_rad
+    ):
+        slide = (rear_side if rear_side >= 0.0 else -rear_side) / along * spec.tan_peak_inv  # 後軸の滑り（最大グリップの滑りに対する倍）
+        raw = (slide - params.counter_slide_from) / (params.counter_slide_to - params.counter_slide_from)
+        raw = 0.0 if raw < 0.0 else 1.0 if raw > 1.0 else raw
+    strength = state.counter_strength  # 滑りの強さ。上がりは即時、下がりは、時定数で
+    if raw >= strength:
+        strength = raw
+    else:
+        strength += (raw - strength) * DT / params.counter_hold_s
+        if strength < params.counter_off:
+            strength = 0.0
+    state.counter_strength = strength
+    widened, faster = False, 1.0
+    if strength > 0.0:
+        # 切る速さは、入力の向きに関わらず上げる（中央へ戻すときも。戻しが遅いと、逆側へ振り返す）。
+        faster = 1.0 + (fast - 1.0) * strength
+        if wanted * rear_side > 0.0:
+            # 上限を広げるのは、後軸の流れる向きへ切っている間だけ。前輪を、前軸の進む向きへ向ける舵角 ＋ 余裕 まで。
+            front_side = car.vy + spec.cg_to_front * car.yaw_rate
+            flow = atan2(front_side if front_side >= 0.0 else -front_side, along) if front_side * rear_side > 0.0 else 0.0
+            wide = flow + margin * spec.peak_slip
+            if wide > spec.max_steer:
+                wide = spec.max_steer
+            if wide > limit:
+                limit += gain * strength * (wide - limit)
+                widened = True
+    state.limit = limit
+    # --- 切る速さ。舵の上限（いまの舵角のほうが大きければ、そちら）に対する割合 ---
     current = state.steer
     size = current if current >= 0.0 else -current
-    span = limit if limit > size else size  # 切る速さは、舵の上限（いまの舵角のほうが大きければ、そちら）に対する割合
-    step_max = span / full_time * DT
-    change = steer_in * limit - current
-    if change > step_max:
-        change = step_max
-    elif change < -step_max:
-        change = -step_max
-    steer = current + change
-    state.steer = steer
-    # --- ペダルと後退 ---
-    press = params.pedal_press_min
-    stopped = speed < params.stop_speed
-    if gear == REVERSE:
-        # 後退中。ブレーキの入力が後退の駆動、アクセルの入力が制動。アクセルを押していて、ほぼ止まっていれば、前進へ戻る。
+    span = limit if limit > size else size
+    wrong_side = current * pressed < 0.0  # 逆のキーへ持ち替えて、まだ中央を越えていない
+    if pressed != state.steer_pressed:
+        state.steer_pressed = pressed
+        state.steer_held_s = 0.0
+    elif not wrong_side:
+        state.steer_held_s += DT
+    if not digital:
+        rate = span / params.analog_full_time
+    elif pressed == 0 or wrong_side:
+        rate = span / params.digital_return_time  # 離した。または、逆側に残っている（中央を越えるまでは、戻りの速さ）
+    else:
+        # 押し始めは遅く、押し続けると速い。舵の上限いっぱいを動く時間での平均が、ちょうど 1 ÷ digital_full_time になる。
+        start, ramp = params.digital_start, params.digital_ramp
+        top = (1.0 - start * ramp * 0.5) / (1.0 - ramp * 0.5)
+        grown = state.steer_held_s / (ramp * params.digital_full_time)
+        rate = span / params.digital_full_time * (start + (top - start) * (grown if grown < 1.0 else 1.0))
+    # 舵そのものの速さの上限。
+    if rate > params.steer_rate_max_rad_s:
+        rate = params.steer_rate_max_rad_s
+    # 緩和の倍率と、セッティングの倍率は、どちらの速さにも掛かる。
+    state.steer = limit_steer_rate(current, wanted * limit, rate * faster * steer_scale)
+    return widened
+
+
+def _step_pedal(params: ControlParams, amount: float, is_digital: bool, key: int, trigger: float, k: float, press_time: float, release_time: float) -> tuple:
+    """ペダル1つを 1 tick 進める。返すのは (踏んでいる量 0〜1, 扱いがデジタルか, 「押している」か)。
+
+    amount と is_digital は、前のtickの量と扱い。key と trigger は、デジタル値とアナログ値。k は、応答カーブ。2つの時間は、デジタル操作の踏む速さ。
+    「押している」（後退の出入りが見る）は、合成した値（遊び、カーブ、踏む速さの前）が線以上で、遊びの中でないこと。踏む速さの途中の値では見ない。
+    """
+    value = without_dead_zone(trigger, params.pedal_dead, params.pedal_full)
+    if key:
+        is_digital = True
+    elif value > 0.0:
+        is_digital = False
+    if is_digital:
+        wanted, down, up = float(key), press_time, release_time
+        pressed = key != 0
+    else:
+        wanted, down, up = curve(value, k), params.pedal_analog_s, params.pedal_analog_s
+        pressed = value > 0.0 and trigger >= params.pedal_press_min
+    if wanted > amount:
+        amount += DT / down
+        return amount if amount < wanted else wanted, is_digital, pressed
+    amount -= DT / up
+    return amount if amount > wanted else wanted, is_digital, pressed
+
+
+def step(params: ControlParams, state: ControlState, frame: InputFrame, car: Car, spec: CarSpec, surface_mu: float, steer_scale: float = 1.0) -> Command:
+    """操作補正を 1 tick 進める。state を書き換え、車両モデルへ渡す値を返す。
+
+    car は、前のtickを終えた車（読むだけ）。spec は、車の値。surface_mu は、路面の摩擦係数（4輪の平均）。
+    steer_scale は、切る速さに掛ける倍率（セッティングの「ステアリング」。渡すのは、段1の「セッティングの対応」の区切りから）。
+    """
+    counter = _step_steer(params, state, frame, car, spec, surface_mu, steer_scale)
+    # --- ペダル。遊びの除去 → 応答カーブ → 踏む速さ ---
+    state.throttle, state.throttle_is_digital, throttle_pressed = _step_pedal(
+        params, state.throttle, state.throttle_is_digital, frame.throttle_digital, frame.throttle_analog,
+        params.throttle_curve_k, params.throttle_press_time, params.throttle_release_time,
+    )
+    state.brake, state.brake_is_digital, brake_pressed = _step_pedal(
+        params, state.brake, state.brake_is_digital, frame.brake_digital, frame.brake_analog,
+        params.brake_curve_k, params.brake_press_time, params.brake_release_time,
+    )
+    # --- 後退の入れ替え。後退中は、ブレーキの入力が後退の駆動、アクセルの入力が制動 ---
+    backwards = car.gear == REVERSE
+    throttle, brake = (state.brake, state.throttle) if backwards else (state.throttle, state.brake)
+    # --- アシスト。OFF なら、状態の上限は、始まりの1のまま（途中で切り替える口は、まだ無い） ---
+    rear_brake, abs_active, tcs_active = 1.0, False, False
+    if params.assist:
+        throttle, brake, rear_brake, abs_active, tcs_active = assist.limit_pedals(params, state, car, throttle, brake)
+    # --- 変速の指示 ---
+    stopped = car.speed < params.stop_speed
+    shift = SHIFT_NONE
+    if backwards:
+        # アクセルを押していて、ほぼ止まっていれば、前進へ戻る。
         state.brake_hold_ticks = 0
-        shift = SHIFT_TO_FORWARD if stopped and throttle_in >= press else SHIFT_NONE
-        return Command(steer, brake_in, throttle_in, shift)
-    # 前進。ほぼ止まった状態で、ブレーキだけを押しているtickを、続けて数える（アクセルを押している間は、数えない）。
-    # 指示を出すのは、条件がそろっているtickだけ（押し続ける長さが0の値でも、条件の無いtickには出さない）。
-    if stopped and brake_in >= press and throttle_in < press:
+        if stopped and throttle_pressed:
+            shift = SHIFT_TO_FORWARD
+    elif stopped and brake_pressed and not throttle_pressed:
+        # ほぼ止まった状態で、ブレーキだけを押しているtickを、続けて数える（アクセルを押している間は、数えない）。
+        # 指示を出すのは、条件がそろっているtickだけ（押し続ける長さが0の値でも、条件の無いtickには出さない）。
         state.brake_hold_ticks += 1
-        shift = SHIFT_TO_REVERSE if state.brake_hold_ticks >= params.brake_hold_ticks else SHIFT_NONE
+        if state.brake_hold_ticks >= params.brake_hold_ticks:
+            shift = SHIFT_TO_REVERSE
     else:
         state.brake_hold_ticks = 0
-        shift = SHIFT_NONE
-    return Command(steer, throttle_in, brake_in, shift)
+    return Command(state.steer, throttle, brake, rear_brake, shift, abs_active, tcs_active, counter)

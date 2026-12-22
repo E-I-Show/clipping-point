@@ -1,20 +1,22 @@
-"""操作補正の最小版（cp_core.controls）のテスト。pyxel は読み込まない。
+"""操作補正（cp_core.controls）と、アシスト（cp_core.assist）の式のテスト。pyxel は読み込まない。
 
 操作補正の値は、実物の定義データ（clipping_point/data/assists.json の default）を、アプリと同じ読み方で読み、道具の走らせ方で、段階を引いて作る。
 段階から値への引き直し（resolve）、既定の段階（preset_levels）、項目をまたぐ検査（assist_problems）も、ここで見る。
 車の値は、実物の車（kazane）の値。舵の上限の式は、設計の「調整項目」の表（シロガネの、SPEED LOCK の段階ごとの最大舵角）とも照らす。
 後退は、操作補正だけの確かめ（指示が出る条件）と、車両モデルとつないだ確かめ（実際に後ろへ進み、前進へ戻る）の両方で見る。
+ここで見るのは、1つの式が、決めた量を出すこと。車とつないだ走りの良し悪し（合格の線）は、tests/test_control_scenes.py。
 """
 import dataclasses
 import functools
 import math
+from types import SimpleNamespace
 
 import pytest
 
 import input_reference
 from cp_app import data_files
-from cp_core import controls, vehicle
-from cp_core.controls import ITEMS, SHIFT_NONE, SHIFT_TO_FORWARD, SHIFT_TO_REVERSE, Command, ControlParams, ControlState
+from cp_core import assist, controls, vehicle
+from cp_core.controls import IDLE, ITEMS, SHIFT_NONE, SHIFT_TO_FORWARD, SHIFT_TO_REVERSE, Command, ControlParams, ControlState
 from cp_core.input_frame import NEUTRAL, InputFrame
 from cp_core.options import LEVEL_COUNT, PEDALS
 from cp_core.vehicle import DT, GRAVITY, REVERSE, Car
@@ -49,16 +51,26 @@ def spec() -> vehicle.CarSpec:
     return vehicle.spec_from_entry(game_data().entry("cars", "kazane"))
 
 
-def run(state: ControlState, frame: InputFrame, speed: float = 0.0, gear: int = 1, surface_mu: float = 1.0) -> Command:
-    car = spec()
-    return controls.step(params(), state, frame, speed, gear, car.max_steer, car.wheelbase, car.peak_slip, car.tire_mu, surface_mu)
+def moving(speed: float, gear: int = 1, **values) -> Car:
+    """まっすぐ進んでいる車。滑っておらず、輪の使用率は、どれも0。values で、出す量を置き換える（車を回さずに、1つの式だけを見る）。"""
+    car = Car(spec())
+    car.reset(0.0, 0.0, 0.0, speed)
+    car.gear = gear
+    for name, value in values.items():
+        assert hasattr(car, name), name
+        setattr(car, name, value)
+    return car
+
+
+def run(state: ControlState, frame: InputFrame, speed: float = 0.0, gear: int = 1, surface_mu: float = 1.0, values: ControlParams | None = None, **outputs) -> Command:
+    return controls.step(values or params(), state, frame, moving(speed, gear, **outputs), spec(), surface_mu)
 
 
 def limit_of(kind: str, speed: float, surface_mu: float = 1.0) -> float:
     """実物の車の、舵の上限（rad）。kind は analog か digital。"""
-    car, values = spec(), params()
+    values = params()
     ka, km = (values.analog_ka, values.analog_km) if kind == "analog" else (values.digital_ka, values.digital_km)
-    return controls.steer_limit(ka, km, values, speed, car.max_steer, car.wheelbase, car.peak_slip, car.tire_mu, surface_mu)
+    return controls.steer_limit(ka, km, values, speed, spec(), surface_mu)
 
 
 # --- 操作補正の値 ---
@@ -74,14 +86,14 @@ def test_controls_params_come_from_the_shipped_entry_and_cannot_be_changed():
         values.stop_speed = 9.0
 
 
-# 設計の「調整項目」の表（COUNTER だけは、段1の設計の6.2の表）。{項目: (画面に出す名, 段階1の側の言葉, 段階5の側の言葉, {鍵: 段階1〜5の値})}。
+# 設計の「調整項目」の表（COUNTER の余裕と倍率は、段1 区切り3で決め直した値。キーでも、何もしないより悪くならない組）。{項目: (画面に出す名, 段階1の側の言葉, 段階5の側の言葉, {鍵: 段階1〜5の値})}。
 DESIGN_ITEMS = {
     "steer_curve": ("STEER CURVE", "LINEAR", "SOFT", {"analog_k": [0.0, 0.2, 0.4, 0.6, 0.8], "digital_start": [1.0, 0.7, 0.5, 0.35, 0.2]}),
     "steer_speed": ("STEER SPEED", "SLOW", "FAST", {
         "analog_full_s": [0.16, 0.12, 0.09, 0.07, 0.05], "digital_full_s": [0.50, 0.40, 0.32, 0.25, 0.19], "digital_return_s": [0.32, 0.26, 0.21, 0.17, 0.13],
     }),
     "speed_lock": ("SPEED LOCK", "WIDE", "TIGHT", {"ka": [1.25, 1.10, 1.00, 0.92, 0.85], "km": [0.50, 0.30, 0.20, 0.12, 0.08]}),
-    "counter": ("COUNTER", "OFF", "STRONG", {"gain": [0.0, 1.0, 1.0, 1.0, 1.0], "margin": [0.0, 0.05, 0.15, 0.30, 0.50], "rate": [1.0, 1.7, 2.0, 2.5, 3.0]}),
+    "counter": ("COUNTER", "OFF", "STRONG", {"gain": [0.0, 1.0, 1.0, 1.0, 1.0], "margin": [0.0, 0.0, 0.05, 0.10, 0.15], "rate": [1.0, 2.25, 2.5, 3.0, 3.5]}),
     "throttle_curve": ("THROTTLE CURVE", "LINEAR", "SOFT", {"k": [0.0, 0.2, 0.4, 0.6, 0.8]}),
     "brake_curve": ("BRAKE CURVE", "LINEAR", "SOFT", {"k": [0.0, 0.2, 0.4, 0.6, 0.8]}),
     "pedal_speed": ("PEDAL SPEED", "SLOW", "FAST", {
@@ -229,36 +241,102 @@ def test_controls_assist_problems_lists_every_problem_in_a_fixed_order():
     ]
 
 
-def test_controls_result_is_a_command_of_four_and_the_state_starts_empty():
+def test_controls_result_is_a_command_of_eight_and_the_state_starts_empty():
     state = ControlState()
-    assert (state.steer, state.brake_hold_ticks) == (0.0, 0)
+    assert {name: getattr(state, name) for name in ControlState.__slots__} == {
+        "steer": 0.0, "limit": 0.0, "steer_is_digital": False, "steer_pressed": 0, "steer_held_s": 0.0, "counter_strength": 0.0,
+        "throttle": 0.0, "brake": 0.0, "throttle_is_digital": False, "brake_is_digital": False, "brake_hold_ticks": 0,
+        "brake_cap": 1.0, "rear_brake_cap": 1.0, "throttle_cap": 1.0, "brake_sent": 0.0, "throttle_sent": 0.0,
+    }
     command = run(state, NEUTRAL)
-    assert type(command) is Command and command == (0.0, 0.0, 0.0, SHIFT_NONE)
-    assert Command._fields == ("steer", "throttle", "brake", "shift")
+    assert type(command) is Command and command == IDLE == (0.0, 0.0, 0.0, 1.0, SHIFT_NONE, False, False, False)
+    assert Command._fields == ("steer", "throttle", "brake", "rear_brake", "shift", "abs_active", "tcs_active", "counter")
     assert len({SHIFT_NONE, SHIFT_TO_REVERSE, SHIFT_TO_FORWARD}) == 3
     with pytest.raises(AttributeError):
         state.reversing = True  # 後退中かは、持たない（車のギアから引く）
 
 
-# --- 入力の合成 ---
+# --- 遊びの除去と、応答カーブ ---
+def test_controls_dead_zone_is_removed_and_the_rest_is_stretched_to_the_full_range():
+    cut = controls.without_dead_zone
+    assert [cut(value, 0.1, 0.9) for value in (0.0, 0.05, 0.1, -0.1)] == [0.0] * 4  # 遊びの中と、ちょうど
+    assert cut(0.5, 0.1, 0.9) == pytest.approx(0.5) and cut(-0.3, 0.1, 0.9) == pytest.approx(-0.25)
+    assert [cut(value, 0.1, 0.9) for value in (0.9, 1.0, -0.95)] == [1.0, 1.0, -1.0]  # 全倒しの線から上は、いっぱい
+    assert 0.0 < cut(0.1001, 0.1, 0.9) < 0.001  # 遊びのすぐ外で、飛ばない
+
+
+def test_controls_curve_is_gentle_in_the_middle_and_keeps_both_ends():
+    # y = x + k (x^3 − x)。設計の「応答カーブ」。
+    assert [controls.curve(value, 0.0) for value in (-1.0, -0.3, 0.0, 0.7, 1.0)] == [-1.0, -0.3, 0.0, 0.7, 1.0]
+    for k in (0.4, 0.8):
+        assert [controls.curve(value, k) for value in (-1.0, 0.0, 1.0)] == [-1.0, 0.0, 1.0]
+        assert controls.curve(0.5, k) == pytest.approx(0.5 - 0.375 * k) == pytest.approx(-controls.curve(-0.5, k))
+        line = [controls.curve(step / 50.0, k) for step in range(51)]
+        assert line == sorted(line)  # 倒すほど、大きい
+
+
+def test_controls_small_stick_values_inside_the_dead_zone_do_not_steer():
+    speed = 100.0 / KMH
+    for dead in (0.03, 0.20):
+        values = dataclasses.replace(params(), stick_dead=dead)
+        state = ControlState()
+        for _ in range(30):
+            run(state, InputFrame(steer_analog=dead - 0.001), speed, values=values)
+        assert state.steer == 0.0
+        for _ in range(30):
+            run(state, InputFrame(steer_analog=dead + 0.1), speed, values=values)
+        assert state.steer == pytest.approx(0.1 / (0.97 - dead) * limit_of("analog", speed))
+
+
+# --- 扱い（アナログか、デジタルか） ---
 def test_controls_digital_value_wins_whenever_it_is_not_zero():
-    # アナログ0.01とデジタル1が同時なら、デジタル。舵、アクセル、ブレーキのそれぞれで決める。
-    frame = InputFrame(steer_analog=0.01, steer_digital=-1, throttle_analog=0.01, throttle_digital=1, brake_analog=0.01, brake_digital=1)
-    assert controls.combine(frame) == (-1.0, 1.0, 1.0, True)
-    frame = InputFrame(steer_analog=-0.4, throttle_analog=0.3, brake_analog=0.7)
-    assert controls.combine(frame) == (-0.4, 0.3, 0.7, False)
-    # 混ぜてもよい。舵はアナログ、アクセルはデジタル、ブレーキはアナログ。
-    frame = InputFrame(steer_analog=0.25, throttle_analog=0.9, throttle_digital=1, brake_analog=0.5)
-    assert controls.combine(frame) == (0.25, 1.0, 0.5, False)
-    assert controls.combine(NEUTRAL) == (0.0, 0.0, 0.0, False)
-    assert all(type(value) is float for value in controls.combine(InputFrame(steer_digital=1, throttle_digital=1, brake_digital=1))[:3])
-
-
-def test_controls_pedals_pass_through_in_a_forward_gear():
+    # アナログ1.0とデジタルの逆向きが同時なら、デジタル。舵、アクセル、ブレーキのそれぞれで決める。
     state = ControlState()
-    for gear in (1, 3, 5):
-        assert run(state, InputFrame(throttle_analog=0.37, brake_analog=0.02), 20.0, gear)[1:] == (0.37, 0.02, SHIFT_NONE)
-        assert run(state, BOTH, 20.0, gear)[1:] == (1.0, 1.0, SHIFT_NONE)
+    run(state, InputFrame(steer_analog=1.0, steer_digital=-1, throttle_analog=0.5, throttle_digital=1, brake_analog=0.5, brake_digital=1), 20.0)
+    assert (state.steer_is_digital, state.throttle_is_digital, state.brake_is_digital) == (True, True, True) and state.steer < 0.0
+    run(state, InputFrame(steer_analog=-0.4, throttle_analog=0.3, brake_analog=0.7), 20.0)
+    assert (state.steer_is_digital, state.throttle_is_digital, state.brake_is_digital) == (False, False, False)
+    # 混ぜてもよい。舵はアナログ、アクセルはデジタル、ブレーキはアナログ。
+    run(state, InputFrame(steer_analog=0.25, throttle_analog=0.9, throttle_digital=1, brake_analog=0.5), 20.0)
+    assert (state.steer_is_digital, state.throttle_is_digital, state.brake_is_digital) == (False, True, False)
+
+
+def test_controls_with_no_input_the_last_handling_is_kept():
+    # どちらでもなければ、直前の扱い。遊びの中のアナログ値（スティックの戻りのずれ）では、アナログへ替わらない。
+    rest = InputFrame(steer_analog=0.02, throttle_analog=0.03, brake_analog=0.03)
+    for first, digital in ((InputFrame(steer_digital=1, throttle_digital=1, brake_digital=1), True), (InputFrame(steer_analog=1.0, throttle_analog=1.0, brake_analog=1.0), False)):
+        state = ControlState()
+        for frame in (first, NEUTRAL, rest, NEUTRAL):
+            run(state, frame, 20.0)
+            assert (state.steer_is_digital, state.throttle_is_digital, state.brake_is_digital) == (digital,) * 3, frame
+
+
+# --- ペダル ---
+def test_controls_analog_pedals_lose_their_dead_zone_follow_the_curve_and_settle_in_a_few_ticks():
+    state = ControlState()
+    frame = InputFrame(throttle_analog=0.505, brake_analog=0.04)
+    rows = [run(state, frame, 20.0)[1:3] for _ in range(4)]
+    assert rows[0] == (pytest.approx(DT / 0.06), 0.0)  # 全域を0.06秒で動く。遊び（0.04）ちょうどは、0
+    assert rows[3] == (pytest.approx(0.5), 0.0)  # (0.505 − 0.04) ÷ (0.97 − 0.04)
+    # 応答カーブは、アクセルとブレーキで、別の値。
+    values = dataclasses.replace(params(), throttle_curve_k=0.8, brake_curve_k=0.4)
+    state = ControlState()
+    for _ in range(6):
+        command = run(state, InputFrame(throttle_analog=0.505, brake_analog=0.505), 20.0, values=values)
+    assert command[1:3] == (pytest.approx(0.5 - 0.375 * 0.8), pytest.approx(0.5 - 0.375 * 0.4))
+    assert run(state, InputFrame(throttle_analog=0.97), 20.0).throttle > 0.4  # 0.97から上は、全踏み
+
+
+def test_controls_digital_pedals_are_pressed_and_released_at_their_own_speeds():
+    # PEDAL SPEED の段階3：アクセルは0.28秒で踏み切り、0.12秒で戻し切る。ブレーキは0.18秒と0.10秒。
+    state = ControlState()
+    pressed = [run(state, BOTH, 20.0)[1:3] for _ in range(20)]
+    assert pressed[0] == (pytest.approx(DT / 0.28), pytest.approx(DT / 0.18))
+    assert pressed[9] == (pytest.approx(10 * DT / 0.28), pytest.approx(10 * DT / 0.18)) and pressed[11][1] == 1.0
+    assert pressed[15][0] < 1.0 == pressed[17][0]
+    released = [run(state, NEUTRAL, 20.0)[1:3] for _ in range(9)]
+    assert released[0] == (pytest.approx(1.0 - DT / 0.12), pytest.approx(1.0 - DT / 0.10))
+    assert released[5][1] == pytest.approx(0.0, abs=1e-9) and released[6][0] > 0.0 and released[8] == (0.0, 0.0)
 
 
 # --- 車速に応じた最大舵角 ---
@@ -295,8 +373,9 @@ def test_controls_steer_limit_follows_the_formula_of_the_design():
 )
 def test_controls_steer_limit_reproduces_the_table_of_the_design(ka, km, degrees):
     # 設計の「調整項目」の、シロガネの最大舵角の表（ホイールベース2.67 m、タイヤの摩擦係数1.05、最大グリップの滑り角7.5度）。
+    table = SimpleNamespace(max_steer=0.55, wheelbase=2.67, peak_slip=math.radians(7.5), tire_mu=1.05)  # 表を作った時の、シロガネの値
     for kmh, want in degrees.items():
-        limit = controls.steer_limit(ka, km, params(), kmh / KMH, 0.55, 2.67, math.radians(7.5), 1.05, 1.0)
+        limit = controls.steer_limit(ka, km, params(), kmh / KMH, table, 1.0)
         assert math.degrees(limit) == pytest.approx(want, abs=0.06), kmh
 
 
@@ -307,13 +386,14 @@ def test_controls_full_stick_and_a_held_key_end_at_the_limit_not_at_the_full_loc
         for _ in range(60):
             command = run(state, frame, speed)
         assert command.steer == state.steer == pytest.approx(limit_of(kind, speed)) and command.steer < 0.06
+        assert state.limit == limit_of(kind, speed)  # いまの上限は、状態から読める
         # 右は負。大きさは同じ。
         mirrored = ControlState()
         other = InputFrame(steer_analog=-1.0) if kind == "analog" else InputFrame(steer_digital=-1)
         for _ in range(60):
             run(mirrored, other, speed)
         assert mirrored.steer == pytest.approx(-state.steer)
-    # 半分倒すと、上限の半分。
+    # 半分倒すと、上限の半分（遊び0.03と、全倒しの線0.97の、ちょうど真ん中）。
     state = ControlState()
     for _ in range(60):
         run(state, InputFrame(steer_analog=0.5), speed)
@@ -324,38 +404,297 @@ def test_controls_full_stick_and_a_held_key_end_at_the_limit_not_at_the_full_loc
 
 
 # --- 切る速さ ---
-def test_controls_steer_moves_at_a_share_of_the_limit_per_second():
-    speed = 60.0 / KMH
+def test_controls_the_stick_moves_the_steer_at_a_share_of_the_limit_per_second():
+    speed = 100.0 / KMH
     # アナログ操作は、上限いっぱいを0.09秒（5.4 tick）で動く。
     state, limit = ControlState(), limit_of("analog", speed)
     steps = [run(state, LEFT_FULL, speed).steer for _ in range(8)]
     assert steps[0] == pytest.approx(limit / 0.09 * DT)
     assert steps[4] == pytest.approx(5.0 * limit / 0.09 * DT) and steps[4] < limit
     assert steps[5] == steps[6] == steps[7] == pytest.approx(limit)  # 6 tick目で届き、行き過ぎない
-    # デジタル操作は、0.32秒（19.2 tick）。
-    state, limit = ControlState(), limit_of("digital", speed)
-    steps = [run(state, LEFT_KEY, speed).steer for _ in range(24)]
-    assert steps[0] == pytest.approx(limit / 0.32 * DT) and steps[18] == pytest.approx(19.0 * limit / 0.32 * DT) and steps[18] < limit
-    assert steps[19] == steps[23] == pytest.approx(limit)
-    # 離すと、同じ速さの決め方で、0へ戻る（何も押していない入力は、アナログ操作として扱う）。
+    # 離すと、同じ速さで、0へ戻る。
     back = [run(state, NEUTRAL, speed).steer for _ in range(8)]
-    assert back[0] == pytest.approx(limit - limit_of("analog", speed) / 0.09 * DT) and back[7] == 0.0
-    assert all(a > b or b == 0.0 for a, b in zip(back, back[1:]))
+    assert back[0] == pytest.approx(limit - limit / 0.09 * DT) and back[7] == 0.0
+    # セッティングの倍率は、切る速さに掛かる。
+    slow = ControlState()
+    controls.step(params(), slow, LEFT_FULL, moving(speed), spec(), 1.0, steer_scale=0.8)
+    assert slow.steer == pytest.approx(0.8 * limit / 0.09 * DT)
+
+
+def test_controls_a_held_key_starts_slowly_speeds_up_and_takes_the_same_time_as_without_the_slow_start():
+    # 押し始めは、平均の0.35倍の速さ。0.6×0.32秒をかけて、いちばん速い所まで上がる。上限いっぱいに届く時間は、押し始めの遅さが無い形（0.32秒）と同じ。
+    speed, limit = 100.0 / KMH, limit_of("digital", 100.0 / KMH)
+    state = ControlState()
+    line = [0.0] + [run(state, LEFT_KEY, speed).steer for _ in range(24)]
+    steps = [after - before for before, after in zip(line, line[1:])]
+    average = limit / 0.32 * DT
+    assert steps[0] == pytest.approx(0.35 * average)
+    top = (1.0 - 0.35 * 0.3) / (1.0 - 0.3)  # r1 = (1 − r0×ramp÷2) ÷ (1 − ramp÷2)
+    assert all(after > before for before, after in zip(steps[:11], steps[1:12])) and steps[12] == steps[13] == pytest.approx(top * average)
+    assert line[19] < limit and line[21] == pytest.approx(limit)  # 19.2 tick。tickの刻みの分だけ、遅れる
+    # 段階1（押し始めの遅さが無い）は、最初から同じ速さ。
+    flat = dataclasses.replace(params(), digital_start=1.0)
+    state = ControlState()
+    line = [run(state, LEFT_KEY, speed, values=flat).steer for _ in range(24)]
+    assert line[0] == pytest.approx(average) and line[18] == pytest.approx(19.0 * average) and line[19] == pytest.approx(limit)
+
+
+def test_controls_a_released_key_returns_the_steer_at_its_own_speed_and_the_other_key_starts_over():
+    speed, limit = 100.0 / KMH, limit_of("digital", 100.0 / KMH)
+    state = ControlState()
+    for _ in range(40):
+        run(state, LEFT_KEY, speed)
+    held = state.steer
+    # 離す：上限いっぱいを0.21秒（12.6 tick）で戻る、同じ速さ。アナログ操作の速さ（0.09秒）では、戻らない（直前の扱いを保つ）。
+    line = [held] + [run(state, NEUTRAL, speed).steer for _ in range(14)]
+    assert [before - after for before, after in zip(line[:12], line[1:13])] == [pytest.approx(limit / 0.21 * DT)] * 12 and line[14] == 0.0
+    # 逆のキーへ持ち替える：中央を越えるまでは、戻りの速さで、押している長さは数えない。越えた所から、押し始めの遅さで切る。
+    state = ControlState()
+    for _ in range(40):
+        run(state, LEFT_KEY, speed)
+    line = [state.steer]
+    while line[-1] > 0.0:
+        assert len(line) < 20
+        line.append(run(state, InputFrame(steer_digital=-1), speed).steer)
+        assert state.steer_held_s == 0.0 or line[-1] <= 0.0
+    assert line[0] - line[1] == pytest.approx(limit / 0.21 * DT)
+    first = line[-1] - run(state, InputFrame(steer_digital=-1), speed).steer
+    assert 0.35 * limit / 0.32 * DT <= first < 0.6 * limit / 0.32 * DT
+
+
+def test_controls_the_steer_never_moves_faster_than_the_limit_of_the_wheel_itself():
+    # 舵そのものの速さは、毎秒1 radまで。低速では、上限（31.5度）が大きいので、「全域を0.09秒」の速さが、これを超える。
+    state = ControlState()
+    line = [0.0] + [run(state, LEFT_FULL, 5.0).steer for _ in range(20)]
+    assert line[1:4] == [pytest.approx(count * DT) for count in (1, 2, 3)] and limit_of("analog", 5.0) / 0.09 > 5.0
+    assert all(abs(after - before) <= DT * (1.0 + 1e-9) for before, after in zip(line, line[1:]))
+    # セッティングの倍率は、ここにも掛かる。
+    slow = ControlState()
+    controls.step(params(), slow, LEFT_FULL, moving(5.0), spec(), 1.0, steer_scale=0.8)
+    assert slow.steer == pytest.approx(0.8 * DT)
+
+
+def test_controls_limit_steer_rate_moves_towards_the_target_and_never_past_it():
+    assert controls.limit_steer_rate(0.0, 0.5, 1.2) == pytest.approx(1.2 * DT)
+    assert controls.limit_steer_rate(0.1, -0.5, 1.2) == pytest.approx(0.1 - 1.2 * DT)
+    assert controls.limit_steer_rate(0.1, 0.101, 1.2) == 0.101 and controls.limit_steer_rate(0.1, 0.1, 1.2) == 0.1
 
 
 def test_controls_steer_comes_back_when_the_limit_shrinks_under_the_current_angle():
     # 低速で大きく切ったまま、速くなる。上限が、いまの舵角より小さくなると、舵角の指令は、上限へ向かって戻る。
     state = ControlState()
-    for _ in range(30):
+    for _ in range(40):
         run(state, LEFT_FULL, 5.0)
     wide = state.steer
     assert wide == pytest.approx(limit_of("analog", 5.0)) and wide > 0.4
     fast, limit = 100.0 / KMH, limit_of("analog", 100.0 / KMH)
-    first = run(state, LEFT_FULL, fast).steer
-    assert first == pytest.approx(wide - wide / 0.09 * DT)  # 戻る速さは、いまの舵角（上限より大きい）に対する割合
-    for _ in range(30):
+    # 戻る速さは、いまの舵角（上限より大きい）に対する割合。ここでは、舵そのものの速さの上限（毎秒1 rad）が効く。
+    unlimited = dataclasses.replace(params(), steer_rate_max_rad_s=20.0)
+    copy = ControlState()
+    copy.steer = wide
+    assert run(copy, LEFT_FULL, fast, values=unlimited).steer == pytest.approx(wide - wide / 0.09 * DT)
+    assert run(state, LEFT_FULL, fast).steer == pytest.approx(wide - DT)
+    for _ in range(40):
         run(state, LEFT_FULL, fast)
     assert state.steer == pytest.approx(limit)
+
+
+# --- カウンターの緩和 ---
+def sliding(rear_slip: float, front_deg: float = 0.0, speed: float = 25.0) -> dict:
+    """車体が左を向いて、後軸が右へ流れている車（左コーナーで、後ろが出た）の、出す量。
+
+    rear_slip は、後軸の滑り（最大グリップの滑りに対する倍）。front_deg は、前軸の流れの角（度。後軸と同じ向きが正）。
+    """
+    made = spec()
+    rear, front = -rear_slip / made.tan_peak_inv * speed, -math.tan(math.radians(front_deg)) * speed
+    yaw_rate = (front - rear) / made.wheelbase
+    vy = rear + made.cg_to_rear * yaw_rate
+    return {"vx": speed, "vy": vy, "yaw_rate": yaw_rate, "body_slip": math.atan2(vy, speed), "speed": math.hypot(speed, vy)}
+
+
+INTO_THE_SLIDE, AGAINST_THE_SLIDE = InputFrame(steer_analog=-1.0), InputFrame(steer_analog=1.0)  # 流れる向き（右）へ切る（逆へ切る操作）、切り足す
+
+
+def test_controls_counter_widens_the_limit_to_the_flow_of_the_front_wheels_only_when_steering_into_the_slide():
+    car, normal = sliding(3.5, front_deg=10.0), limit_of("analog", math.hypot(25.0, sliding(3.5, front_deg=10.0)["vy"]))
+    state = ControlState()
+    command = run(state, INTO_THE_SLIDE, **car)
+    # 前輪を、前軸の進む向きへ向ける舵角 ＋ 余裕（最大グリップの滑り角の0.05倍）まで。
+    assert command.counter and state.counter_strength == 1.0
+    assert state.limit == pytest.approx(math.radians(10.0) + 0.05 * spec().peak_slip) and state.limit > 2.0 * normal
+    # 切り足す向きと、何もしないときは、上限は、元のまま。
+    for frame in (AGAINST_THE_SLIDE, NEUTRAL):
+        state = ControlState()
+        assert not run(state, frame, **car).counter and state.limit == pytest.approx(normal) and state.counter_strength == 1.0
+    # 前軸の流れが、後軸と逆の向きなら、流れの角は使わない（余裕だけ。元の上限のほうが大きいので、広げない）。
+    state = ControlState()
+    assert not run(state, INTO_THE_SLIDE, **sliding(3.5, front_deg=-3.0)).counter
+    # 車の最大舵角は、超えない。
+    state = ControlState()
+    run(state, INTO_THE_SLIDE, **sliding(12.0, front_deg=60.0))
+    assert state.limit == spec().max_steer
+
+
+def test_controls_counter_grows_with_the_slide_of_the_rear_and_is_off_without_one():
+    strengths = []
+    for rear_slip in (0.5, 0.94, 1.5, 2.0, 2.9, 3.1, 6.0):
+        state = ControlState()
+        run(state, INTO_THE_SLIDE, **sliding(rear_slip, front_deg=8.0))
+        strengths.append(state.counter_strength)
+    assert strengths[:2] == [0.0, 0.0] and strengths[2] == pytest.approx((1.5 - 0.95) / (3.0 - 0.95)) and strengths[5:] == [1.0, 1.0]
+    assert strengths == sorted(strengths)
+    # 車体の滑り角が小さい（3度以下）、遅い（前後の速度が毎秒5 m以下）、後ろへ進んでいる、COUNTER が OFF：どれも、効かない。
+    slide = sliding(3.5, front_deg=10.0)
+    off = dataclasses.replace(params(), analog_counter_gain=0.0)
+    for change, values in (({"body_slip": math.radians(-2.9)}, None), ({"vx": 4.9}, None), ({"vx": -25.0}, None), ({}, off)):
+        state = ControlState()
+        assert not run(state, INTO_THE_SLIDE, values=values, **{**slide, **change}).counter and state.counter_strength == 0.0, change
+
+
+def test_controls_counter_speeds_up_the_steer_in_both_directions():
+    # 切る速さと、舵そのものの速さの上限の、両方に、倍率（2.5）が掛かる。中央へ戻すときも（戻しが遅いと、逆側へ振り返す）。
+    car = sliding(3.5, front_deg=10.0)
+    state = ControlState()
+    assert (math.radians(10.0) + 0.05 * spec().peak_slip) / 0.09 > 1.0 and 0.15 / 0.09 > 1.0  # どちらも、効くのは、舵そのものの速さの上限
+    assert run(state, INTO_THE_SLIDE, **car).steer == pytest.approx(-2.5 * DT)
+    state.steer = -0.15
+    assert run(state, NEUTRAL, **car).steer == pytest.approx(-0.15 + 2.5 * DT)
+    # 舵そのものの速さの上限を外すと、「上限に対する割合」の速さにも、同じ倍率が掛かっている。
+    unlimited = dataclasses.replace(params(), steer_rate_max_rad_s=20.0)
+    state = ControlState()
+    state.steer = -0.15
+    assert run(state, NEUTRAL, values=unlimited, **car).steer == pytest.approx(-0.15 + 2.5 * 0.15 / 0.09 * DT)
+
+
+def test_controls_counter_fades_over_the_hold_time_and_then_switches_off():
+    state = ControlState()
+    run(state, INTO_THE_SLIDE, **sliding(3.5, front_deg=10.0))
+    fading = [state.counter_strength]
+    while state.counter_strength > 0.0:
+        run(state, NEUTRAL, 25.0)
+        fading.append(state.counter_strength)
+        assert len(fading) < 120
+    assert fading[1] == pytest.approx(1.0 - DT / 0.3) and fading[18] == pytest.approx(math.exp(-1.0), abs=0.02)  # 時定数0.3秒
+    assert min(value for value in fading if value > 0.0) >= 0.02  # 0.02未満になったら、0（いつまでも、消え残らない）
+
+
+# --- アシスト（式だけ。走りの良し悪しは、場面のテスト） ---
+ASSIST_OFF = dataclasses.replace(OPTIONS, assist=False)
+FULL_BRAKE, FULL_GAS = InputFrame(brake_analog=1.0), InputFrame(throttle_analog=1.0)
+
+
+def settled(**sent) -> ControlState:
+    """ペダルを踏み切っていて、前のtickにも、同じ量を出した状態。"""
+    state = ControlState()
+    state.throttle = state.throttle_sent = sent.get("throttle", 0.0)
+    state.brake = state.brake_sent = sent.get("brake", 0.0)
+    return state
+
+
+def test_controls_assist_cuts_the_brake_by_how_far_the_front_wheels_are_over_their_share():
+    # まっすぐ：前輪の制動の使用率が、許容1.0を、25%超えている → ペダルの上限は、前に出した量 ÷ 1.25。
+    state = settled(brake=1.0)
+    command = run(state, FULL_BRAKE, 20.0, wheel_util=[-1.25, -1.0, -0.5, -0.5])
+    assert command.brake == pytest.approx(0.8) and command.rear_brake == 1.0 and command.abs_active
+    # 前輪が、横にも使われていると、許容は、0.9まで下がる。
+    state = settled(brake=1.0)
+    assert run(state, FULL_BRAKE, 20.0, wheel_util=[-1.25, -1.0, -0.5, -0.5], wheel_sy=[1.0, 0.8, 0.0, 0.0]).brake == pytest.approx(0.9 / 1.25)
+    # 超えていなければ、毎秒4.0で、1へ戻す。踏んでいる量が、上限より小さければ、絞らない。
+    state = settled(brake=0.5)
+    state.brake_cap = 0.5
+    command = run(state, FULL_BRAKE, 20.0, wheel_util=[-0.6, -0.6, -0.3, -0.3])
+    assert state.brake_cap == pytest.approx(0.5 + 4.0 * DT) and command.brake == pytest.approx(state.brake_cap)
+    # 下限は0.05。
+    assert run(settled(brake=0.1), FULL_BRAKE, 20.0, wheel_util=[-9.0, -9.0, 0.0, 0.0]).brake == pytest.approx(0.05)
+
+
+def test_controls_assist_takes_the_brake_off_the_rear_wheels_only_when_the_rear_is_sliding_sideways():
+    # 後ろが横に使われているほど、後輪の制動の許容は下がる（下端は0.15）。ペダルではなく、後輪の倍率だけを絞る（前輪の制動は、抜けない）。
+    used = [-0.5, -0.5, -0.6, -0.4]
+    straight = run(settled(brake=1.0), FULL_BRAKE, 20.0, wheel_util=used)
+    assert (straight.brake, straight.rear_brake, straight.abs_active) == (1.0, 1.0, False)
+    slid = run(settled(brake=1.0), FULL_BRAKE, 20.0, wheel_util=used, wheel_sy=[0.0, 0.0, 1.05, 0.2])
+    assert slid.brake == 1.0 and slid.rear_brake == pytest.approx(0.15 / 0.6) and slid.abs_active
+    half = run(settled(brake=1.0), FULL_BRAKE, 20.0, wheel_util=used, wheel_sy=[0.0, 0.0, 0.2, -0.8])
+    assert half.rear_brake == pytest.approx((1.0 - 0.85 * 0.5) / 0.6)
+    # 倍率も、前に出した倍率から割り戻す。ブレーキを離すと、戻す側。
+    state = settled(brake=1.0)
+    state.rear_brake_cap = 0.5
+    assert run(state, FULL_BRAKE, 20.0, wheel_util=used, wheel_sy=[0.0, 0.0, 1.05, 0.0]).rear_brake == pytest.approx(0.5 * 0.15 / 0.6)
+    state = settled()
+    state.rear_brake_cap = 0.5
+    assert run(state, NEUTRAL, 20.0, wheel_util=used, wheel_sy=[0.0, 0.0, 1.05, 0.0]).rear_brake == pytest.approx(0.5 + 4.0 * DT)
+
+
+def test_controls_assist_cuts_the_throttle_by_the_driven_wheels_and_more_when_they_slide_sideways():
+    # カザネは後輪駆動。後ろ2輪の、駆動の使用率の大きいほうを、許容（直進1.0、下端0.30）と比べる。
+    assert spec().front_drive == 0.0
+    straight = run(settled(throttle=1.0), FULL_GAS, 20.0, wheel_util=[0.0, 0.0, 2.0, 0.3])
+    assert straight.throttle == pytest.approx(0.5) and straight.tcs_active
+    slid = run(settled(throttle=1.0), FULL_GAS, 20.0, wheel_util=[0.0, 0.0, 0.6, 0.3], wheel_sy=[0.0, 0.0, 1.05, 1.05])
+    assert slid.throttle == pytest.approx(0.30 / 0.6)
+    # 駆動しない輪の使用率は、見ない。使用率が許容の内なら、絞らない。
+    command = run(settled(throttle=1.0), FULL_GAS, 20.0, wheel_util=[5.0, 5.0, 0.6, 0.3])
+    assert command.throttle == 1.0 and not command.tcs_active
+    # 戻しは、毎秒3.0。変速中は、駆動が0で、使用率も0なので、戻す側。
+    state = settled(throttle=0.4)
+    state.throttle, state.throttle_cap = 1.0, 0.4
+    assert run(state, FULL_GAS, 20.0).throttle == pytest.approx(0.4 + 3.0 * DT)
+
+
+def test_controls_assist_does_not_lower_the_drive_share_near_a_stop_or_while_moving_against_the_gear():
+    # 止まりかけで、横の使用率が高くても、許容は直進の1.0のまま（下げると、走り出せない）。毎秒1〜4 mの間で、下げ始める。
+    side = [0.0, 0.0, 1.05, 1.05]
+    for forward, want in ((0.0, 1.0), (0.9, 1.0), (2.5, 1.0 - 0.70 * 0.5), (4.0, 0.30), (-6.0, 1.0)):  # 最後は、前進のギアのまま、後ろへ滑っている
+        command = run(settled(throttle=1.0), FULL_GAS, abs(forward), vx=forward, wheel_util=[0.0, 0.0, 2.0, 2.0], wheel_sy=side)
+        assert command.throttle == pytest.approx(want / 2.0), forward
+    # 後退のギアなら、後ろへ進む速さで見る。
+    for forward, want in ((-0.9, 1.0), (-4.0, 0.30), (3.0, 1.0)):
+        state = settled(throttle=1.0)
+        state.brake = 1.0  # 後退の駆動は、ブレーキのペダル
+        command = run(state, FULL_BRAKE, abs(forward), REVERSE, vx=forward, wheel_util=[0.0, 0.0, -2.0, -2.0], wheel_sy=side)
+        assert command.throttle == pytest.approx(want / 2.0), forward
+
+
+def test_controls_assist_reads_the_sign_of_the_use_from_the_gear_and_from_the_way_the_car_moves():
+    # 後退の駆動は、使用率が負。後退のギアでは、それを駆動と数えて、絞る。
+    state = settled(throttle=1.0)
+    state.brake = 1.0  # 後退の駆動は、ブレーキのペダル
+    assert run(state, FULL_BRAKE, 2.0, REVERSE, vx=-0.5, wheel_util=[0.0, 0.0, -2.0, -2.0]).throttle == pytest.approx(0.5)
+    # 前進のギアで、後ろへ動いている間の、アクセル（使用率は正）は、駆動。制動とは数えない。
+    command = run(settled(throttle=1.0), FULL_GAS, 5.0, vx=-5.0, wheel_util=[0.0, 0.0, 0.9, 0.9])
+    assert command.throttle == 1.0 and command.rear_brake == 1.0 and not command.abs_active
+    # 後ろへ動いている車の、前輪の制動は、使用率が正。それを制動と数えて、絞る。
+    state = settled(brake=1.0)
+    state.throttle = 1.0  # 後退中の制動は、アクセルのペダル
+    command = run(state, FULL_GAS, 5.0, REVERSE, vx=-5.0, wheel_util=[1.25, 1.25, 0.5, 0.5])
+    assert command.brake == pytest.approx(0.8) and command.abs_active and not command.tcs_active
+
+
+def test_controls_assist_keeps_a_little_throttle_while_the_rear_is_near_its_limit():
+    # アクセルを離しても、後輪の横の使用率が高い間は、0.12まで残す（エンジンブレーキで、乱さない）。
+    assert run(settled(), NEUTRAL, 20.0, 3, wheel_sy=[0.0, 0.0, 0.95, 0.3]).throttle == pytest.approx(0.12)
+    assert run(settled(), NEUTRAL, 20.0, 3, wheel_sy=[0.0, 0.0, 0.775, 0.3]).throttle == pytest.approx(0.06)
+    near = [0.0, 0.0, 1.2, 1.2]
+    assert run(settled(), NEUTRAL, 20.0, 3, wheel_sy=[0.0, 0.0, 0.6, 0.3]).throttle == 0.0  # 余裕がある
+    assert run(settled(), NEUTRAL, 7.9, 3, wheel_sy=near).throttle == 0.0  # 遅い
+    assert run(settled(brake=0.5), InputFrame(brake_analog=0.5), 20.0, 3, wheel_sy=near).throttle == 0.0  # ブレーキを踏んでいる
+    assert run(settled(), NEUTRAL, 20.0, REVERSE, wheel_sy=near).throttle == 0.0  # 後退のギア
+    off = dataclasses.replace(params(), coast_throttle=0.0)
+    assert run(settled(), NEUTRAL, 20.0, 3, values=off, wheel_sy=near).throttle == 0.0  # 係数0で、切れる
+
+
+def test_controls_without_the_assist_nothing_is_cut_and_its_state_stays_at_one():
+    values = controls.resolve(entry(), ASSIST_OFF)
+    state = settled(throttle=1.0, brake=1.0)
+    command = run(state, InputFrame(throttle_analog=1.0, brake_analog=1.0), 20.0, values=values, wheel_util=[-9.0, -9.0, 9.0, -9.0], wheel_sy=[2.0] * 4)
+    assert command[1:4] == (1.0, 1.0, 1.0) and not command.abs_active and not command.tcs_active
+    assert (state.brake_cap, state.rear_brake_cap, state.throttle_cap) == (1.0, 1.0, 1.0)
+    assert run(ControlState(), NEUTRAL, 20.0, 3, values=values, wheel_sy=[0.0, 0.0, 1.2, 1.2]).throttle == 0.0  # エンジンブレーキの抑えも、効かない
+
+
+def test_controls_assist_ramp_is_a_straight_line_between_its_ends():
+    assert [assist.ramp(value, 0.5, 1.5) for value in (-1.0, 0.5, 1.0, 1.5, 9.0)] == [0.0, 0.0, 0.5, 1.0, 1.0]
 
 
 # --- 後退 ---
@@ -370,7 +709,7 @@ def test_controls_brake_held_for_half_a_second_at_a_stop_asks_for_reverse():
     # 30 tick目から、指示が出る。車が受けなければ（ギアが1のまま）、条件が続く間、毎tick出る。
     assert shifts[HOLD_TICKS - 1:] == [SHIFT_TO_REVERSE] * 6
     assert run(state, BRAKE, 0.3).brake == 1.0  # 後退に入るまでは、ブレーキはブレーキ
-    # アナログのブレーキでも、同じ。線（0.1）ちょうどは、押している。
+    # アナログのブレーキでも、同じ。線（0.1。遊び、カーブ、踏む速さの前の値で見る）ちょうどは、押している。
     for amount in (0.1, 0.5, 1.0):
         assert hold(ControlState(), InputFrame(brake_analog=amount), HOLD_TICKS, speed=0.0)[-1] == SHIFT_TO_REVERSE
 
@@ -393,13 +732,23 @@ def test_controls_reverse_is_not_asked_for_while_a_condition_is_missing(frame, s
     assert state.brake_hold_ticks == 0
 
 
+def test_controls_a_pedal_inside_its_dead_zone_is_not_held_even_above_the_line():
+    # R-STICK の割り当てで、遊び（DEAD ZONE の値）が線（0.1）より大きいとき。遊びの中の値を、「押している」と数えない（スティックの戻りのずれで、後退に入らない）。
+    wide = dataclasses.replace(params(), pedal_dead=0.20)
+    for amount, asks in ((0.15, False), (0.20, False), (0.25, True)):
+        state = ControlState()
+        shifts = [run(state, InputFrame(brake_analog=amount), values=wide).shift for _ in range(HOLD_TICKS + 5)]
+        assert (SHIFT_TO_REVERSE in shifts) is asks, amount
+        assert (run(ControlState(), InputFrame(throttle_analog=amount), 0.0, REVERSE, values=wide).shift == SHIFT_TO_FORWARD) is asks, amount
+
+
 def test_controls_reverse_is_only_asked_for_on_a_tick_where_the_conditions_hold_even_with_no_hold_time():
     # 押し続ける長さが0の値（定義データの範囲の下の端）。条件がそろったtickに、すぐ出る。条件の無いtickには、出ない
     # （「数が、線以上」だけで決めると、何も押していなくても、毎tick、後退へ入る指示が出る）。
-    car, quick = spec(), dataclasses.replace(params(), brake_hold_ticks=0)
+    quick = dataclasses.replace(params(), brake_hold_ticks=0)
 
     def ask(state: ControlState, frame: InputFrame, speed: float) -> str:
-        return controls.step(quick, state, frame, speed, 1, car.max_steer, car.wheelbase, car.peak_slip, car.tire_mu, 1.0).shift
+        return run(state, frame, speed, values=quick).shift
 
     state = ControlState()
     assert [ask(state, frame, speed) for frame, speed in ((NEUTRAL, 0.0), (GAS, 0.0), (BOTH, 0.0), (BRAKE, 20.0))] == [SHIFT_NONE] * 4
@@ -417,10 +766,13 @@ def test_controls_the_brake_count_starts_over_when_the_hold_is_broken():
 
 def test_controls_in_reverse_the_pedals_swap_and_the_steer_keeps_its_direction():
     state = ControlState()
-    command = run(state, InputFrame(steer_analog=1.0, throttle_analog=0.3, brake_analog=0.8), 2.0, REVERSE)
-    assert (command.throttle, command.brake) == (0.8, 0.3)  # ブレーキの入力が後退の駆動、アクセルの入力が制動
+    for _ in range(6):
+        command = run(state, InputFrame(steer_analog=1.0, throttle_analog=0.319, brake_analog=0.784), 2.0, REVERSE)
+    assert (command.throttle, command.brake) == (pytest.approx(0.8), pytest.approx(0.3))  # ブレーキの入力が後退の駆動、アクセルの入力が制動
+    assert (state.throttle, state.brake) == (pytest.approx(0.3), pytest.approx(0.8))  # 状態が持つのは、入れ替える前の、ペダルの量
     assert command.steer > 0.0 and command.shift == SHIFT_NONE  # 左へ切れば、舵角の指令は左（正）のまま
-    assert run(ControlState(), InputFrame(steer_digital=-1, brake_digital=1), 2.0, REVERSE)[:3] == (pytest.approx(-0.55 / 0.32 * DT), 1.0, 0.0)
+    keys = run(ControlState(), InputFrame(steer_digital=-1, brake_digital=1), 2.0, REVERSE)
+    assert keys[:3] == (pytest.approx(-0.35 * 0.55 / 0.32 * DT), pytest.approx(DT / 0.18), 0.0)
     # 後退中は、ブレーキを押し続けても、数えない。
     assert hold(state, BRAKE, 100, 0.0, REVERSE) == [SHIFT_NONE] * 100 and state.brake_hold_ticks == 0
 
@@ -431,7 +783,9 @@ def test_controls_in_reverse_the_throttle_at_a_stop_asks_for_forward():
     assert run(state, InputFrame(throttle_analog=0.1), 0.0, REVERSE).shift == SHIFT_TO_FORWARD  # 線ちょうどは、押している
     assert run(state, BOTH, 0.0, REVERSE).shift == SHIFT_TO_FORWARD  # ブレーキも押していても、アクセルを押していれば戻る
     assert run(state, GAS, 0.5, REVERSE).shift == SHIFT_NONE  # まだ動いている。アクセルは、制動として働く
-    assert run(state, GAS, 6.0, REVERSE)[1:] == (0.0, 1.0, SHIFT_NONE)
+    for _ in range(20):
+        command = run(state, GAS, 6.0, REVERSE)
+    assert (command.throttle, command.brake, command.shift) == (0.0, 1.0, SHIFT_NONE)
     assert run(state, InputFrame(throttle_analog=0.09), 0.0, REVERSE).shift == SHIFT_NONE  # 線より下
     assert run(state, BRAKE, 0.0, REVERSE).shift == SHIFT_NONE and run(state, NEUTRAL, 0.0, REVERSE).shift == SHIFT_NONE
 
@@ -439,14 +793,14 @@ def test_controls_in_reverse_the_throttle_at_a_stop_asks_for_forward():
 # --- 操作補正と車両モデルをつなぐ（世界がする形）。指示を、車の変速の口へ渡す ---
 def drive(car: Car, state: ControlState, frame: InputFrame, ticks: int, surface_mu: float = 1.0) -> list:
     """入力フレームを ticks 回流す。返すのは、tickごとの (ギア, 車体座標の前後の速度, 出た指示)。"""
-    made, values, rows = car.spec, params(), []
+    values, rows = params(), []
     for _ in range(ticks):
-        command = controls.step(values, state, frame, car.speed, car.gear, made.max_steer, made.wheelbase, made.peak_slip, made.tire_mu, surface_mu)
+        command = controls.step(values, state, frame, car, car.spec, surface_mu)
         if command.shift == SHIFT_TO_REVERSE:
             car.shift_to_reverse()
         elif command.shift == SHIFT_TO_FORWARD:
             car.shift_to_forward()
-        car.step(command.steer, command.throttle, command.brake, surface_mu)
+        car.step(command.steer, command.throttle, command.brake, surface_mu, rear_brake_scale=command.rear_brake)
         rows.append((car.gear, car.vx, command.shift))
     return rows
 

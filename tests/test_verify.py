@@ -32,8 +32,8 @@ FULL_STEPS = [
 UI_WORDS = "canvas or screens or ui_check or fixtures or tour or digits"
 FLOW_WORDS = "camera or flow or fixtures or screens or fingerprint"
 RENDER_WORDS = "palette or mesh or car_shape or camera or render or canvas or screens or ui_check or fixtures or tour or digits"
-INPUT_WORDS = "input_frame or input_script or input_pyxel or input_trace or controls or options or profile"
-VEHICLE_WORDS = "vehicle or sim or fingerprint"
+INPUT_WORDS = "input_frame or input_script or input_pyxel or input_trace or controls or control_scenes or options or profile"
+VEHICLE_WORDS = "vehicle or sim or fingerprint or control_scenes"
 TRACK_WORDS = "track or ideal_line or sim or fingerprint or datadefs or data_files"
 RACE, RACE_WORDS = "レース進行", "test_race or sim or fingerprint"
 WEB_WORDS = "web_bridge or input_web or storage or profile"
@@ -185,7 +185,7 @@ def test_verify_input_files_map_to_the_input_area_and_the_direct_read_to_the_web
         "clipping_point/cp_core/input_frame.py", "clipping_point/cp_core/input_script.py", "clipping_point/cp_app/input_pyxel.py",
         "clipping_point/cp_app/input_trace.py", "tests/test_input_frame.py", "tests/test_input_script.py",
         "tests/test_input_pyxel.py", "tests/test_input_trace.py",
-        "clipping_point/cp_core/controls.py", "tests/test_controls.py",  # 操作補正の最小版（段0 区切り9）
+        "clipping_point/cp_core/controls.py", "clipping_point/cp_core/assist.py", "tests/test_controls.py", "tests/test_control_scenes.py",  # 操作補正とアシスト
         "clipping_point/cp_core/options.py", "tests/test_options.py",  # 走らせ方と、開始の指定（段1 区切り3）
     ):
         assert names_of(path) == [INPUT], path
@@ -214,6 +214,7 @@ def test_verify_vehicle_and_track_files_map_to_their_areas_and_follow_the_plan_t
     for path in ("clipping_point/cp_core/vehicle.py", "tests/test_vehicle.py", "tests/test_vehicle_handling.py"):
         assert names_of(path) == [VEHICLE], path
     assert names_of("tests/reference_cars.py") == [VEHICLE, TRACK]  # 車の項目の固定の写しは、参照値と、理想のラップの、両方のテストが使う
+    assert names_of("tests/control_rig.py") == [VEHICLE, INPUT]  # 場面を回す部品は、車両の場面と、操作補正の場面の、両方のテストが使う
     plan, kind, not_yet = verify.plan_for([area(VEHICLE)], [], focused=True)
     assert kind == "focused" and step_names(plan) == ["check", "test", "run", "run-drive", "run-wall"] and not_yet == ["drive"]
     assert plan[1][1][-2:] == ["-k", VEHICLE_WORDS]

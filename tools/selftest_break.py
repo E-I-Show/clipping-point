@@ -532,10 +532,23 @@ TOP_GEAR_CHECK = "        if not TOP_GEAR_MIN <= share <= TOP_GEAR_MAX:\n"  # �
 WALL_NO_CONTACT = "        if side == 0:\n            return x, z, wvx, wvz, False, 0.0\n"  # 壁の押し戻しが、当たっていないときに、そのまま返す所
 QUERY_FROM_HINT = "            found, i, t = self._locate(x, z, hint % n, QUERY_MAX_WALK)\n"  # 照会が、前回の区間から探す所
 QUERY_REQUERY = "        if not found:\n            start = self.nearest_index(x, z)\n"  # 照会が、届かなかったときに、全部を探して取り直す所
-ASK_REVERSE = "        shift = SHIFT_TO_REVERSE if state.brake_hold_ticks >= params.brake_hold_ticks else SHIFT_NONE\n"  # 操作補正が、後退へ入る指示を出す所
-NEVER_ASK_REVERSE = "        shift = SHIFT_NONE\n"  # 後退へ入る指示を、出さない
-REVERSE_PEDALS = "        return Command(steer, brake_in, throttle_in, shift)\n"  # 操作補正が、後退中に、ペダルを読み替える所
-STEER_LIMIT_RESULT = "    return limit if limit < max_steer else max_steer\n"  # 操作補正が、車速に応じた最大舵角を返す所
+ASSIST_PY = "clipping_point/cp_core/assist.py"
+ASK_REVERSE = "        if state.brake_hold_ticks >= params.brake_hold_ticks:\n"  # 操作補正が、後退へ入る指示を出す所
+NEVER_ASK_REVERSE = "        if False:\n"  # 後退へ入る指示を、出さない
+REVERSE_PEDALS = "    throttle, brake = (state.brake, state.throttle) if backwards else (state.throttle, state.brake)\n"  # 操作補正が、後退中に、ペダルを読み替える所
+STEER_LIMIT_RESULT = "    return limit if limit < spec.max_steer else spec.max_steer\n"  # 操作補正が、車速に応じた最大舵角を返す所
+COUNTER_WAY = "        if wanted * rear_side > 0.0:\n"  # カウンターの緩和が、流れる向きへ切っているかを見る所
+COUNTER_WIDEN = "            if wide > limit:\n"  # カウンターの緩和が、上限を広げる所
+COUNTER_FASTER = "        faster = 1.0 + (fast - 1.0) * strength\n"  # カウンターの緩和が、切る速さを上げる所
+STEER_RATE_LAST = "    if rate > params.steer_rate_max_rad_s:\n        rate = params.steer_rate_max_rad_s\n"  # 舵そのものの速さの上限を掛ける所
+KEY_SLOW_START = "        rate = span / params.digital_full_time * (start + (top - start) * (grown if grown < 1.0 else 1.0))\n"  # キーの押し始めを、遅くする所
+DEAD_ZONE_CUT = "    if size <= dead:\n        return 0.0\n    out = (size - dead) / (full - dead)\n"  # 遊びの除去
+KEEP_HANDLING = "    elif stick != 0.0:\n        state.steer_is_digital = False\n"  # 舵の扱いを、アナログへ替える所（遊びの中なら、替えない）
+BRAKE_LIMIT = "    if brake > cap:\n        brake = cap\n"  # アシストが、ブレーキに上限を掛ける所
+THROTTLE_LIMIT = "    if throttle_cut:\n        throttle = cap\n"  # アシストが、アクセルに上限を掛ける所
+DRIVE_WAY = "(-rear_low if backwards else rear_high)"  # アシストが、駆動の使用率の符号を、ギアでそろえる所（後軸）
+DRIVE_MOVING = "    moving = ramp(-forward if backwards else forward, params.drive_side_from_m_s, params.drive_side_to_m_s)\n"  # アシストが、止まりかけで、駆動の許容を下げない所
+REAR_BRAKE_PASSED = ", rear_brake_scale=command.rear_brake,"  # 世界が、後輪ブレーキの倍率を、車へ渡す所
 CROSS_CHECK_CALL = "    if not found and item.has_id and definition.check is not None:\n"  # 読み込み検査が、項目をまたぐ検査を呼ぶ条件
 CROSS_CHECK_CATCH = "        except Exception as exc:  # noqa: BLE001 - どの例外も、その項目の問題の行にする\n"  # 検査の関数の例外を、問題の行に直す所
 CAR_GEARS = '"gears": [3.136, 1.888, 1.33, 1.0, 0.86]'  # 実物の車の、変速比
@@ -1142,12 +1155,12 @@ CASES = [
     ("test_tour_draws_the_typical_values_for_every_variant", [rep(TOUR_APP_PY, TOUR_BUILD, 'fixtures.build(screen, "typical")')], TEST, {1}, "reason=failed"),
     # --- 巡回：tour（実物の画素と照らす。問題があれば1） ---
     # 文字の幅の計算を小さく間違える。screen_check は通る（control_screen_check_passes_with_text_metrics_too_small）。
-    # 文字の命令は、ふつうの値で9つ、極端な値で10（知らせの1行）。合わせて19。
-    ("tour_text_metrics_too_small", [FONT_TOO_NARROW], TOUR, {1}, f"shots=2/2 commands={ALL_COMMANDS} scenes=3/3 problems=19 failed=ink_outside"),
+    # 文字の命令は、ふつうの値で9つ、極端な値で13（知らせの1行と、作動の印の3つ）。合わせて22。
+    ("tour_text_metrics_too_small", [FONT_TOO_NARROW], TOUR, {1}, f"shots=2/2 commands={ALL_COMMANDS} scenes=3/3 problems=22 failed=ink_outside"),
     # 実行の側で、縁だけの矩形を、命令より2ピクセル広く描く。
     ("tour_outline_drawn_wider_than_its_command", [rep(EXECUTE_PY, EXEC_RECTB, EXEC_RECTB.replace("command.w,", "command.w + 2,"))], TOUR, {1}, f"shots=2/2 commands={ALL_COMMANDS} scenes=3/3 problems=2 failed=ink_outside"),
     # 実行の側で、文字の命令を描かない。全体の絵は空にならないので、命令ごとに照らさないと見えない。
-    ("tour_text_commands_not_drawn", [rep(EXECUTE_PY, EXEC_TEXT, "            pass\n")], TOUR, {1}, f"shots=2/2 commands={ALL_COMMANDS} scenes=3/3 problems=19 failed=no_ink"),
+    ("tour_text_commands_not_drawn", [rep(EXECUTE_PY, EXEC_TEXT, "            pass\n")], TOUR, {1}, f"shots=2/2 commands={ALL_COMMANDS} scenes=3/3 problems=22 failed=no_ink"),
     # 実行の側で、線を、命令より1ピクセル下に描く。
     (
         "tour_line_drawn_at_another_place",
@@ -1514,11 +1527,33 @@ CASES = [
     ("test_controls_never_asks_for_reverse", [rep(CONTROLS_PY, ASK_REVERSE, NEVER_ASK_REVERSE)], tool("test", "-k", "controls and asks_for_reverse"), {1}, "reason=failed"),
     # 後退中に、ペダルを読み替えない（ブレーキの入力が、ブレーキのまま）。
     (
-        "test_controls_pedals_are_not_swapped_in_reverse", [rep(CONTROLS_PY, REVERSE_PEDALS, "        return Command(steer, throttle_in, brake_in, shift)\n")],
+        "test_controls_pedals_are_not_swapped_in_reverse", [rep(CONTROLS_PY, REVERSE_PEDALS, "    throttle, brake = state.throttle, state.brake\n")],
         tool("test", "-k", "controls and pedals_swap"), {1}, "reason=failed",
     ),
     # 車速に応じた最大舵角を外す（いつも、車の最大舵角）。
-    ("test_controls_steer_has_no_speed_limit", [rep(CONTROLS_PY, STEER_LIMIT_RESULT, "    return max_steer\n")], tool("test", "-k", "controls and steer_limit"), {1}, "reason=failed"),
+    ("test_controls_steer_has_no_speed_limit", [rep(CONTROLS_PY, STEER_LIMIT_RESULT, "    return spec.max_steer\n")], tool("test", "-k", "controls and steer_limit"), {1}, "reason=failed"),
+    # カウンターの緩和を、切り足す向きで効かせる。緩和（上限の広げ）を外す。切る速さを、逆へ切っている間しか上げない（中央へ戻すのが遅い）。
+    ("test_controls_counter_widens_when_steering_against_the_slide", [rep(CONTROLS_PY, COUNTER_WAY, COUNTER_WAY.replace("> 0.0", "< 0.0"))], tool("test", "-k", "controls and only_when_steering_into"), {1}, "reason=failed"),
+    ("test_control_scenes_counter_never_widens_the_limit", [rep(CONTROLS_PY, COUNTER_WIDEN, "            if False:\n")], tool("test", "-k", "control_scenes and scenes_3"), {1}, "reason=failed"),
+    (
+        "test_controls_counter_does_not_speed_up_the_return", [rep(CONTROLS_PY, COUNTER_FASTER, COUNTER_FASTER.replace(" * strength\n", " * strength if wanted * rear_side > 0.0 else 1.0\n"))],
+        tool("test", "-k", "controls and in_both_directions"), {1}, "reason=failed",
+    ),
+    # カウンターの緩和の立ち上がりを、設計の時の値（試作の1.35）に戻す。キーで逆へ切ると、逆側へ振り返して、何もしないより、スピンが増える。
+    ("test_control_scenes_counter_grows_too_early", [rep(ASSISTS_JSON, '"counter_slide_to": 3.0', '"counter_slide_to": 1.35')], tool("test", "-k", "control_scenes and scenes_5"), {1}, "reason=failed"),
+    # 舵そのものの速さの上限を外す。キーの、押し始めの遅さを外す。遊びを外す。どちらも押していないtickに、直前の扱いを保たない。
+    ("test_controls_steer_rate_has_no_limit", [rep(CONTROLS_PY, STEER_RATE_LAST, "")], tool("test", "-k", "controls and faster_than_the_limit"), {1}, "reason=failed"),
+    ("test_controls_key_starts_at_full_speed", [rep(CONTROLS_PY, KEY_SLOW_START, "        rate = span / params.digital_full_time\n")], tool("test", "-k", "controls and starts_slowly"), {1}, "reason=failed"),
+    ("test_controls_dead_zone_is_not_removed", [rep(CONTROLS_PY, DEAD_ZONE_CUT, "    out = size / full\n")], tool("test", "-k", "controls and inside_the_dead_zone_do_not_steer"), {1}, "reason=failed"),
+    ("test_controls_last_handling_is_not_kept", [rep(CONTROLS_PY, KEEP_HANDLING, KEEP_HANDLING.replace("elif stick != 0.0:", "else:"))], tool("test", "-k", "controls and last_handling"), {1}, "reason=failed"),
+    # --- アシスト：test ---
+    # ロック防止を外す（制動しながら曲がれない。設計の12場面は、外しても通る）。後輪ブレーキの倍率を、世界が、車へ渡さない。駆動の絞りを外す（人の実機でのご意見の場面で、スピンに戻る）。
+    ("test_control_scenes_assist_never_limits_the_brake", [rep(ASSIST_PY, BRAKE_LIMIT, "")], tool("test", "-k", "control_scenes and under_full_braking"), {1}, "reason=failed"),
+    ("test_sim_rear_brake_share_is_not_passed_to_the_car", [rep(SIM_PY, REAR_BRAKE_PASSED, ",")], tool("test", "-k", "test_sim and whole_command"), {1}, "reason=failed"),
+    ("test_control_scenes_assist_never_limits_the_throttle", [rep(ASSIST_PY, THROTTLE_LIMIT, "")], tool("test", "-k", "control_scenes and do_not_spin_the_kazane"), {1}, "reason=failed"),
+    # 駆動の使用率の符号を、後退でそろえない。止まりかけでも、横の使用率で、駆動の許容を下げる（走り出せなくなる）。
+    ("test_controls_assist_drive_sign_ignores_reverse", [rep(ASSIST_PY, DRIVE_WAY, "rear_high")], tool("test", "-k", "controls and reads_the_sign"), {1}, "reason=failed"),
+    ("test_controls_assist_lowers_the_drive_share_near_a_stop", [rep(ASSIST_PY, DRIVE_MOVING, "    moving = 1.0\n")], tool("test", "-k", "controls and near_a_stop"), {1}, "reason=failed"),
     # --- 項目をまたぐ検査（車の値の矛盾、コースの形）：test ---
     # 読み込み検査が、項目をまたぐ検査を呼ばない。
     ("test_data_cross_check_is_never_called", [rep(DATADEFS_PY, CROSS_CHECK_CALL, "    if False:\n")], tool("test", "-k", "datadefs and cross_check_lines"), {1}, "reason=failed"),
@@ -1691,10 +1726,10 @@ CASES = [
     ("control_run_default", [], RUN_DEFAULT, {0}, f"start=app_default:kazane/test_loop pack=none namespace=main save=file checks={CHECKS_PACK} problems=0 fingerprint=skipped"),
     ("control_run_pack_with_its_own_car_and_track", [], RUN_PACK_WIDE, {0}, f"start=given:wide_test_car/wide_test_loop pack=extreme namespace=pack_extreme save=file checks={CHECKS_PACK} problems=0 fingerprint=skipped"),
     ("run_app_default_with_a_car_is_refused", [], tool("run", "--app-default", "--car", "kazane"), {2}, "--app-default passes no start"),
-    # アプリが、環境変数の開始の指定を読まない（既定で始まる）。車とコースは同じ値なので、違うのは、走らせ方（道具の段階の組）だけ。
-    ("run_given_start_is_not_read", [rep(APP_PY, READ_START, "    start = None\n")], RUN, {1}, f"checks={CHECKS_RUN} problems=1 failed=sim_ids not_yet="),
+    # アプリが、環境変数の開始の指定を読まない（既定で始まる）。車とコースは同じ値なので、違うのは、走らせ方（道具の段階の組）だけ。段階は、走りに効くので、世界の要約も違う。
+    ("run_given_start_is_not_read", [rep(APP_PY, READ_START, "    start = None\n")], RUN, {1}, f"checks={CHECKS_RUN} problems=3 failed=sim,sim_ids,fingerprint not_yet="),
     # 渡された走らせ方を捨てて、既定の走らせ方で走る（車とコースは、渡された値）。
-    ("run_given_options_are_dropped", [rep(APP_PY, CHOOSE_START, CHOOSE_START + GIVEN_OPTIONS_DROPPED)], RUN, {1}, f"checks={CHECKS_RUN} problems=1 failed=sim_ids not_yet="),
+    ("run_given_options_are_dropped", [rep(APP_PY, CHOOSE_START, CHOOSE_START + GIVEN_OPTIONS_DROPPED)], RUN, {1}, f"checks={CHECKS_RUN} problems=3 failed=sim,sim_ids,fingerprint not_yet="),
     # 渡された車の id、コースの id を捨てて、アプリの定数で走る。道具の既定の id は、アプリの定数と同じ値なので、既定の run は通る。
     ("run_pack_given_car_is_dropped", [rep(APP_PY, MAKE_WORLD, MAKE_WORLD.replace("start.car", "CAR_ID"))], RUN_PACK_WIDE, {1}, f"checks={CHECKS_PACK} problems=2 failed=sim,sim_ids fingerprint=skipped"),
     ("run_pack_given_track_is_dropped", [rep(APP_PY, MAKE_WORLD, MAKE_WORLD.replace("start.track", "TRACK_ID"))], RUN_PACK_WIDE, {1}, f"checks={CHECKS_PACK} problems=2 failed=sim,sim_ids fingerprint=skipped"),

@@ -27,10 +27,11 @@ paths:
 - 座標、大きさ、色の番号は整数。小数と bool は `TypeError`。引数の並びは、Pyxelの同名の関数と同じ。
 - 画面に出す文字は、印字できるASCII（文字の番号が32〜126）と改行だけ。
 - 仮の表示の知らせの1行：`PlaceholderView.notice` は省けない項目（無ければ空の文字列。渡し忘れると、作る時に落ちる）。空でないときだけ、囲み `notice` を作って1行で出す（収まるのは78字まで）。文は `cp_core/storage.py` の `NOTICES` に置く（決まりは `.claude/rules/save.md`）。
-- 仮の表示の車の値の2行：`PlaceholderView.car`（`CarView`。省けない）。値は、整数と文字列だけ（速度は km/h の整数、位置は 0.1 m 刻みの整数、後退のギアは −1）。世界から作るのは `cp_core/flow.py` の `car_view()`。描く側で、小数を丸めない。
+- 仮の表示の車の値の2行：`PlaceholderView.car`（`CarView`。省けない）。値は、整数、文字列、真偽だけ（速度は km/h の整数、位置は 0.1 m 刻みの整数、後退のギアは −1）。世界から作るのは `cp_core/flow.py` の `car_view()`。描く側で、小数を丸めない。
 - 仮の表示の処理時間の2行：`PlaceholderView.perf`（`PerfView`。省けない）。値は、0.1 刻みの整数か None（測れていない。「-」と出す）。作るのは `cp_app/perf.py` の `view_of()`（桁いっぱいで頭打ち。桁は `screens.py` の `MS_DIGITS` など）。
-- 仮の表示は、3Dの絵の上に重ねる。上の帯と下の帯に分け、画面の中ほどを隠さない。空けておくのは、y が44〜170の全幅と、170〜190の真ん中（x が68〜252）。下の帯の両肩だけが、170まで上がってよい。許した囲みは、いまは右の `speed` だけ（名と範囲は、`tests/test_screens.py` の `SHOULDERS`）。文字の後ろに、囲みごとに、暗い矩形を敷く。色の番号は、役割の名（`cp_core/palette.py`）で引く。
+- 仮の表示は、3Dの絵の上に重ねる。上の帯と下の帯に分け、画面の中ほどを隠さない。空けておくのは、y が44〜170の全幅と、170〜190の真ん中（x が68〜252）。下の帯の両肩だけが、170まで上がってよい。許した囲みは、右の `speed` と、左の `marks`（名と範囲は、`tests/test_screens.py` の `SHOULDERS`）。文字の後ろに、囲みごとに、暗い矩形を敷く。色の番号は、役割の名（`cp_core/palette.py`）で引く。
 - 大きい数字（速度とギア。囲み `speed`）は、`cp_ui/digits.py` の `big_text()` で、矩形として描く。字は0〜9、R、N、-（無い字は `ValueError`）。右にそろえるときは `big_text_width()`。値は、車の値の1行目と同じ。
+- 作動の印（ABS、TCS、CNTR。囲み `marks`）は、直近の指令（`Sim.command`）から。1つも無ければ、囲みも作らない。
 - `cp_app/canvas_pyxel.py` と `cp_app/tour.py` は pyxel をimportしない。描く先とPyxelは引数で受ける。
 
 ## 値を読む口

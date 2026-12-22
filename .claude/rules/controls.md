@@ -1,42 +1,48 @@
 ---
 paths:
   - "clipping_point/cp_core/controls.py"
+  - "clipping_point/cp_core/assist.py"
   - "clipping_point/cp_core/options.py"
   - "clipping_point/data/assists.json"
   - "tests/test_controls.py"
+  - "tests/test_control_scenes.py"
+  - "tests/control_rig.py"
   - "tests/test_options.py"
 ---
 
-# 操作補正の最小版（本体は、段1 区切り3の後半で作り替える）、走らせ方、開始の指定
+# 操作補正とアシスト、走らせ方、開始の指定
 
-入力フレーム、台本、入力アダプタは `.claude/rules/input.md`。
+入力フレーム、台本、入力アダプタは `.claude/rules/input.md`。式の順と意味は `controls.py` と `assist.py` の頭の注。
 
 ## 約束
 
-- `controls.step()` を、毎tick、車両モデルの直前に1回呼ぶ。返すのは `Command`（舵角の指令 rad、アクセル、ブレーキ、変速の指示）。
-- 入力の合成：舵、アクセル、ブレーキごとに、デジタル値が0でなければデジタル値、そうでなければアナログ値。
-- 舵の上限は、設計の式（`steer_limit()`）。切る速さは、舵の上限に対する割合。舵の速さを決めるのは、ここだけ。
+- `controls.step()` を、毎tick、車両モデルの直前に1回呼ぶ。車は、前のtickを終えたものを読むだけ。返すのは `Command`（舵角の指令 rad、アクセル、ブレーキ、後輪ブレーキの倍率、変速の指示、作動の印3つ）。
+- 舵の速さを決めるのは、ここだけ（車両モデルは制限しない）。最後に `limit_steer_rate()` を掛ける。AI車も、この関数を使う。
+- 扱い（アナログかデジタルか）は、舵、アクセル、ブレーキごと。どちらの入力も無ければ、直前の扱いを保つ。
+- カウンターの緩和：上限を広げるのは、後軸の流れる向きへ切っている間だけ。切る速さの倍率は、向きに関わらず掛ける（戻しが遅いと、逆側へ振り返す）。段階の強さ（`gain`）は1か0（中途半端だと、何もしないより悪い）。車速で絞らない。
 - 後退：毎秒0.5 m未満で、ブレーキだけを0.5秒押すと、後退へ入る指示。後退中は、ブレーキの入力が駆動、アクセルの入力が制動（舵の向きは、変えない）。後退中に、アクセルを押していて、ほぼ止まっていれば、前進へ戻る指示。
-- 「押している」は、合成した後の値が、線（`pedal_press_min`）以上のこと。0との比較にしない（遊びの除去が無い）。
-- 状態（`ControlState`）は、舵角の指令と、ブレーキを押し続けているtick数だけ。世界が持つ。後退中かは、車のギアを受ける。
+- 「押している」は、合成した値（遊び、カーブ、踏む速さの前）が線（`pedal_press_min`）以上で、遊びの中でないこと。
+- アシスト（`assist.limit_pedals()`）は、ペダルの量だけに上限を掛ける。舵に触れない。使用率の符号は、制動は進む向き、駆動はギアの向きで、正にそろえる。
+- 止まりかけでは、横の使用率で、駆動の許容を下げない（走り出せなくなる＝詰み）。直進の許容での絞りは、切らない（空転は、もっと進めない）。
+- 状態（`ControlState`）は、世界が持つ。車を置き直すと、作り直す。後退中かは持たない（車のギア）。
 - 値（`ControlParams`）は、表 `assists` の項目（`DEFAULT_SET` の1つだけ）と走らせ方から、`resolve()` が、世界を作るときに1度だけ作る。毎tickの計算は、段階も、ペダルの割り当ても見ない。
 - 項目の中は、`items`（調整項目8つの段階1〜5の値）、`presets`（既定の段階）、`fixed`（固定の値）、`reverse`（後退の条件）。どの鍵も必須。
-- アナログ操作の値はアナログの組、デジタル操作の値はデジタルの組の段階から引く。その扱いで意味の無い項目は3で、読まない。
+- アナログ操作の値はアナログの組、デジタル操作の値はデジタルの組の段階から引く。COUNTER の余裕と倍率は、1つの並びを、両方の扱いが使う。
 - ペダルの遊び（`pedal_dead`）は `fixed` の値。割り当てが `r_stick` のときだけ、アナログの組の DEAD ZONE の値。
 - `controls.py` から `datadefs` を読み込まない（読み込み検査が、`assist_problems()` を呼ぶ）。
 
 ## 走らせ方と、開始の指定（`cp_core/options.py`）
 
-- 走らせ方 `RunOptions`：アシスト、段階の組2つ、ペダルの割り当て。既定の値は置かない（道具とアプリの食い違いに気づけない）。形の誤りは、作るときに `ValueError`。
-- 開始の指定 `StartSpec`：車、コース、走らせ方。検証の口からJSONで渡す（`CP_SMOKE_START`、`window.CP_PROBE` の `start`）。省いたら、アプリの既定（`app.py` の `default_start()`：定数の車とコース、保存したアシスト、`presets`、`trigger`）。
-- `main()` が1度だけ決めて、世界と3Dの場面を、同じ値から作る。結果の `start` は、世界（`sim`）から取る。渡された値を写さない。
-- 道具の走らせ方は、`tools/input_reference.py` の `tool_options()` の1か所。アプリの既定の、道具の側の期待する値は `app_start()`。
+- 走らせ方 `RunOptions`：アシスト、段階の組2つ、ペダルの割り当て。既定の値は置かない（道具とアプリの食い違いに気づけない）。
+- 開始の指定 `StartSpec`：車、コース、走らせ方。検証の口からJSONで渡す（`CP_SMOKE_START`、`window.CP_PROBE` の `start`）。省いたら、アプリの既定（`app.py` の `default_start()`）。
+- `main()` が1度だけ決めて、世界と3Dの場面を、同じ値から作る。結果の `start` は、世界から取る。渡された値を写さない。
+- 道具の走らせ方は、`tools/input_reference.py` の `tool_options()` の1か所（応答カーブは直線）。アプリの既定の、道具の側の期待する値は `app_start()`。
 
 ## 値を読む口
 
 - 調整項目の名と順：`controls.ITEMS`。既定の段階：`preset_levels(項目)` → (アナログの組, デジタルの組)
 - 割り当ての名、段階の範囲：`options.py` の `PEDALS`、`LEVEL_MIN`、`LEVEL_MAX`
-- 世界の走らせ方：`Sim.options`。操作補正の値：`Sim.control_params`
+- 直近の指令：`Sim.command`。いまの舵の上限（緩和で広がった分も）：`Sim.control.limit`。走らせ方：`Sim.options`。値：`Sim.control_params`
 
 ## Xを足したらYも
 
@@ -44,15 +50,17 @@ paths:
 - 調整項目に鍵を足したら、上に加えて `resolve()` と、`tests/test_controls.py` の `DESIGN_ITEMS`、`LEVEL_FIELDS`。
 - `presets` を変えたら、`tools/input_reference.py` の `PRESET_ANALOG`、`PRESET_DIGITAL` も。
 - 走らせ方に項目を足したら、`OPTION_KEYS`、`as_value()`、`start_from_value()`、`default_start()`、`tools/input_reference.py`。
-- 式か、走りに効く値を変えたら、指紋の写しを取り直す。
+- 式か、走りに効く値を変えたら、`python3 tests/control_rig.py` で表を見て、指紋の写しを取り直す。
 
 ## テストと道具
 
-- `tests/test_controls.py`：段階の引き直し、検査、入力の合成、舵の上限（設計の表の値）、切る速さ、後退。`tests/test_options.py`：形の検査、道具の側の値、アプリの既定と配線。
-- 道具 run の確かめ `sim_ids`：世界が使った値（結果の `start`）が、渡した値と同じ。アプリの既定で回るのは、手順 `run-default` と、web-smoke の `storage_blocked` だけ。
-- 壊す件は `test_controls_`、`test_options_`、`run_given_`、`run_pack_given_`、`run_default_`、`check_data_assist`。
+- `tests/test_controls.py`：式が決めた量を出すこと。`tests/test_control_scenes.py`：合格の線（段1の設計の6.6の12場面。1、2、10は必ず満たす）。線を緩めず、値を直す。`tests/test_options.py`：走らせ方と配線。
+- 道具 run の確かめ `sim_ids`：世界が使った値が、渡した値と同じ。アプリの既定で回るのは、手順 `run-default` と、web-smoke の `storage_blocked` だけ。
+- 壊す件は `test_control`、`test_options_`、`run_given_`、`run_pack_given_`、`run_default_`、`check_data_assist`。
 
 ## 落とし穴
 
+- 12場面は、ロック防止を丸ごと外しても通る。見るのは、線の無い場面「制動しながら曲がれること」。
+- 緩和の値は、スティックだけで決めない。キーは、いっぱいに切るしかないので、広げすぎると逆側へ振り返す。
 - 高いギアのまま止められた車は、ATが1速へ下げ終わるまで、後退へ入れない（指示は、毎tick出る）。
-- 道具の車とコースの既定は、アプリの定数と同じ値。渡した id を捨てても、既定の run では見えない（手順 `run-pack` が、違う id を渡す）。
+- 渡した id を捨てても、既定の run では見えない（手順 `run-pack` が、違う id を渡す）。

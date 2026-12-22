@@ -471,7 +471,7 @@ BROKEN = {
     ),
     "assists slip range upside down": ("assists", "fixed.slip_to", assist_at("fixed", slip_to=0.5), ["assists.json:assists[0].fixed.slip_to: 0.5 is not above slip_from (0.55)"]),
     "assists lowered target above the full one": (
-        "assists", "fixed.rear_brake_target_low", assist_at("fixed", rear_brake_target_low=1.2), ["assists.json:assists[0].fixed.rear_brake_target_low: 1.2 is above brake_target (0.97)"],
+        "assists", "fixed.rear_brake_target_low", assist_at("fixed", rear_brake_target_low=1.2), ["assists.json:assists[0].fixed.rear_brake_target_low: 1.2 is above brake_target (1.0)"],
     ),
     "assists bad id": ("assists", "id", assist(id="Default Set"), ["assists.json:assists[0].id: 'Default Set' is not an id (lowercase ASCII, digits, _)"]),
     "assists empty table": ("assists", None, edited(ASSISTS, lambda doc: doc["assists"].clear()), ["assists.json:assists: no entries"]),

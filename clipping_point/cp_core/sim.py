@@ -121,7 +121,8 @@ class Sim:
         self.car_id = self.spec.car_id  # 車の id（要約の car）
         self.track_id = self.track.track_id  # コースの id（要約の track）
         self.car = vehicle.Car(self.spec)  # 車（状態を持つ）
-        self.control = controls.ControlState()  # 操作補正の状態（舵角の指令、ブレーキを押し続けているtick数）
+        self.control = controls.ControlState()  # 操作補正の状態（舵角の指令、踏んでいる量、アシストの上限など）
+        self.command = controls.IDLE  # 直近のtickに、車両モデルへ渡した指令（表示と、テストが読む。要約には入れない）
         self.tick = 0  # 始まってから進めたtickの数（整数）
         self.input_digest = DIGEST_START  # 入力の要約値。受け取った入力フレームを、毎tick量子化して畳み込んだ整数
         # --- 走行の数え ---
@@ -160,6 +161,7 @@ class Sim:
         """車を置いて、その位置を、前回の区間なしで照会する（全部を探す。取り直しには数えない）。操作補正の状態は、始まりに戻す。"""
         self.car.reset(x, z, heading, speed)
         self.control = controls.ControlState()
+        self.command = controls.IDLE
         query = self.track.query(x, z)
         self.segment = query.index
         self.s = query.s
@@ -230,9 +232,8 @@ class Sim:
         mu = self.mu  # 前のtickの照会の、路面の摩擦係数（4輪の平均）
         gear_before = car.gear
         # --- 操作補正。入力フレームから、舵角の指令、アクセル、ブレーキ、変速の指示を作る ---
-        command = controls.step(
-            self.control_params, self.control, frame, car.speed, gear_before, spec.max_steer, spec.wheelbase, spec.peak_slip, spec.tire_mu, mu,
-        )
+        command = controls.step(self.control_params, self.control, frame, car, spec, mu)
+        self.command = command
         if command.shift == controls.SHIFT_TO_REVERSE:
             if car.shift_to_reverse():  # 車が受けたときだけ、後退に入った（1速でない、変速中は、受けない。指示は、次のtickにも出る）
                 self.reverse_count += 1
@@ -241,7 +242,7 @@ class Sim:
         # --- 車両モデル。路面と傾きは、前のtickの照会から出した値 ---
         car.step(
             command.steer, command.throttle, command.brake, mu, wheel_mu=self.wheel_mu, wheel_bump=self.wheel_bump,
-            roll_extra=self.roll_extra, slope_long=self.slope_long, slope_lat=self.slope_lat,
+            roll_extra=self.roll_extra, slope_long=self.slope_long, slope_lat=self.slope_lat, rear_brake_scale=command.rear_brake,
         )
         if car.gear != gear_before:
             self.shifts += 1
