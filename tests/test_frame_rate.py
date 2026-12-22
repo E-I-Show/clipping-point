@@ -94,6 +94,20 @@ def test_frame_rate_drift_that_never_makes_a_whole_gap_is_still_a_skip_of_the_en
     assert frame_rate.count_skips(column([26.0, 7.3] * 50)) == (0, 0)
 
 
+def test_frame_rate_drift_after_heavy_cycles_is_a_skip_of_the_app():
+    # 重い周期の後の間が、24 ms に延びて、少しずつ遅れる。間を1つずつ丸めると、アプリの抜けは0回に見え、全部が環境のせいになって測り直してしまう。
+    cycles = column([24.0] * 400, length_ms=HEAVY)
+    reading = reading_of(cycles)
+    assert (reading.env_skips, reading.app_skips, reading.mismatches) == (0, 176, 0)
+    assert frame_rate.may_measure_again(["renders_per_s"], result_of(cycles), reading, BUDGETS) is False
+    # 重い周期でも、全体では遅れていなければ、抜けに数えない。
+    assert frame_rate.count_skips(column([26.0, 7.3] * 50, length_ms=HEAVY)) == (0, 0)
+    # 軽い周期の遅れの中に、重い周期が1つ。1回ぶんに届かない遅れは、環境の側に残る。
+    mixed = column([24.0] * 100)
+    mixed[10][2] = HEAVY
+    assert frame_rate.count_skips(mixed) == (44, 0)
+
+
 def test_frame_rate_screen_faster_than_60hz_has_no_negative_skips():
     assert frame_rate.count_skips(column([1000.0 / 144.0] * 300)) == (0, 0)
 

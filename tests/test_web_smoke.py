@@ -1633,7 +1633,7 @@ def test_web_smoke_probe_is_measured_again_under_its_own_name(monkeypatch, capsy
     capsys.readouterr()
 
 
-def main_with_runner(monkeypatch, capsys, tmp_path, outcome: tuple) -> tuple:
+def main_with_runner(monkeypatch, capsys, tmp_path, outcome: tuple, only: bool = True) -> tuple:
     """main() を、筋書き drive の関数だけ偽物にして回す。返すのは (終了コード, 最後の1行)。ビルドもブラウザも、使わない。"""
     html = tmp_path / "game.html"
     html.write_text("<html></html>", encoding="utf-8")
@@ -1643,7 +1643,7 @@ def main_with_runner(monkeypatch, capsys, tmp_path, outcome: tuple) -> tuple:
     monkeypatch.setattr(web_smoke.shutil, "which", lambda name: "/usr/bin/node")
     monkeypatch.setattr(fetch_runtime, "check_mirror", lambda sums: ([], []))
     monkeypatch.setitem(web_smoke.RUNNERS, "drive", lambda args, budgets, html_sha256, context: outcome)
-    monkeypatch.setattr(sys, "argv", ["web_smoke.py", "--only", "drive"])
+    monkeypatch.setattr(sys, "argv", ["web_smoke.py", *(["--only", "drive"] if only else [])])
     return web_smoke.main(), last_line(capsys)
 
 
@@ -1655,6 +1655,15 @@ def test_web_smoke_slow_environment_is_2_with_its_reason_and_the_values_in_the_l
     assert code == 0 and line == "web_smoke: OK scenarios=1 drive=ok drive_attempts=2 checks=1 problems=0"
     code, line = main_with_runner(monkeypatch, capsys, tmp_path, (None, [], "no_runner_result"))
     assert code == 2 and "reason=" not in line
+
+
+def test_web_smoke_a_real_problem_is_not_hidden_by_a_slow_environment(monkeypatch, capsys, tmp_path):
+    # 1本に本当の誤り（1）、もう1本が環境の抜けで測れない（2）。答えは1で、環境のせいとは書かない。
+    monkeypatch.setitem(web_smoke.RUNNERS, "probe", lambda args, budgets, html_sha256, context: ([("sim", False, "違う")], [], ""))
+    monkeypatch.setattr(web_smoke, "SCENARIOS", ("probe", "drive"))
+    code, line = main_with_runner(monkeypatch, capsys, tmp_path, (None, [], web_smoke.SLOW_ENVIRONMENT), only=False)
+    assert code == 1 and line.startswith("web_smoke: FAILED scenarios=2 probe=failed drive=incomplete ")
+    assert line.endswith(" failed=probe.sim incomplete=drive.slow_environment")
 
 
 def test_web_smoke_desktop_reference_is_the_summary_of_the_desktop_result(monkeypatch):

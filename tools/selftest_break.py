@@ -95,7 +95,7 @@ STALE_JUNIT = (
 # 前回の実行が残した、合格の形の、3Dの絵の判定の値（結果の scene）。読まれたら合格になる形（パレットは、道具が、いまの定義データから
 # 自分で読んだ32色。柱と印は、正しい側）。
 STALE_SCENE = {
-    "sky": 22000, "track": 43000, "car": 5000, "ink_inside": 20000, "ink_outside": 0,
+    "sky": 22000, "track": 43000, "car": 5000, "ink_inside": 20000, "ink_outside": 0, "stale": 100,
     "probes": {
         "pillar_left": {"pixels": 229, "x10": 1138}, "pillar_right": {"pixels": 211, "x10": 2052},
         "mark_right": {"pixels": 292, "x10": 2111}, "mark_nose": {"pixels": 132, "x10": 1595},
@@ -916,6 +916,12 @@ CASES = [
     ("test_web_smoke_slow_environment_passes", [rep(WEB_SMOKE_PY, "            return None, facts, SLOW_ENVIRONMENT\n", '            return [], facts, ""\n')], tool("test", "-k", "web_smoke_rates"), {1}, "reason=failed"),
     # アプリが、draw() の呼び出しごとの記しを残さない。守りのテストが拾う（ブラウザ版では、gate_mismatch と gate_clock が落ちる）。
     ("test_app_keeps_no_record_of_the_draw_calls", [drop_line(APP_PY, "self.meter.on_cycle(")], tool("test", "-k", "fixed_loop"), {1}, "reason=failed"),
+    # 周期の長さを、更新の終わりから測る（重い更新の分が消え、アプリの抜けが、環境の抜けに見える）。
+    ("test_app_measures_the_cycle_from_the_end_of_the_update", [rep(APP_PY, "self.cycle_start_s = started_s", "self.cycle_start_s = ended_s")], tool("test", "-k", "fixed_loop"), {1}, "reason=failed"),
+    # 重い周期の、少しずつの遅れを、数えない（環境の抜けに見える）。
+    ("test_frame_rate_ignores_the_drift_of_a_heavy_app", [rep(FRAME_RATE_PY, "round(late_ms / FRAME_MS)", "0")], TEST_FRAME_RATE, {1}, "reason=failed"),
+    # 本当の誤りと、環境の抜けが並んだとき、環境のせいにして終わる。
+    ("test_web_smoke_slow_environment_hides_a_real_problem", [rep(WEB_SMOKE_PY, "FAIL if failed else max(states.values())", "max(states.values())")], tool("test", "-k", "web_smoke_a_real_problem"), {1}, "reason=failed"),
     # --- verify：1本落ちても最後まで回し、失敗にする。回らなかった手順も失敗に数える ---
     # 落とす手順と、その前後の、軽い手順だけの組で回す（verify --steps）。手順の落ち方の数え方は、全体の検証と同じ道を通る。
     (

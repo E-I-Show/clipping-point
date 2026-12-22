@@ -50,6 +50,15 @@ def test_fixed_loop_app_passes_real_time_to_the_gate():
     }
     assert values["gate_ms"] == "time.perf_counter() * 1000.0"
     assert values["before_ms"] == values["after_ms"] == "self.read_clock_ms()"  # 渡した値の写しでなく、別に読む
+    # 周期の長さ。前の draw() の後の、最初の更新の始まりから、draw() の終わりまで（環境の抜けとアプリの抜けを分ける、ただ1つの元）。
+    assert ast.unparse(records[0].args[3]) == "time.perf_counter()"
+    after_record = guards[0].body[guards[0].body.index(next(node for node in guards[0].body if records[0] in ast.walk(node))) + 1:]
+    assert [ast.unparse(node) for node in after_record] == ["self.cycle_start_s = None"]
+    updates = [node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef) and node.name == "update"]
+    starts = [node for node in ast.walk(updates[0]) if isinstance(node, ast.If) and "self.cycle_start_s" in ast.unparse(node.test)]
+    assert "self.meter is not None" in [ast.unparse(node.test) for node in ast.walk(updates[0]) if isinstance(node, ast.If) and starts[0] in node.body]
+    assert [ast.unparse(node) for node in starts] == ["if self.cycle_start_s is None:\n    self.cycle_start_s = started_s"]
+    assert ast.unparse(updates[0].body[0]) == "started_s = time.perf_counter()"  # 更新のいちばん頭で読む
 
 
 def drive_gate(pattern: str, divisor: int = 2) -> list:

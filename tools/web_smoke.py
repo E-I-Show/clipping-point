@@ -990,10 +990,11 @@ def main() -> int:
         summary += " failed=" + ",".join(failed)
     if incomplete:
         summary += " incomplete=" + ",".join(incomplete)
-        if any(entry.endswith("." + SLOW_ENVIRONMENT) for entry in incomplete):
+        if not failed and any(entry.endswith("." + SLOW_ENVIRONMENT) for entry in incomplete):
             summary += f" reason={SLOW_ENVIRONMENT}"
     (WORK / "summary.json").write_text(json.dumps({"states": {n: word[s] for n, s in states.items()}, "failed": failed, "incomplete": incomplete, "html_sha256": html_sha256}, indent=1) + "\n", encoding="utf-8")
-    return finish("web_smoke", max(states.values()), summary)
+    # 問題のある筋書きが1つでもあれば、問題あり（1）。回り切れない筋書き（2）が並んでも、「環境が遅い」のせいに読ませない。
+    return finish("web_smoke", FAIL if failed else max(states.values()), summary)
 
 
 if __name__ == "__main__":
