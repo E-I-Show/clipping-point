@@ -47,7 +47,7 @@
 | 文書 | 区切り | 状態 |
 | --- | --- | --- |
 | [stage1-k0.md](stage1-k0.md) | 段1 準備 | 実装済み。区切りのレビューの結果は [stage1-k0.txt](../reviews/stage1-k0.txt) |
-| [stage1-k2.md](stage1-k2.md) | 段1 区切り2：車両モデル | 書いた。区切り1の後に、コードと照らして見直してから頼む |
+| [stage1-k2.md](stage1-k2.md) | 段1 区切り2：車両モデル | 書いた。区切り1の後のコードと照らして見直し、頼みの文のレビュー（結果は [stage1-k2-request.txt](../reviews/stage1-k2-request.txt)）を反映した。区切り1を閉じてから頼む |
 | [stage1-k1.md](stage1-k1.md) | 段1 区切り1：コースデータと照会 | 実装済み（前半と後半の2回）。区切りのレビュー中。頼みの文のレビューの結果は [stage1-k1-request.txt](../reviews/stage1-k1-request.txt) |
 | [stage0-k3.md](stage0-k3.md) | 段0 区切り3：環境とブラウザ版の煙テスト | 実装済み |
 | [stage0-k7.md](stage0-k7.md) | 段0 区切り7：保存と決定性の土台 | 実装済み（末尾に、区切りのレビューの直しの10項目） |
