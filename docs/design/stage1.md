@@ -216,7 +216,7 @@ class RunOptions:
 
 ### 4.3 アカネ・ショートの定義と、作る道具
 
-`tools/claude/make_akane.py`：部品の並び（地図・コース・試作1）から、制御点135点、路肩28件、通過点3つ、コーナー9件、理想ライン450点を作る。`--write` で `clipping_point/data/tracks/akane_short.json` に書き、`--check` で照らす（selftest-break が回す）。値は、試作の `spikes/track/akane_short.json` と、丸め（mm）の内で一致すること。`-0.0` を書かない。試作のJSONに無い `wall`、`mesh`、`dense_step_m` は、`test_loop` と同じ値。固定カメラと景観物は、段2と区切り5で足す（ここには入れない）。
+`tools/claude/make_akane.py`：部品の並び（地図・コース・試作1）から、制御点135点、路肩30件（試作の28件の、欠けた鍵を埋めたもの）、通過点3つ、コーナー9件、理想ライン450点を作る。`--write` で `clipping_point/data/tracks/akane_short.json` に書き、`--check` で照らす（selftest-break が回す）。値は、試作の `spikes/track/akane_short.json` と、丸め（mm）の内で一致すること。`-0.0` を書かない。試作のJSONに無い `wall`、`mesh`、`dense_step_m` は、`test_loop` と同じ値。固定カメラと景観物は、段2と区切り5で足す（ここには入れない）。
 
 路面の値（どれも仮の値）：
 
@@ -240,7 +240,7 @@ class RunOptions:
 | 路肩の区間 | s が全長の内。側とコーナーの名が正しい |
 | 理想ライン | `shape_digest` が今の形と一致（制御点と路肩と幅の要約値）。点数は8以上。どの点も、舗装の内 |
 
-`shape_digest` は、mmと0.01度に丸めた整数を畳み込んだ1つの整数にします（`Track.shape_digest(entry)`）。試作の「全長の差0.5 m以内」では、半径や幅を変えた古い理想ラインが通るためです。
+`shape_digest` は、平面の形（制御点の x、z、幅）と路肩と表の刻みを mm に丸めた整数を畳み込んだ、1つの整数にします（`track.py` の関数 `shape_digest(entry)`。高さとバンクは、理想ラインに効かないので入れない）。試作の「全長の差0.5 m以内」では、半径や幅を変えた古い理想ラインが通るためです。
 
 ### 4.5 理想ラインと目標速度（`cp_core/ideal_line.py`）
 
@@ -835,4 +835,5 @@ MTの変速は、この区切りへ前倒しします。選べて、1速のま�
 | 30 | consistency-6 | 受け手の章に、回した仕事を書いた（4.9、7.2、7.3、8.3） |
 | 31 | consistency-7、physics2-1、2、5 | 場面の計算の式を6.2に合わせ、採らなかった案も残して測り直した（6.2、13章） |
 | 32 | consistency-10 | 段階1の意味、変速の鍵、(b2) の踏み量、周の数（6.2、5.1、5.6、7.2） |
+| 34 | 区切り1の頼みの文のレビュー（`stage1-k1-request.txt`） | 路肩の件数と `shape_digest` の中身（4.3、4.4）。ほかは頼みの文 |
 | 33 | physics2-3 | 比べる組の決め方。アクセルを離す場面を外した（6.6の5） |
