@@ -17,7 +17,7 @@ TRACKS_DIR = "clipping_point/data/tracks"  # 出荷するコースのファイ�
 NOTES_KEY = "_notes"
 ROWS_KEYS = ("control_points", "sides", "corners")  # 1行に1件で書く並び
 OFFSETS_PER_LINE = 20
-TABLE = {"sample_step_m": 2.0, "dense_step_m": 0.25}
+TABLE = {"sample_step_m": 2.0, "dense_step_m": 0.25, "wall_slope_max": 0.2}
 SURFACES = {
     "asphalt": {"mu": 1.0, "roll_extra": 0.0, "bump": 0.0},
     "kerb": {"mu": 0.92, "roll_extra": 0.0, "bump": 0.5},
@@ -27,7 +27,7 @@ SURFACES = {
 WALL = {"restitution": 0.15, "friction": 0.35}
 MESH = {"step_m": 4.0, "road_strips": 4, "line_m": 0.2, "wall_height_m": 0.9, "chunk_m": 60.0}
 COMMON_NOTES = {
-    "table": "仮の値：sample_step_m は、コースの表の刻みの目安。dense_step_m は、表にする前に、スプラインを細かく引く刻み。試作の値。段4で合わせる。",
+    "table": "仮の値：sample_step_m は、コースの表の刻みの目安。dense_step_m は、表にする前に、スプラインを細かく引く刻み。この2つは、試作の値。wall_slope_max は、壁の寄り方の上限（コースに沿って1 m進む間に、壁の位置が変わる m）。路肩の幅の指定から出した壁を、これを超えない所まで狭める。上限が無いと、アカネ・ショートのT1の外側の終わりで、壁が10 mの間に7 m寄り、時速90 kmで壁に触れた車が、押し戻しだけで、減速しないまま横へ運ばれた（1 tickで最大0.35 m。0.2にすると0.08 m。段1の「運転役と drive」で、4車種を、9か所から惰性で通して測った）。段4で合わせる。",
     "surfaces": "仮の値：路面の種類ごとの、摩擦係数（mu）、抵抗（roll_extra。転がり抵抗に足す係数で、輪の荷重に掛ける）、荒れ（bump。0〜1）。mu と bump は、試作の値。抵抗は、芝と、正本の「大きく減速」のグラベルに足した。グラベルの抵抗は、0.10 より大きくしない（壁へ向いて止まった後輪駆動の車が、キーの踏みっぱなしでは、抜け出せなくなる。段1 区切り2の総当たり）。世界が、輪ごとに引いて、次のtickに車へ渡す（抵抗は、4輪の平均）。荒れは、車の値の bump_loss の割合だけ、グリップを下げる。段4で合わせる。",
     "wall": "仮の値：壁の反発（restitution）と、摩擦（friction）。試作の値。手触りは、確かめていない。段1の1回目の試走と、段4で合わせる。",
     "mesh": "仮の値：メッシュ用の数値の寸法。描画用で、走りには効かない。step_m は、コースに沿った断面（コースを横切る線）の間隔の目安。road_strips は、路面を、幅の向きに割る数（約3 m×4 mの四角。設計の「カメラ近くで3 m角以下」に近い大きさ）。line_m は、舗装の端の白線の幅（舗装の、外側）。wall_height_m は、壁の高さ。chunk_m は、塊の長さの目安（設計の、約60 m）。縁石、グラベル、スタート線は、段1の「運転役と drive」の区切り、細かい版と粗い版の切り替えは「コースの描画」の区切りで足して、合わせる。",

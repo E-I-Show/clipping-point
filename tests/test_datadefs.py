@@ -1005,8 +1005,8 @@ DEGENERATE_LOOPS = {
 @pytest.mark.parametrize("case", sorted(DEGENERATE_LOOPS))
 def test_datadefs_degenerate_loops_are_data_errors_and_never_anything_else(case):
     points = DEGENERATE_LOOPS[case]
-    for table in ({"sample_step_m": 2.0, "dense_step_m": 0.25}, {"sample_step_m": 8.0, "dense_step_m": 1.0}, {"sample_step_m": 0.5, "dense_step_m": 0.05}):
-        got = problems_of(loop(control_points=points, table=table))  # DataError のほかの例外は、ここで外へ出る
+    for sample, dense in ((2.0, 0.25), (8.0, 1.0), (0.5, 0.05)):
+        got = problems_of(loop(control_points=points, table={"sample_step_m": sample, "dense_step_m": dense, "wall_slope_max": 0.2}))  # DataError のほかの例外は、ここで外へ出る
         assert_shape_problems(got, "tracks/test_loop.json:")
     # 試験用データの側に置いても、同じ。
     got = problems_of(real_sources(), ("p", {LOOP: json.dumps({**LOOP_ENTRY, "control_points": points})}))
@@ -1542,9 +1542,9 @@ def test_datadefs_generated_broken_cases_are_built_from_the_key_paths_and_fixed_
             assert {name.rsplit(f" {path} ", 1)[1] for name in GENERATED if name.startswith(f"{table} {path} ")} == want, (table, path)
     # 実物の表の定義の、数の鍵の数（足したら、ここも変える。鍵が、規則ごと消えていないこと）。
     numbers = [path for table in TABLES.values() for path in key_paths(table.fields) if type(rules_along(table.fields, path)[-1][1]) is Num]
-    # 車の71（うち仮の形の7、目標速度の限界の3、ターボの5。変速の長さは、整数）、操作補正の35（固定の値の32と、後退の条件の3）、カメラの7。コースの40は、表の刻み2、路面の種類12、壁2、ライン1、スタートの枠3、路肩の既定3と区間5、
+    # 車の71（うち仮の形の7、目標速度の限界の3、ターボの5。変速の長さは、整数）、操作補正の35（固定の値の32と、後退の条件の3）、カメラの7。コースの41は、表の刻み2と壁の寄り方1、路面の種類12、壁2、ライン1、スタートの枠3、路肩の既定3と区間5、
     # コーナー2、メッシュ4（路面を割る数は、整数）、理想ライン1、制御点5。
-    assert len(numbers) == 71 + 40 + 35 + 7
+    assert len(numbers) == 71 + 41 + 35 + 7
     # 段階の値の並び（調整項目の17）は、並びとして壊す（中の値の件は、上の BROKEN に、手で書いてある）。
     assert len([path for path in key_paths(TABLES["assists"].fields) if type(rules_along(TABLES["assists"].fields, path)[-1][1]) is ListOf]) == 17
 
@@ -1720,7 +1720,7 @@ def test_datadefs_broken_case_guard_collects_the_key_paths_down_to_the_nested_ke
     ]
     # 実物。入れ子の項目と、並びの中の項目の鍵まで、開く。
     assert key_paths(TABLES["tracks"].fields) == [
-        "id", "name", "data_version", "layout", "table", "table.sample_step_m", "table.dense_step_m",
+        "id", "name", "data_version", "layout", "table", "table.sample_step_m", "table.dense_step_m", "table.wall_slope_max",
         "surfaces", *(f"surfaces.{name}{key}" for name in ("asphalt", "kerb", "grass", "gravel") for key in ("", ".mu", ".roll_extra", ".bump")),
         "wall", "wall.restitution", "wall.friction", "line", "line.s_m",
         "grid", "grid.slots", "grid.first_gap_m", "grid.slot_gap_m", "grid.lateral_m", "grid.pole_side", "checkpoints_s_m",

@@ -10,6 +10,9 @@
 路肩は、舗装の外の帯。内から、縁石、芝、グラベルの順で、その外が壁。幅は、コースの項目の sides_default と、区間の指定 sides から、
   表の点ごとに引く（同じ側で重なったら、後の指定が勝つ。from が to より大きい区間は、表の頭をまたぐ）。帯ごとに、前後 SIDE_TAPER 点の
   移動平均で、ならす（幅が、1点で飛ばないように）。
+  ならした後、壁の位置だけを、コースに沿って 1 m 進む間に wall_slope_max（m）を超えて寄らない（離れない）所まで、狭める（_limit_slope。広げる
+  ことは無い）。急に寄る壁があると、壁に沿って走る車が、押し戻しだけで、減速しないまま、横へ運ばれる。縁石の端と芝の端は、変えない
+  （壁が、芝の端より内に来る所がある。そこの壁の内は、芝まで）。
 照会（Track.query）は、位置から、コースに沿った距離、横のずれ、向き、曲率、高さと傾き、路面の種類、舗装の端と壁の位置、壁までの距離を返す。
   前回の区間の番号（hint）があれば、その近くだけを探す（QUERY_MAX_WALK 点まで）。届かなければ、全部を探して取り直し、
   返す値の requeried を True にする（答えは同じで、遅い。毎tick取り直す退行を、数で見えるようにする）。
@@ -54,6 +57,7 @@ SIDE_LEFT, SIDE_RIGHT = "L", "R"
 SIDES = (SIDE_LEFT, SIDE_RIGHT)  # コースの側の名（路肩の区間、スタートの枠0の側）。並びの番号は、形の要約値で、側を表す整数
 SIDE_BANDS = ("kerb_m", "grass_m", "gravel_m")  # 路肩の帯の幅の鍵。並びは、内から外へ
 SIDE_TAPER = 2  # 路肩の帯の幅をならす、移動平均の、前後の点の数（2 m刻みの表で、前後4 m）
+SLOPE_ROUNDING_M = 1e-9  # 壁の寄り方の検査で見逃す、丸めの差（m）
 TWO_PI = 2.0 * pi
 # 照会が、前回の区間から歩く点の数の上限。1 tickに車が動くのは、2 m刻みの表で1〜2点。試作で、ヘアピンでも隣の道へ飛ばないことを
 # 確かめた値（届かなければ、全部を探して取り直すので、答えは変わらない。変わるのは、取り直しの回数だけ）。
@@ -225,9 +229,25 @@ def _points_between(start: float, end: float, ds: float, n: int) -> list:
     return list(range(first, last + 1))
 
 
+def _limit_slope(wall: tuple, rise: float) -> tuple:
+    """表の点ごとの壁の位置を、隣の点との差が rise（m）以下になるまで、狭める。広げることは無い。1周で折り返す。"""
+    limited = list(wall)
+    n = len(limited)
+    for _ in range(2):  # 前向きと後ろ向きに1周ずつ。1周の継ぎ目をまたいで狭まる分は、2度目で届く
+        for i in range(n):
+            limited[i] = min(limited[i], limited[i - 1] + rise)
+        for i in range(n - 1, -1, -1):
+            limited[i] = min(limited[i], limited[i + 1 if i + 1 < n else 0] + rise)
+    return tuple(limited)
+
+
 def _side_edges(entry: dict, half: list, ds: float) -> dict:
-    """路肩の境。{側: (縁石の端, 芝の端, 壁)}。どれも、表の点ごとの、中心線からの距離（m）の組。half は、点ごとの幅の半分。"""
+    """路肩の境。{側: (縁石の端, 芝の端, 壁)}。どれも、表の点ごとの、中心線からの距離（m）の組。half は、点ごとの幅の半分。
+
+    壁は、帯の幅を足した所から、寄り方の上限（wall_slope_max）まで狭めた位置。
+    """
     n = len(half)
+    rise = float(entry["table"]["wall_slope_max"]) * ds  # 隣の点との、壁の位置の差の上限（m）
     edges = {}
     for side in SIDES:
         widths = {band: [float(entry["sides_default"][band])] * n for band in SIDE_BANDS}
@@ -242,7 +262,8 @@ def _side_edges(entry: dict, half: list, ds: float) -> dict:
             count = 2 * SIDE_TAPER + 1
             edge = [inner + sum(window) / count for inner, window in zip(edge, zip(*(around[k:] for k in range(count))))]
             found.append(tuple(edge))
-        edges[side] = tuple(found)
+        kerb_edge, grass_edge, wall = found
+        edges[side] = (kerb_edge, grass_edge, _limit_slope(wall, rise))
     return edges
 
 
@@ -259,7 +280,7 @@ class Track:
     """コースの表。作った後は、書き換えない（値は、タプルで持つ）。作るのは build_track()。"""
 
     __slots__ = (
-        "track_id", "length", "n", "ds", "turning", "wall_restitution", "wall_friction",
+        "track_id", "length", "n", "ds", "turning", "wall_slope_max", "wall_restitution", "wall_friction",
         "line_s", "checkpoints", "grid_slots", "grid_first_gap", "grid_slot_gap", "grid_lateral",
         "mesh_step", "mesh_strips", "mesh_line", "mesh_wall_height", "mesh_chunk",
         "_surfaces", "_x", "_z", "_y", "_tx", "_tz", "_h", "_k", "_grade", "_bank", "_half",
@@ -340,6 +361,7 @@ class Track:
         self.ds = ds  # 表の刻み（m）
         self.turning = hd[n - 1] + _wrap_pi(hd[0] - hd[n - 1]) - hd[0]  # 1周の向きの変化（rad）。ふつうの輪なら ±2π
         self._surfaces = tuple(Surface(name, *(float(entry["surfaces"][name][key]) for key in Surface._fields[1:])) for name in SURFACES)  # 引くのは surface()
+        self.wall_slope_max = float(entry["table"]["wall_slope_max"])  # 壁の寄り方の上限（コースに沿って1 m進む間に、壁の位置が変わる m）
         self.wall_restitution = float(entry["wall"]["restitution"])  # 壁の反発（0〜1）
         self.wall_friction = float(entry["wall"]["friction"])  # 壁の摩擦
         self.line_s = float(entry["line"]["s_m"])  # スタートラインの、コースに沿った距離（m）
@@ -746,7 +768,8 @@ def shape_digest(entry: dict) -> int:
     """平面の形の要約値（32ビットの整数）。理想ラインが、いまの形で焼いたものかを見るための値。
 
     入れるのは、理想ラインに効くものだけ：制御点の x、z、幅、路肩（既定と、区間の指定）、表の2つの刻み。長さは mm に丸めた整数、
-    側は SIDES の中の番号。高さとバンクは、平面の形を変えないので、入れない。
+    側は SIDES の中の番号。高さとバンクは、平面の形を変えないので、入れない。壁の寄り方の上限（wall_slope_max）も、動かすのは舗装の外の
+    壁だけで、理想ラインに効かないので、入れない。
     """
     values = [value for point in entry["control_points"] for value in (point["x_m"], point["z_m"], point["width_m"])]
     digest = fold(DIGEST_START, [round(value * 1000) for value in values])
@@ -792,7 +815,7 @@ def shape_problems(entry: dict) -> list:
 
 
 def _line_problems(track: Track) -> list:
-    """中心線と壁の形の検査。最小半径、内側の折り返し、勾配、自己交差。どれも、いちばん悪い所（交差は、見つかった所）の1件。
+    """中心線と壁の形の検査。最小半径、内側の折り返し、自己交差、勾配、壁の寄り方。どれも、いちばん悪い所（交差は、見つかった所）の1件。
 
     自己交差は、最小半径と内側の折り返しの問題が無いときだけ見る（折り返した壁は、必ず自分と交わる）。
     """
@@ -819,6 +842,24 @@ def _line_problems(track: Track) -> list:
     steepest = max(range(track.n), key=lambda i: abs(track._grade[i]))
     if abs(track._grade[steepest]) > MAX_GRADE:
         problems.append((where, f"grade {track._grade[steepest]:.3f} at s={steepest * track.ds:.0f} m (at most {MAX_GRADE} either way)"))
+    return problems + _wall_problems(track)
+
+
+def _wall_problems(track: Track) -> list:
+    """左右の壁の、寄り方の検査。側ごとに、いちばん悪い所の1件。
+
+    コースに沿った変わり方が、上限（wall_slope_max）を超えていないこと（表を作る所の _limit_slope の見張り）と、狭めた壁が、縁石の端より内へ
+    来ていないこと（舗装の幅か縁石が、上限より急に広がる形。壁が、道の上に立つ）。
+    """
+    problems = []
+    for name, wall, kerb in (("left", track._wall_l, track._kerb_l), ("right", track._wall_r, track._kerb_r)):
+        steps = [abs(wall[i] - wall[i - 1]) for i in range(track.n)]
+        worst = max(range(track.n), key=lambda i: steps[i])
+        if steps[worst] > track.wall_slope_max * track.ds + SLOPE_ROUNDING_M:
+            problems.append((("sides",), f"the {name} wall moves {steps[worst] / track.ds:.2f} m sideways per metre at s={worst * track.ds:.0f} m (at most {track.wall_slope_max})"))
+        inside = max(range(track.n), key=lambda i: kerb[i] - wall[i])
+        if kerb[inside] - wall[inside] > SLOPE_ROUNDING_M:
+            problems.append((("sides",), f"the {name} wall stands {kerb[inside] - wall[inside]:.2f} m inside the edge of the kerb at s={inside * track.ds:.0f} m: the road or the kerb widens faster than the wall may move ({track.wall_slope_max} m per metre)"))
     return problems
 
 

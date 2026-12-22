@@ -242,7 +242,8 @@ SIDE_WIDTHS = {band: Num(0.0, 60.0) for band in track.SIDE_BANDS}  # 路肩の�
 TRACK_FIELDS = {
     ID_KEY: Ident(), "name": Label(NAME_MAX), "data_version": Int(1),
     "layout": Enum("forward"),  # レイアウト（走る向きの別）。初期版は、順走だけ
-    "table": Obj({"sample_step_m": Num(0.5, 8.0), "dense_step_m": Num(0.05, 1.0)}),
+    # 表を作る値。wall_slope_max は、壁の寄り方の上限（コースに沿って1 m進む間に、壁の位置が変わる m）。0にすると、壁が、1周ずっと、いちばん狭い所の幅になる。
+    "table": Obj({"sample_step_m": Num(0.5, 8.0), "dense_step_m": Num(0.05, 1.0), "wall_slope_max": Num(0.01, 1.0)}),
     "surfaces": Obj({name: Obj({"mu": Num(0.05, 2.0), "roll_extra": Num(0.0, 1.0), "bump": Num(0.0, 1.0)}) for name in track.SURFACES}),
     "wall": Obj({"restitution": Num(0.0, 1.0), "friction": Num(0.0, 2.0)}),
     "line": Obj({"s_m": ALONG}),  # スタートライン

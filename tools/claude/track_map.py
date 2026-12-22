@@ -120,7 +120,8 @@ def draw(course: track.Track, entry: dict, around=None) -> Picture:
     """俯瞰図。around は、まわりだけを描くときの、コースに沿った距離（m）。無ければ、全体。"""
     count = math.ceil(course.length / STEP_M)
     places = [index * course.length / count for index in range(count + 1)]  # 終わりは、頭と同じ所
-    edges = {side: [course.side_at(s, side) for s in places] for side in track.SIDES}
+    # 路肩の境。壁を狭めた所では、芝の端が、壁より外にある（壁の寄り方の上限）。壁の外へ塗らない。
+    edges = {side: [(kerb, min(grass, wall), wall) for kerb, grass, wall in (course.side_at(s, side) for s in places)] for side in track.SIDES}
     halves = [course.query(*course.pose_at(s)[:2], int(s / course.ds)).half_left for s in places]
     signs = {track.SIDE_LEFT: 1.0, track.SIDE_RIGHT: -1.0}
 

@@ -18,9 +18,11 @@ import sys
 
 import pytest
 
+import input_reference
 from conftest import ROOT
 from cp_app import data_files
 from cp_core import track
+from cp_core.input_frame import NEUTRAL
 from cp_core.track import SURFACE_ASPHALT, SURFACE_GRASS, SURFACE_GRAVEL, SURFACE_KERB, Track, TrackQuery
 
 STRAIGHT_M, RADIUS_M, TRANSITION_M = 200.0, 45.0, 25.0  # 仮の周回路の寸法（定義データの _notes と同じ）
@@ -548,8 +550,10 @@ def test_track_shape_check_finds_a_centre_line_that_crosses_itself():
 
 def test_track_shape_check_finds_run_off_areas_that_overlap():
     # ヘアピン（T4）へ入る直線の、右の路肩を広げる。戻る道が、右へ約32 mの所を走っているので、壁が、向こうの道にかかる。
+    # 壁の寄り方の上限は、広げておく（広げた区間が約50 mと短く、いつもの上限では、壁が、向こうの道まで届く前に、戻り始める）。
     def widened(gravel_m: float) -> list:
         entry = akane_entry()
+        entry["table"]["wall_slope_max"] = 1.0
         entry["sides"].append({"side": "R", "from_s_m": 532.7, "to_s_m": 581.7, "kerb_m": 0.0, "grass_m": 4.0, "gravel_m": gravel_m})
         return track.shape_problems(with_digest(entry))
 
@@ -574,6 +578,26 @@ def test_track_shape_check_finds_gravel_on_the_low_side_of_a_bank():
     # 高い側（T4の外側）のグラベルと、浅いバンク（1.5度のT3とT5）の低い側にかかる所は、問題にしない（道へ戻る向きが、下りか、浅い登り）。
     course = akane()
     assert course.side_at(620.0, "L")[2] - course.side_at(620.0, "L")[1] == pytest.approx(8.0) and course.query(*course.pose_at(620.0)[:2]).bank_slope == pytest.approx(math.tan(math.radians(3.0)), rel=0.01)
+
+
+def test_track_shape_check_finds_a_wall_that_moves_too_fast_or_stands_on_the_road(monkeypatch):
+    # 表を作る所が、壁の寄り方を抑え損ねた（抑える計算を外す）。側ごとに、いちばん急な所の1件。
+    with monkeypatch.context() as patch:
+        patch.setattr(track, "_limit_slope", lambda wall, rise: wall)
+        patch.setattr(track, "_built", {})
+        problems = track.shape_problems(akane_entry())
+    assert [path for path, _ in problems] == [("sides",), ("sides",)]
+    assert re.fullmatch(r"the left wall moves 0\.85 m sideways per metre at s=3\d\d m \(at most 0\.2\)", problems[0][1]), problems
+    assert re.fullmatch(r"the right wall moves 0\.65 m sideways per metre at s=\d+ m \(at most 0\.2\)", problems[1][1]), problems
+    # 路肩の無いコースの、制御点1つだけ、舗装の幅を広げる。片側へ4 m広がるのに、壁は、隣の制御点（約10 m先）から2 mしか広がれない。
+    entry = changed(grass_m=0.0)
+    entry["control_points"][5]["width_m"] = 20.0
+    problems = track.shape_problems(with_digest(entry))
+    assert [path for path, _ in problems] == [("sides",), ("sides",)]
+    for (_, message), side in zip(problems, ("left", "right")):
+        assert message.startswith(f"the {side} wall stands ") and " m inside the edge of the kerb at s=50 m: " in message
+    entry["control_points"][5]["width_m"] = 14.0  # 緩やかなら、通る
+    assert track.shape_problems(with_digest(entry)) == []
 
 
 def test_track_shape_check_finds_a_line_and_grid_slots_in_bad_places():
@@ -698,6 +722,7 @@ def test_track_shape_digest_covers_what_the_ideal_line_depends_on_and_nothing_el
         lambda e: e["control_points"][40].update(y_m=9.0), lambda e: e["control_points"][40].update(bank_deg=-1.0), lambda e: e.update(name="X", id="x"),
         lambda e: e["ideal"].update(margin_m=0.5, shape_digest=1, offsets_m=[]), lambda e: e["line"].update(s_m=9.0), lambda e: e["mesh"].update(step_m=5.0),
         lambda e: e["corners"].pop(), lambda e: e["wall"].update(friction=0.1), lambda e: e["control_points"][0].update(x_m=0, z_m=0, width_m=12),  # 整数で書いても、同じ値
+        lambda e: e["table"].update(wall_slope_max=0.5),  # 動くのは、舗装の外の壁だけ
     ):
         assert after(change) == base
 
@@ -1075,17 +1100,86 @@ def test_track_akane_short_control_points_and_run_off_edges_are_the_ones_of_the_
     assert entry["checkpoints_s_m"] == raw["checkpoints"] and len(entry["sides"]) == len(raw["sides"]) == 28
     # 路肩は、試作の28件の、欠けた鍵を埋めたもの。表の点ごとの、縁石の端、芝の端、壁の位置が、同じ。違うのは、外側のグラベルを、隣のコーナーの
     # 低い側へ伸ばさないように切った3か所だけ（段1 区切り2。そこに止まった後輪駆動の車が、抜け出せなかった）。
+    # 壁は、寄り方の上限（wall_slope_max）を掛ける前の位置で比べる（試作には、上限が無い。掛けた後は、下の寄り方のテスト）。
     cut = {"R": ((291.0, 303.0), (637.0, 665.0)), "L": ((419.0, 447.0),)}
     assert old.n == course.n and old.length == pytest.approx(course.length, abs=1e-3)
+    free = free_walls()
     for index in range(course.n):
         s = index * course.ds
         for side in track.SIDES:
+            assert course.side_at(s, side)[:2] == free.side_at(s, side)[:2]  # 上限は、縁石の端と芝の端を、変えない
             if not any(start <= s <= end for start, end in cut[side]):
-                assert course.side_at(s, side) == pytest.approx([column[index] for column in old._band[side]], abs=1e-3), (s, side)
+                assert free.side_at(s, side) == pytest.approx([column[index] for column in old._band[side]], abs=1e-3), (s, side)
         assert course.sample(index)[:5] == pytest.approx((old._x[index], old._z[index], old._h[index], old._k[index], old._half[index]), abs=1e-3)
         assert course.height_at(s, 4.0) == pytest.approx(old._y[index] + 4.0 * old._bank[index], abs=1e-3)
     # 理想ラインも、試作と同じ計算で、同じ値になる。
     assert entry["ideal"]["offsets_m"] == pytest.approx(raw["ideal"]["d"], abs=2e-3) and entry["ideal"]["margin_m"] == raw["ideal"]["margin"]
+
+
+@functools.cache
+def free_walls() -> Track:
+    """アカネ・ショートの表の、壁の寄り方の上限を、効かない大きさにしたもの（壁が、路肩の幅の指定のまま）。"""
+    entry = akane_entry()
+    entry["table"]["wall_slope_max"] = 1000.0
+    return Track(entry)
+
+
+def test_track_walls_move_no_faster_than_the_limit_and_only_ever_come_closer():
+    course, free = akane(), free_walls()
+    assert akane_entry()["table"]["wall_slope_max"] == loop_entry()["table"]["wall_slope_max"] == course.wall_slope_max == 0.2
+    rise = 0.2 * course.ds
+    narrowed = {}
+    for side in track.SIDES:
+        before = [free.side_at(index * free.ds, side)[2] for index in range(free.n)]
+        after = [course.side_at(index * course.ds, side)[2] for index in range(course.n)]
+        kerb = [course.side_at(index * course.ds, side)[0] for index in range(course.n)]
+        assert max(abs(a - b) for a, b in zip(before, before[1:])) / course.ds > 0.6  # 上限を掛ける前は、急に寄る所がある
+        assert max(abs(a - after[index - 1]) for index, a in enumerate(after)) <= rise + 1e-9  # 1周の継ぎ目も
+        assert min(a - b for a, b in zip(after, kerb)) > 1.0  # 縁石の上まで、来ない
+        # 狭めた後の壁は、「どの点からも、上限の寄り方で届く所」の、いちばん狭いもの（隣の点との差から、1点ずつ、数え直す。1周で折り返す）。
+        # それより狭くも、広くもしない。
+        reach = 60  # 狭まる量（約6 m）が、0になるまでの点の数より、十分に長い
+        for index in range(course.n):
+            want = min(before[(index + step) % course.n] + rise * abs(step) for step in range(-reach, reach + 1))
+            assert after[index] == pytest.approx(want, abs=1e-6), (side, index)
+        narrowed[side] = max((b - a, index * course.ds) for index, (a, b) in enumerate(zip(after, before)))
+    # いちばん狭まるのは、左はT1の外側の終わり、右はT5とT7の外側の終わり（同じ幅のグラベルが、同じように切れる）。
+    assert narrowed["L"] == pytest.approx((6.1, 306.0), abs=0.1) and narrowed["R"][0] == pytest.approx(4.1, abs=0.1)
+    # 仮の周回路の壁は、どこでも同じ位置なので、1つも動かない。
+    assert {loop().side_at(index * loop().ds, side)[2] for index in range(loop().n) for side in track.SIDES} == {WALL_M}
+
+
+def test_track_wall_limit_carries_over_the_seam_of_the_lap():
+    # 狭い所が、表の頭のすぐ先にある。頭の手前（表の末尾）の壁も、そこから、上限の寄り方で狭まる。広い所が1点だけでも、尖らない。
+    assert track._limit_slope((2.0, 9.0, 9.0, 9.0, 9.0, 9.0), 1.0) == (2.0, 3.0, 4.0, 5.0, 4.0, 3.0)
+    assert track._limit_slope((9.0, 9.0, 9.0, 9.0, 9.0, 2.0), 1.0) == (3.0, 4.0, 5.0, 4.0, 3.0, 2.0)
+    assert track._limit_slope((3.0, 3.0, 8.0, 3.0), 0.5) == (3.0, 3.0, 3.5, 3.0)
+    assert track._limit_slope((3.0, 3.1, 3.0), 0.5) == (3.0, 3.1, 3.0)  # 上限の内なら、変えない
+
+
+def sideways_on_the_wall(car_id: str, course: Track, start_s: float) -> float:
+    """T1の外側（左）の壁ぎわの s = start_s から、時速90 kmで、惰性で通した車が、壁に触れている間に、1 tickで横へ動く量の最大（m）。T1の終わりまで。"""
+    sim = input_reference.make_sim(start=input_reference.tool_start(car_id, "akane_short"))
+    sim.track = course
+    sim.place_car(*course.pose_at(start_s, course.side_at(start_s, "L")[2] - 1.2), 90.0 / 3.6)
+    most, touched = 0.0, False
+    for _ in range(300):
+        before = sim.lateral
+        sim.step(NEUTRAL)
+        if sim.s > 340.0:
+            break
+        if sim.on_wall:
+            most, touched = max(most, abs(sim.lateral - before)), True
+    assert touched, (car_id, start_s)  # 壁に触れない走りでは、何も見ていない
+    return most
+
+
+@pytest.mark.parametrize("car_id", ["kazane", "tsubame", "shirogane", "arashi"])
+def test_track_wall_at_the_end_of_t1_does_not_carry_a_coasting_car_sideways(car_id):
+    # 押し戻しは、横へ動かすだけなので、壁が急に寄ると、車が、減速しないまま横へ運ばれる（T1の外側の終わりは、10 mの間に7 m寄っていた）。
+    starts = [250.0 + 6.0 * index for index in range(9)]
+    assert max(sideways_on_the_wall(car_id, akane(), s) for s in starts) <= 0.1
+    assert max(sideways_on_the_wall(car_id, free_walls(), s) for s in starts) > 0.3  # 上限を掛けない壁なら、線を超える（場面が、狙った所を通っている）
 
 
 def test_track_akane_short_query_and_pose_are_the_inverse_of_each_other_everywhere():
@@ -1139,19 +1233,19 @@ def test_track_akane_short_query_follows_the_walls_without_requerying(where):
 
 
 def test_track_surfaces_run_from_the_asphalt_out_to_the_wall():
-    # T1の外側（左）の、出口の側。舗装 → 縁石1 m → 芝1.5 m → グラベル10 m → 壁。内側（右）は、縁石1 m → 芝3 m → 壁。
-    course = akane()
-    half = course.query(*course.pose_at(280.0)[:2]).half_left
+    # T1の外側（左）の、真ん中より先（壁を狭めていない所）。舗装 → 縁石1 m → 芝1.5 m → グラベル10 m → 壁。内側（右）は、縁石1 m → 芝3 m → 壁。
+    course, at = akane(), 250.0
+    half = course.query(*course.pose_at(at)[:2]).half_left
     assert half == pytest.approx(5.75, abs=0.1)
-    assert course.side_at(280.0, "L") == pytest.approx((half + 1.0, half + 2.5, half + 12.5)) and course.side_at(280.0, "R") == pytest.approx((half + 1.0, half + 4.0, half + 4.0))
+    assert course.side_at(at, "L") == pytest.approx((half + 1.0, half + 2.5, half + 12.5)) and course.side_at(at, "R") == pytest.approx((half + 1.0, half + 4.0, half + 4.0))
 
     def bands(sign: float) -> list:
         """中心線から外へ、5 cmずつ（境のちょうど上は、避ける）。(種類, 始まる所) の並び。照会の答えも、同じ。"""
         found = []
         for step in range(400):
             reach = step * 0.05 + 0.013
-            name = course.surface_at(280.0, sign * reach)
-            assert course.query(*course.pose_at(280.0, sign * reach)[:2], 140).surface == name, sign * reach
+            name = course.surface_at(at, sign * reach)
+            assert course.query(*course.pose_at(at, sign * reach)[:2], int(at / course.ds)).surface == name, sign * reach
             if not found or found[-1][0] != name:
                 found.append((name, reach))
         return found
@@ -1161,7 +1255,10 @@ def test_track_surfaces_run_from_the_asphalt_out_to_the_wall():
     assert [edge for _, edge in left] == pytest.approx([0.0, half, half + 1.0, half + 2.5], abs=0.051)
     assert [name for name, _ in right] == ["asphalt", "kerb", "grass"] and [edge for _, edge in right] == pytest.approx([0.0, half, half + 1.0], abs=0.051)
     # 1周で折り返す。グラベルの幅が0.05 m以下なら、芝。
-    assert course.surface_at(280.0 + course.length, 9.0) == course.surface_at(280.0 - course.length, 9.0) == course.surface_at(280.0, 9.0) == "gravel"
+    assert course.surface_at(at + course.length, 9.0) == course.surface_at(at - course.length, 9.0) == course.surface_at(at, 9.0) == "gravel"
+    # 壁を狭めて、芝の端より内に来た所は、壁まで芝（グラベルと読まない）。
+    kerb, grass, wall = course.side_at(98.0, "R")
+    assert wall < grass - 0.4 and course.surface_at(98.0, -(wall - 0.01)) == course.surface_at(98.0, -(kerb + 0.01)) == "grass"
     for gravel, want in ((0.04, "grass"), (0.06, "gravel")):
         narrow = track.build_track(changed(sides_default={"kerb_m": 0.0, "grass_m": 2.0, "gravel_m": gravel}))
         assert narrow.surface_at(100.0, 8.5) == narrow.query(100.0, 8.5).surface == want
@@ -1174,7 +1271,7 @@ def test_track_side_runs_are_painted_in_order_and_tapered():
         return {"side": side, "from_s_m": start, "to_s_m": end, **dict(zip(track.SIDE_BANDS, widths))}
 
     course = track.build_track(changed(sides=[run("L", 60.0, 140.0, 1.0, 3.0, 6.0), run("L", 100.0, 160.0, 0.0, 5.0, 0.0), run("R", 700.0, 30.0, 0.5, 2.0, 0.0)]))
-    assert course.side_at(80.0, "L") == pytest.approx((7.0, 10.0, 16.0)) and course.side_at(120.0, "L") == pytest.approx((6.0, 11.0, 11.0))  # 後の指定が勝つ
+    assert course.side_at(70.0, "L") == pytest.approx((7.0, 10.0, 16.0)) and course.side_at(120.0, "L") == pytest.approx((6.0, 11.0, 11.0))  # 後の指定が勝つ
     assert course.side_at(80.0, "R") == course.side_at(200.0, "L") == (6.0, 14.0, 14.0)  # 指定の無い所は、既定の幅。反対の側は、変わらない
     for s in (706.0, 732.0, 0.0, 5.0, 24.0):
         assert course.side_at(s, "R") == pytest.approx((6.5, 8.5, 8.5))  # 表の頭をまたぐ区間（両端の近くは、なだらかに変わる）

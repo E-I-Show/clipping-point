@@ -31,6 +31,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import data_reference
+import drive
 import fingerprint
 import frame_rate
 import input_reference
@@ -579,6 +580,11 @@ KERB_BAND = "            return SURFACE_KERB\n"  # 路面の種類を引く所�
 SIDE_TAPER = "SIDE_TAPER = 2  #"  # 路肩の帯の幅をならす、点の数
 STALE_CHECK = '    if ideal["shape_digest"] != digest:\n'  # 形の検査が、理想ラインの古さを見る所
 CROSSING_CALL = '    crossing = "" if problems else _crossing(track)\n'  # 形の検査が、自己交差を見る所
+WALL_SLOPE = '"wall_slope_max": 0.2'  # コースの、壁の寄り方の上限
+WALL_LIMITED = "        edges[side] = (kerb_edge, grass_edge, _limit_slope(wall, rise))\n"  # 表を作る所が、壁の寄り方を抑える所
+WALL_NOT_LIMITED = rep("clipping_point/cp_core/track.py", WALL_LIMITED, WALL_LIMITED.replace("_limit_slope(wall, rise)", "wall"))  # 上限を掛けない
+WALL_SLOPE_CHECK = "        if steps[worst] > track.wall_slope_max * track.ds + SLOPE_ROUNDING_M:\n"  # 形の検査が、壁の寄り方を見る所
+WALL_INSIDE_CHECK = "        if kerb[inside] - wall[inside] > SLOPE_ROUNDING_M:\n"  # 形の検査が、縁石より内の壁を見る所
 EMPTY_RUN = "            if not outside and (start == end or not _points_between(start, end, track.ds, track.n)):\n"  # 形の検査が、効かない区間を見る所
 IDEAL_STEP_CHECK = "    if not IDEAL_STEP_MIN_M <= step <= IDEAL_STEP_MAX_M:\n"  # 形の検査が、理想ラインの点の間隔を見る所
 # 周回判定とラップ、目標速度、世界への組み込みの、壊す所。
@@ -589,6 +595,7 @@ LAP_WAIT_LINE = "            return (floor(before / self._length) + 1) * self._l
 LAP_BACKED_UP = "        if self.gate != WAIT_LINE and after < self._last_gate() - half:\n"  # 半周を超える逆走を見る所
 LAP_CROSS_TIME = "                time_s = (since + (target - before) / moved * (tick - since)) / TICK_HZ\n"  # 門を越えた時刻の補間
 LAP_VALID_ONLY = "            if self.lap_valid:\n                self.last_ms = lap_ms\n"  # 有効な周だけを、直近のラップとベストに入れる所
+LAP_EVENT = "            event = LapEvent(EVENT_LAP if self.lap_valid else EVENT_VOID_LAP, self.laps, time_s)\n"  # 周を終えた出来事を作る所
 SIM_LAPS = "        self.lap_events = self.laps.update(query.s, self.tick)\n"  # 世界が、毎tick、周回判定を進める所
 SIM_VOID_LAP = "        self.laps.void_lap()\n"  # コース中央へ戻した周を、無効にする所
 MESH_BAND = "    return (*((near,) if here_m > MESH_MIN_BAND_M else ()), *((far,) if there_m > MESH_MIN_BAND_M else ()))\n"  # 芝の帯の、幅が無い断面の扱い
@@ -644,6 +651,26 @@ WALL_SCRIPT_JSON = "tools/input_script_wall.json"
 RUN_DRIVE = tool("run", "--script", DRIVE_SCRIPT_JSON, "--ticks", "900")
 RUN_WALL = tool("run", "--script", WALL_SCRIPT_JSON, "--ticks", "780")
 RUN_PACK_DRIVE = tool("run", "--pack", "extreme", "--script", DRIVE_SCRIPT_JSON, "--ticks", "900")  # 試験用データを重ねて、走る台本を回す
+# 運転役と、道具 drive の、壊す所。
+DRIVE_PY = "tools/drive.py"
+DRIVER_PY = "tools/driver.py"
+DRIVE = tool("drive")  # 短い回（全体の検証の手順 drive と同じ形）
+DRIVE_RUNS = len(drive.standard_cases(False))  # 短い回の、組の数
+DRIVE_LAPS = sum(case.laps + 1 for case in drive.standard_cases(False))  # 同じく、数えるはずの周の数（発進の周も入る）
+DRIVE_SPIN = "        if car.speed > SPIN_MIN_M_S and abs(car.body_slip) > SPIN_RAD and self._quiet == 0:\n"  # スピンを数える所
+DRIVE_OFF = "        if off == len(sim.wheel_surfaces) and not self._all_off:\n"  # 4輪の脱輪を数える所
+DRIVE_WALL = "        found += [WALL] * (sim.wall_hits - self._wall_hits)\n"  # 壁を数える所
+DRIVE_STUCK = "        if self._stuck >= STUCK_TICKS or self._wrong_way >= WRONG_WAY_TICKS:\n"  # 動けない車を戻す所
+DRIVE_LAPS_CHECK = "    if any(result.laps < result.case.laps + 1 for result in results):\n"  # 周が足りない組を見る所
+DRIVE_RATIO_CHECK = "    if None in ratios or max(ratios) > RATIO_MAX:"  # 平均ラップの比の線を見る所
+DRIVE_INCIDENTS_CHECK = "    if sum(totals[name] for name in INCIDENTS) > incidents_max:\n"  # 事故の線を見る所
+DRIVE_PARTIAL = "partial=cases != standard_cases(args.long)"  # 一部だけの回か、値を替えた回かを決める所
+DRIVE_FIRST_LAP = "                if self.done > 1 and event.kind == EVENT_LAP:\n"  # 平均に入れる周を選ぶ所
+DRIVER_DECIDE = "        limit = sim.control.limit or sim.spec.max_steer  # 舵の上限（rad）\n"  # 運転役が、世界を読み始める所
+DRIVER_RNG = "        self._rng = random.Random(config.seed)\n"  # 運転役の、乱数の種
+DRIVER_DELAY = "        if len(self._queue) > self.config.delay_ticks:\n"  # 反応の遅れの待ち行列
+DRIVER_LIFT = "        if self._off_road(sim) or self._running_wide(sim, limit):\n"  # アクセルを離す所
+DRIVER_REVERSE = "        if car.gear == REVERSE:\n            throttle, brake = 1, 0\n"  # 後退から、前進へ戻る所
 # 走る台本を、アクセルを踏まない台本（900 tick、何も押さない）に替える。車は、スタート位置から動かない。
 DRIVE_SCRIPT_DOES_NOT_DRIVE = [rm(DRIVE_SCRIPT_JSON), add(DRIVE_SCRIPT_JSON, '{\n  "segments": [\n    {"ticks": 900}\n  ]\n}\n')]
 SIM_SURFACE_MU = "        self._take_ground(query)  # 次のtickの、操作補正と車両モデルへ渡す、路面と傾き\n"  # 世界が、step の終わりに、次のtickの路面と傾きを置く所
@@ -1523,6 +1550,11 @@ CASES = [
     ("test_track_kerb_is_read_as_grass", [rep(TRACK_PY, KERB_BAND, KERB_BAND.replace("SURFACE_KERB", "SURFACE_GRASS"))], tool("test", "-k", "track and run_from_the_asphalt"), {1}, "reason=failed"),
     # 路肩の幅を、前後1点だけでならす（試作の表と違う壁の位置になる）。
     ("test_track_run_off_taper_is_shorter", [rep(TRACK_PY, SIDE_TAPER, "SIDE_TAPER = 1  #")], tool("test", "-k", "track and edges_are_the_ones_of_the_prototype"), {1}, "reason=failed"),
+    # 壁の寄り方の上限を、掛けない（T1の外側の終わりで、壁に触れた車が、減速しないまま、横へ運ばれる）。形の検査も外す（外さないと、読み込みで
+    # 止まる。その側は check_data_track_wall_slope_is_not_limited）。形の検査が、壁の寄り方を見ない。縁石の端より内に立つ壁を見ない。
+    ("test_track_wall_slope_is_not_limited", [WALL_NOT_LIMITED, rep(TRACK_PY, WALL_SLOPE_CHECK, "        if False:\n")], tool("test", "-k", "track and coasting_car_sideways"), {1}, "passed=0 failed=4 "),
+    ("test_track_wall_slope_is_not_checked", [rep(TRACK_PY, WALL_SLOPE_CHECK, "        if False:\n")], tool("test", "-k", "track and moves_too_fast"), {1}, "reason=failed"),
+    ("test_track_wall_on_the_kerb_is_not_checked", [rep(TRACK_PY, WALL_INSIDE_CHECK, "        if False:\n")], tool("test", "-k", "track and moves_too_fast"), {1}, "reason=failed"),
     # 形の検査が、理想ラインの古さ（平面の形の要約値の違い）を見ない。自己交差を見ない。表の点を1つも含まない区間を見ない。
     # 理想ラインの点の間隔を見ない。
     ("test_track_stale_ideal_line_is_not_checked", [rep(TRACK_PY, STALE_CHECK, "    if False:\n")], tool("test", "-k", "track and stale_or_off_the_asphalt"), {1}, "reason=failed"),
@@ -1625,12 +1657,18 @@ CASES = [
     ("check_data_track_every_point_is_the_same", loop_with_every_point_at_the_same_place(), CHECK_DATA, {1}, "check: FAILED data=2 problems=72 failed=data"),
     # 勾配。直線の途中の制御点1つを、3 m持ち上げる。
     ("check_data_track_grade_too_steep", [rep(LOOP_JSON, LOOP_POINT, LOOP_POINT.replace('"y_m": 0.0', '"y_m": 3.0'))], CHECK_DATA, {1}, "check: FAILED data=2 problems=1 failed=data"),
-    # 路肩の重なり。ヘアピンへ入る直線の、右のグラベルを30 mにする。戻る道と、壁が交わる。
+    # 路肩の重なり。ヘアピンへ入る直線の、右のグラベルを30 mにする。戻る道と、壁が交わる（壁の寄り方の上限も広げる。いつもの上限では、壁が、
+    # 向こうの道まで届く前に、戻り始める）。
     (
         "check_data_track_run_off_areas_overlap",
-        [rep(AKANE_JSON, AKANE_LAST_RUN, AKANE_LAST_RUN.replace("}\n", "},\n") + '    {"side": "R", "from_s_m": 532.7, "to_s_m": 581.7, "kerb_m": 0.0, "grass_m": 4.0, "gravel_m": 30.0}\n')],
+        [
+            rep(AKANE_JSON, AKANE_LAST_RUN, AKANE_LAST_RUN.replace("}\n", "},\n") + '    {"side": "R", "from_s_m": 532.7, "to_s_m": 581.7, "kerb_m": 0.0, "grass_m": 4.0, "gravel_m": 30.0}\n'),
+            rep(AKANE_JSON, WALL_SLOPE, WALL_SLOPE.replace("0.2", "1.0")),
+        ],
         CHECK_DATA, {1}, "check: FAILED data=2 problems=1 failed=data",
     ),
+    # 表を作る所が、壁の寄り方の上限を掛けない。アカネ・ショートの、左右の壁の2件。
+    ("check_data_track_wall_slope_is_not_limited", [WALL_NOT_LIMITED], CHECK_DATA, {1}, "check: FAILED data=2 problems=2 failed=data"),
     # コースの上に置くもの。スタートラインが全長の外。スタートの枠が、コーナー（T1）の途中と、舗装の外。通過点の順が違う。
     # 路肩の区間が、全長の外まで続く。コーナーの名が重なる。
     ("check_data_track_line_beyond_the_lap", [rep(AKANE_JSON, AKANE_LINE, AKANE_LINE.replace("0.0", "1900.0"))], CHECK_DATA, {1}, "check: FAILED data=2 problems=1 failed=data"),
@@ -1744,6 +1782,37 @@ CASES = [
     # 止まるので、平面の形の要約値に入らない値を動かす。読み込み検査は通る（下の、対の件）。
     ("fingerprint_track_point_moved", [rep(LOOP_JSON, LOOP_LINE, LOOP_LINE.replace("66.0", "67.0"))], FINGERPRINT, {1}, "failed=world"),
     ("control_check_data_passes_with_a_track_point_moved_a_little", [rep(LOOP_JSON, LOOP_LINE, LOOP_LINE.replace("66.0", "66.5"))], CHECK_DATA, {0}, "check: OK data=2 problems=0"),
+    # --- 運転役と、道具 drive：drive（短い回） ---
+    ("control_drive", [], DRIVE, {0}, f"drive: OK runs={DRIVE_RUNS} laps={DRIVE_LAPS}/{DRIVE_LAPS} spins=0 off=0 walls=0 recoveries=0 worst_ratio="),
+    # 車を1台に絞る。測れても、2（一部だけの回を、合格と読み違えない）。
+    ("drive_only_one_car_is_not_a_pass", [], tool("drive", "--car", "kazane", "--input", "digital"), {2}, " reason=partial mode=short"),
+    # 駆動の絞りを外す（アシスト。test の側は test_control_scenes_assist_never_limits_the_throttle）。コーナーの出口で、外へ出るか、スピンする。
+    ("drive_assist_never_limits_the_throttle", [rep(ASSIST_PY, THROTTLE_LIMIT, "")], DRIVE, {1}, "failed=incidents"),
+    # 周回判定が、周を終えた出来事を、通過点の出来事として出す。走れていても、決めた周を数え終わらないので、2（合格にしない）。
+    ("drive_laps_are_never_counted", [rep(RACE_PY, LAP_EVENT, "            event = LapEvent(EVENT_GATE, self.laps, time_s)\n")], DRIVE, {2}, f"laps=0/{DRIVE_LAPS} spins="),
+    # 平均ラップの線を、届かない値にする。
+    ("drive_ratio_line_not_met", [rep(DRIVE_PY, "RATIO_MAX = 1.27 ", "RATIO_MAX = 1.1 ")], DRIVE, {1}, "failed=ratio mode=short"),
+    # 短い回の、事故の上限の値が無い。黙って0にも、無限にもしない。
+    ("drive_budget_left_out", [rep(BUDGETS_JSON, '  "drive_short_incidents_max": 0,\n', "")], DRIVE, {2}, "runs=0 reason=cannot_run"),
+    # --- 運転役と、道具 drive：test（数え方と、合否の決め方は、作り物の世界で見る） ---
+    ("test_drive_tool_spins_are_not_counted", [rep(DRIVE_PY, DRIVE_SPIN, "        if False:\n")], tool("test", "-k", "drive_tool and a_spin_once"), {1}, "reason=failed"),
+    ("test_drive_tool_four_wheels_off_are_not_counted", [rep(DRIVE_PY, DRIVE_OFF, "        if False:\n")], tool("test", "-k", "drive_tool and wheels_off_once"), {1}, "reason=failed"),
+    ("test_drive_tool_walls_are_not_counted", [rep(DRIVE_PY, DRIVE_WALL, "")], tool("test", "-k", "drive_tool and hit_of_the_wall"), {1}, "reason=failed"),
+    ("test_drive_tool_stuck_car_is_never_put_back", [rep(DRIVE_PY, DRIVE_STUCK, "        if False:\n")], tool("test", "-k", "drive_tool and stuck_or_turned"), {1}, "reason=failed"),
+    # 周を数え終わらない組があっても、合格にする。比の線を見ない。事故の線を見ない。絞った回も、合格にする。発進の周を、平均に入れる。
+    ("test_drive_tool_unfinished_laps_pass", [rep(DRIVE_PY, DRIVE_LAPS_CHECK, "    if False:\n")], tool("test", "-k", "drive_tool and did_not_finish"), {1}, "reason=failed"),
+    ("test_drive_tool_ratio_is_not_checked", [rep(DRIVE_PY, DRIVE_RATIO_CHECK, "    if False:")], tool("test", "-k", "drive_tool and too_slow"), {1}, "reason=failed"),
+    ("test_drive_tool_incidents_are_not_checked", [rep(DRIVE_PY, DRIVE_INCIDENTS_CHECK, "    if False:\n")], tool("test", "-k", "drive_tool and above_the_budget"), {1}, "reason=failed"),
+    ("test_drive_tool_partial_run_passes", [rep(DRIVE_PY, DRIVE_PARTIAL, "partial=False")], tool("test", "-k", "drive_tool and at_their_own_values"), {1}, "reason=failed"),
+    ("test_drive_tool_first_lap_is_averaged", [rep(DRIVE_PY, DRIVE_FIRST_LAP, "                if event.kind == EVENT_LAP:\n")], tool("test", "-k", "drive_tool and after_the_first"), {1}, "reason=failed"),
+    # 運転役が、世界を書き換える（車の滑り角を、0にする）。世界の乱数の流れを引く。自分の種を、使わない。反応の遅れを、入れない。
+    ("test_driver_changes_the_world", [rep(DRIVER_PY, DRIVER_DECIDE, DRIVER_DECIDE + "        car.body_slip = 0.0\n")], tool("test", "-k", "test_driver and changes_nothing"), {1}, "reason=failed"),
+    ("test_driver_draws_from_the_world", [rep(DRIVER_PY, DRIVER_DECIDE, DRIVER_DECIDE + "        self._hand += 0.001 * sim.rng.stream(next(iter(sim.rng.state()))).unit()\n")], tool("test", "-k", "test_driver and changes_nothing"), {1}, "reason=failed"),
+    ("test_driver_ignores_its_seed", [rep(DRIVER_PY, DRIVER_RNG, "        self._rng = random.Random(1)\n")], tool("test", "-k", "test_driver and same_config"), {1}, "reason=failed"),
+    ("test_driver_reacts_at_once", [rep(DRIVER_PY, DRIVER_DELAY, "        if self._queue:\n")], tool("test", "-k", "test_driver and late_by_the_delay"), {1}, "reason=failed"),
+    # 外へ出ても、膨らんでも、アクセルを離さない。後退に入ったら、そのまま下がり続ける。
+    ("test_driver_never_lifts_off_the_gas", [rep(DRIVER_PY, DRIVER_LIFT, "        if False:\n")], tool("test", "-k", "test_driver and lifts_off"), {1}, "passed=0 failed=4 "),
+    ("test_driver_stays_in_reverse", [rep(DRIVER_PY, DRIVER_REVERSE, "")], tool("test", "-k", "test_driver and in_reverse"), {1}, "reason=failed"),
     # --- 世界への組み込み：run（走る台本の回、壁の台本の回、車とコースの id） ---
     # 走る台本を、アクセルを踏まない台本に替える。アプリを通した回でも、指紋の写しと、走行の下限で落ちる。
     ("run_drive_script_does_not_drive", DRIVE_SCRIPT_DOES_NOT_DRIVE, RUN_DRIVE, {1}, f"checks={CHECKS_DRIVE} problems=2 failed=fingerprint,floor not_yet="),
