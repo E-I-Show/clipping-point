@@ -13,6 +13,7 @@ import json
 import math
 import random
 import re
+import subprocess
 import sys
 
 import pytest
@@ -628,7 +629,7 @@ def test_track_shape_check_finds_an_ideal_line_that_is_stale_or_off_the_asphalt(
     now = track.shape_digest(entry)
     assert now != digest and Track(entry).length == loop().length
     assert ideal(entry) == [
-        (("ideal", "shape_digest"), f"baked for another shape ({digest}, this shape gives {now}): re-bake the ideal line (tools/claude/ideal_bake.py)")
+        (("ideal", "shape_digest"), f"baked for another shape ({digest}, this shape gives {now}): write this file again with the script that makes it (tools/claude/make_akane.py or make_test_loop.py, --write), which bakes the ideal line; sizes are changed in the script, not here")
     ]
     # 点の間隔（全長 ÷ 点の数）が、2〜6 mの外。
     assert ideal(loop_entry(), offsets_m=[0.0] * 123) == [] and ideal(loop_entry(), offsets_m=[0.0] * 366) == []
@@ -709,6 +710,30 @@ def test_track_files_are_the_ones_the_helpers_write():
         rows = lines[next(index for index, line in enumerate(lines) if '"offsets_m": [' in line) + 1:lines.index("  ]},")]
         counts = [len(row.strip().rstrip(",").split(", ")) for row in rows]
         assert counts[:-1] == [20] * (len(rows) - 1) and sum(counts) == len(made["ideal"]["offsets_m"])
+
+
+def test_track_akane_helper_stops_when_the_parts_do_not_close(monkeypatch, capsys):
+    # コーナーの角度の合計が1回転でないと、長さは解けても、スタートラインの上で折れる。形の検査を通りうるので、作る所で止める。
+    make_akane = helper("make_akane")
+    assert make_akane.closing_turn() == pytest.approx(0.0, abs=1e-12)
+    assert make_akane.close_lengths() == pytest.approx({"A1": 152.539, "B": 235.871, "S89": 57.817}, abs=1e-3)
+    parts = make_akane.PARTS
+    bent = tuple(part._replace(angle=-135.0) if part.name == "T9" else part for part in parts)
+    longer = tuple(part._replace(length=900.0) if part.name == "S12" else part for part in parts)  # 残りの直線の長さが、足りない
+    for changed, word in ((bent, "-355"), (longer, "0以下")):
+        monkeypatch.setattr(make_akane, "PARTS", changed)
+        monkeypatch.setattr(sys, "argv", ["make_akane.py", "--write"])
+        before = (ROOT / make_akane.AKANE_JSON).read_bytes()
+        assert make_akane.main() == 1
+        said = capsys.readouterr().out
+        assert word in said and said.splitlines()[-1].endswith("reason=not_closed")
+        assert (ROOT / make_akane.AKANE_JSON).read_bytes() == before  # 何も書かない
+
+
+def test_track_ideal_bake_says_which_script_to_run():
+    # 単独で回されたら、何もせずに0で終わらない（読み込み検査の行を見て、焼き直そうとした人が迷わないように）。
+    done = subprocess.run([sys.executable, str(ROOT / "tools" / "claude" / "ideal_bake.py")], capture_output=True, text=True, timeout=60)
+    assert done.returncode == 2 and "make_akane.py" in done.stdout and "--write" in done.stdout
 
 
 def test_track_map_paints_the_bands_where_they_are_and_is_not_mirrored():

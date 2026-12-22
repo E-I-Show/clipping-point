@@ -178,7 +178,7 @@ class RunOptions:
 | `surfaces` | `asphalt`、`kerb`、`grass`、`gravel` のそれぞれに `mu`、`roll_extra`、`bump` | mu 0.05〜2、roll_extra 0〜1、bump 0〜1 |
 | `wall` | 今のまま | 今のまま |
 | `line` | `s_m`（スタートライン） | 0〜20,000 |
-| `grid` | `slots`、`first_gap_m`、`slot_gap_m`、`lateral_m`、`pole_side`（L／R） | 1〜32、0〜100、3〜50、0〜20 |
+| `grid` | `slots`、`first_gap_m`、`slot_gap_m`、`lateral_m`、`pole_side`（L／R） | 1〜32、1〜100（0は、枠0がラインの真上になり、最初の1周を数えないので許さない）、3〜50、0〜20 |
 | `checkpoints_s_m` | 通過点（2〜8個） | 0〜20,000 |
 | `sides_default` | `kerb_m`、`grass_m`、`gravel_m` | 0〜60 |
 | `sides` | 並び（0〜200件）：`side`、`from_s_m`、`to_s_m`、`kerb_m`、`grass_m`、`gravel_m` | 同上 |
@@ -838,4 +838,5 @@ MTの変速は、この区切りへ前倒しします。選べて、1速のま�
 | 32 | consistency-10 | 段階1の意味、変速の鍵、(b2) の踏み量、周の数（6.2、5.1、5.6、7.2） |
 | 34 | 区切り1の頼みの文のレビュー（`stage1-k1-request.txt`） | 路肩の件数と `shape_digest` の中身（4.3、4.4）。ほかは頼みの文 |
 | 35 | 準備のレビュー（`stage1-k0.txt`） | 抜けの数え方（3.1）、保存の知らせを出す画面（8.3） |
+| 36 | 区切り1のレビュー（`stage1-k1.txt`） | `first_gap_m` の下限（4.1） |
 | 33 | physics2-3 | 比べる組の決め方。アクセルを離す場面を外した（6.6の5） |

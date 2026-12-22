@@ -14,7 +14,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))  # tools/ を読めるようにする
 
-from _common import APP  # noqa: E402
+from _common import APP, INCOMPLETE  # noqa: E402
 
 if str(APP) not in sys.path:
     sys.path.append(str(APP))  # cp_core を読む。後ろに足す（標準ライブラリの名前を隠さないように）
@@ -100,3 +100,8 @@ def line_length(entry: dict) -> float:
     step = course.length / len(offsets)
     points = [course.pose_at(index * step, offset)[:2] for index, offset in enumerate(offsets)]
     return sum(math.dist(a, b) for a, b in zip(points, points[1:] + points[:1]))
+
+
+if __name__ == "__main__":
+    print("  ideal_bake: 単独では回さない。コースのファイルを作る make_akane.py か make_test_loop.py を、--write で回す（理想ラインも焼き直す）。")
+    sys.exit(INCOMPLETE)

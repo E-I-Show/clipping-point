@@ -240,8 +240,9 @@ TRACK_FIELDS = {
     "wall": Obj({"restitution": Num(0.0, 1.0), "friction": Num(0.0, 2.0)}),
     "line": Obj({"s_m": ALONG}),  # スタートライン
     # スタートの枠。枠 k は、ラインの手前 first_gap_m ＋ k × slot_gap_m。横のずれは ±lateral_m を交互。枠0の側が pole_side。
+    # first_gap_m に0は許さない（枠0がラインの真上になると、周回判定が1周先のラインを待ち、枠0の車だけ、最初の1周を数えない）。
     "grid": Obj({
-        "slots": Int(1, 32), "first_gap_m": Num(0.0, 100.0), "slot_gap_m": Num(3.0, 50.0), "lateral_m": Num(0.0, 20.0), "pole_side": Enum(*track.SIDES),
+        "slots": Int(1, 32), "first_gap_m": Num(1.0, 100.0), "slot_gap_m": Num(3.0, 50.0), "lateral_m": Num(0.0, 20.0), "pole_side": Enum(*track.SIDES),
     }),
     "checkpoints_s_m": ListOf(ALONG, 2, 8),  # 通過点。ラインの後に、通る順
     "sides_default": Obj(SIDE_WIDTHS),  # 路肩の、既定の幅

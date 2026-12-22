@@ -1526,6 +1526,8 @@ CASES = [
     ("check_data_test_pack_car_leaves_a_group_out", pack_car_without_the_steering_group(), CHECK_DATA, {1}, "check: FAILED data=2 problems=1 failed=data"),
     # --- 作業の補助：コースのファイルを、寸法の式から作る（tools/claude/make_akane.py、make_test_loop.py） ---
     ("control_make_akane_check", [], tool("claude/make_akane", "--check"), {0}, "make_akane: OK points=135 sides=30 corners=9 ideal=450"),
+    # 部品の角度を、1つだけ変えた。1周で向きが戻らないので、書かずに止まる（長さは解けて、読み込み検査を通りうる形になる）。
+    ("make_akane_corner_angles_do_not_close", [rep("tools/claude/make_akane.py", "radius=72.0, angle=-140.0", "radius=72.0, angle=-135.0")], tool("claude/make_akane"), {1}, "reason=not_closed"),
     # 路肩を、手で変えた。理想ラインの横のずれを、手で変えた（読み込み検査は通る値）。どちらも、作ったファイルと違う。
     ("make_akane_side_run_changed_by_hand", [rep(AKANE_JSON, AKANE_LAST_RUN, AKANE_LAST_RUN.replace("1.5", "1.6"))], tool("claude/make_akane", "--check"), {1}, "files=1 same=no"),
     ("make_akane_ideal_offset_changed_by_hand", [rep(AKANE_JSON, AKANE_OFFSETS_HEAD, AKANE_OFFSETS_HEAD.replace("4.7", "4.6"))], tool("claude/make_akane", "--check"), {1}, "files=1 same=no"),

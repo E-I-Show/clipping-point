@@ -1,7 +1,7 @@
 # 実装役への頼み：段1 区切り2「車両モデル」
 
 > 要約：すぐスピンする原因を車の側で直す。アクセルを離している間もデフの左右の移しを働かせ、ターボ、輪ごとの路面、傾き、後輪ブレーキの倍率などの口を足し、4車種の値を置いて、挙動の線に合わせる。操作補正とアシストは変えない（区切り3）。
-> 区切り1（コースデータと照会）のコミットの後に行う。始める前に、主が、区切り1の後のコードと照らして見直す。
+> 区切り1（コースデータと照会）のコミットの後に行う。2026-12-22 に、主が、区切り1の後のコードと照らして見直した（細目の9、11、13、やること4と8、印の一覧）。
 
 あなたは実装役です。リポジトリは `/home/user/clipping-point`、ブランチは `dev`。日本語で作業し、日本語で報告してください。自分で実装し、サブエージェントは呼びません。
 
@@ -13,7 +13,7 @@
 
 1. 規則ファイル `.claude/rules/vehicle.md`、`sim-core.md`、`fingerprint.md`、`data.md`、`packs.md`、`tools.md`
 2. 地図 `docs/reviews/stage1-maps.txt` の「車両」（125〜235行）
-3. いまのコード：`clipping_point/cp_core/vehicle.py`（全部）、`cp_core/sim.py`（全部）、`cp_core/track.py` の `surface_at`、`surface`、`slopes`、`cp_core/datadefs.py` の車の表、`clipping_point/data/cars.json`、`tests/test_vehicle.py`（全部）、`tests/test_sim.py`、`tools/claude/make_drive_scripts.py`
+3. いまのコード：`clipping_point/cp_core/vehicle.py`（全部）、`cp_core/sim.py`（全部）、`cp_core/track.py` の `surface_at(s, 横のずれ) -> 名`、`surface(名) -> Surface(name, mu, roll_extra, bump)`、`slopes(query, 車の向き) -> (前後, 左右)`（前が高い、左が高い、が正）、`tests/reference_cars.py`（カザネの固定の写し。区切り1で作った）、`cp_core/datadefs.py` の車の表、`clipping_point/data/cars.json`、`tests/test_vehicle.py`（全部）、`tests/test_sim.py`、`tools/claude/make_drive_scripts.py`
 4. 場面の計算：`spikes/stage1/scenes.py`（全部）と `out.txt`。デフの直しの差し込み（`fixed_vehicle()`）と、挙動の場面（`lift`、`fast_lift`、`corner_exit`）の元
 5. 試作（写して組み直す。中は直さない）：`spikes/vehicle/vehicle.py` のターボ（395〜409行）、`spikes/vehicle/common.py` の測り方
 
@@ -31,8 +31,9 @@
 | 8 | 変速：鍵は `shift_ticks`（1〜60の整数。全車13）。`Car` の `shift_t` は、残りのtick数の整数にし、名を `shift_left` に替える | 小数の引き算で長さが決まる形をやめる |
 | 9 | 世界は、当たりの後の照会から、輪ごとの横のずれ = 車の横のずれ + 重心からの前後の位置 × sinΔ + 左右の位置 × cosΔ（Δ＝車の向き − コースの向き）を出し、車の中心の s で `surface_at` を引く。世界が持つ値：`wheel_surfaces`（4つの名）、`height`、`pitch`、`roll`。次のtickに、`wheel_mu`、`wheel_bump`、`roll_extra`（4輪の平均）、傾き（±0.5に切る）を渡す。`mu` は4輪の平均で、操作補正にも同じ値を渡す | 設計5.7。運転役と音が `wheel_surfaces` を読む |
 | 10 | 挙動の場面のテストは、新しいファイル `tests/test_vehicle_handling.py`。場面の作り方は `scenes.py` と同じ。線は設計5.6の表 | 車両の式のテストと分ける |
-| 11 | カザネの固定の写し（`tests/reference_cars.py`）は、鍵が増えた分だけ足し、値は変えない（`turbo` の `base` 1.0、`shift_ticks` 13、`bump_loss` 0.20）。`STRAIGHT`、`MIXED`、`MIXED_OUTPUTS` は、この写しから作る | 式の変わったことだけを拾う |
+| 11 | カザネの固定の写し（`tests/reference_cars.py`）は、鍵が増えた分だけ足し、値は変えない（`turbo` の `base` 1.0、`shift_ticks` 13、`bump_loss` 0.20）。`STRAIGHT`、`MIXED`、`MIXED_OUTPUTS` は、この写しから作る（いまの `test_vehicle.py` は、実物の `kazane` から作っている）。理想のラップのテスト（`test_ideal_line.py`、67.37秒）も、この写しで回るので、車の値を直しても動かないはず | 式の変わったことだけを拾う |
 | 12 | `cars.json` の並びは、`kazane`、`tsubame`、`shirogane`、`arashi`。車の項目の鍵の順は、4台で同じ | 壊す件とテストが、頭の1台を `kazane` として読む |
+| 13 | 壁に当たったときに車が回り込む動き（ヨーレートを変える）は、この区切りでは入れない。`relocate` に口だけ足し、世界は渡さない（今と同じ値）。`track.py` の `push_out` の注の期限を、段1の「運転役と drive」の区切りへ直す（壁に当たる走りを drive で数えられ、試走もその後にあるため） | 試作は0.7を掛けただけで、確かめた値が無い |
 
 ## 4車種の値
 
@@ -69,11 +70,13 @@
 1. **口とターボと変速**（設計5.1、5.3）。`Car.step` の引数、ターボ、`shift_ticks`、車の項目の鍵、`relocate` のヨーレート。世界は、まだ既定の値を渡す。→ 4つの写しが、1つも動かない。
 2. **デフの式**（設計5.2）。割り切りの印を消す。`MIXED` と `MIXED_OUTPUTS` を1度だけ置き直し、理由を注に書く。→ 試作の値（4.0、3.3、2.2、2.1度）との差が0.5度以内。エネルギーと後退の、今あるテストが通る。
 3. **世界をつなぐ**（設計5.7）。→ 芝を通る `wall_780` だけが動く。
-4. **車の値**（設計5.4、5.6）。3車種を足し、始めの値を当て、検査を足す。`pace` の横の値を測り直して置く。挙動の線を見る。届かない線は、設計5.6の終わりのつまみを、3巡まで。
+4. **車の値**（設計5.4、5.6）。3車種を足し、始めの値を当て、検査を足す。`pace` の横の値を測り直して置く（`cars.json` の `_notes` の `pace` も、4台分の書き方に直す）。直した後の4台の理想のラップ（アカネ・ショート）を、`cp_core/ideal_line.py` で計算して報告に書く。挙動の線を見る。届かない線は、設計5.6の終わりのつまみを、3巡まで。
 5. **テスト**：4車種で回す（静止、エネルギー、後退、AT、設計の表との近さ、挙動の場面、グラベルからの脱出）。車輪の路面を中心の s で引く近似の誤差を、アカネ・ショートの全周で測り、割合を報告に書く（テストには、2%以下の線を置く）。
 6. **台本**：走る台本と壁の台本が、走行の下限を割ったら、`make_drive_scripts.py` で作り直す。
 7. **写し**：最後に `python3 tools/fingerprint.py --update` を1度だけ（主が、写しだけを別のコミットにする）。
-8. **文書**：実装設計の「車両モデル」の、4車種の表の値、状態の行（過給）、段0の細目の行（エンジンブレーキ、変速）を、新しい値と式に直す。規則ファイル `vehicle.md`。言葉の表に「過給」「荒れ」を足す（無ければ）。
+8. **文書**：実装設計の「車両モデル」の、4車種の表の値、状態の行（過給）、段0の細目の行（エンジンブレーキ、変速）を、新しい値と式に直す。規則ファイル `vehicle.md` と、世界の1 tickの順を書いた `sim-core.md`、「世界が使うのは、まだ摩擦係数だけ」と書いた `track.md`（どれも8,000バイトまで）。言葉の表に「過給」「荒れ」を足す（無ければ）。
+
+消すか直す印（「車両モデル」の区切りを期限にしている所。`grep -rn '車両モデル」の区切り' clipping_point tests tools .claude` で引ける）：`vehicle.py` の頭の注とデフの割り切り、`datadefs.py` の id の重なりの注（4車種でもう一度見る）、`sim.py` の頭の注（ほかの3台）、`track.py` の「入れていないもの」と `push_out` の注、`cars.json` と2本のコースの `_notes`（コースの注は、`tools/claude/track_file.py` を直して `--write` で書く。手で直さない）、`tests/reference_cars.py` の頭の注、`tools/budgets.json` の車両の3つ、規則ファイル。済んだものは消し、残すものは、合わせる時を次の区切りか段4へ直す。
 
 壊す件：車を足すと当たらなくなる件（`CAR_VERSION`、`second_car_with_the_same_id`、`CAR_ROOF_FRONT`）と、書き換える行に当てている件（エンジンブレーキの枝、変速、`Car.step` の口）を直す。足す件：デフの移しの向きを逆にする、エンジンブレーキの間の移しを消す、傾きの符号を逆にする、輪ごとの路面を中心の1つで済ませる、ターボの遅れを無くす、最高段の検査を外す。
 

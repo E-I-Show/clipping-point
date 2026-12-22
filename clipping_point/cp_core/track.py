@@ -913,7 +913,7 @@ def _ideal_problems(entry: dict, track: Track) -> list:
     ideal, offsets = entry["ideal"], entry["ideal"]["offsets_m"]
     digest = shape_digest(entry)
     if ideal["shape_digest"] != digest:
-        return [(("ideal", "shape_digest"), f"baked for another shape ({ideal['shape_digest']}, this shape gives {digest}): re-bake the ideal line (tools/claude/ideal_bake.py)")]
+        return [(("ideal", "shape_digest"), f"baked for another shape ({ideal['shape_digest']}, this shape gives {digest}): write this file again with the script that makes it (tools/claude/make_akane.py or make_test_loop.py, --write), which bakes the ideal line; sizes are changed in the script, not here")]
     problems = []
     step = track.length / len(offsets)
     if not IDEAL_STEP_MIN_M <= step <= IDEAL_STEP_MAX_M:

@@ -5,7 +5,7 @@
   python3 tools/claude/make_akane.py --check   定義データのファイルの全体と照らす。0＝同じ、1＝違う、2＝読めない
 
 形は、直線と、緩和区間つきの円弧を並べたもの（PARTS。右回り）。直線3本（A1、S89、B）の長さは、1周で閉じること（x と z）と、
-全長（TARGET_M）の3つの式から解く（close_lengths）。緩和区間は、曲率を、0から 1/半径 まで、距離に比例して変える。
+全長（TARGET_M）の3つの式から解く（close_lengths）。コーナーの角度の合計は、±360度にする（違えば、書かずに1で止まる）。緩和区間は、曲率を、0から 1/半径 まで、距離に比例して変える。
 制御点は、円弧では、緩和区間の頭、真ん中、終わりと、円の部分を15°か20 mごと。直線では、隣の円弧の間隔から2倍ずつ広げ、45 mまで。
 高さは、1周で2つの波の式（height）。バンクと幅は、部品ごと。座標と高さは、mm に丸める。
 路肩、通過点、コーナーの範囲、スタートの枠の数字は、部品の始まりと長さから作る。理想ラインは tools/claude/ideal_bake.py が焼く。
@@ -25,6 +25,7 @@ import track_file  # noqa: E402
 AKANE_JSON = f"{track_file.TRACKS_DIR}/akane_short.json"
 TARGET_M = 1800.0  # 全長（部品の長さの合計）
 INTEGRATE_STEP_M = 0.02  # 円弧の位置を積み上げる刻み
+CLOSING_TURN_MAX_RAD = 1e-9  # 1周した向きの、ちょうど1回転からのずれの上限（丸めの分だけ）
 STRAIGHT_GAP_MAX_M = 45.0  # 直線の中の、制御点の間隔の上限
 OUTSIDE_GRASS_M, INSIDE_GRASS_M, KERB_M = 1.5, 3.0, 1.0  # コーナーの外側の芝、内側の芝、縁石の幅
 
@@ -137,8 +138,18 @@ def solve3(rows: list) -> list:
     return [m[i][3] / m[i][i] for i in range(3)]
 
 
+def closing_turn() -> float:
+    """1周した向きの、ちょうど1回転からのずれ（rad）。0でなければ、直線の長さを解いて頭の点へ戻しても、スタートラインの上で折れる。"""
+    return abs(math.radians(sum(part.angle for part in PARTS))) - 2.0 * math.pi
+
+
 def close_lengths() -> dict:
-    """長さを解く直線3本の長さ {名: m}。1周して、頭の点へ戻り（x と z）、全長が TARGET_M になる長さ。"""
+    """長さを解く直線3本の長さ {名: m}。1周して、頭の点へ戻り（x と z）、全長が TARGET_M になる長さ。
+
+    コーナーの角度の合計が、1回転でないか、解いた長さが0以下なら、ValueError（どちらも、折れた形でも読み込み検査を通りうるので、ここで止める）。
+    """
+    if abs(closing_turn()) > CLOSING_TURN_MAX_RAD:
+        raise ValueError(f"コーナーの角度の合計が {sum(part.angle for part in PARTS):g} 度（±360度のはず）")
     names = [part.name for part in PARTS if not part.radius and not part.length]
     base = dict.fromkeys(names, 100.0)
     _, x0, z0, _, total0 = walk(base)
@@ -149,7 +160,10 @@ def close_lengths() -> dict:
         [*(z - z0 for _, _, z, _, _ in changes), -z0],
         [*(total - total0 for _, _, _, _, total in changes), TARGET_M - total0],
     ]
-    return {name: base[name] + change for name, change in zip(names, solve3(rows))}
+    solved = {name: base[name] + change for name, change in zip(names, solve3(rows))}
+    if min(solved.values()) <= 0.0:
+        raise ValueError(f"解いた直線の長さが、0以下になる：{ {name: round(length, 1) for name, length in solved.items()} }")
+    return solved
 
 
 def height(s: float, total: float) -> float:
@@ -251,10 +265,15 @@ def akane_entry() -> dict:
 
 
 def main() -> int:
-    entry = akane_entry()
+    try:
+        entry = akane_entry()
+    except ValueError as exc:
+        print(f"  make_akane: 部品の並びが、1周で閉じない：{exc}")
+        return track_file.finish("make_akane", track_file.FAIL, f"parts={len(PARTS)} reason=not_closed")
     detail = (
         f"points={len(entry['control_points'])} sides={len(entry['sides'])} corners={len(entry['corners'])} "
-        f"ideal={len(entry['ideal']['offsets_m'])} ideal_line_m={ideal_bake.line_length(entry):.1f}"
+        f"ideal={len(entry['ideal']['offsets_m'])} ideal_line_m={ideal_bake.line_length(entry):.1f} "
+        f"closing_turn_rad={abs(closing_turn()):.6f}"
     )
     return track_file.main("make_akane", "アカネ・ショートの定義データを、部品の並びから作る", detail, {AKANE_JSON: track_file.text_of(entry)})
 

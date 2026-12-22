@@ -200,7 +200,7 @@ def test_datadefs_real_table_definitions_are_cars_tracks_assists_cameras_and_pal
     assert fields["layout"].choices == ("forward",) and fields["grid"].fields["pole_side"].choices == ("L", "R") == fields["sides"].item.fields["side"].choices
     ranges = {
         "surfaces.gravel.mu": (0.05, 2.0), "surfaces.kerb.roll_extra": (0.0, 1.0), "surfaces.grass.bump": (0.0, 1.0), "line.s_m": (0.0, 20000.0),
-        "grid.slots": (1, 32), "grid.first_gap_m": (0.0, 100.0), "grid.slot_gap_m": (3.0, 50.0), "grid.lateral_m": (0.0, 20.0),
+        "grid.slots": (1, 32), "grid.first_gap_m": (1.0, 100.0), "grid.slot_gap_m": (3.0, 50.0), "grid.lateral_m": (0.0, 20.0),
         "sides_default.kerb_m": (0.0, 60.0), "sides.gravel_m": (0.0, 60.0), "sides.from_s_m": (0.0, 20000.0), "corners.to_s_m": (0.0, 20000.0),
         "ideal.shape_digest": (0, 2 ** 32 - 1), "control_points.y_m": (-500.0, 500.0), "control_points.width_m": (4.0, 30.0), "control_points.bank_deg": (-15.0, 15.0),
     }
@@ -432,7 +432,7 @@ BROKEN = {
     "tracks corner used twice": ("tracks", "corners.name", akane(lambda doc: doc["corners"][8].update(name="T1")), ["tracks/akane_short.json:corners[8].name: 'T1' is already used"]),
     "tracks ideal line baked for another shape": (
         "tracks", "ideal.shape_digest", akane(lambda doc: doc["ideal"].update(shape_digest=1)),
-        [f"tracks/akane_short.json:ideal.shape_digest: baked for another shape (1, this shape gives {real_akane()['ideal']['shape_digest']}): re-bake the ideal line (tools/claude/ideal_bake.py)"],
+        [f"tracks/akane_short.json:ideal.shape_digest: baked for another shape (1, this shape gives {real_akane()['ideal']['shape_digest']}): write this file again with the script that makes it (tools/claude/make_akane.py or make_test_loop.py, --write), which bakes the ideal line; sizes are changed in the script, not here"],
     ),
     "tracks ideal line off the asphalt": (
         "tracks", "ideal.offsets_m", akane(lambda doc: doc["ideal"]["offsets_m"].__setitem__(10, 9.0)),
