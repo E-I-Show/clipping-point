@@ -6,13 +6,14 @@
   定義は、ここで1度だけ引く（車の項目、コースの項目、操作補正の項目）。毎tickは引かない。無い id は、分かる文の ValueError。
   車は、コースのスタート位置に、止まった状態で置く。
 1 tickの順（step）：
-  入力の要約値 → 操作補正（cp_core.controls）→ 車両モデル（cp_core.vehicle）→ 照会（cp_core.track）→ 壁の押し戻し → 進行距離と走行の数え
+  入力の要約値 → 操作補正（cp_core.controls）→ 車両モデル（cp_core.vehicle）→ 照会（cp_core.track）→ 壁の押し戻し → 走った距離と走行の数え
   車両モデルと操作補正へ渡す、路面の摩擦係数は、前のtickの照会の路面の種類から引く（車1台に1つ。始まりは、スタート位置の照会）。
   照会には、前回の区間の番号を渡す（世界が持つ）。壁に押し戻されたtickは、押し戻した後の位置で、もう1度、前回の区間つきで照会する
   （要約と、次のtickの路面は、押し戻した後の位置の値）。
 走行の数え（どれも、要約に入る。走行が成り立っていることを、要約だけで判定するための値）：
-  進行距離      コースに沿った距離の、前へ進んだ分を積み上げる（1周しても、戻さない。後ろへ動いた分は、引かない）。
-                1 tickで ODOMETER_MAX_STEP_M を超えて変わった分は、足さない
+  走った距離    コースに沿った距離の、前へ進んだ分だけを積み上げる（1周で折り返さない。後ろへ動いた分は、引かない）。
+                1 tickで ODOMETER_MAX_STEP_M を超えて変わった分は、足さない。周回の判定と順位には使わない
+                （使うのは、後退で減る「進行距離」。まだ無い。段1で、別に持つ）
   最高速        tickの終わりの速さの、いちばん大きい値
   変速の回数    tickの前後で、ギアが変わった回数（ATの上げ下げと、後退の出入り）
   壁に当たった回数  当たり始めを1回と数える（押し付けられている間は、増やさない）
@@ -58,7 +59,7 @@ SUMMARY_FIELDS = (
     ("surface", 0, COMPARE_EXACT),  # 路面の種類
     ("s_mm", MM, COMPARE_WRAP),  # コースに沿った距離
     ("lateral_mm", MM, COMPARE_NEAR),  # 横のずれ（左が正）
-    ("odometer_mm", MM, COMPARE_NEAR),  # 進行距離
+    ("odometer_mm", MM, COMPARE_NEAR),  # 走った距離
     ("top_speed_mm_s", MM, COMPARE_NEAR),  # 最高速
     ("shifts", 0, COMPARE_EXACT),  # 変速の回数
     ("wall_hits", 0, COMPARE_EXACT),  # 壁に当たった回数
@@ -66,8 +67,8 @@ SUMMARY_FIELDS = (
     ("requery_count", 0, COMPARE_EXACT),  # 照会を取り直した回数
 )
 HEADING_TURN_E5 = round(2.0 * pi * E5)  # 要約の向き（heading_e5）の、1周の長さ
-# 進行距離に足す、1 tickの変化の上限（m）。これを超える変化は、走った分ではない（1 tickに40 mは、毎秒2,400 m。置き直しや、
-# 照会が別の道へ飛んだ分を、進行距離に入れないための守り。値を合わせる対象ではない）。
+# 走った距離に足す、1 tickの変化の上限（m）。これを超える変化は、走った分ではない（1 tickに40 mは、毎秒2,400 m。置き直しや、
+# 照会が別の道へ飛んだ分を、走った距離に入れないための守り。値を合わせる対象ではない）。
 ODOMETER_MAX_STEP_M = 40.0
 
 
@@ -111,7 +112,7 @@ class Sim:
         self.tick = 0  # 始まってから進めたtickの数（整数）
         self.input_digest = DIGEST_START  # 入力の要約値。受け取った入力フレームを、毎tick量子化して畳み込んだ整数
         # --- 走行の数え ---
-        self.odometer = 0.0  # 進行距離（m）
+        self.odometer = 0.0  # 走った距離（m）
         self.top_speed = 0.0  # 最高速（m/s）
         self.shifts = 0  # 変速の回数
         self.wall_hits = 0  # 壁に当たった回数
@@ -144,7 +145,7 @@ class Sim:
 
         テストと道具が、世界を、決めた場面から回すための口（芝の上、壁の前、など）。出荷するコードの、ふつうの道では、使わない。
         前回の区間は、捨てる（離れた所へ置き直した後に、別の道の区間を渡さないため）。tick、入力の要約値、走行の数えは、変えない
-        （置き直した分は、進行距離に入らない）。
+        （置き直した分は、走った距離に入らない）。
         """
         self._settle(x, z, heading, speed)
 
@@ -187,7 +188,7 @@ class Sim:
                 self.wall_hits += 1  # 当たり始めだけを数える
         self.on_wall = hit
         self.segment = query.index
-        # --- 進行距離と、走行の数え ---
+        # --- 走った距離と、走行の数え ---
         moved = query.s - self.s
         half = course.length * 0.5
         if moved > half:  # 1周をまたいだ

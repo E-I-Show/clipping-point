@@ -321,8 +321,9 @@ def test_review_out_does_not_overwrite_the_result_it_reads(tmp_path, monkeypatch
 
 # --- usage_row ---
 # 停止の線の値（90%、95%）は、ここにも書いてある。そろえる所は、usage_row.py の定数の注。
-# 週の枠は2つある。停止の線は、このモデルの週の枠（--overage-included）だけで見る。全モデルの合計の週の枠（--seven-day）は、
-# 線に使わない（90%を超えたら、最後の1行に、知らせの語が付くだけ）。
+# 週の枠は、多くて2つ出る。このモデルの週の枠（--overage-included）を渡したら、停止の線は、それだけで見る。全モデルの合計の週の枠
+# （--seven-day）は、線に使わない（90%を超えたら、最後の1行に、知らせの語が付くだけ）。
+# --overage-included を省いたら、線は、全モデルの合計の週の枠で見る。
 RESETS_AT = 1794902400  # 2026-11-17 08:00 UTC
 NOW = datetime(2026, 11, 11, 8, 0, tzinfo=timezone.utc)  # 切り替わりのちょうど6日前＝週の初めから1日後
 NOW_TEXT = "2026-11-11T08:00:00Z"
@@ -331,7 +332,7 @@ ALL_MODELS_NOTICE = "notice=all_models_above_90%"  # 全モデルの合計の週
 
 
 def row(seven_day, overage_included):
-    """seven_day は、全モデルの合計の週の枠。overage_included は、このモデルの週の枠。"""
+    """seven_day は、全モデルの合計の週の枠。overage_included は、このモデルの週の枠（None なら、出ていない）。"""
     return usage_row.build_row(seven_day, overage_included, RESETS_AT, "段0 区切り4", "備考", NOW)
 
 
@@ -370,6 +371,26 @@ def test_usage_row_lines_follow_this_model_even_when_the_window_of_all_models_is
     # 両方が高い。判定は、このモデルの週の枠から。知らせの語も付く。
     both = row(0.97, 0.92)
     assert both["verdict"] == "no_new_agents" and both["notice"] == ALL_MODELS_NOTICE
+    assert both["line"] == "model_window"
+
+
+@pytest.mark.parametrize("all_models, verdict, notice", [
+    (0.89, "ok", ""), (0.90, "ok", ""), (0.91, "no_new_agents", ALL_MODELS_NOTICE), (0.95, "no_new_agents", ALL_MODELS_NOTICE),
+    (0.96, "stop", ALL_MODELS_NOTICE), (1.0, "stop", ALL_MODELS_NOTICE),
+])
+def test_usage_row_without_the_window_of_this_model_watches_the_window_of_all_models(all_models, verdict, notice):
+    # このモデルの週の枠が出ていないときは、全モデルの合計の週の枠が、線を見る枠になる（線の値は、同じ）。
+    result = row(all_models, None)
+    assert (result["verdict"], result["line"], result["notice"]) == (verdict, "seven_day", notice)
+    assert result["this_model"] is None and result["all_models"] == all_models
+
+
+def test_usage_row_without_the_window_of_this_model_shows_a_dash_in_its_column():
+    assert row(0.21, None)["row"] == "| 2026-11-11 08:00 | 段0 区切り4 | - | 21% | 約14% | 2026-11-17 08:00 | 備考 |"
+    # 0% は、出ていないのとは別（渡された値で、線を見る）。
+    zero = row(0.96, 0.0)
+    assert zero["row"] == "| 2026-11-11 08:00 | 段0 区切り4 | 0% | 96% | 約14% | 2026-11-17 08:00 | 備考 |"
+    assert (zero["verdict"], zero["line"]) == ("ok", "model_window")
 
 
 def test_usage_row_reads_iso_times_with_and_without_a_zone():
@@ -380,14 +401,19 @@ def test_usage_row_reads_iso_times_with_and_without_a_zone():
 
 
 def test_usage_row_line_messages_are_built_from_the_constants(monkeypatch):
-    assert "95%を超えた" in usage_row.line_message("stop")
-    assert "90%を超えた" in usage_row.line_message("no_new_agents")
-    assert usage_row.line_message("ok") == ""
+    windows = {"model_window": "（このモデルの週の枠）", "seven_day": "（全モデルの合計の週の枠）"}
+    for line, name in windows.items():  # 文には、線を見た枠の名が入る
+        assert f"95%を超えた{name}" in usage_row.line_message("stop", line)
+        assert f"90%を超えた{name}" in usage_row.line_message("no_new_agents", line)
+        assert usage_row.line_message("ok", line) == ""
     monkeypatch.setattr(usage_row, "STOP_ABOVE", 0.80)
     monkeypatch.setattr(usage_row, "NO_NEW_AGENTS_ABOVE", 0.70)
     assert row(0.5, 0.85)["verdict"] == "stop"
-    assert "80%を超えた" in usage_row.line_message("stop") and "95%" not in usage_row.line_message("stop")
-    assert "70%を超えた" in usage_row.line_message("no_new_agents") and "90%" not in usage_row.line_message("no_new_agents")
+    assert row(0.85, None)["verdict"] == "stop" and row(0.75, None)["verdict"] == "no_new_agents"
+    for line in windows:
+        assert "80%を超えた" in usage_row.line_message("stop", line) and "95%" not in usage_row.line_message("stop", line)
+        assert "70%を超えた" in usage_row.line_message("no_new_agents", line)
+        assert "90%" not in usage_row.line_message("no_new_agents", line)
     # 全モデルの合計の週の枠の知らせの語も、定数から組み立てる。線の定数とは、別に持つ。
     assert row(0.85, 0.5)["notice"] == ""
     monkeypatch.setattr(usage_row, "ALL_MODELS_NOTICE_ABOVE", 0.60)
@@ -398,12 +424,12 @@ def test_usage_row_line_messages_are_built_from_the_constants(monkeypatch):
 def run_usage_main(monkeypatch, capsys, this_model="0.50", all_models="0.10", resets_at=RESETS_AT, now=NOW_TEXT):
     """usage_row.main() を、引数を差し替えて通す。返すのは (戻り値, 標準出力の行)。
 
-    this_model は、このモデルの週の枠（--overage-included）。all_models は、全モデルの合計の週の枠（--seven-day）。
+    this_model は、このモデルの週の枠（--overage-included。None なら、引数ごと省く）。
+    all_models は、全モデルの合計の週の枠（--seven-day）。
     """
-    argv = [
-        "--seven-day", str(all_models), "--overage-included", str(this_model), "--resets-at", str(resets_at),
-        "--label", "段0 区切り4", "--now", now,
-    ]
+    argv = ["--seven-day", str(all_models), "--resets-at", str(resets_at), "--label", "段0 区切り4", "--now", now]
+    if this_model is not None:
+        argv += ["--overage-included", str(this_model)]
     monkeypatch.setattr(sys, "argv", ["usage_row.py", *argv])
     code = usage_row.main()
     return code, capsys.readouterr().out.splitlines()
@@ -414,9 +440,9 @@ def table_rows(lines):
 
 
 @pytest.mark.parametrize("this_model, code, last, message", [
-    ("0.90", 0, "usage_row: OK this_model=90% all_models=10% elapsed=14% verdict=ok", None),
-    ("0.91", 1, "usage_row: FAILED this_model=91% all_models=10% elapsed=14% verdict=no_new_agents", "線：90%を超えた"),
-    ("0.96", 1, "usage_row: FAILED this_model=96% all_models=10% elapsed=14% verdict=stop", "線：95%を超えた"),
+    ("0.90", 0, "usage_row: OK this_model=90% all_models=10% elapsed=14% line=model_window verdict=ok", None),
+    ("0.91", 1, "usage_row: FAILED this_model=91% all_models=10% elapsed=14% line=model_window verdict=no_new_agents", "線：90%を超えた"),
+    ("0.96", 1, "usage_row: FAILED this_model=96% all_models=10% elapsed=14% line=model_window verdict=stop", "線：95%を超えた"),
 ])
 def test_usage_main_exit_code_follows_the_lines(monkeypatch, capsys, this_model, code, last, message):
     got, lines = run_usage_main(monkeypatch, capsys, this_model=this_model)
@@ -430,11 +456,39 @@ def test_usage_main_exit_code_follows_the_lines(monkeypatch, capsys, this_model,
         assert len(said) == 1 and said[0].startswith(message)
 
 
+@pytest.mark.parametrize("all_models, code, last, message", [
+    ("0.90", 0, "usage_row: OK this_model=- all_models=90% elapsed=14% line=seven_day verdict=ok", None),
+    (
+        "0.91", 1, f"usage_row: FAILED this_model=- all_models=91% elapsed=14% line=seven_day verdict=no_new_agents {ALL_MODELS_NOTICE}",
+        "線：90%を超えた（全モデルの合計の週の枠）",
+    ),
+    (
+        "0.95", 1, f"usage_row: FAILED this_model=- all_models=95% elapsed=14% line=seven_day verdict=no_new_agents {ALL_MODELS_NOTICE}",
+        "線：90%を超えた（全モデルの合計の週の枠）",
+    ),
+    (
+        "0.96", 1, f"usage_row: FAILED this_model=- all_models=96% elapsed=14% line=seven_day verdict=stop {ALL_MODELS_NOTICE}",
+        "線：95%を超えた（全モデルの合計の週の枠）",
+    ),
+])
+def test_usage_main_without_overage_included_judges_by_seven_day(monkeypatch, capsys, all_models, code, last, message):
+    got, lines = run_usage_main(monkeypatch, capsys, this_model=None, all_models=all_models)
+    assert got == code
+    assert lines[-1] == last
+    shown = f"{round(float(all_models) * 100)}%"
+    assert table_rows(lines) == [f"| 2026-11-11 08:00 | 段0 区切り4 | - | {shown} | 約14% | 2026-11-17 08:00 |  |"]
+    said = [line for line in lines if line.startswith("線：")]
+    if message is None:
+        assert said == []
+    else:
+        assert len(said) == 1 and said[0].startswith(message)
+
+
 @pytest.mark.parametrize("all_models, this_model, code, last", [
-    ("0.90", "0.50", 0, "usage_row: OK this_model=50% all_models=90% elapsed=14% verdict=ok"),
-    ("0.91", "0.50", 0, f"usage_row: OK this_model=50% all_models=91% elapsed=14% verdict=ok {ALL_MODELS_NOTICE}"),
-    ("1.20", "0.50", 0, f"usage_row: OK this_model=50% all_models=120% elapsed=14% verdict=ok {ALL_MODELS_NOTICE}"),
-    ("0.99", "0.96", 1, f"usage_row: FAILED this_model=96% all_models=99% elapsed=14% verdict=stop {ALL_MODELS_NOTICE}"),
+    ("0.90", "0.50", 0, "usage_row: OK this_model=50% all_models=90% elapsed=14% line=model_window verdict=ok"),
+    ("0.91", "0.50", 0, f"usage_row: OK this_model=50% all_models=91% elapsed=14% line=model_window verdict=ok {ALL_MODELS_NOTICE}"),
+    ("1.20", "0.50", 0, f"usage_row: OK this_model=50% all_models=120% elapsed=14% line=model_window verdict=ok {ALL_MODELS_NOTICE}"),
+    ("0.99", "0.96", 1, f"usage_row: FAILED this_model=96% all_models=99% elapsed=14% line=model_window verdict=stop {ALL_MODELS_NOTICE}"),
 ])
 def test_usage_main_window_of_all_models_only_adds_a_notice_word(monkeypatch, capsys, all_models, this_model, code, last):
     # 全モデルの合計の週の枠は、終了コードを変えない。90%を超えたら、最後の1行に、知らせの語が付くだけ。
@@ -463,6 +517,7 @@ def test_usage_main_accepts_both_ends_of_the_week(monkeypatch, capsys, resets_at
     ({"this_model": "nan"}, "reason=value_out_of_range"),
     ({"all_models": "2.5"}, "reason=value_out_of_range"),  # 全モデルの合計の週の枠も、範囲の外は読めない値
     ({"all_models": "nan"}, "reason=value_out_of_range"),
+    ({"this_model": None, "all_models": "2.5"}, "reason=value_out_of_range"),  # このモデルの週の枠を省いた形でも、同じ
     ({"now": "yesterday"}, "reason=bad_now"),  # 読めない時刻
     ({"resets_at": 0}, "reason=resets_at_outside_week"),  # 切り替わりの時刻が0
     ({"resets_at": RESETS_AT - 7 * DAY_S}, "reason=resets_at_outside_week"),  # 切り替わりを過ぎた時刻（古いイベントの値）
