@@ -73,6 +73,9 @@ CROSS_CELL_M = 8.0  # 自己交差の検査で、近くの線分の組だけを�
 GRID_EDGE_MARGIN_M = 1.0  # スタートの枠の中心が、舗装の端から、これ以上内にあること（m）
 GRID_MIN_RADIUS_M = 150.0  # スタートの枠を置く所の、中心線の半径の下限（m）。コーナーの途中に、枠を並べない
 GATE_MIN_GAP_M = 20.0  # スタートラインと通過点の、隣どうしの間隔。これより広いこと（m）。上限は、1周の半分
+# グラベルを置いてよい、バンクの低い側の傾きの上限（約1.7度）。道へ戻る向きが登りになる。抵抗と合わせて、後輪駆動の車の駆動（重さの約0.17倍。空転しているとき）を
+# 超えると、抜け出せない（詰み）。
+GRAVEL_LOW_SIDE_MAX = 0.03
 IDEAL_STEP_MIN_M, IDEAL_STEP_MAX_M = 2.0, 6.0  # 理想ラインの点の間隔（全長 ÷ 点の数）の範囲（m）
 IDEAL_EDGE_MARGIN_M = 0.5  # 理想ラインの点が、舗装の端から、これ以上内にあること（m）
 # --- メッシュ用の数値の決まり ---
@@ -900,6 +903,14 @@ def _placement_problems(entry: dict, track: Track) -> list:
             problems += outside
             if not outside and (start == end or not _points_between(start, end, track.ds, track.n)):
                 problems.append(((key, i), f"{start}..{end} covers no point of the table"))
+    for side, sign in ((SIDE_LEFT, -1.0), (SIDE_RIGHT, 1.0)):  # グラベルのある側が、低い側か。左は、左が低い（傾きが負の）とき。側ごとに、いちばん悪い所の1件
+        worst, at = GRAVEL_LOW_SIDE_MAX, None
+        for index in range(track.n):
+            _, grass_edge, wall = track.side_at(index * track.ds, side)
+            if wall - grass_edge > GRAVEL_MIN_M and sign * track._bank[index] > worst:
+                worst, at = sign * track._bank[index], index
+        if at is not None:
+            problems.append((("sides",), f"gravel on the low side of the bank at s={at * track.ds:.0f} m ({side}, {100.0 * worst:.1f}% down to the wall, at most {100.0 * GRAVEL_LOW_SIDE_MAX:.0f}%): a car that stops there cannot climb back"))
     seen = set()
     for i, row in enumerate(entry["corners"]):
         if row["name"] in seen:

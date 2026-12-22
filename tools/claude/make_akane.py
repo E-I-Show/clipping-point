@@ -28,6 +28,8 @@ INTEGRATE_STEP_M = 0.02  # 円弧の位置を積み上げる刻み
 CLOSING_TURN_MAX_RAD = 1e-9  # 1周した向きの、ちょうど1回転からのずれの上限（丸めの分だけ）
 STRAIGHT_GAP_MAX_M = 45.0  # 直線の中の、制御点の間隔の上限
 OUTSIDE_GRASS_M, INSIDE_GRASS_M, KERB_M = 1.5, 3.0, 1.0  # コーナーの外側の芝、内側の芝、縁石の幅
+LOW_SIDE_BANK_DEG = 2.0  # これ以上のバンクの、低い側へは、隣のコーナーの外側のグラベルを伸ばさない（度）
+SIDE_BLEND_M = 4.0  # 路肩の幅の変わり目の長さ（m。cp_core/track.py の SIDE_TAPER。2 m刻みで前後2点）
 
 
 class Part(NamedTuple):
@@ -224,8 +226,18 @@ def control_points(placed: list, total: float) -> list:
     return points
 
 
+def bank_margin(part: Part) -> float:
+    """コーナーの端から、バンクが0へ戻り切り、路肩の幅の変わり目も収まるまでの長さ（m）。バンクは、直線の中の、いちばん近い制御点で0になる。"""
+    return 0.5 * transition(part) + SIDE_BLEND_M
+
+
 def side_runs(placed: list, total: float) -> list:
-    """路肩の区間。コーナーごとに、外側のグラベル、出口側の外の縁石、内側の縁石。最後に、メインストレートの右。"""
+    """路肩の区間。コーナーごとに、外側のグラベル、出口側の外の縁石、内側の縁石。最後に、メインストレートの右。
+
+    外側のグラベルは、コーナーの手前30 mから、出口の25 m先まで。ただし、隣のコーナーが逆向きで、バンクが LOW_SIDE_BANK_DEG 以上なら、その内側
+    （バンクの低い側）へは伸ばさない（バンクが戻り切る所で切る）。低い側のグラベルに止まると、道へ戻る向きが登りになり、後輪駆動の車が抜け出せない
+    （試作から変えた所。段1 区切り2のレビューで見つかった詰み。形の検査 cp_core/track.py の GRAVEL_LOW_SIDE_MAX も見る）。
+    """
     runs = []
 
     def add(side: str, start: float, end: float, kerb: float, grass: float, gravel: float) -> None:
@@ -233,18 +245,18 @@ def side_runs(placed: list, total: float) -> list:
             "side": side, "from_s_m": round(start % total, 1), "to_s_m": round(end % total, 1), "kerb_m": kerb, "grass_m": grass, "gravel_m": gravel,
         })
 
-    for part, start, length, *_ in placed:
-        if not part.radius:
-            continue
+    turns = [(part, start, start + length) for part, start, length, *_ in placed if part.radius]
+    for index, (part, start, end) in enumerate(turns):
         inside, outside = ("L", "R") if part.angle > 0 else ("R", "L")
-        first, end = round(start - 30.0, 1), start + length
-        # 前のコーナーの内側の縁石が、外側の区間の頭に重なる所では、縁石を残す（芝とグラベルだけを、広げる）。
-        kerbs = [run["to_s_m"] for run in runs if run["side"] == outside and run["kerb_m"] and run["from_s_m"] <= first < run["to_s_m"]]
-        if kerbs:
-            add(outside, first, max(kerbs), KERB_M, OUTSIDE_GRASS_M, part.gravel)
-            first = max(kerbs)
-        add(outside, first, end + 25.0, 0.0, OUTSIDE_GRASS_M, part.gravel)
-        add(outside, start + 0.5 * length, end + 22.0, KERB_M, OUTSIDE_GRASS_M, part.gravel)
+        first, last, last_kerb = start - 30.0, end + 25.0, end + 22.0
+        before, after = (turns[index + step] if 0 <= index + step < len(turns) else None for step in (-1, 1))
+        if before and before[0].angle * part.angle < 0 and before[0].bank >= LOW_SIDE_BANK_DEG:
+            first = max(first, before[2] + bank_margin(before[0]))
+        if after and after[0].angle * part.angle < 0 and after[0].bank >= LOW_SIDE_BANK_DEG:
+            last = min(last, after[1] - bank_margin(after[0]))
+            last_kerb = min(last_kerb, last)
+        add(outside, first, last, 0.0, OUTSIDE_GRASS_M, part.gravel)
+        add(outside, 0.5 * (start + end), last_kerb, KERB_M, OUTSIDE_GRASS_M, part.gravel)
         add(inside, start - 4.0, end + 4.0, KERB_M, INSIDE_GRASS_M, 0.0)
     add("R", placed[-1][1] + 40.0, placed[0][2] - 60.0, 0.0, OUTSIDE_GRASS_M, 0.0)
     return runs

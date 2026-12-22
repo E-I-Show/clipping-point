@@ -218,8 +218,8 @@ def test_track_shape_check_and_the_later_build_share_one_table(monkeypatch):
 def test_track_surface_values_come_from_the_entry():
     course = loop()
     assert track.SURFACES == (SURFACE_ASPHALT, SURFACE_KERB, SURFACE_GRASS, SURFACE_GRAVEL) == ("asphalt", "kerb", "grass", "gravel")
-    # 種類、摩擦係数、抵抗、荒れ。グラベルの抵抗は、0.12 より大きくしない（グラベルで止まった車が、抜け出せなくなる）。
-    values_of = {"asphalt": (1.0, 0.0, 0.0), "kerb": (0.92, 0.0, 0.5), "grass": (0.55, 0.03, 0.3), "gravel": (0.45, 0.12, 0.5)}
+    # 種類、摩擦係数、抵抗、荒れ。グラベルの抵抗は、0.10 より大きくしない（グラベルで止まった車が、抜け出せなくなる）。
+    values_of = {"asphalt": (1.0, 0.0, 0.0), "kerb": (0.92, 0.0, 0.5), "grass": (0.55, 0.03, 0.3), "gravel": (0.45, 0.1, 0.5)}
     for made in (course, akane()):
         for name, want in values_of.items():
             surface = made.surface(name)
@@ -559,6 +559,23 @@ def test_track_shape_check_finds_run_off_areas_that_overlap():
     assert " crosses the " in problems[0][1] and "wall at s=" in problems[0][1] and problems[0][1].endswith(" (the run-off areas overlap)")
 
 
+def test_track_shape_check_finds_gravel_on_the_low_side_of_a_bank():
+    # バンク3度のヘアピン（T4、右コーナー）の内側（右）へ、次のコーナーの外側のグラベルを伸ばす（試作の形）。道へ戻る向きが、5%の登りになる。
+    def reaching(start: float) -> list:
+        entry = akane_entry()
+        (run,) = (row for row in entry["sides"] if row["side"] == "R" and row["from_s_m"] == 661.1)
+        run["from_s_m"] = start
+        return track.shape_problems(with_digest(entry))
+
+    assert reaching(661.1) == [] and reaching(660.0) == []
+    problems = reaching(640.7)
+    assert [path for path, _ in problems] == [("sides",)]
+    assert problems[0][1].startswith("gravel on the low side of the bank at s=6") and "(R, 5." in problems[0][1] and problems[0][1].endswith("(R, 5.2% down to the wall, at most 3%): a car that stops there cannot climb back")
+    # 高い側（T4の外側）のグラベルと、浅いバンク（1.5度のT3とT5）の低い側にかかる所は、問題にしない（道へ戻る向きが、下りか、浅い登り）。
+    course = akane()
+    assert course.side_at(620.0, "L")[2] - course.side_at(620.0, "L")[1] == pytest.approx(8.0) and course.query(*course.pose_at(620.0)[:2]).bank_slope == pytest.approx(math.tan(math.radians(3.0)), rel=0.01)
+
+
 def test_track_shape_check_finds_a_line_and_grid_slots_in_bad_places():
     def places(line_s=66.0, **grid) -> list:
         entry = loop_entry()
@@ -667,10 +684,10 @@ def test_track_shape_digest_covers_what_the_ideal_line_depends_on_and_nothing_el
         "the default gravel": lambda e: e["sides_default"].update(gravel_m=0.001),
         "the side of a run": lambda e: e["sides"][0].update(side="R"),
         "the start of a run": lambda e: e["sides"][0].update(from_s_m=122.6),
-        "the end of a run": lambda e: e["sides"][29].update(to_s_m=92.6),
-        "the kerb of a run": lambda e: e["sides"][29].update(kerb_m=0.5),
-        "the grass of a run": lambda e: e["sides"][29].update(grass_m=1.6),
-        "the gravel of a run": lambda e: e["sides"][29].update(gravel_m=0.1),
+        "the end of a run": lambda e: e["sides"][27].update(to_s_m=92.6),
+        "the kerb of a run": lambda e: e["sides"][27].update(kerb_m=0.5),
+        "the grass of a run": lambda e: e["sides"][27].update(grass_m=1.6),
+        "the gravel of a run": lambda e: e["sides"][27].update(gravel_m=0.1),
         "a run less": lambda e: e["sides"].pop(),
         "the sample step": lambda e: e["table"].update(sample_step_m=2.001),
         "the dense step": lambda e: e["table"].update(dense_step_m=0.251),
@@ -1055,13 +1072,16 @@ def test_track_akane_short_control_points_and_run_off_edges_are_the_ones_of_the_
     for point, before in zip(entry["control_points"], raw["control_points"]):
         assert [point[key] for key in names] == pytest.approx([before[key] for key in names.values()], abs=0.0011)
     assert [(row["name"], row["from_s_m"], row["to_s_m"]) for row in entry["corners"]] == [(row["name"], row["s0"], row["s1"]) for row in raw["corners"]]
-    assert entry["checkpoints_s_m"] == raw["checkpoints"] and len(entry["sides"]) == 30 and len(raw["sides"]) == 28
-    # 路肩は、試作の28件の、欠けた鍵を埋めて、30件にした。表の点ごとの、縁石の端、芝の端、壁の位置が、同じ。
+    assert entry["checkpoints_s_m"] == raw["checkpoints"] and len(entry["sides"]) == len(raw["sides"]) == 28
+    # 路肩は、試作の28件の、欠けた鍵を埋めたもの。表の点ごとの、縁石の端、芝の端、壁の位置が、同じ。違うのは、外側のグラベルを、隣のコーナーの
+    # 低い側へ伸ばさないように切った3か所だけ（段1 区切り2。そこに止まった後輪駆動の車が、抜け出せなかった）。
+    cut = {"R": ((291.0, 303.0), (637.0, 665.0)), "L": ((419.0, 447.0),)}
     assert old.n == course.n and old.length == pytest.approx(course.length, abs=1e-3)
     for index in range(course.n):
         s = index * course.ds
         for side in track.SIDES:
-            assert course.side_at(s, side) == pytest.approx([column[index] for column in old._band[side]], abs=1e-3), (s, side)
+            if not any(start <= s <= end for start, end in cut[side]):
+                assert course.side_at(s, side) == pytest.approx([column[index] for column in old._band[side]], abs=1e-3), (s, side)
         assert course.sample(index)[:5] == pytest.approx((old._x[index], old._z[index], old._h[index], old._k[index], old._half[index]), abs=1e-3)
         assert course.height_at(s, 4.0) == pytest.approx(old._y[index] + 4.0 * old._bank[index], abs=1e-3)
     # 理想ラインも、試作と同じ計算で、同じ値になる。

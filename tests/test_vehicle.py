@@ -1,10 +1,10 @@
 """車両モデル（cp_core.vehicle）のテスト。pyxel は読み込まない。
 
 車の値は、実物の定義データ（clipping_point/data/cars.json の4台）を、アプリと同じ読み方で読んで作る。性質（静止、エネルギー、後退、AT、
-設計の表との近さ）は、4台で見る。式が変わっていないことは、車の項目の固定の写し（tests/reference_cars.py。試作のカザネと同じ値）を回した
-数字で見る（STRAIGHT、MIXED。実物の車の値を直しても、動かない）。挙動の場面と、グラベルからの脱出は tests/test_vehicle_handling.py。
+設計の表との近さ）は、4台で見る。式が変わっていないことは、車の項目の固定の写し（tests/reference_cars.py。試作の3台と同じ値）を回した
+数字で見る（STRAIGHT、TURBO_STRAIGHT、TURN_4WD、MIXED。実物の車の値を直しても、動かない）。挙動の場面と、グラベルからの脱出は tests/test_vehicle_handling.py。
 測り方（0-100 km/h、最高速、制動距離、最大横加速度）は、設計時の試作（spikes/vehicle/common.py）の測り方を、そのまま写した。
-試作のファイルは、読み込まない（spikes/ は、テストの外）。試作を、同じ値と同じ入力で回した値は、数字で写してある（STRAIGHT、TURBO_STRAIGHT）。
+試作のファイルは、読み込まない（spikes/ は、テストの外）。試作を、同じ値と同じ入力で回した値は、数字で写してある（STRAIGHT、TURBO_STRAIGHT、TURN_4WD）。
 設計の表の値からの幅は、道具の値（tools/budgets.json の vehicle_ で始まる値）。
 """
 import functools
@@ -216,8 +216,7 @@ STRAIGHT = {
     900: (405.9870966474634, 43.35776697198185, 4, 6127.358210762815),
 }
 # ターボの車の、同じ直進。試作のシロガネ（spikes/vehicle/vehicle.py の "shirogane"）を回した値（段1 区切り2。1,800 tickまで、位置、速度、
-# 回転数、過給の差が0.0だった）。{tick: (x, 世界座標の速度のx成分, ギア, 回転数, 過給)}。試作の値にするために、実物のシロガネの、始めの値で
-# 動かした2つ（後輪のグリップの倍率、ダウンフォースの前軸の取り分）を、試作の値へ戻して回す（turbo_reference_car）。
+# 回転数、過給の差が0.0だった）。{tick: (x, 世界座標の速度のx成分, ギア, 回転数, 過給)}。固定の写しのシロガネで回す（turbo_reference_car）。
 TURBO_STRAIGHT = {
     60: (2.4821748089641877, 4.896062156360881, 1, 4499.999987906731, 0.8421799028011528),
     300: (58.322413758193065, 22.85917278272175, 2, 5375.836365633418, 0.9298539658811537),
@@ -248,10 +247,8 @@ def test_vehicle_straight_line_at_full_throttle_matches_the_spike():
 
 
 def turbo_reference_car() -> Car:
-    """試作のシロガネと同じ値の車。"""
-    entry = car_entry("shirogane")
-    entry["tires"]["grip_rear"], entry["aero"]["front_share"] = 1.02, 0.42
-    return Car(vehicle.spec_from_entry(entry))
+    """固定の写しの、試作のシロガネと同じ値の車（実物の車の値を直しても、動かない）。"""
+    return Car(vehicle.spec_from_entry(reference_cars.SHIROGANE))
 
 
 def test_vehicle_straight_line_of_a_turbo_car_matches_the_spike():
@@ -344,6 +341,33 @@ def test_vehicle_output_quantities_have_the_signs_of_the_turn():
     assert tuple(right.wheel_load) == pytest.approx((front_right, front_left, rear_right, rear_left), **NEAR)
     left_sides = left.wheel_sy
     assert tuple(right.wheel_sy) == pytest.approx((-left_sides[1], -left_sides[0], -left_sides[3], -left_sides[2]), **NEAR)
+
+
+# 前輪も駆動する車（4WD）の、舵つきの走り。固定の写しのアラシ（試作と同じ値）で、毎秒15 mから。前軸のデフと、空転の振り分けを、数字で固定する
+# （ほかの参照値は、どれも後輪駆動の車）。踏んでいる3つの区間は、試作を回した値と同じ（差は最大4.5e-12。試作は舵の速さを制限するので、区間の頭で、
+# 実舵角を指令の値に置いて比べた。段1 区切り2）。離す4つ目の区間は、試作とエンジンブレーキの形が違うので、この実装の値。
+# (入力, tick数, (x, z, 向き, 速さ, ヨーレート, ギア, 回転数, 過給), 駆動の使用率（軸）, 駆動の使用率（輪）, 輪ごとの前後の使用率, 輪ごとの横の使用率)
+TURN_4WD = (
+    ((0.1, 1.0, 0.0, 1.0), 60, (16.23553806032925, 3.403799402207647, 0.40246773471002734, 18.6046827479279, 0.3453857870592403, 2, 5499.9999950830315, 0.7895546299395803),
+     0.6506129666116195, 1.091080977300598, (1.0484596359845602, 0.1900747653282672, 1.091080977300598, 0.3588902566199516), (-0.7096109705295883, -0.7110679234186841, -0.3085757944598108, -0.30000770283293815)),
+    ((0.3, 1.0, 0.0, 1.0), 60, (33.36547239777178, 14.108473967600673, 0.7246898305176402, 21.93458092242261, 0.29858456591255805, 2, 5819.162457407835, 0.9557127462201329),
+     0.6975253775621116, 1.1432654445692823, (1.0265198481135356, 0.20142053832611254, 1.1432654445692823, 0.37690736466771324), (-2.3729675792965486, -2.3724909153585005, -0.28444201660263074, -0.2786342839323535)),
+    ((-0.15, 1.0, 0.0, 1.0), 60, (53.4216444627949, 27.061709812553726, 0.40942542041793784, 25.69055108298669, -0.16325715397660887, 2, 6819.187861890881, 0.9906799524893365),
+     0.5964149618913095, 1.0211970462429072, (0.1706613653909373, 1.0004306406630754, 0.3619498845802316, 1.0211970462429072), (1.2864434225702688, 1.2877727156373653, 0.25474597732736576, 0.25718509260632455)),
+    ((0.12, 0.0, 0.0, 1.0), 40, (67.73149097775926, 35.42992473731381, 0.7895825784683991, 24.014678388836494, 0.6744145474598633, 2, 6433.058761326791, 0.1006908543125683),
+     0.0, 0.0, (-0.05863492620823224, -0.06985421955559185, -0.22114197464069127, -0.15392800509010085), (-1.7701626028499566, -1.733926694805953, -1.3828317189769546, -1.3249170103734031)),
+)
+
+
+def test_vehicle_turning_four_wheel_drive_car_matches_the_spike_and_the_recorded_values():
+    car = Car(vehicle.spec_from_entry(reference_cars.ARASHI))
+    car.reset(0.0, 0.0, 0.0, 15.0)
+    for inputs, ticks, state, axle, wheel, utils, slips in TURN_4WD:
+        for _ in range(ticks):
+            car.step(*inputs)
+        assert (car.x, car.z, car.heading, car.speed, car.yaw_rate, car.gear, car.rpm, car.boost) == pytest.approx(state, **NEAR), inputs
+        assert (car.drive_util_axle, car.drive_util) == pytest.approx((axle, wheel), **NEAR), inputs
+        assert (*car.wheel_util, *car.wheel_sy) == pytest.approx((*utils, *slips), **NEAR), inputs
 
 
 def test_vehicle_same_inputs_give_the_same_state():
@@ -792,6 +816,22 @@ def test_vehicle_ground_resistance_is_added_in_proportion_to_the_wheel_loads(car
 
 
 @pytest.mark.parametrize("car_id", CAR_IDS)
+def test_vehicle_braking_to_a_stop_on_the_gravel_ends_at_rest_and_not_in_a_shiver(car_id):
+    # 制動と路面の抵抗が、別々に「車体を分割1回で止める力」まで出ると、合わせて行き過ぎ、前後に震えたまま、速さが0にならない（段1 区切り2の
+    # レビューで見つかった）。止まり際の速さは、いろいろに散らばるので、始まりの速さを変えて回す。後ろ向きでも同じ。
+    ground = {"wheel_mu": (0.45,) * 4, "wheel_bump": (0.5,) * 4, "roll_extra": 0.12}  # いまのグラベル（0.10）より重い。前の式では、約0.108を超えると震えた
+    for index in range(40):
+        for way in (1.0, -1.0):
+            for brake in (0.2, 1.0):
+                car = new_car(way * (0.5 + 0.037 * index), car_id=car_id)
+                turned = 0.0
+                for _ in range(120):
+                    car.step(0.0, 0.0, brake, 0.45, **ground)
+                    turned = min(turned, car.vx * way)
+                assert car.speed == 0.0 and turned > -1e-3, (index, way, brake)
+
+
+@pytest.mark.parametrize("car_id", CAR_IDS)
 def test_vehicle_slopes_pull_the_car_downhill_and_stay_out_of_the_load_transfer(car_id):
     # 1秒走らせて、平地と比べる。前が高いと遅くなり、左が高いと右（−z）へ寄る。差は、重力 × 傾き × 時間。符号を逆にすると、逆へ動く。
     def rolled(**slope) -> Car:
@@ -807,11 +847,13 @@ def test_vehicle_slopes_pull_the_car_downhill_and_stay_out_of_the_load_transfer(
     # 横は、タイヤが踏ん張るので、わずかに寄るだけ（1秒で4 cmほど）。
     assert -0.1 < left_high.z < -0.02 and right_high.z == pytest.approx(-left_high.z, rel=1e-6) and flat.z == 0.0
     # 出す量の加速度（ax、ay）と、荷重移動のならした加速度には、重力の分を入れない（同じ状態から1 tickなら、平地と同じ値）。
-    plain, tilted = new_car(20.0, car_id=car_id), new_car(20.0, car_id=car_id)
-    for car, slope in ((plain, {}), (tilted, {"slope_long": 0.3})):
-        car.step(0.0, 0.0, 0.0, 1.0, **slope)
-    assert tilted.ax == pytest.approx(plain.ax, abs=0.02) and tilted.axf == pytest.approx(plain.axf, abs=0.002)
-    assert tilted.wvx - plain.wvx == pytest.approx(-GRAVITY * 0.3 * DT, rel=0.01)
+    # タイヤの力が無い路面（摩擦係数0）で見る。タイヤが踏ん張ると、その力が ay に出て、重力の分と見分けられない。
+    plain, uphill, banked = (new_car(20.0, car_id=car_id) for _ in range(3))
+    for car, slope in ((plain, {}), (uphill, {"slope_long": 0.3}), (banked, {"slope_lat": 0.3})):
+        car.step(0.0, 0.0, 0.0, 0.0, **slope)
+    assert uphill.ax == pytest.approx(plain.ax, abs=0.002) and uphill.axf == pytest.approx(plain.axf, abs=0.0002)
+    assert (banked.ay, banked.ayf, banked.ax) == (plain.ay, plain.ayf, plain.ax) == (0.0, 0.0, plain.ax)
+    assert uphill.wvx - plain.wvx == pytest.approx(-GRAVITY * 0.3 * DT, rel=0.001) and banked.wvz == pytest.approx(-GRAVITY * 0.3 * DT)
 
 
 @pytest.mark.parametrize("car_id", CAR_IDS)

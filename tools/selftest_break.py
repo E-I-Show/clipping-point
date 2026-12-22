@@ -520,6 +520,7 @@ COASTING_DIFF_FRONT = "            elif engine_front > 0.0:\n"  # エンジン�
 COASTING_DIFF_REAR = "            elif engine_rear > 0.0:\n"
 SLOPE_LONG_PULL = "        gravity_x = GRAVITY * slope_long"  # 傾きの、重力の分（前後、左右）
 SLOPE_LAT_PULL = "        gravity_y = GRAVITY * slope_lat"
+RESIST_LEFT_OVER = "            if against > 0.0:\n                lim = lim - against if lim > against else 0.0\n"  # 抵抗の頭打ちから、タイヤの力が、もう止めている分を除く所
 REST_KEEPS_THE_PLACE = "            if self.wvx == 0.0 and self.wvz == 0.0 and self.yaw_rate == 0.0:"  # 止まっている間は、位置と向きも戻す所
 BOOST_LAG = "        boost += (target - boost) * DT * (spec.boost_up_inv if target > boost else spec.boost_down_inv)\n"  # 過給が、目標へ遅れて近づく所
 TOP_GEAR_CHECK = "        if not TOP_GEAR_MIN <= share <= TOP_GEAR_MAX:\n"  # 車の値の矛盾の検査が、最高段を見る所
@@ -1420,6 +1421,10 @@ CASES = [
     ("test_vehicle_handling_without_the_rear_differential", [rep(VEHICLE_PY, COASTING_DIFF_REAR, "            elif False:\n")], tool("test", "-k", "handling_b1"), {1}, "reason=failed"),
     # カザネの後輪のグリップの倍率を、試作の値へ戻す。挙動の場面が、車の値の後戻りを拾うこと。
     ("test_vehicle_handling_kazane_rear_grip_of_the_prototype", [rep(CARS_JSON, '"grip_rear": 1.05,', '"grip_rear": 1.0,')], tool("test", "-k", "handling_c_kazane"), {1}, "reason=failed"),
+    # グラベルの抵抗を、重くする（後輪駆動の車の、空転しているときの駆動は、重さの約0.17倍。壁へ向いて止まると、抜け出せない）。
+    ("test_vehicle_handling_gravel_too_heavy_to_leave", [rep(AKANE_JSON, '"gravel": {"mu": 0.45, "roll_extra": 0.1,', '"gravel": {"mu": 0.45, "roll_extra": 0.19,')], tool("test", "-k", "handling and faces_the_wall"), {1}, "reason=failed"),
+    # 抵抗と制動が、別々に、車体を止める力まで出る（合わせて行き過ぎ、グラベルの上で、震えたまま止まらない）。
+    ("test_vehicle_shivers_when_braking_on_the_gravel", [rep(VEHICLE_PY, RESIST_LEFT_OVER, "")], tool("test", "-k", "vehicle and not_in_a_shiver"), {1}, "reason=failed"),
     # 傾きの、重力の分の符号を、逆にする（坂を登るほうへ引かれる。左右も）。
     ("test_vehicle_slope_pulls_uphill", [rep(VEHICLE_PY, SLOPE_LONG_PULL, SLOPE_LONG_PULL.replace("= G", "= -G"))], tool("test", "-k", "vehicle and slopes_pull"), {1}, "reason=failed"),
     ("test_vehicle_bank_pulls_uphill", [rep(VEHICLE_PY, SLOPE_LAT_PULL, SLOPE_LAT_PULL.replace("= G", "= -G"))], tool("test", "-k", "vehicle and slopes_pull"), {1}, "reason=failed"),
@@ -1546,6 +1551,8 @@ CASES = [
         CHECK_DATA, {1}, "check: FAILED data=2 problems=1 failed=data",
     ),
     ("check_data_track_side_run_beyond_the_lap", [rep(AKANE_JSON, AKANE_LAST_RUN, AKANE_LAST_RUN.replace("92.5", "1892.5"))], CHECK_DATA, {1}, "check: FAILED data=2 problems=1 failed=data"),
+    # 外側のグラベルが、隣のヘアピンの、バンクの低い側まで伸びている（止まった後輪駆動の車が、抜け出せない）。
+    ("check_data_track_gravel_on_the_low_side", [rep(AKANE_JSON, '"side": "R", "from_s_m": 661.1', '"side": "R", "from_s_m": 640.7')], CHECK_DATA, {1}, "check: FAILED data=2 problems=1 failed=data"),
     ("check_data_track_corner_name_used_twice", [rep(AKANE_JSON, AKANE_CORNER, AKANE_CORNER.replace("T2", "T1"))], CHECK_DATA, {1}, "check: FAILED data=2 problems=1 failed=data"),
     # 理想ライン。路肩を1か所変えて、焼き直さない（形の問題は無い。古い理想ラインの、1件だけ）。横のずれの1つが、舗装の外。
     ("check_data_track_ideal_line_is_stale", [rep(AKANE_JSON, AKANE_FIRST_RUN, AKANE_FIRST_RUN.replace("10.0", "9.0"))], CHECK_DATA, {1}, "check: FAILED data=2 problems=1 failed=data"),
@@ -1561,7 +1568,7 @@ CASES = [
     # 試験用データの車が、足した鍵を持たない（項目ごと差し替える重ね方なので、足りない鍵は、問題になる）。出荷するデータの組は通る。
     ("check_data_test_pack_car_leaves_a_group_out", pack_car_without_the_steering_group(), CHECK_DATA, {1}, "check: FAILED data=2 problems=1 failed=data"),
     # --- 作業の補助：コースのファイルを、寸法の式から作る（tools/claude/make_akane.py、make_test_loop.py） ---
-    ("control_make_akane_check", [], tool("claude/make_akane", "--check"), {0}, "make_akane: OK points=135 sides=30 corners=9 ideal=450"),
+    ("control_make_akane_check", [], tool("claude/make_akane", "--check"), {0}, "make_akane: OK points=135 sides=28 corners=9 ideal=450"),
     # 部品の角度を、1つだけ変えた。1周で向きが戻らないので、書かずに止まる（長さは解けて、読み込み検査を通りうる形になる）。
     ("make_akane_corner_angles_do_not_close", [rep("tools/claude/make_akane.py", "radius=72.0, angle=-140.0", "radius=72.0, angle=-135.0")], tool("claude/make_akane"), {1}, "reason=not_closed"),
     # 路肩を、手で変えた。理想ラインの横のずれを、手で変えた（読み込み検査は通る値）。どちらも、作ったファイルと違う。
@@ -1578,6 +1585,8 @@ CASES = [
     ("test_sim_surface_grip_is_not_passed_on", [rep(SIM_PY, SIM_SURFACE_MU, "        pass\n")], tool("test", "-k", "sim and surface_grip_follows"), {1}, "reason=failed"),
     # 世界が、輪ごとの路面を、車の中心の所の1つで済ませる（縁石や芝に、片側だけ乗っても、4輪とも同じ）。
     ("test_sim_wheels_all_get_the_surface_of_the_centre", [rep(SIM_PY, SIM_WHEEL_SURFACES, "        names = (query.surface,) * 4\n")], tool("test", "-k", "sim and two_sides_of_an_edge"), {1}, "reason=failed"),
+    # 世界が、左右の傾きの符号を、逆にして車へ渡す（バンクのあるコーナーで、車が逆へ引かれる）。
+    ("test_sim_bank_reaches_the_car_with_the_wrong_sign", [rep(SIM_PY, "slope_lat=self.slope_lat", "slope_lat=-self.slope_lat")], tool("test", "-k", "sim and slopes_reach_the_car"), {1}, "reason=failed"),
     # 世界が、車を置いた所の路面と傾きを、引き直さない（コース中央へ戻した直後のtickに、前の場所の値を渡す）。
     ("test_sim_ground_of_the_old_place_after_a_return", [rep(SIM_PY, SIM_SETTLE_GROUND, "        self.on_wall = False\n")], tool("test", "-k", "sim and leaves_the_ground_of_the_old_place"), {1}, "reason=failed"),
     # 世界の要約から、車の項目を1つ落とす（位置の x）。指紋の写しとも、違う（筋書きごとに1件）。

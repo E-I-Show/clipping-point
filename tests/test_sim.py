@@ -409,7 +409,7 @@ def test_sim_wall_script_hits_the_wall_backs_up_and_returns_to_the_track():
 
 
 # --- 路面と傾き。輪ごとに引いて、前のtickの照会の値を、車両モデルへ渡す ---
-SURFACE_VALUES = {"asphalt": (1.0, 0.0, 0.0), "kerb": (0.92, 0.5, 0.0), "grass": (0.55, 0.3, 0.03), "gravel": (0.45, 0.5, 0.12)}  # 実物の (mu, bump, roll_extra)
+SURFACE_VALUES = {"asphalt": (1.0, 0.0, 0.0), "kerb": (0.92, 0.5, 0.0), "grass": (0.55, 0.3, 0.03), "gravel": (0.45, 0.5, 0.1)}  # 実物の (mu, bump, roll_extra)
 WHEEL_PLACES = ((1, 1), (1, -1), (-1, 1), (-1, -1))  # 輪の並び（vehicle.WHEELS）の、前後（前が1）と左右（左が1）
 
 
@@ -527,6 +527,26 @@ def test_sim_a_car_let_go_on_a_bank_stays_and_one_on_a_steep_part_of_the_road_ro
     assert sim.wheel_surfaces[1] == "asphalt" and sim.slope_long < -0.06
     run(sim, NEUTRAL, 60)
     assert sim.car.vx > 0.1
+
+
+def test_sim_slopes_reach_the_car_one_tick_later_with_the_right_sign_and_side(monkeypatch):
+    # バンクが2度の円弧の中を、斜めに走る。車両モデルが受ける前後と左右の傾きは、前のtickの終わりに、世界が持っていた値（符号も、左右も、そのまま）。
+    given = []
+    car_step = vehicle.Car.step
+
+    def recording_step(car, *args, **ground):
+        given.append((ground["slope_long"], ground["slope_lat"]))
+        car_step(car, *args, **ground)
+
+    monkeypatch.setattr(vehicle.Car, "step", recording_step)
+    sim = Sim(0, game_data(), CAR_ID, "akane_short")
+    place(sim, 200.0, 0.0, turn=0.5, speed=15.0)
+    held = [(sim.slope_long, sim.slope_lat)]
+    for _ in range(20):
+        sim.step(NEUTRAL)
+        held.append((sim.slope_long, sim.slope_lat))
+    assert given == held[:-1] and len(set(held)) > 10
+    assert all(long > 0.01 and lat > 0.02 for long, lat in given)  # 左が高いバンクで、左を向いているので、どちらも正。大きさも違う（取り違えない）
 
 
 def test_sim_slopes_are_cut_to_the_range_the_car_takes_and_the_angles_are_not(monkeypatch):
@@ -763,6 +783,7 @@ def test_sim_return_to_center_leaves_the_ground_of_the_old_place_behind():
     # グラベルから戻した直後のtickに、グラベルの摩擦係数、荒れ、抵抗、傾きを渡さない。
     sim = Sim(0, game_data(), CAR_ID, "akane_short")
     place(sim, 583.0, 10.8)  # T4の手前の、左のグラベル（約9%の登り）
+    sim.step(NEUTRAL)  # グラベルの値を、step() の側で置いてから戻す（置き直しの側だけを壊した世界でも、ここまでは通る）
     assert set(sim.wheel_surfaces) == {"gravel"} and sim.slope_long > 0.08
     sim.return_to_center()
     query = sim.track.query(sim.car.x, sim.car.z)

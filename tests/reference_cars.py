@@ -1,10 +1,14 @@
 """車の項目の、固定の写し（テストの参照。pytest が集めるテストは、ここに無い）。
 
-試作（spikes/vehicle/vehicle.py と spikes/assist/sim.py）のカザネと、同じ値の車の項目。段1 区切り1の時の、実物の cars.json の kazane と同じ
-（その後に増えた鍵は、式の結果を変えない値）。実物の車の値は、段1 区切り2で、ここから離れた（後輪のグリップの倍率、摩擦楕円など）。段4でも動く。
+試作（spikes/vehicle/vehicle.py と spikes/assist/sim.py）のカザネ、シロガネ、アラシと、同じ値の車の項目。カザネは、段1 区切り1の時の、実物の
+cars.json の kazane と同じ（その後に増えた鍵は、式の結果を変えない値）。実物の車の値は、段1 区切り2で、ここから離れた（後輪のグリップの倍率、
+摩擦楕円など）。段4でも動く。
 式が変わっていないかを見るテスト（tests/test_vehicle.py の参照値、tests/test_ideal_line.py の理想のラップ）は、実物でなく、ここから車を作る。
-値は変えない。車の項目に鍵が増えたら、ここには、式の結果を変えない値で足す。
+3台で、式の枝が全部通る：カザネは後輪駆動、シロガネはターボ、アラシは前輪も駆動する（4WD）。
+値は変えない。車の項目に鍵が増えたら、ここには、式の結果を変えない値で足す（シロガネとアラシは、カザネから作るので、付いて増える）。
 """
+import copy
+
 KAZANE = {
     "id": "kazane", "name": "KAZANE", "data_version": 1,
     "body": {
@@ -43,3 +47,49 @@ KAZANE = {
         "roof_inset_m": 0.29, "ground_clearance_m": 0.17, "tire_width_m": 0.22,
     },
 }
+
+
+def _like_kazane(ident: str, **groups) -> dict:
+    """カザネの写しを元に、id と、組ごとの値を差し替えた項目。書いていない値は、カザネと同じ（試作の車どうしで、同じ値）。"""
+    entry = copy.deepcopy(KAZANE)
+    entry["id"], entry["name"] = ident, ident.upper()
+    for group, values in groups.items():
+        assert set(values) <= set(entry[group]), (ident, group)  # 鍵の名の打ち間違いを、黙って通さない
+        entry[group].update(values)
+    return entry
+
+
+def _curve(*points) -> list:
+    return [{"rpm": rpm, "ratio": ratio} for rpm, ratio in points]
+
+
+SHIROGANE = _like_kazane(
+    "shirogane",
+    body={"mass_kg": 1340.0, "wheelbase_m": 2.67, "track_m": 1.49, "front_weight": 0.54, "cg_height_m": 0.5, "yaw_inertia_k": 1.0},
+    engine={
+        "power_ps": 280.0, "idle_rpm": 850.0, "redline_rpm": 7200.0, "launch_rpm": 4500.0,
+        "torque_curve": _curve((1000.0, 0.45), (2000.0, 0.7), (3200.0, 1.0), (4800.0, 1.0), (6400.0, 0.86), (7200.0, 0.72)),
+        "turbo": {"base": 0.55, "lag_up_s": 0.55, "lag_down_s": 0.3, "spool_low_rpm": 2200.0, "spool_high_rpm": 3800.0},
+    },
+    drivetrain={"gears": [3.214, 1.925, 1.302, 1.0, 0.817], "final_gear": 4.111, "efficiency": 0.89, "wheel_radius_m": 0.317, "shift_up_rpm": 6900.0},
+    tires={"mu": 1.05, "grip_rear": 1.02},
+    suspension={"roll_front": 0.57},
+    brakes={"force_g": 1.3, "front_share": 0.54 + 0.5 / 2.67 + 0.02},
+    aero={"drag_area_m2": 0.68, "lift_area_m2": 0.45},
+)
+ARASHI = _like_kazane(
+    "arashi",
+    body={"mass_kg": 1390.0, "wheelbase_m": 2.51, "track_m": 1.51, "front_weight": 0.59, "cg_height_m": 0.52, "yaw_inertia_k": 1.0},
+    engine={
+        "power_ps": 280.0, "idle_rpm": 900.0, "redline_rpm": 7200.0, "launch_rpm": 5500.0,
+        "torque_curve": _curve((1000.0, 0.4), (2000.0, 0.62), (3000.0, 1.0), (5000.0, 0.97), (6500.0, 0.82), (7200.0, 0.68)),
+        "turbo": {"base": 0.5, "lag_up_s": 0.65, "lag_down_s": 0.3, "spool_low_rpm": 2500.0, "spool_high_rpm": 4000.0},
+    },
+    drivetrain={
+        "front_drive": 0.4, "gears": [2.785, 1.95, 1.407, 1.031, 0.761], "final_gear": 4.529, "efficiency": 0.86, "wheel_radius_m": 0.315, "shift_up_rpm": 6900.0,
+    },
+    tires={"mu": 1.05},
+    suspension={"roll_front": 0.62},
+    brakes={"force_g": 1.3, "front_share": 0.59 + 0.52 / 2.51 + 0.02},
+    aero={"drag_area_m2": 0.74, "lift_area_m2": 0.45},
+)

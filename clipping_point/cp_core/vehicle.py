@@ -766,10 +766,13 @@ class Car:
             force_x = bx0 + bx1 + fx2 + fx3
             force_y = by0 + by1 + fy2 + fy3
             moment = cg_to_front * (by0 + by1) - cg_to_rear * (fy2 + fy3) + half_track * (bx1 - bx0 + fx3 - fx2)
-            # --- 車体の抵抗。空気抵抗と転がり抵抗（転がり抵抗は、車を逆向きに動かさない） ---
+            # --- 車体の抵抗。空気抵抗と転がり抵抗（転がり抵抗は、車を逆向きに動かさない。タイヤの力が、もう止めている分は、除く） ---
             avx = vx if vx >= 0.0 else -vx
             resist = rolling_force + roll_extra * (f0 + f1 + f2 + f3)
             lim = stop_body * avx
+            against = -force_x if vx > 0.0 else force_x  # タイヤの力のうち、進む向きに逆らう分
+            if against > 0.0:
+                lim = lim - against if lim > against else 0.0
             if resist > lim:
                 resist = lim
             resist += drag_k * vx * vx

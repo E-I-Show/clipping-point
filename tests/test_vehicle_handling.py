@@ -157,7 +157,7 @@ def escape(car_id: str, s: float, forward: bool, limit_s: float = 15.0) -> float
     course, made = sim.track, sim.spec
     _, grass, wall = course.side_at(s, "L")
     sim.place_car(*course.pose_at(s, 0.5 * (grass + wall)))
-    assert set(sim.wheel_surfaces) == {"gravel"} and sim.surface == "gravel" and sim.roll_extra == pytest.approx(0.12)
+    assert set(sim.wheel_surfaces) == {"gravel"} and sim.surface == "gravel" and sim.roll_extra == pytest.approx(0.1)
     driven = (*((0, 1) if made.front_drive > 0.0 else ()), *((2, 3) if made.front_drive < 1.0 else ()))
     cap, moved, before = 1.0, 0.0, sim.s
     for tick in range(round(limit_s / DT)):
@@ -198,3 +198,43 @@ def test_handling_every_car_backs_out_of_the_gravel_where_the_bank_changes(car_i
     sim.place_car(*sim.track.pose_at(584.0, 0.5 * (grass + wall)))
     assert sim.slope_long > 0.08
     assert escape(car_id, 584.0, False) <= 15.0
+
+
+def out_of_the_gravel_with_the_keys(sim: Sim, pose: tuple, limit_s: float = 15.0) -> float:
+    """キーの踏みっぱなしで、グラベルから抜けるまでの秒数。前進と後退を、舵なし、左、右の順に試し、抜けられた中の、いちばん早いもの（無ければ、無限大）。
+
+    抜けた：10 m動くか、車の中心が、舗装か縁石に乗った。途中で操作を変えない（人は変えられるので、ここで出られるなら、人も出られる）。
+    """
+    for steer in (0, 1, -1):
+        found = math.inf
+        for pedal in ("throttle_digital", "brake_digital"):
+            sim.place_car(*pose)
+            frame = InputFrame(steer_digital=steer, **{pedal: 1})
+            for tick in range(round(limit_s / DT)):
+                sim.step(frame)
+                if math.hypot(sim.car.x - pose[0], sim.car.z - pose[1]) >= 10.0 or sim.surface in ("asphalt", "kerb"):
+                    found = min(found, (tick + 1) * DT)
+                    break
+        if found < math.inf:
+            return found
+    return math.inf
+
+
+@pytest.mark.parametrize("car_id", CAR_IDS)
+def test_handling_every_car_leaves_the_gravel_with_the_keys_even_when_it_faces_the_wall(car_id):
+    # 壁ぎわで、壁へ鼻先を向けて（尾を向けて、斜めに）止まった車。前は壁なので、出る道は1つだけになる。場所は、主が全周の5 mごと（2,320か所 × 4台）を総当たりで
+    # 回した中の、出にくかった所（グラベルの抵抗が0.12のとき、カザネが、290と1175で、同じ所を回って抜けられなかった。力で負けるのは、約0.17から）と、T4の出口の右（グラベルが、バンクの低い側まで
+    # 伸びていて、後輪駆動の2台が動けなかった所。いまは芝）。
+    sim = Sim(0, game_data(), car_id, "akane_short")
+    course, made = sim.track, sim.spec
+    on_gravel = 0
+    for s, side, turns in ((290.0, "L", (90, 270, 315)), (1175.0, "R", (90, 270, 135)), (646.0, "R", (90, 270, 225)), (655.0, "L", (90, 270))):
+        for turn in turns:
+            angle = math.radians(turn)
+            room = made.half_length * abs(math.sin(angle)) + made.half_width * abs(math.cos(angle)) + 0.15  # 壁に、ちょうど触れない位置
+            lateral = (course.side_at(s, side)[2] - room) * (1.0 if side == "L" else -1.0)
+            x, z, heading = course.pose_at(s, lateral)
+            sim.place_car(x, z, heading + angle)
+            on_gravel += sim.surface == "gravel"
+            assert out_of_the_gravel_with_the_keys(sim, (x, z, heading + angle)) < math.inf, (s, side, turn)
+    assert on_gravel == 8  # T4の出口の右のほかは、グラベルの上から始まっている

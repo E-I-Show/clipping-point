@@ -7,7 +7,7 @@
   "data_version": 1,
   "layout": "forward",
   "table": {"sample_step_m": 2.0, "dense_step_m": 0.25},
-  "surfaces": {"asphalt": {"mu": 1.0, "roll_extra": 0.0, "bump": 0.0}, "kerb": {"mu": 0.92, "roll_extra": 0.0, "bump": 0.5}, "grass": {"mu": 0.55, "roll_extra": 0.03, "bump": 0.3}, "gravel": {"mu": 0.45, "roll_extra": 0.12, "bump": 0.5}},
+  "surfaces": {"asphalt": {"mu": 1.0, "roll_extra": 0.0, "bump": 0.0}, "kerb": {"mu": 0.92, "roll_extra": 0.0, "bump": 0.5}, "grass": {"mu": 0.55, "roll_extra": 0.03, "bump": 0.3}, "gravel": {"mu": 0.45, "roll_extra": 0.1, "bump": 0.5}},
   "wall": {"restitution": 0.15, "friction": 0.35},
   "line": {"s_m": 66.0},
   "grid": {"slots": 1, "first_gap_m": 6.0, "slot_gap_m": 7.0, "lateral_m": 0.0, "pole_side": "L"},

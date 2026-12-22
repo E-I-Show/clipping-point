@@ -138,10 +138,10 @@ def test_datadefs_shipped_data_loads_with_no_warnings():
     assert car["body"]["mass_kg"] == 960.0 and car["drivetrain"]["gears"] == [3.136, 1.888, 1.33, 1.0, 0.86] and len(car["engine"]["torque_curve"]) == 6
     assert len(loop["control_points"]) == 72 and loop["control_points"][0] == {"x_m": 0.0, "z_m": 0.0, "y_m": 0.0, "width_m": 12.0, "bank_deg": 0.0}
     assert loop["sides"] == [] and loop["sides_default"] == {"kerb_m": 0.0, "grass_m": 8.0, "gravel_m": 0.0} and loop["line"] == {"s_m": 66.0}
-    assert [len(akane[key]) for key in ("control_points", "sides", "corners", "checkpoints_s_m")] == [135, 30, 9, 3] and len(akane["ideal"]["offsets_m"]) == 450
+    assert [len(akane[key]) for key in ("control_points", "sides", "corners", "checkpoints_s_m")] == [135, 28, 9, 3] and len(akane["ideal"]["offsets_m"]) == 450
     # 2つのコースで、路面の種類の値、壁、表の刻み、メッシュの寸法は、同じ。
     assert all(loop[key] == akane[key] for key in ("layout", "table", "surfaces", "wall", "mesh"))
-    assert loop["surfaces"]["gravel"] == {"mu": 0.45, "roll_extra": 0.12, "bump": 0.5} and loop["layout"] == "forward"
+    assert loop["surfaces"]["gravel"] == {"mu": 0.45, "roll_extra": 0.1, "bump": 0.5} and loop["layout"] == "forward"
     assert assist["reverse"] == {"stop_speed_m_s": 0.5, "brake_hold_s": 0.5, "pedal_press_min": 0.1}
     # 描画の値（車の仮の形、メッシュの寸法、カメラ、パレット）も、数字で固定する。
     assert car["shape"] == {
@@ -407,7 +407,7 @@ BROKEN = {
     # 決めた文字列のほか。整数の鍵の、型と範囲。
     "tracks unknown layout": ("tracks", "layout", loop(layout="reverse"), ["tracks/test_loop.json:layout: 'reverse' is not one of ['forward']"]),
     "tracks unknown pole side": ("tracks", "grid.pole_side", loop_group("grid", pole_side="left"), ["tracks/test_loop.json:grid.pole_side: 'left' is not one of ['L', 'R']"]),
-    "tracks unknown side of a run": ("tracks", "sides.side", akane(lambda doc: doc["sides"][29].update(side=1)), ["tracks/akane_short.json:sides[29].side: 1 is not one of ['L', 'R']"]),
+    "tracks unknown side of a run": ("tracks", "sides.side", akane(lambda doc: doc["sides"][27].update(side=1)), ["tracks/akane_short.json:sides[27].side: 1 is not one of ['L', 'R']"]),
     "tracks no grid slots": ("tracks", "grid.slots", loop_group("grid", slots=0), ["tracks/test_loop.json:grid.slots: 0 is outside 1..32"]),
     "tracks grid slots that are not an integer": ("tracks", "grid.slots", loop_group("grid", slots=1.0), ["tracks/test_loop.json:grid.slots: expected an integer, got float"]),
     "tracks shape digest beyond 32 bits": (
@@ -477,7 +477,7 @@ BROKEN = {
         ["tracks/akane_short.json:checkpoints_s_m[0]: checkpoint 0 comes 10.0 m after the line (must be more than 20.0 m and less than half a lap)"],
     ),
     "tracks side run beyond the lap": (
-        "tracks", "sides.to_s_m", akane(lambda doc: doc["sides"][29].update(to_s_m=1801.0)), ["tracks/akane_short.json:sides[29].to_s_m: 1801.0 is beyond the lap length 1800.0 m"],
+        "tracks", "sides.to_s_m", akane(lambda doc: doc["sides"][27].update(to_s_m=1801.0)), ["tracks/akane_short.json:sides[27].to_s_m: 1801.0 is beyond the lap length 1800.0 m"],
     ),
     "tracks corner used twice": ("tracks", "corners.name", akane(lambda doc: doc["corners"][8].update(name="T1")), ["tracks/akane_short.json:corners[8].name: 'T1' is already used"]),
     "tracks ideal line baked for another shape": (
