@@ -137,7 +137,7 @@ class Sim:
         self.s = query.s
         self.lateral = query.lateral
         self.surface = query.surface
-        self.mu = self.track.surface_mu(query.surface)
+        self.mu = self.track.surface(query.surface).mu
         self.on_wall = False
 
     def place_car(self, x: float, z: float, heading: float, speed: float = 0.0) -> None:
@@ -203,7 +203,7 @@ class Sim:
         self.s = query.s
         self.lateral = query.lateral
         self.surface = surface
-        self.mu = course.surface_mu(surface)  # 次のtickの、操作補正と車両モデルへ渡す
+        self.mu = course.surface(surface).mu  # 次のtickの、操作補正と車両モデルへ渡す
         self.tick += 1
 
     def summary_periods(self) -> dict:

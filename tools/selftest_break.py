@@ -47,7 +47,11 @@ PY = sys.executable
 SCRATCH = OUT / "selftest"
 # 複製するもの。道具、テスト、見張りが読むファイルの全部。足りなければ control の件が落ちる。
 # testpacks（試験用データ）が無いと、複製の中で、規則ファイルの当て先（testpacks/**）が空振りし、run --pack が2になる。
-COPY_ITEMS = ("clipping_point", "tools", "tests", "testpacks", ".claude/rules", ".claude/agents", ".claude/settings.json","docs/canon", "docs/handoff.md", "CLAUDE.md", "pytest.ini")
+# spikes/track の2つは、アカネ・ショートの表を、設計時の試作と照らすテスト（tests/test_track.py）が読む。
+COPY_ITEMS = (
+    "clipping_point", "tools", "tests", "testpacks", ".claude/rules", ".claude/agents", ".claude/settings.json", "docs/canon", "docs/handoff.md",
+    "spikes/track/track.py", "spikes/track/akane_short.json", "CLAUDE.md", "pytest.ini",
+)
 CASE_TIMEOUT_S = 300  # 1件の時間切れ（秒）。いちばん長い件（verify --all。ブラウザ版の煙テストの6本を含む）で約130秒
 
 RUNTIME_CACHE = ".cache"  # ランタイムの写しの置き場。複製には、ここへのリンクだけを置く（中身は書き換えない）
@@ -398,7 +402,9 @@ HELD_BITS = "        button_bits(frame.held),\n"  # 入力の量子化の、押�
 # 押しているボタンを、ビットの和でなく、名の集合を回した順の番号の列（16進の桁）で返す。2個以上を押していると、回した順で値が変わる。
 HELD_IN_SET_ORDER = "        sum(BUTTONS.index(name) * 16 ** place for place, name in enumerate(frame.held)),\n"
 NO_NOTICE_IN_VIEW = rep(APP_PY, DRAW_FRAME, DRAW_FRAME.replace("self.notice,", '"",'))  # 知らせを、表示用の値へ渡さない
-WORLD_FORMULA = rep(FRAME_PY, "DIGEST_PRIME = 16777619", "DIGEST_PRIME = 16777621")  # 世界の式を変える（入力の要約値の畳み込みの定数）
+# 世界の式を変える（入力の要約値へ入れる、入力フレームの量子化。どのtickの値も変わる）。畳み込みの定数（DIGEST_PRIME）は、変えない：
+# コースの平面の形の要約値も、同じ畳み込みを使うので、定義データの読み込みで先に止まり、世界の要約の違いを見る件にならない。
+WORLD_FORMULA = rep(FRAME_PY, "        button_bits(frame.pressed),\n    )", "        button_bits(frame.pressed) + 1024,\n    )")
 RNG_FORMULA = rep(RNG_PY, "GAMMA = 0x9E3779B97F4A7C15", "GAMMA = 0x9E3779B97F4A7C17")  # 乱数の式を変える（状態の増分）
 FILE_DROPS_LAST_BYTE = rep(FILE_STORAGE_PY, FILE_WRITE, "                f.write(data[:-1])\n")
 ROUND_TRIP_IN_MAIN = rep(PROFILE_PY, SELFCHECK_STORE, "        store = SaveStore(backend)\n")
@@ -498,7 +504,7 @@ APP_ENV_LIST = 'APP_ENV_PREFIXES = ("CP_SMOKE", "CP_TOUR", "CP_SAVE", "CP_DATA")
 # --- 車両モデル、コース、操作補正、車とコースの定義データ（段0 区切り9） ---
 VEHICLE_PY = "clipping_point/cp_core/vehicle.py"
 TRACK_PY = "clipping_point/cp_core/track.py"
-TRACK_MU_TUPLE = '        self._mu = tuple(float(entry["surface_mu"][name]) for name in SURFACES)'  # コースの表の、路面の摩擦係数の持ち方
+TRACK_SURFACES_TUPLE = '        self._surfaces = tuple(Surface(name, *(float(entry["surfaces"][name][key]) for key in Surface._fields[1:])) for name in SURFACES)'  # コースの表の、路面の種類の値の持ち方
 CONTROLS_PY = "clipping_point/cp_core/controls.py"
 ASSISTS_JSON = "clipping_point/data/assists.json"
 TIRE_BRAKE_CLAMP = "            if fbrk > lim:\n                fbrk = lim\n"  # タイヤの制動力の、止める力の頭打ち
@@ -517,8 +523,28 @@ STEER_LIMIT_RESULT = "    return limit if limit < max_steer else max_steer\n"  #
 CROSS_CHECK_CALL = "    if not found and item.has_id and definition.check is not None:\n"  # 読み込み検査が、項目をまたぐ検査を呼ぶ条件
 CROSS_CHECK_CATCH = "        except Exception as exc:  # noqa: BLE001 - どの例外も、その項目の問題の行にする\n"  # 検査の関数の例外を、問題の行に直す所
 CAR_GEARS = '"gears": [3.136, 1.888, 1.33, 1.0, 0.86]'  # 実物の車の、変速比
-LOOP_POINT = '    {"x_m": 100.0, "z_m": 0.0},\n'  # 実物のコースの、1本目の直線の途中の制御点
-LOOP_POINT_HEAD = '    {"x_m": '  # 実物のコースの、制御点の行の頭
+LOOP_POINT = '    {"x_m": 100.0, "z_m": 0.0, "y_m": 0.0, "width_m": 12.0, "bank_deg": 0.0},\n'  # 仮の周回路の、1本目の直線の途中の制御点
+LOOP_POINT_HEAD = '    {"x_m": '  # 仮の周回路の、制御点の行の頭
+LOOP_LINE = '  "line": {"s_m": 66.0},\n'  # 仮の周回路の、スタートライン（動かすと、車の置き場所が動く。平面の形の要約値には、入らない）
+# アカネ・ショートの、スタートライン、スタートの枠、通過点、路肩の区間の頭と終わり、コーナー、理想ラインの頭。
+AKANE_JSON = "clipping_point/data/tracks/akane_short.json"
+AKANE_LINE = '  "line": {"s_m": 0.0},\n'
+AKANE_LATERAL = '"lateral_m": 2.6'
+AKANE_CHECKPOINTS = '"checkpoints_s_m": [680.7, 885.5, 1269.8]'
+AKANE_FIRST_RUN = '    {"side": "L", "from_s_m": 122.5, "to_s_m": 310.3, "kerb_m": 0.0, "grass_m": 1.5, "gravel_m": 10.0},\n'
+AKANE_LAST_RUN = '    {"side": "R", "from_s_m": 1720.0, "to_s_m": 92.5, "kerb_m": 0.0, "grass_m": 1.5, "gravel_m": 0.0}\n'
+AKANE_CORNER = '{"name": "T2", '
+AKANE_OFFSETS_HEAD = '"offsets_m": [\n    4.7, '
+# コースの照会、傾き、路肩、形の要約値、検査の中の、壊す所。
+SLOPE_ALONG = "        along = (query.grade + query.lateral * query.bank_rate) / "  # コースに沿った傾きの式
+QUERY_HEIGHT = "        result.height = self._y[i] + t * self._dy[i] + lateral * bank_slope\n"  # 照会の高さ
+KERB_BAND = "            return SURFACE_KERB\n"  # 路面の種類を引く所の、縁石の帯
+SIDE_TAPER = "SIDE_TAPER = 2  #"  # 路肩の帯の幅をならす、点の数
+STALE_CHECK = '    if ideal["shape_digest"] != digest:\n'  # 形の検査が、理想ラインの古さを見る所
+CROSSING_CALL = '    crossing = "" if problems else _crossing(track)\n'  # 形の検査が、自己交差を見る所
+EMPTY_RUN = "            if not outside and (start == end or not _points_between(start, end, track.ds, track.n)):\n"  # 形の検査が、効かない区間を見る所
+IDEAL_STEP_CHECK = "    if not IDEAL_STEP_MIN_M <= step <= IDEAL_STEP_MAX_M:\n"  # 形の検査が、理想ラインの点の間隔を見る所
+MESH_BAND = "    return (*((near,) if here_m > MESH_MIN_BAND_M else ()), *((far,) if there_m > MESH_MIN_BAND_M else ()))\n"  # 芝の帯の、幅が無い断面の扱い
 
 
 def loop_lines() -> tuple:
@@ -559,7 +585,7 @@ def loop_with_every_point_at_the_same_place() -> list:
     if not points:
         return [rep(LOOP_JSON, NO_SUCH_TEXT, "")]
     for index in points:
-        lines[index] = LOOP_POINT_HEAD + '5.0, "z_m": 5.0}' + ("," if lines[index].rstrip("\n").endswith(",") else "") + "\n"
+        lines[index] = LOOP_POINT_HEAD + '5.0, "z_m": 5.0, "y_m": 0.0, "width_m": 12.0, "bank_deg": 0.0}' + ("," if lines[index].rstrip("\n").endswith(",") else "") + "\n"
     return [rm(LOOP_JSON), add(LOOP_JSON, "".join(lines))]
 
 
@@ -573,7 +599,7 @@ RUN_WALL = tool("run", "--script", WALL_SCRIPT_JSON, "--ticks", "780")
 RUN_PACK_DRIVE = tool("run", "--pack", "extreme", "--script", DRIVE_SCRIPT_JSON, "--ticks", "900")  # 試験用データを重ねて、走る台本を回す
 # 走る台本を、アクセルを踏まない台本（900 tick、何も押さない）に替える。車は、スタート位置から動かない。
 DRIVE_SCRIPT_DOES_NOT_DRIVE = [rm(DRIVE_SCRIPT_JSON), add(DRIVE_SCRIPT_JSON, '{\n  "segments": [\n    {"ticks": 900}\n  ]\n}\n')]
-SIM_SURFACE_MU = "        self.mu = course.surface_mu(surface)  # 次のtickの、操作補正と車両モデルへ渡す\n"  # 世界が、路面の種類から、次のtickの摩擦係数を引く所
+SIM_SURFACE_MU = "        self.mu = course.surface(surface).mu  # 次のtickの、操作補正と車両モデルへ渡す\n"  # 世界が、路面の種類から、次のtickの摩擦係数を引く所
 SIM_FIELD_X = '    ("x_mm", MM, COMPARE_NEAR),  # 位置\n'  # 要約の項目の表の、位置の x の行
 SIM_QUANTIZE = "            summary[name] = round(values[name] * scale) if scale else values[name]\n"  # 世界が、要約の値を量子化する所
 SIM_COMPARE_RULES = "    kinds = {name: kind for name, _, kind in SUMMARY_FIELDS}\n"  # 世界が、項目ごとの比べ方の表を作る所
@@ -627,7 +653,7 @@ PALETTE_SAME = "    ok = want_palette is not None and listed and seen == list(wa
 PALETTE_LAST_COLOR = ", 14836871\n"  # 実物のパレットの、32番目の色（桃）
 PALETTE_WHITE = "15848639"  # 実物のパレットの、白
 PALETTE_UNSHADED = '"unshaded": [15, 30]'  # 実物のパレットの、陰影で暗くしない色の番号
-LOOP_MESH = '  "mesh": {\n    "step_m": 4.0,\n    "road_strips": 4,\n    "line_m": 0.2,\n    "wall_height_m": 0.9,\n    "chunk_m": 60.0\n  },\n'  # コースの、メッシュの寸法
+LOOP_MESH = '  "mesh": {"step_m": 4.0, "road_strips": 4, "line_m": 0.2, "wall_height_m": 0.9, "chunk_m": 60.0},\n'  # コースの、メッシュの寸法
 CAR_ROOF_FRONT = '"roof_front_m": 0.42'  # 実物の車の、屋根の箱の前の端
 
 # --- 縦切りの描画（段0 区切り10の後半。3Dの場面、座標の変換、アプリの実描画、判定用の実描画、巡回の3Dの絵、走行の場面の筋書き） ---
@@ -1173,7 +1199,7 @@ CASES = [
     # 乱数の式を変える。
     ("test_rng_formula_changed", [RNG_FORMULA], tool("test", "-k", "rng"), {1}, "reason=failed"),
     # --- 指紋：test（指紋のテストだけに絞る）、fingerprint、run ---
-    # 世界の式を変える（入力の要約値の畳み込みの定数）。参照（いまのコードで計算し直す値）との確かめは通り、指紋の写しとの確かめだけが落ちる。
+    # 世界の式を変える（入力の要約値へ入れる、入力フレームの量子化）。参照（いまのコードで計算し直す値）との確かめは通り、指紋の写しとの確かめだけが落ちる。
     ("test_world_formula_changed", [WORLD_FORMULA], TEST_FINGERPRINT, {1}, "reason=failed"),
     # 問題は、筋書きごとに1件（入力の要約値）。
     ("fingerprint_world_formula_changed", [WORLD_FORMULA], FINGERPRINT, {1}, f"scenarios={SCENARIO_COUNT} fields=6 problems={SCENARIO_COUNT} failed=world env="),
@@ -1373,15 +1399,29 @@ CASES = [
         "test_track_query_does_not_requery", [rep(TRACK_PY, QUERY_REQUERY, QUERY_REQUERY.replace("if not found:", "if not found and hint is None:"))],
         tool("test", "-k", "track and far_segment"), {1}, "reason=failed",
     ),
-    # 路面の摩擦係数を、辞書で持つ（中身を書き換えられる。表は、覚えて、世界どうしで同じものを持つ）。
+    # 路面の種類の値を、辞書で持つ（中身を書き換えられる。表は、覚えて、世界どうしで同じものを持つ）。
     (
         "test_track_surface_friction_kept_in_a_dict",
         [
-            rep(TRACK_PY, TRACK_MU_TUPLE, TRACK_MU_TUPLE.replace("tuple(float(", "{name: float(").replace(" for name in SURFACES)", " for name in SURFACES}")),
-            rep(TRACK_PY, "        return self._mu[SURFACES.index(surface)]\n", "        return self._mu[surface]\n"),
+            rep(TRACK_PY, TRACK_SURFACES_TUPLE, TRACK_SURFACES_TUPLE.replace("tuple(Surface(", "{name: Surface(").replace(" for name in SURFACES)", " for name in SURFACES}")),
+            rep(TRACK_PY, "        return self._surfaces[SURFACE_INDEX[name]]\n", "        return self._surfaces[name]\n"),
         ],
         tool("test", "-k", "track and cannot_be_changed"), {1}, "reason=failed",
     ),
+    # 車の向きから見た傾きに、バンクの変化を入れない（バンクが変わる所の路肩で、大きく外れる）。
+    ("test_track_slopes_leave_the_bank_rate_out", [rep(TRACK_PY, SLOPE_ALONG, "        along = query.grade / ")], tool("test", "-k", "track and slopes_seen"), {1}, "reason=failed"),
+    # 照会の高さの、バンクの向きを逆にする（左の縁が、低くなる）。
+    ("test_track_height_bank_sign_flipped", [rep(TRACK_PY, QUERY_HEIGHT, QUERY_HEIGHT.replace("+ lateral *", "- lateral *"))], tool("test", "-k", "track and left_edge_is_higher"), {1}, "reason=failed"),
+    # 縁石の帯を、芝にする。
+    ("test_track_kerb_is_read_as_grass", [rep(TRACK_PY, KERB_BAND, KERB_BAND.replace("SURFACE_KERB", "SURFACE_GRASS"))], tool("test", "-k", "track and run_from_the_asphalt"), {1}, "reason=failed"),
+    # 路肩の幅を、前後1点だけでならす（試作の表と違う壁の位置になる）。
+    ("test_track_run_off_taper_is_shorter", [rep(TRACK_PY, SIDE_TAPER, "SIDE_TAPER = 1  #")], tool("test", "-k", "track and edges_are_the_ones_of_the_prototype"), {1}, "reason=failed"),
+    # 形の検査が、理想ラインの古さ（平面の形の要約値の違い）を見ない。自己交差を見ない。表の点を1つも含まない区間を見ない。
+    # 理想ラインの点の間隔を見ない。
+    ("test_track_stale_ideal_line_is_not_checked", [rep(TRACK_PY, STALE_CHECK, "    if False:\n")], tool("test", "-k", "track and stale_or_off_the_asphalt"), {1}, "reason=failed"),
+    ("test_track_crossing_is_not_checked", [rep(TRACK_PY, CROSSING_CALL, '    crossing = ""\n')], tool("test", "-k", "track and crosses_itself"), {1}, "reason=failed"),
+    ("test_track_side_run_without_a_point_is_not_checked", [rep(TRACK_PY, EMPTY_RUN, "            if False:\n")], tool("test", "-k", "track and side_runs_and_corners"), {1}, "reason=failed"),
+    ("test_track_ideal_line_spacing_is_not_checked", [rep(TRACK_PY, IDEAL_STEP_CHECK, "    if False:\n")], tool("test", "-k", "track and stale_or_off_the_asphalt"), {1}, "reason=failed"),
     # 車両モデルの出す量：ヨーレートの差の符号を、逆にする（目標 − 実際）。世界の要約にも、状態の比べにも入らない量なので、値を固定したテストだけが拾う。
     (
         "test_vehicle_yaw_error_sign_flipped", [rep(VEHICLE_PY, "        self.yaw_err = r - yaw_ref\n", "        self.yaw_err = yaw_ref - r\n")],
@@ -1415,7 +1455,8 @@ CASES = [
     ("check_data_car_gear_ratios_do_not_fall", [rep(CARS_JSON, CAR_GEARS, CAR_GEARS.replace("0.86", "1.2"))], CHECK_DATA, {1}, "check: FAILED data=2 problems=1 failed=data"),
     # コースの形の誤り。制御点が、頭の40点だけ（末尾から頭へ、閉じていない）。
     ("check_data_track_is_not_closed", loop_with_only_the_first_points(40), CHECK_DATA, {1}, "check: FAILED data=2 problems=1 failed=data"),
-    # コースの形の誤り。直線の途中の制御点を、横へ8 m動かす。最小半径より小さく曲がり、内側の壁も折り返す（2件）。
+    # コースの形の誤り。直線の途中の制御点を、横へ8 m動かす。最小半径より小さく曲がり、内側の壁も折り返す（2件。理想ラインも古くなるが、
+    # 「焼き直す」の行は、ほかの形の問題があるときは、混ざらない）。
     (
         "check_data_track_radius_too_small", [rep(LOOP_JSON, LOOP_POINT, LOOP_POINT.replace('"z_m": 0.0', '"z_m": 8.0'))],
         CHECK_DATA, {1}, "check: FAILED data=2 problems=2 failed=data",
@@ -1423,6 +1464,28 @@ CASES = [
     # 退化したコース。制御点が、全部同じ点。表を作る計算（0で割る）へ進まずに、問題にする（節が例外で止まって、2にならない）。
     # 問題は、制御点の間隔ごとに1件（72件）。
     ("check_data_track_every_point_is_the_same", loop_with_every_point_at_the_same_place(), CHECK_DATA, {1}, "check: FAILED data=2 problems=72 failed=data"),
+    # 勾配。直線の途中の制御点1つを、3 m持ち上げる。
+    ("check_data_track_grade_too_steep", [rep(LOOP_JSON, LOOP_POINT, LOOP_POINT.replace('"y_m": 0.0', '"y_m": 3.0'))], CHECK_DATA, {1}, "check: FAILED data=2 problems=1 failed=data"),
+    # 路肩の重なり。ヘアピンへ入る直線の、右のグラベルを30 mにする。戻る道と、壁が交わる。
+    (
+        "check_data_track_run_off_areas_overlap",
+        [rep(AKANE_JSON, AKANE_LAST_RUN, AKANE_LAST_RUN.replace("}\n", "},\n") + '    {"side": "R", "from_s_m": 532.7, "to_s_m": 581.7, "kerb_m": 0.0, "grass_m": 4.0, "gravel_m": 30.0}\n')],
+        CHECK_DATA, {1}, "check: FAILED data=2 problems=1 failed=data",
+    ),
+    # コースの上に置くもの。スタートラインが全長の外。スタートの枠が、コーナー（T1）の途中と、舗装の外。通過点の順が違う。
+    # 路肩の区間が、全長の外まで続く。コーナーの名が重なる。
+    ("check_data_track_line_beyond_the_lap", [rep(AKANE_JSON, AKANE_LINE, AKANE_LINE.replace("0.0", "1900.0"))], CHECK_DATA, {1}, "check: FAILED data=2 problems=1 failed=data"),
+    ("check_data_track_grid_on_a_curve", [rep(AKANE_JSON, AKANE_LINE, AKANE_LINE.replace("0.0", "210.0"))], CHECK_DATA, {1}, "check: FAILED data=2 problems=1 failed=data"),
+    ("check_data_track_grid_off_the_asphalt", [rep(AKANE_JSON, AKANE_LATERAL, '"lateral_m": 5.8')], CHECK_DATA, {1}, "check: FAILED data=2 problems=1 failed=data"),
+    (
+        "check_data_track_checkpoints_out_of_order", [rep(AKANE_JSON, AKANE_CHECKPOINTS, '"checkpoints_s_m": [885.5, 680.7, 1269.8]')],
+        CHECK_DATA, {1}, "check: FAILED data=2 problems=1 failed=data",
+    ),
+    ("check_data_track_side_run_beyond_the_lap", [rep(AKANE_JSON, AKANE_LAST_RUN, AKANE_LAST_RUN.replace("92.5", "1892.5"))], CHECK_DATA, {1}, "check: FAILED data=2 problems=1 failed=data"),
+    ("check_data_track_corner_name_used_twice", [rep(AKANE_JSON, AKANE_CORNER, AKANE_CORNER.replace("T2", "T1"))], CHECK_DATA, {1}, "check: FAILED data=2 problems=1 failed=data"),
+    # 理想ライン。路肩を1か所変えて、焼き直さない（形の問題は無い。古い理想ラインの、1件だけ）。横のずれの1つが、舗装の外。
+    ("check_data_track_ideal_line_is_stale", [rep(AKANE_JSON, AKANE_FIRST_RUN, AKANE_FIRST_RUN.replace("10.0", "9.0"))], CHECK_DATA, {1}, "check: FAILED data=2 problems=1 failed=data"),
+    ("check_data_track_ideal_line_off_the_asphalt", [rep(AKANE_JSON, AKANE_OFFSETS_HEAD, AKANE_OFFSETS_HEAD.replace("4.7", "9.0"))], CHECK_DATA, {1}, "check: FAILED data=2 problems=1 failed=data"),
     # 操作補正の値が、範囲の外（ペダルを押していると見る線が0。いつも押している扱いになり、後退へ入れない）。
     (
         "check_data_assist_press_line_is_zero", [rep(ASSISTS_JSON, '"pedal_press_min": 0.1', '"pedal_press_min": 0.0')],
@@ -1433,7 +1496,11 @@ CASES = [
     ("run_data_assists_file_deleted", [rm(ASSISTS_JSON)], RUN, {1}, "reason=app_exit_code"),
     # 試験用データの車が、足した鍵を持たない（項目ごと差し替える重ね方なので、足りない鍵は、問題になる）。出荷するデータの組は通る。
     ("check_data_test_pack_car_leaves_a_group_out", pack_car_without_the_steering_group(), CHECK_DATA, {1}, "check: FAILED data=2 problems=1 failed=data"),
-    # --- 作業の補助：仮の周回路の制御点を、式から作る（tools/claude/make_test_loop.py） ---
+    # --- 作業の補助：コースのファイルを、寸法の式から作る（tools/claude/make_akane.py、make_test_loop.py） ---
+    ("control_make_akane_check", [], tool("claude/make_akane", "--check"), {0}, "make_akane: OK points=135 sides=30 corners=9 ideal=450"),
+    # 路肩を、手で変えた。理想ラインの横のずれを、手で変えた（読み込み検査は通る値）。どちらも、作ったファイルと違う。
+    ("make_akane_side_run_changed_by_hand", [rep(AKANE_JSON, AKANE_LAST_RUN, AKANE_LAST_RUN.replace("1.5", "1.6"))], tool("claude/make_akane", "--check"), {1}, "files=1 same=no"),
+    ("make_akane_ideal_offset_changed_by_hand", [rep(AKANE_JSON, AKANE_OFFSETS_HEAD, AKANE_OFFSETS_HEAD.replace("4.7", "4.6"))], tool("claude/make_akane", "--check"), {1}, "files=1 same=no"),
     ("control_make_test_loop_check", [], tool("claude/make_test_loop", "--check"), {0}, "make_test_loop: OK points=72"),
     # 制御点を、手で動かした。式から作った制御点と違う。
     (
@@ -1499,9 +1566,10 @@ CASES = [
     # 車の値を1つ変える（質量。走りに効く値）。道具 run は、参照（いまのデータで計算し直す値）とは合い、指紋の写しとの確かめだけが落ちる。
     ("fingerprint_car_value_changed", [rep(CARS_JSON, CAR_MASS, '"mass_kg": 1000.0')], FINGERPRINT, {1}, "failed=world"),
     ("run_car_value_changed", [rep(CARS_JSON, CAR_MASS, '"mass_kg": 1000.0')], RUN, {1}, f"checks={CHECKS_RUN} problems=1 failed=fingerprint not_yet="),
-    # コースの制御点を1つ動かす（1本目の直線の途中。走る台本が通る所）。読み込み検査は通る（check_data_track_radius_too_small は、8 m動かす）。
-    ("fingerprint_track_point_moved", [rep(LOOP_JSON, LOOP_POINT, LOOP_POINT.replace('"z_m": 0.0', '"z_m": 0.5'))], FINGERPRINT, {1}, "failed=world"),
-    ("control_check_data_passes_with_a_track_point_moved_a_little", [rep(LOOP_JSON, LOOP_POINT, LOOP_POINT.replace('"z_m": 0.0', '"z_m": 0.5'))], CHECK_DATA, {0}, "check: OK data=2 problems=0"),
+    # コースの値を、1つ動かす（スタートライン。車の置き場所が、1 m動く）。制御点や路肩を動かすと、理想ラインが古くなって、読み込み検査で
+    # 止まるので、平面の形の要約値に入らない値を動かす。読み込み検査は通る（下の、対の件）。
+    ("fingerprint_track_point_moved", [rep(LOOP_JSON, LOOP_LINE, LOOP_LINE.replace("66.0", "67.0"))], FINGERPRINT, {1}, "failed=world"),
+    ("control_check_data_passes_with_a_track_point_moved_a_little", [rep(LOOP_JSON, LOOP_LINE, LOOP_LINE.replace("66.0", "66.5"))], CHECK_DATA, {0}, "check: OK data=2 problems=0"),
     # --- 世界への組み込み：run（走る台本の回、壁の台本の回、車とコースの id） ---
     # 走る台本を、アクセルを踏まない台本に替える。アプリを通した回でも、指紋の写しと、走行の下限で落ちる。
     ("run_drive_script_does_not_drive", DRIVE_SCRIPT_DOES_NOT_DRIVE, RUN_DRIVE, {1}, f"checks={CHECKS_DRIVE} problems=2 failed=fingerprint,floor not_yet="),
@@ -1596,6 +1664,11 @@ CASES = [
     (
         "test_track_mesh_seam_is_left_open", [rep(TRACK_PY, MESH_SEAM, MESH_SEAM.replace("rows[k % count]", "rows[min(k, count - 1)]"))],
         tool("test", "-k", "track_mesh"), {1}, "reason=failed",
+    ),
+    # 芝の帯が終わる所で、幅が無い断面の2点を使う三角形も作る（つぶれた三角形になる）。
+    (
+        "test_track_mesh_flat_triangle_where_the_grass_ends", [rep(TRACK_PY, MESH_BAND, "    return near, far\n")],
+        tool("test", "-k", "track_mesh and grass_ends"), {1}, "reason=failed",
     ),
     # 箱の面を1つ、内向きにする（車体、屋根、車輪の箱の、前の面）。
     ("test_mesh_box_face_points_inwards", [rep(MESH_PY, BOX_FIRST_FACE, "BOX_FACES = ((1, 5, 6, 2), ")], tool("test", "-k", "test_mesh or car_shape"), {1}, "reason=failed"),

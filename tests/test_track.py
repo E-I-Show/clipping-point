@@ -1,11 +1,18 @@
 """コース（cp_core.track）のテスト。コースの表、照会、位置を引く口、壁の押し戻し、形の検査、メッシュ用の数値。pyxel は読み込まない。
 
-コースは、実物の定義データ（clipping_point/data/tracks/test_loop.json）を、アプリと同じ読み方で読んで作る。
-仮の周回路は、直線2本（200 m）と、緩和区間つきの半円2つ（半径45 m、緩和区間25 m）の左回り。頭の制御点は、1本目の直線の始まり。
-  s = 0〜200 が1本目の直線、200〜366.4 が1つ目の半円（円弧は 225〜341.4）、366.4〜566.4 が2本目の直線、その先が2つ目の半円。
+コースは、実物の定義データ（clipping_point/data/tracks/）を、アプリと同じ読み方で読んで作る。2本ある。
+仮の周回路（test_loop）は、直線2本（200 m）と、緩和区間つきの半円2つ（半径45 m、緩和区間25 m）の左回り。平らで、幅と路肩は一定。
+  s = 0〜200 が1本目の直線（頭の制御点から）、200〜366.4 が1つ目の半円（円弧は 225〜341.4）、366.4〜566.4 が2本目の直線、その先が2つ目の半円。
+アカネ・ショート（akane_short）は、約1,800 mの右回り。高さ、幅、バンク、縁石、グラベルが、場所で変わる。末尾の節で、設計時の試作
+（spikes/track/）の表と、値を照らす。
 """
 import functools
+import importlib
+import importlib.util
+import json
 import math
+import random
+import re
 import sys
 
 import pytest
@@ -13,7 +20,7 @@ import pytest
 from conftest import ROOT
 from cp_app import data_files
 from cp_core import track
-from cp_core.track import SURFACE_ASPHALT, SURFACE_GRASS, Track, TrackQuery
+from cp_core.track import SURFACE_ASPHALT, SURFACE_GRASS, SURFACE_GRAVEL, SURFACE_KERB, Track, TrackQuery
 
 STRAIGHT_M, RADIUS_M, TRANSITION_M = 200.0, 45.0, 25.0  # 仮の周回路の寸法（定義データの _notes と同じ）
 ARC_M = RADIUS_M * math.pi + TRANSITION_M  # 半円1つの長さ
@@ -36,6 +43,43 @@ def loop_entry() -> dict:
 @functools.cache
 def loop() -> Track:
     return track.build_track(loop_entry())
+
+
+def akane_entry() -> dict:
+    """アカネ・ショートの項目。引くたびに、新しい複製。"""
+    return game_data().entry("tracks", "akane_short")
+
+
+@functools.cache
+def akane() -> Track:
+    return track.build_track(akane_entry())
+
+
+def P(x: float, z: float, width_m: float = 12.0) -> dict:  # noqa: N802 - 制御点1つ（平ら）。短く書くための名
+    return {"x_m": x, "z_m": z, "y_m": 0.0, "width_m": width_m, "bank_deg": 0.0}
+
+
+def with_digest(entry: dict) -> dict:
+    """形を変えた項目の、理想ラインの要約値を、いまの形のものにする（「焼き直す」の問題を出さない。横のずれは、元のまま）。"""
+    entry["ideal"]["shape_digest"] = track.shape_digest(entry)
+    return entry
+
+
+def changed(width_m=None, grass_m=None, **values) -> dict:
+    """仮の周回路の項目の、値を替えたもの。width_m は、全部の制御点の幅。grass_m は、路肩の既定の芝の幅。ほかは、頭の階の鍵。"""
+    entry = loop_entry()
+    entry.update(values)
+    if width_m is not None:
+        for point in entry["control_points"]:
+            point["width_m"] = width_m
+    if grass_m is not None:
+        entry["sides_default"]["grass_m"] = grass_m
+    return with_digest(entry)
+
+
+def circle(radius: float) -> list:
+    """半径 radius の円を、左回りに回る制御点（40点）。"""
+    return [P(radius * math.cos(2.0 * math.pi * index / 40), radius * math.sin(2.0 * math.pi * index / 40)) for index in range(40)]
 
 
 def values(query: TrackQuery) -> tuple:
@@ -63,9 +107,10 @@ def test_track_table_of_the_test_loop_has_the_designed_length_and_closes_after_o
     first, last = course.sample(0), course.sample(course.n - 1)
     assert (first[0], first[1]) == pytest.approx((0.0, 0.0), abs=1e-3)
     assert math.hypot(first[0] - last[0], first[1] - last[1]) == pytest.approx(course.ds, abs=1e-3)
-    assert course.start_s == 60.0 and course.start_lateral == 0.0
+    assert course.line_s == 66.0 and course.grid_slots == 1 and course.checkpoints == (250.0, 430.0, 610.0)
     x, z, heading = course.start_pose()
-    assert (x, z, heading) == pytest.approx((60.0, 0.0, 0.0), abs=1e-6)  # スタートは、1本目の直線の途中
+    assert (x, z, heading) == pytest.approx((60.0, 0.0, 0.0), abs=1e-6)  # スタートは、1本目の直線の途中（ラインの6 m手前）
+    assert course.start_pose() == course.slot_pose(0) == course.pose_at(60.0)
 
 
 def test_track_table_keeps_the_straights_straight_and_the_arcs_at_the_designed_radius():
@@ -88,14 +133,18 @@ def test_track_table_keeps_the_straights_straight_and_the_arcs_at_the_designed_r
 
 def test_track_table_cannot_be_changed_after_it_is_built():
     course = loop()
-    for name, value in (("length", 1.0), ("n", 5), ("_x", ()), ("_half", (1.0,)), ("start_s", 0.0), ("extra", 1)):
+    for name, value in (("length", 1.0), ("n", 5), ("_x", ()), ("_half", (1.0,)), ("line_s", 0.0), ("extra", 1)):
         with pytest.raises(AttributeError):
             setattr(course, name, value)
-    assert type(course._x) is tuple and type(course._k) is tuple and type(course._wall_l) is tuple
-    # 路面の摩擦係数も、タプル（辞書だと、中身を書き換えられる。表は、覚えて、世界どうしで同じものを持つ）。
-    assert type(course._mu) is tuple and len(course._mu) == len(track.SURFACES)
+    # 点ごとの値は、どれもタプル（並びだと、中身を書き換えられる）。
+    columns = [name for name in Track.__slots__ if name.startswith("_") and name not in ("_built", "_surfaces")]
+    assert len(columns) == 25 and all(type(getattr(course, name)) is tuple and len(getattr(course, name)) == course.n for name in columns)
+    # 路面の種類の値も、タプル（辞書だと、中身を書き換えられる。表は、覚えて、世界どうしで同じものを持つ）。
+    assert type(course._surfaces) is tuple and len(course._surfaces) == len(track.SURFACES)
     with pytest.raises(TypeError):
-        course._mu[1] = 1.0
+        course._surfaces[1] = 1.0
+    with pytest.raises(AttributeError):
+        course.surface(SURFACE_GRASS).mu = 1.0
 
 
 def test_track_table_of_the_same_entry_is_built_once_and_handed_out_again():
@@ -109,7 +158,7 @@ def test_track_table_of_the_same_entry_is_built_once_and_handed_out_again():
     moved = loop_entry()
     moved["control_points"][10]["z_m"] = 0.5
     assert track.build_track(moved) is not first and track.build_track(moved).sample(50)[1] != first.sample(50)[1]
-    assert track.build_track(changed(start={"s_m": 10.0, "lateral_m": 0.0})).start_s == 10.0
+    assert track.build_track(changed(line={"s_m": 16.0})).start_pose()[0] == pytest.approx(10.0, abs=1e-6)
     assert track.build_track(loop_entry()) is first
 
 
@@ -118,7 +167,7 @@ def test_track_remembered_tables_are_bounded_and_a_failed_build_is_not_remembere
 
     class Counting(Track):
         def __init__(self, entry: dict) -> None:
-            built.append(entry["width_m"])
+            built.append(entry["control_points"][0]["width_m"])
             super().__init__(entry)
 
     monkeypatch.setattr(track, "Track", Counting)
@@ -137,7 +186,7 @@ def test_track_remembered_tables_are_bounded_and_a_failed_build_is_not_remembere
     track.build_track(changed(width_m=widths[2]))
     assert built == [*widths, widths[0], 99.0]
     # 作れなかった項目（計算の例外）は、覚えない。次も、同じ例外になる。
-    broken = changed(control_points=[{"x_m": 0.0, "z_m": 0.0}] * 4)
+    broken = changed(control_points=[P(0.0, 0.0)] * 4)
     for _ in range(2):
         with pytest.raises(ZeroDivisionError):
             track.build_track(broken)
@@ -158,19 +207,28 @@ def test_track_shape_check_and_the_later_build_share_one_table(monkeypatch):
     monkeypatch.setattr(track, "Track", Counting)
     monkeypatch.setattr(track, "_built", {})
     data = datadefs.load_game_data(data_files.read_sources(data_files.DATA_DIR))
-    assert built == ["test_loop"]
-    course = track.build_track(data.entry("tracks", "test_loop"))
-    assert built == ["test_loop"] and course.track_id == "test_loop"
+    assert built == ["akane_short", "test_loop"]  # コースごとに、1度
+    for ident in ("test_loop", "akane_short"):
+        assert track.build_track(data.entry("tracks", ident)).track_id == ident
     datadefs.load_game_data(data_files.read_sources(data_files.DATA_DIR))  # もう1度読んでも、作り直さない
-    assert built == ["test_loop"]
+    assert built == ["akane_short", "test_loop"]
 
 
-def test_track_surface_friction_comes_from_the_entry():
+def test_track_surface_values_come_from_the_entry():
     course = loop()
-    assert track.SURFACES == (SURFACE_ASPHALT, SURFACE_GRASS) == ("asphalt", "grass")
-    assert course.surface_mu(SURFACE_ASPHALT) == 1.0 and course.surface_mu(SURFACE_GRASS) == 0.55
-    with pytest.raises(KeyError):
-        course.surface_mu("gravel")
+    assert track.SURFACES == (SURFACE_ASPHALT, SURFACE_KERB, SURFACE_GRASS, SURFACE_GRAVEL) == ("asphalt", "kerb", "grass", "gravel")
+    # 種類、摩擦係数、抵抗、荒れ。グラベルの抵抗は、0.12 より大きくしない（グラベルで止まった車が、抜け出せなくなる）。
+    values_of = {"asphalt": (1.0, 0.0, 0.0), "kerb": (0.92, 0.0, 0.5), "grass": (0.55, 0.03, 0.3), "gravel": (0.45, 0.12, 0.5)}
+    for made in (course, akane()):
+        for name, want in values_of.items():
+            surface = made.surface(name)
+            assert type(surface) is track.Surface and surface == (name, *want) and (surface.mu, surface.roll_extra, surface.bump) == want
+    assert course.surface("grass") is course.surface("grass")  # 毎tick引いても、作り直さない
+    for name in ("sand", "", None, 0):
+        with pytest.raises(KeyError):
+            course.surface(name)
+    slippery = changed(surfaces={**loop_entry()["surfaces"], "kerb": {"mu": 0.3, "roll_extra": 0.2, "bump": 0.1}})
+    assert track.build_track(slippery).surface("kerb") == ("kerb", 0.3, 0.2, 0.1)
     assert (course.wall_restitution, course.wall_friction) == (0.15, 0.35)
 
 
@@ -205,7 +263,7 @@ def test_track_query_is_the_inverse_of_pose_at_inside_the_walls(s, lateral):
     assert (found.half_left, found.half_right, found.wall_left, found.wall_right) == (HALF_M, HALF_M, WALL_M, WALL_M)
     assert found.to_wall_left == pytest.approx(WALL_M - lateral, abs=1e-6) and found.to_wall_right == pytest.approx(WALL_M + lateral, abs=1e-6)
     assert found.to_wall_left > 0.0 and found.to_wall_right > 0.0
-    assert found.height == 0.0 and found.requeried is False
+    assert (found.height, found.grade, found.bank_slope, found.bank_rate) == (0.0, 0.0, 0.0, 0.0) and found.requeried is False  # 平らなコース
     assert 0 <= found.index < course.n and found.index * course.ds <= found.s + 1e-9 < (found.index + 1) * course.ds + 1e-9
     # 位置を引く口へ戻すと、元の位置。
     assert course.pose_at(found.s, found.lateral)[:2] == pytest.approx((x, z), abs=1e-6)
@@ -395,23 +453,16 @@ def square(side_m: float, per_side: int) -> list:
     points = []
     for index, (x0, z0) in enumerate(corners):
         x1, z1 = corners[(index + 1) % 4]
-        points += [{"x_m": x0 + (x1 - x0) * step / per_side, "z_m": z0 + (z1 - z0) * step / per_side} for step in range(per_side)]
+        points += [P(x0 + (x1 - x0) * step / per_side, z0 + (z1 - z0) * step / per_side) for step in range(per_side)]
     return points
 
 
-def changed(**values) -> dict:
-    entry = loop_entry()
-    entry.update(values)
-    return entry
-
-
-def test_track_shape_problems_are_none_for_the_shipped_entry():
-    assert track.shape_problems(loop_entry()) == []
-    # 半径100 mの円（左回りと、右回り）も通る。
-    circle = [{"x_m": 100.0 * math.cos(2.0 * math.pi * index / 40), "z_m": 100.0 * math.sin(2.0 * math.pi * index / 40)} for index in range(40)]
-    assert track.shape_problems(changed(control_points=circle)) == []
-    assert track.shape_problems(changed(control_points=circle[::-1])) == []
-    assert track.build_track(changed(control_points=circle[::-1])).turning == pytest.approx(-2.0 * math.pi, abs=1e-9)
+def test_track_shape_problems_are_none_for_the_shipped_entries():
+    assert track.shape_problems(loop_entry()) == [] and track.shape_problems(akane_entry()) == []
+    # 半径160 mの円（左回りと、右回り）も通る。
+    assert track.shape_problems(changed(control_points=circle(160.0))) == []
+    assert track.shape_problems(changed(control_points=circle(160.0)[::-1])) == []
+    assert track.build_track(changed(control_points=circle(160.0)[::-1])).turning == pytest.approx(-2.0 * math.pi, abs=1e-9)
 
 
 def test_track_shape_check_stops_at_a_degenerate_loop_before_it_builds_the_table():
@@ -425,7 +476,7 @@ def test_track_shape_check_stops_at_a_degenerate_loop_before_it_builds_the_table
         (("control_points", 72), "this point and the next are 0.000 m apart (at least 0.5; do not repeat the first point at the end)")
     ]
     # 全部が同じ点。どの間隔も、問題。表を作る計算（0で割る）には、進まない。
-    same = [{"x_m": 5.0, "z_m": 5.0} for _ in range(6)]
+    same = [P(5.0, 5.0) for _ in range(6)]
     assert [path for path, _ in track.shape_problems(changed(control_points=same))] == [("control_points", index) for index in range(6)]
     # 短すぎる輪と、長すぎる輪。
     assert track.shape_problems(changed(control_points=square(1.0, 1))) == [(("control_points",), "the loop is 4.0 m long (must be 16.0..20000.0)")]
@@ -441,18 +492,16 @@ def test_track_shape_check_finds_a_loop_that_is_not_closed():
 
 def test_track_shape_check_finds_a_figure_of_eight():
     # 8の字。1周の向きの変化が、0になる。
-    points = [
-        {"x_m": 60.0 * math.sin(2.0 * math.pi * index / 48), "z_m": 30.0 * math.sin(4.0 * math.pi * index / 48)}
-        for index in range(48)
-    ]
+    points = [P(60.0 * math.sin(2.0 * math.pi * index / 48), 30.0 * math.sin(4.0 * math.pi * index / 48)) for index in range(48)]
     problems = track.shape_problems(changed(control_points=points, grass_m=0.0, width_m=4.0))
     assert len(problems) == 1 and problems[0][0] == ("control_points",) and problems[0][1].startswith("not one closed loop: the heading turns ")
 
 
 def test_track_shape_check_finds_a_radius_that_is_too_small_and_an_inner_wall_that_folds():
     # 小さな四角。角の半径が、最小半径（8 m）より小さい。内側の壁（14 m）も、曲率の中心を越える。
-    problems = track.shape_problems(changed(control_points=square(30.0, 3)))
-    assert [path for path, _ in problems] == [("control_points",), ("control_points",)]
+    # ラインや通過点は、この小さい輪の外なので、その問題も並ぶ。ここでは、形の問題だけを見る。
+    problems = [problem for problem in track.shape_problems(changed(control_points=square(30.0, 3))) if problem[0][0] == "control_points"]
+    assert [path for path, _ in problems] == [("control_points",), ("control_points",)]  # 折り返した壁は、必ず交わるので、自己交差の行は出さない
     assert problems[0][1].startswith("radius ") and problems[0][1].endswith("(at least 8.0)")
     assert problems[1][1].startswith("the inner wall (14.0 m from the centre line) folds over at s=")
     # 実物の形のまま、芝を広げる。半径は足りているが、内側の壁（幅の半分6 m＋芝34 m）が、半径45 mに近すぎる。
@@ -461,21 +510,210 @@ def test_track_shape_check_finds_a_radius_that_is_too_small_and_an_inner_wall_th
     assert track.shape_problems(changed(grass_m=30.0)) == []  # 1 − 36/45 は、線（0.15）より大きい
 
 
-def test_track_shape_check_finds_a_start_that_is_off_the_asphalt_or_beyond_the_lap():
-    def start(s_m: float, lateral_m: float) -> list:
-        return track.shape_problems(changed(start={"s_m": s_m, "lateral_m": lateral_m}))
+def test_track_shape_check_finds_a_grade_that_is_too_steep():
+    # 平らなコースの、制御点1つだけを、持ち上げる。上りと下りの、どちらかが線（0.12）を超える。
+    def bumped(height: float) -> list:
+        entry = loop_entry()
+        entry["control_points"][10]["y_m"] = height
+        return track.shape_problems(entry)  # 高さは、理想ラインの要約値に入らないので、焼き直しの行は出ない
 
-    assert start(60.0, 5.0) == [] and start(700.0, -5.0) == []
-    assert start(60.0, 5.5) == [(("start", "lateral_m"), "5.5 is not on the asphalt (half width 6.0 m, keep 1.0 m from the edge)")]
-    assert start(60.0, -9.0) == [(("start", "lateral_m"), "-9.0 is not on the asphalt (half width 6.0 m, keep 1.0 m from the edge)")]
-    assert start(800.0, 0.0) == [(("start", "s_m"), "800.0 is beyond the lap length 732.7 m")]
+    assert bumped(0.5) == [] and bumped(-0.5) == []
+    for height in (2.0, -2.0):
+        problems = bumped(height)
+        assert len(problems) == 1 and problems[0][0] == ("control_points",)
+        assert problems[0][1].startswith("grade ") and problems[0][1].endswith("(at most 0.12 either way)")
 
 
-# --- 仮の周回路の制御点を、式から作る補助（tools/claude/make_test_loop.py） ---
+def hairpin_moved(metres: float) -> dict:
+    """アカネ・ショートの、2つ目のヘアピン（T7）の制御点を、入る道の向きへ metres 動かしたもの（脚が延びる）。"""
+    entry, course = akane_entry(), akane()
+    corner = next(row for row in entry["corners"] if row["name"] == "T7")
+    heading = course.pose_at(corner["from_s_m"] - 5.0)[2]
+    for point in entry["control_points"]:
+        found = course.query(point["x_m"], point["z_m"])
+        if corner["from_s_m"] - 1.0 <= found.s <= corner["to_s_m"] + 1.0 and abs(found.lateral) < 0.5:
+            point["x_m"] += metres * math.cos(heading)
+            point["z_m"] += metres * math.sin(heading)
+    return with_digest(entry)
+
+
+def test_track_shape_check_finds_a_centre_line_that_crosses_itself():
+    # ヘアピンの脚を延ばして、メインストレートを横切らせる。1周の向きの変化は変わらないので、8の字の検査では拾えない。
+    entry = hairpin_moved(90.0)
+    assert Track(entry).turning == pytest.approx(-2.0 * math.pi, abs=1e-6)
+    problems = [message for path, message in track.shape_problems(entry) if path == ("control_points",)]
+    assert len(problems) == 1 and problems[0].startswith("the centre line at s=") and " crosses the centre line at s=" in problems[0]
+
+
+def test_track_shape_check_finds_run_off_areas_that_overlap():
+    # ヘアピン（T4）へ入る直線の、右の路肩を広げる。戻る道が、右へ約32 mの所を走っているので、壁が、向こうの道にかかる。
+    def widened(gravel_m: float) -> list:
+        entry = akane_entry()
+        entry["sides"].append({"side": "R", "from_s_m": 532.7, "to_s_m": 581.7, "kerb_m": 0.0, "grass_m": 4.0, "gravel_m": gravel_m})
+        return track.shape_problems(with_digest(entry))
+
+    assert widened(2.0) == []
+    problems = widened(30.0)
+    assert len(problems) == 1 and problems[0][0] == ("control_points",)
+    assert " crosses the " in problems[0][1] and "wall at s=" in problems[0][1] and problems[0][1].endswith(" (the run-off areas overlap)")
+
+
+def test_track_shape_check_finds_a_line_and_grid_slots_in_bad_places():
+    def places(line_s=66.0, **grid) -> list:
+        entry = loop_entry()
+        entry["line"]["s_m"] = line_s
+        entry["grid"].update(grid)
+        return [problem for problem in track.shape_problems(entry) if problem[0][0] != "checkpoints_s_m"]
+
+    assert places(lateral_m=5.0) == [] and places(lateral_m=5.0, pole_side="R", slots=6) == []
+    want = [(("grid", "lateral_m"), "slot 0, 5.5 m from the centre line, is not on the asphalt (half width 6.0 m, keep 1.0 m from the edge)")]
+    assert places(lateral_m=5.5) == places(lateral_m=5.5, pole_side="R") == places(lateral_m=5.5, slots=6) == want  # 6つとも外でも、1件
+    assert places(line_s=800.0) == [(("line", "s_m"), "800.0 is beyond the lap length 732.7 m")]
+    # コーナーの途中には、枠を置かない。枠0は直線の上でも、後ろの枠が、コーナーに入れば、挙げる（1つ目の半円の終わりは、s = 366.4）。
+    assert places(line_s=290.0) == [(("grid",), "slot 0 at s=284 m is on a curve (radius 45 m, at least 150.0)")]
+    assert places(line_s=390.0) == []
+    behind = places(line_s=390.0, slots=6)
+    assert len(behind) == 1 and behind[0][0] == ("grid",) and behind[0][1].startswith("slot 4 at s=356 m is on a curve (radius ")
+    # ラインより手前が、表の頭（s = 0）をまたいでも、折り返して見る。
+    assert places(line_s=3.0) == []  # 枠0は s = 729.7。2つ目の半円の緩和区間の終わりで、半径は約400 m
+    assert places(line_s=3.0, slots=2)[0][1].startswith("slot 1 at s=723 m is on a curve (radius ")
+
+
+def test_track_shape_check_finds_checkpoints_in_bad_places():
+    def checkpoints(*places: float, line_s: float = 66.0) -> list:
+        return track.shape_problems(changed(checkpoints_s_m=list(places), line={"s_m": line_s}))
+
+    good = " (must be more than 20.0 m and less than half a lap)"
+    assert checkpoints(250.0, 430.0, 610.0) == [] and checkpoints(300.0, 600.0) == [] and checkpoints(300.0, 600.0, 10.0) == []  # 表の頭を越えても、ラインの後の順
+    # 順が違う。隣との間が狭い。半周以上あく。最後の通過点から、ラインまで。
+    assert checkpoints(430.0, 250.0, 610.0) == [(("checkpoints_s_m", 1), f"checkpoint 1 comes -180.0 m after checkpoint 0{good}")]
+    assert checkpoints(80.0, 400.0) == [(("checkpoints_s_m", 0), f"checkpoint 0 comes 14.0 m after the line{good}"), (("checkpoints_s_m", 1), f"the line comes 398.7 m after checkpoint 1{good}")]
+    assert checkpoints(250.0, 260.0, 600.0) == [(("checkpoints_s_m", 1), f"checkpoint 1 comes 10.0 m after checkpoint 0{good}")]
+    assert checkpoints(100.0, 500.0) == [(("checkpoints_s_m", 1), f"checkpoint 1 comes 400.0 m after checkpoint 0{good}")]
+    assert checkpoints(300.0, 600.0, 60.0) == [(("checkpoints_s_m", 2), f"the line comes 6.0 m after checkpoint 2{good}")]
+    assert checkpoints(250.0, 430.0, 733.0) == [(("checkpoints_s_m", 2), "733.0 is beyond the lap length 732.7 m")]
+
+
+def test_track_shape_check_finds_side_runs_and_corners_in_bad_places():
+    def run(start: float, end: float) -> dict:
+        return {"side": "L", "from_s_m": start, "to_s_m": end, "kerb_m": 1.0, "grass_m": 3.0, "gravel_m": 0.0}
+
+    def corner(name: str, start: float, end: float) -> dict:
+        return {"name": name, "from_s_m": start, "to_s_m": end}
+
+    assert track.shape_problems(changed(sides=[run(700.0, 30.0), run(0.0, 732.7)])) == []  # 表の頭をまたぐ区間と、1周の全部
+    assert track.shape_problems(changed(sides=[run(10.0, 20.0), run(740.0, 750.0), run(700.0, 733.5)])) == [
+        (("sides", 1, "from_s_m"), "740.0 is beyond the lap length 732.7 m"), (("sides", 1, "to_s_m"), "750.0 is beyond the lap length 732.7 m"),
+        (("sides", 2, "to_s_m"), "733.5 is beyond the lap length 732.7 m"),
+    ]
+    # 表の点を1つも含まない区間は、黙って効かないので、問題にする。
+    assert track.shape_problems(changed(sides=[run(50.0, 50.0), run(50.5, 51.5)])) == [
+        (("sides", 0), "50.0..50.0 covers no point of the table"), (("sides", 1), "50.5..51.5 covers no point of the table"),
+    ]
+    assert track.shape_problems(changed(corners=[corner("C1", 200.0, 366.4), corner("C2", 900.0, 100.0), corner("C1", 5.0, 5.0)])) == [
+        (("corners", 1, "from_s_m"), "900.0 is beyond the lap length 732.7 m"), (("corners", 2), "5.0..5.0 covers no point of the table"),
+        (("corners", 2, "name"), "'C1' is already used"),
+    ]
+
+
+def test_track_shape_check_finds_an_ideal_line_that_is_stale_or_off_the_asphalt():
+    def ideal(entry: dict, **values) -> list:
+        entry["ideal"].update(values)
+        return track.shape_problems(entry)
+
+    digest = loop_entry()["ideal"]["shape_digest"]
+    # 形を少し変えただけの、古い理想ライン。全長は、ほとんど変わらない。
+    entry = loop_entry()
+    entry["control_points"][30]["width_m"] = 11.5
+    now = track.shape_digest(entry)
+    assert now != digest and Track(entry).length == loop().length
+    assert ideal(entry) == [
+        (("ideal", "shape_digest"), f"baked for another shape ({digest}, this shape gives {now}): re-bake the ideal line (tools/claude/ideal_bake.py)")
+    ]
+    # 点の間隔（全長 ÷ 点の数）が、2〜6 mの外。
+    assert ideal(loop_entry(), offsets_m=[0.0] * 123) == [] and ideal(loop_entry(), offsets_m=[0.0] * 366) == []
+    assert ideal(loop_entry(), offsets_m=[0.0] * 122) == [(("ideal", "offsets_m"), "122 points are 6.01 m apart (must be 2.0..6.0)")]
+    assert ideal(loop_entry(), offsets_m=[0.0] * 367) == [(("ideal", "offsets_m"), "367 points are 2.00 m apart (must be 2.0..6.0)")]
+    # 舗装の端から0.5 m以上、内側。外の点は、全部挙げる。
+    offsets = [0.0] * 183
+    offsets[0], offsets[7], offsets[9], offsets[182] = 5.5, 5.6, -5.6, -9.0
+    off = "is not on the asphalt (half width 6.0 m, keep 0.5 m from the edge)"
+    assert ideal(loop_entry(), offsets_m=offsets) == [(("ideal", "offsets_m", 7), f"5.6 {off}"), (("ideal", "offsets_m", 9), f"-5.6 {off}"), (("ideal", "offsets_m", 182), f"-9.0 {off}")]
+    # ほかの形の問題があれば、理想ラインの行は、混ざらない（形を壊すと、要約値も必ず変わる）。
+    entry = loop_entry()
+    entry["control_points"][10]["z_m"] = 8.0
+    assert track.shape_digest(entry) != digest
+    assert [path for path, _ in track.shape_problems(entry)] == [("control_points",), ("control_points",)]
+
+
+def test_track_shape_digest_covers_what_the_ideal_line_depends_on_and_nothing_else():
+    base = track.shape_digest(akane_entry())
+    assert base == akane_entry()["ideal"]["shape_digest"] and 0 <= base < 2 ** 32
+    assert track.shape_digest(loop_entry()) == loop_entry()["ideal"]["shape_digest"] != base
+
+    def after(change) -> int:
+        entry = akane_entry()
+        change(entry)
+        return track.shape_digest(entry)
+
+    changing = {
+        "x": lambda e: e["control_points"][40].update(x_m=e["control_points"][40]["x_m"] + 0.001),
+        "z": lambda e: e["control_points"][134].update(z_m=e["control_points"][134]["z_m"] - 0.001),
+        "width": lambda e: e["control_points"][0].update(width_m=12.001),
+        "the order of the points": lambda e: e["control_points"].reverse(),
+        "the default kerb": lambda e: e["sides_default"].update(kerb_m=0.001),
+        "the default grass": lambda e: e["sides_default"].update(grass_m=4.001),
+        "the default gravel": lambda e: e["sides_default"].update(gravel_m=0.001),
+        "the side of a run": lambda e: e["sides"][0].update(side="R"),
+        "the start of a run": lambda e: e["sides"][0].update(from_s_m=122.6),
+        "the end of a run": lambda e: e["sides"][29].update(to_s_m=92.6),
+        "the kerb of a run": lambda e: e["sides"][29].update(kerb_m=0.5),
+        "the grass of a run": lambda e: e["sides"][29].update(grass_m=1.6),
+        "the gravel of a run": lambda e: e["sides"][29].update(gravel_m=0.1),
+        "a run less": lambda e: e["sides"].pop(),
+        "the sample step": lambda e: e["table"].update(sample_step_m=2.001),
+        "the dense step": lambda e: e["table"].update(dense_step_m=0.251),
+    }
+    found = {name: after(change) for name, change in changing.items()}
+    assert base not in found.values() and len(set(found.values())) == len(found)
+    for change in (
+        lambda e: e["control_points"][40].update(y_m=9.0), lambda e: e["control_points"][40].update(bank_deg=-1.0), lambda e: e.update(name="X", id="x"),
+        lambda e: e["ideal"].update(margin_m=0.5, shape_digest=1, offsets_m=[]), lambda e: e["line"].update(s_m=9.0), lambda e: e["mesh"].update(step_m=5.0),
+        lambda e: e["corners"].pop(), lambda e: e["wall"].update(friction=0.1), lambda e: e["control_points"][0].update(x_m=0, z_m=0, width_m=12),  # 整数で書いても、同じ値
+    ):
+        assert after(change) == base
+
+
+# --- コースのファイルを、寸法の式から作る補助（tools/claude/ の make_test_loop.py、make_akane.py、ideal_bake.py、track_file.py） ---
+def helper(name: str):
+    """作業の補助のモジュール（tools/claude/<name>.py）を読み込む。"""
+    if str(ROOT / "tools" / "claude") not in sys.path:
+        sys.path.append(str(ROOT / "tools" / "claude"))
+    return importlib.import_module(name)
+
+
+def test_track_files_are_the_ones_the_helpers_write():
+    # コースのファイルは、手で書かない。寸法から作った文（理想ラインの計算も含む）と、全部同じ。
+    make_akane, make_test_loop, track_file = helper("make_akane"), helper("make_test_loop"), helper("track_file")
+    loop_made = make_test_loop.loop_entry()
+    pack_made = {**loop_made, "_notes": make_test_loop.PACK_NOTES, "id": "wide_test_loop", "name": "M" * 14}
+    for path, made in ((make_akane.AKANE_JSON, make_akane.akane_entry()), (make_test_loop.LOOP_JSON, loop_made), (make_test_loop.PACK_LOOP_JSON, pack_made)):
+        text = track_file.text_of(made)
+        assert (ROOT / path).read_text(encoding="utf-8") == text, path
+        assert json.loads(text) == made
+        assert not re.search(r"-0\.0(?!\d)", text)  # −0.0 を書かない
+        # 書く形：上の鍵は1行に1つ。制御点、路肩の区間、コーナーは、1行に1件。横のずれは、1行に20個。
+        lines = text.splitlines()
+        assert sum(line.startswith("    {") for line in lines) == len(made["control_points"]) + len(made["sides"]) + len(made["corners"])
+        assert [line.split('"')[1] for line in lines if line.startswith('  "')] == list(made)
+        rows = lines[next(index for index, line in enumerate(lines) if '"offsets_m": [' in line) + 1:lines.index("  ]},")]
+        counts = [len(row.strip().rstrip(",").split(", ")) for row in rows]
+        assert counts[:-1] == [20] * (len(rows) - 1) and sum(counts) == len(made["ideal"]["offsets_m"])
+
+
 def test_track_control_points_of_the_test_loop_are_the_ones_the_formula_gives():
     # 定義データの制御点は、手で書かない。寸法（直線、半径、緩和区間）から作った点と、同じ。試験用データのコースも、同じ点。
-    sys.path.append(str(ROOT / "tools" / "claude"))
-    import make_test_loop
+    make_test_loop = helper("make_test_loop")
 
     points, (gap_m, gap_rad), length = make_test_loop.control_points()
     assert points == loop_entry()["control_points"]
@@ -484,9 +722,7 @@ def test_track_control_points_of_the_test_loop_are_the_ones_the_formula_gives():
     assert (make_test_loop.STRAIGHT_M, make_test_loop.RADIUS_M, make_test_loop.TRANSITION_M) == (STRAIGHT_M, RADIUS_M, TRANSITION_M)
     assert length == pytest.approx(LAP_M) and loop().length == pytest.approx(length, abs=0.05)
     assert all(type(point["x_m"]) is float and type(point["z_m"]) is float for point in points)
-    assert not [point for point in points if str(point["x_m"]).startswith("-0.0") and point["x_m"] == 0.0]  # −0.0 を書かない
-    lines = make_test_loop.lines_of(points)
-    assert lines[0] == '    {"x_m": 0.0, "z_m": 0.0},' and lines[-1] == '    {"x_m": -12.494, "z_m": 0.289}' and len(lines) == 72
+    assert points[0] == P(0.0, 0.0) and points[-1] == P(-12.494, 0.289)  # 平ら、幅12 m
     # 緩和区間は、向きの変化が、円弧へなめらかにつながる（区切りの所で、同じ値）。
     for edge in (make_test_loop.TRANSITION_M, make_test_loop.arc_length() - make_test_loop.TRANSITION_M):
         assert make_test_loop.arc_heading(edge - 1e-9) == pytest.approx(make_test_loop.arc_heading(edge + 1e-9), abs=1e-9)
@@ -494,7 +730,7 @@ def test_track_control_points_of_the_test_loop_are_the_ones_the_formula_gives():
 
 
 def test_track_shape_problems_come_as_key_paths_and_texts():
-    for entry in (changed(control_points=square(30.0, 3)), changed(start={"s_m": 800.0, "lateral_m": 9.0}), changed(control_points=[])):
+    for entry in (changed(control_points=square(30.0, 3)), changed(line={"s_m": 800.0}), changed(control_points=[]), {**loop_entry(), "sides": akane_entry()["sides"]}):
         problems = track.shape_problems(entry)
         assert problems and all(type(path) is tuple and type(message) is str and message for path, message in problems)
 
@@ -669,19 +905,55 @@ def test_track_mesh_is_the_same_for_the_same_entry_and_follows_the_sizes():
 
 
 def test_track_mesh_leaves_the_grass_out_when_the_walls_stand_on_the_edge_of_the_asphalt():
-    entry = loop_entry()
-    entry["grass_m"] = 0.0
-    chunks = Track(entry).mesh_chunks()
+    chunks = Track(changed(grass_m=0.0)).mesh_chunks()
     assert all([part.name for part in chunk.parts] == ["road", "line", "wall"] for chunk in chunks)  # つぶれた三角形を出さない
     assert sum(chunk.triangle_count for chunk in chunks) == MESH_SEGMENTS * (MESH_TRIANGLES_PER_SEGMENT - 4)
+
+
+def assert_no_flat_triangle(chunks) -> None:
+    """どの三角形も、つぶれていない（面積が、0より大きい）。地面の部品は、上を向く。"""
+    from cp_core.mesh import face_normal
+
+    for name in track.MESH_PARTS:
+        for vertices, triangle in mesh_triangles(chunks, name):
+            nx, ny, nz = face_normal(vertices, triangle)
+            assert math.sqrt(nx * nx + ny * ny + nz * nz) > 0.01 and (name == "wall" or ny > 0.01), (name, triangle)
+
+
+def test_track_mesh_where_the_grass_ends_has_no_flat_triangle():
+    # 芝が、右の側の、直線の途中（s = 60〜140）だけにあるコース。帯の始まりと終わりの断面では、帯の幅が0になる。
+    run = {"side": "R", "from_s_m": 60.0, "to_s_m": 140.0, "kerb_m": 0.0, "grass_m": 8.0, "gravel_m": 0.0}
+    chunks = Track(changed(grass_m=0.0, sides=[run])).mesh_chunks()
+    assert_no_flat_triangle(chunks)
+    grass = [triangle for _, triangle in mesh_triangles(chunks, "grass")]
+    assert len(grass) % 2 == 0 and 2 * 80 // 4 <= len(grass) <= 2 * (80 // 4 + 3)  # 約80 mぶん。両端は、三角形1つずつ
+    assert sum(1 for vertices, triangle in mesh_triangles(chunks, "grass") if len({round(vertices[index][2], 6) for index in triangle}) == 1) == 0
+
+
+def test_track_mesh_of_the_real_course_follows_the_width_and_the_walls():
+    # 幅と壁が、場所で変わるコース。高さは、まだ描かない（0のまま）。縁石とグラベルの所も、いまは芝の部品。
+    course = akane()
+    chunks = course.mesh_chunks()
+    assert_no_flat_triangle(chunks)
+    assert len(chunks) == 30 and sum(chunk.triangle_count for chunk in chunks) == 450 * MESH_TRIANGLES_PER_SEGMENT == 9000
+    for chunk in chunks:
+        hint = None
+        for part in chunk.parts:
+            for x, height, z in part.vertices:
+                found = course.query(x, z, hint)
+                hint = found.index
+                side = found.wall_left if found.lateral > 0.0 else found.wall_right
+                if part.name == "wall":
+                    assert abs(found.lateral) == pytest.approx(side, abs=0.05) and height in (0.0, MESH_WALL_HEIGHT_M)
+                else:
+                    assert height == 0.0 and abs(found.lateral) <= (side if part.name == "grass" else found.half_left) + 0.05
 
 
 def test_track_mesh_of_a_clockwise_loop_faces_the_same_way():
     # 右回りのコースでも、路面は上、壁はコースの側を向く（回る向きで、面が裏返らない）。
     from cp_core.mesh import face_normal
 
-    circle = [{"x_m": 100.0 * math.cos(2.0 * math.pi * index / 40), "z_m": 100.0 * math.sin(2.0 * math.pi * index / 40)} for index in range(40)]
-    course = Track(changed(control_points=circle[::-1], start={"s_m": 0.0, "lateral_m": 0.0}))
+    course = Track(changed(control_points=circle(100.0)[::-1]))
     assert course.turning < 0.0
     chunks = course.mesh_chunks()
     assert all(face_normal(vertices, triangle)[1] > 0.01 for vertices, triangle in mesh_triangles(chunks, "road"))
@@ -692,3 +964,230 @@ def test_track_mesh_of_a_clockwise_loop_faces_the_same_way():
         # 円の中心（原点）から見て、外の壁は内を、内の壁は外を向く＝半径100 mの中心線の側。
         outwards = middle_x * nx + middle_z * nz
         assert (outwards < 0.0) == (math.hypot(middle_x, middle_z) > 100.0)
+
+
+# --- アカネ・ショート（高さ、幅、バンク、路肩が、場所で変わるコース） ---
+@functools.cache
+def prototype():
+    """設計時の試作（spikes/track/）の、アカネ・ショートの (JSONの中身, 表)。試作は、出荷物の外。読むだけで、直さない。"""
+    spec = importlib.util.spec_from_file_location("spike_track", ROOT / "spikes" / "track" / "track.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    path = ROOT / "spikes" / "track" / "akane_short.json"
+    return json.loads(path.read_text(encoding="utf-8")), module.load_track(str(path))
+
+
+def corner_span(name: str) -> tuple:
+    row = next(row for row in akane_entry()["corners"] if row["name"] == name)
+    return row["from_s_m"], row["to_s_m"]
+
+
+def test_track_akane_short_has_the_designed_size():
+    course = akane()
+    assert course.track_id == "akane_short" and course.length == pytest.approx(1800.0, abs=0.5) and course.n == 900
+    assert course.turning == pytest.approx(-2.0 * math.pi, abs=1e-9)  # 右回り
+    curvatures = [course.sample(index)[3] for index in range(course.n)]
+    tightest = max(range(course.n), key=lambda index: abs(curvatures[index]))
+    assert 1.0 / abs(curvatures[tightest]) == pytest.approx(14.97, abs=0.1)
+    start, end = corner_span("T7")
+    assert start < tightest * course.ds < end and curvatures[tightest] > 0.0  # いちばんきついのは、左のヘアピン
+    heights = [course.height_at(index * course.ds) for index in range(course.n)]
+    assert (min(heights), max(heights)) == pytest.approx((0.05, 5.30), abs=0.01)
+    grades = [course.query(*course.pose_at(index * course.ds)[:2], index).grade for index in range(course.n)]
+    assert 0.013 < max(abs(grade) for grade in grades) <= 0.014
+    assert {round(2.0 * course.sample(index)[4], 3) for index in range(course.n)} >= {10.5, 12.0}
+    assert all(10.5 - 1e-9 <= 2.0 * course.sample(index)[4] <= 12.0 + 1e-9 for index in range(course.n))
+    # コーナーは9つ。範囲の真ん中の向きと、半径（部品の並びの寸法）。
+    radius = {"T1": -68.0, "T2": 50.0, "T3": -80.0, "T4": -16.0, "T5": 110.0, "T6": -50.0, "T7": 15.0, "T8": -58.0, "T9": -72.0}
+    assert [row["name"] for row in akane_entry()["corners"]] == list(radius)
+    for name, want in radius.items():
+        start, end = corner_span(name)
+        assert 1.0 / curvatures[round(0.5 * (start + end) / course.ds)] == pytest.approx(want, rel=0.02), name
+        assert 1.0 - max(abs(value) for value in curvatures[int(start / course.ds):int(end / course.ds)]) * abs(want) == pytest.approx(0.0, abs=0.01), name
+
+
+def test_track_akane_short_control_points_and_run_off_edges_are_the_ones_of_the_prototype():
+    raw, old = prototype()
+    entry, course = akane_entry(), akane()
+    names = {"x_m": "x", "z_m": "z", "y_m": "y", "width_m": "width", "bank_deg": "bank_deg"}
+    assert len(entry["control_points"]) == len(raw["control_points"]) == 135
+    for point, before in zip(entry["control_points"], raw["control_points"]):
+        assert [point[key] for key in names] == pytest.approx([before[key] for key in names.values()], abs=0.0011)
+    assert [(row["name"], row["from_s_m"], row["to_s_m"]) for row in entry["corners"]] == [(row["name"], row["s0"], row["s1"]) for row in raw["corners"]]
+    assert entry["checkpoints_s_m"] == raw["checkpoints"] and len(entry["sides"]) == 30 and len(raw["sides"]) == 28
+    # 路肩は、試作の28件の、欠けた鍵を埋めて、30件にした。表の点ごとの、縁石の端、芝の端、壁の位置が、同じ。
+    assert old.n == course.n and old.length == pytest.approx(course.length, abs=1e-3)
+    for index in range(course.n):
+        s = index * course.ds
+        for side in track.SIDES:
+            assert course.side_at(s, side) == pytest.approx([column[index] for column in old._band[side]], abs=1e-3), (s, side)
+        assert course.sample(index)[:5] == pytest.approx((old._x[index], old._z[index], old._h[index], old._k[index], old._half[index]), abs=1e-3)
+        assert course.height_at(s, 4.0) == pytest.approx(old._y[index] + 4.0 * old._bank[index], abs=1e-3)
+    # 理想ラインも、試作と同じ計算で、同じ値になる。
+    assert entry["ideal"]["offsets_m"] == pytest.approx(raw["ideal"]["d"], abs=2e-3) and entry["ideal"]["margin_m"] == raw["ideal"]["margin"]
+
+
+def test_track_akane_short_query_and_pose_are_the_inverse_of_each_other_everywhere():
+    # コースの全部で、位置 → 照会 → 位置。壁から壁まで。前回の区間は、数区間ずれた番号（走っている間の、ふつうの形）。
+    course, rand = akane(), random.Random(20261222)
+    for _ in range(20000):
+        s = rand.uniform(0.0, course.length)
+        lateral = rand.uniform(-course.side_at(s, "R")[2], course.side_at(s, "L")[2])
+        x, z, heading = course.pose_at(s, lateral)
+        found = course.query(x, z, int(s / course.ds) + rand.randint(-6, 6))
+        back_x, back_z, _ = course.pose_at(found.s, found.lateral)
+        assert math.hypot(back_x - x, back_z - z) <= 0.01 and lap_gap(course, found.s, s) <= 0.01 and abs(found.lateral - lateral) <= 0.01, (s, lateral)
+        assert found.requeried is False and math.cos(found.heading - heading) > 1.0 - 1e-6
+        assert found.height == pytest.approx(course.height_at(s, lateral), abs=0.01)
+        assert found.surface == course.surface_at(found.s, found.lateral)
+    # 舗装の上なら、前回の区間が無くても、同じ道の上の答え。
+    for _ in range(1000):
+        s = rand.uniform(0.0, course.length)
+        lateral = rand.uniform(-5.2, 5.2)
+        assert lap_gap(course, course.query(*course.pose_at(s, lateral)[:2]).s, s) <= 0.01, (s, lateral)
+
+
+def test_track_akane_short_query_stays_on_its_own_leg_at_the_hairpins():
+    # ヘアピンの、入る道と出る道は、すぐ隣を走る。内側の壁の所の点を、それぞれの道の区間を前回の区間として引く。隣の道へ飛ばない。
+    course = akane()
+    for name, inside in (("T4", "R"), ("T7", "L")):
+        start, end = corner_span(name)
+        sign = 1.0 if inside == "L" else -1.0
+        for back in (5.0, 15.0, 30.0, 45.0):
+            before, after = start - back, end + back
+            for s, other in ((before, after), (after, before)):
+                x, z, _ = course.pose_at(s, sign * course.side_at(s, inside)[2])
+                here = course.query(x, z, int(s / course.ds))
+                assert here.requeried is False and here.s == pytest.approx(s, abs=0.05), (name, s)
+                there = course.query(x, z, int(other / course.ds))
+                assert there.requeried or lap_gap(course, there.s, other) <= track.QUERY_MAX_WALK * course.ds + 2.0, (name, s)
+
+
+@pytest.mark.parametrize("where", ["left wall", "right wall", "zigzag"])
+def test_track_akane_short_query_follows_the_walls_without_requerying(where):
+    # 毎秒60 mで、壁に沿って1周する。前回の区間から歩いて届き、取り直さない。コースに沿った距離は、飛ばない。
+    course, hint, previous = akane(), None, 0.0
+    for index in range(int(course.length) + 5):
+        s = index * 1.0
+        left, right = course.side_at(s, "L")[2], -course.side_at(s, "R")[2]
+        lateral = left if where == "left wall" else right if where == "right wall" else left if index // 4 % 2 else right
+        found = course.query(*course.pose_at(s, lateral)[:2], hint)
+        assert found.requeried is False and lap_gap(course, found.s, s) < 0.01 and found.lateral == pytest.approx(lateral, abs=0.01)
+        assert index == 0 or lap_gap(course, found.s, previous) < 1.1
+        hint, previous = found.index, found.s
+
+
+def test_track_surfaces_run_from_the_asphalt_out_to_the_wall():
+    # T1の外側（左）の、出口の側。舗装 → 縁石1 m → 芝1.5 m → グラベル10 m → 壁。内側（右）は、縁石1 m → 芝3 m → 壁。
+    course = akane()
+    half = course.query(*course.pose_at(280.0)[:2]).half_left
+    assert half == pytest.approx(5.75, abs=0.1)
+    assert course.side_at(280.0, "L") == pytest.approx((half + 1.0, half + 2.5, half + 12.5)) and course.side_at(280.0, "R") == pytest.approx((half + 1.0, half + 4.0, half + 4.0))
+
+    def bands(sign: float) -> list:
+        """中心線から外へ、5 cmずつ（境のちょうど上は、避ける）。(種類, 始まる所) の並び。照会の答えも、同じ。"""
+        found = []
+        for step in range(400):
+            reach = step * 0.05 + 0.013
+            name = course.surface_at(280.0, sign * reach)
+            assert course.query(*course.pose_at(280.0, sign * reach)[:2], 140).surface == name, sign * reach
+            if not found or found[-1][0] != name:
+                found.append((name, reach))
+        return found
+
+    left, right = bands(1.0), bands(-1.0)
+    assert [name for name, _ in left] == ["asphalt", "kerb", "grass", "gravel"]  # 壁の外も、いちばん外の帯の種類
+    assert [edge for _, edge in left] == pytest.approx([0.0, half, half + 1.0, half + 2.5], abs=0.051)
+    assert [name for name, _ in right] == ["asphalt", "kerb", "grass"] and [edge for _, edge in right] == pytest.approx([0.0, half, half + 1.0], abs=0.051)
+    # 1周で折り返す。グラベルの幅が0.05 m以下なら、芝。
+    assert course.surface_at(280.0 + course.length, 9.0) == course.surface_at(280.0 - course.length, 9.0) == course.surface_at(280.0, 9.0) == "gravel"
+    for gravel, want in ((0.04, "grass"), (0.06, "gravel")):
+        narrow = track.build_track(changed(sides_default={"kerb_m": 0.0, "grass_m": 2.0, "gravel_m": gravel}))
+        assert narrow.surface_at(100.0, 8.5) == narrow.query(100.0, 8.5).surface == want
+    with pytest.raises(ValueError):
+        course.side_at(0.0, "left")
+
+
+def test_track_side_runs_are_painted_in_order_and_tapered():
+    def run(side: str, start: float, end: float, *widths: float) -> dict:
+        return {"side": side, "from_s_m": start, "to_s_m": end, **dict(zip(track.SIDE_BANDS, widths))}
+
+    course = track.build_track(changed(sides=[run("L", 60.0, 140.0, 1.0, 3.0, 6.0), run("L", 100.0, 160.0, 0.0, 5.0, 0.0), run("R", 700.0, 30.0, 0.5, 2.0, 0.0)]))
+    assert course.side_at(80.0, "L") == pytest.approx((7.0, 10.0, 16.0)) and course.side_at(120.0, "L") == pytest.approx((6.0, 11.0, 11.0))  # 後の指定が勝つ
+    assert course.side_at(80.0, "R") == course.side_at(200.0, "L") == (6.0, 14.0, 14.0)  # 指定の無い所は、既定の幅。反対の側は、変わらない
+    for s in (706.0, 732.0, 0.0, 5.0, 24.0):
+        assert course.side_at(s, "R") == pytest.approx((6.5, 8.5, 8.5))  # 表の頭をまたぐ区間（両端の近くは、なだらかに変わる）
+    # 境目は、前後2点の移動平均で、なだらかにつなぐ。区間の頭（s = 60 の点）では、5点のうち3点が、新しい幅。
+    walls = [course.side_at(index * course.ds, "L")[2] for index in range(27, 34)]
+    assert walls == pytest.approx([14.0, 14.4, 14.8, 15.2, 15.6, 16.0, 16.0])
+    assert max(abs(a - b) for a, b in zip(walls, walls[1:])) < 0.5
+
+
+def test_track_grid_slots_stand_behind_the_line_on_alternate_sides():
+    course = akane()
+    assert course.line_s == 0.0 and course.grid_slots == 6
+    for k in range(6):
+        x, z, heading = course.slot_pose(k)
+        assert (x, z, heading) == pytest.approx((-6.0 - 7.0 * k, 2.6 if k % 2 == 0 else -2.6, 0.0), abs=1e-3)  # ラインの手前。枠0は、左
+        found = course.query(x, z)
+        assert lap_gap(course, found.s, -6.0 - 7.0 * k) < 1e-3 and found.surface == SURFACE_ASPHALT
+    assert course.start_pose() == course.slot_pose(0)
+    for k in (-1, 6):
+        with pytest.raises(IndexError):
+            course.slot_pose(k)
+    right = akane_entry()
+    right["grid"]["pole_side"] = "R"
+    assert Track(right).slot_pose(0)[1] == pytest.approx(-2.6, abs=1e-3)
+
+
+def test_track_height_follows_the_bank_and_the_left_edge_is_higher_in_a_right_turn():
+    course = akane()
+    middle = {name: 0.5 * sum(corner_span(name)) for name in ("T1", "T7")}
+    for name, bank_deg in (("T1", 2.0), ("T7", -3.0)):  # 右コーナーで、左の縁が高い（内へ傾く）。左コーナーは、逆
+        s = middle[name]
+        slope = math.tan(math.radians(bank_deg))
+        assert course.height_at(s, 5.0) - course.height_at(s) == pytest.approx(5.0 * slope, abs=1e-6)
+        found = course.query(*course.pose_at(s, 5.0)[:2])
+        assert found.bank_slope == pytest.approx(slope, abs=1e-6) and found.height == pytest.approx(course.height_at(s, 5.0), abs=1e-6)
+    assert course.height_at(middle["T1"] + course.length, 1.0) == pytest.approx(course.height_at(middle["T1"], 1.0), abs=1e-9)
+
+
+def test_track_slopes_seen_from_the_car_match_the_heights_around_it():
+    # 傾きを、まわりの高さの差（照会の高さの、数値の微分）と照らす。壁から壁まで、車の向きは、いろいろ。
+    course, rand, step = akane(), random.Random(7), 0.2
+    worst = {"asphalt": 0.0, "run-off": 0.0}
+    for _ in range(4000):
+        s = rand.uniform(0.0, course.length)
+        half = course.sample(int(s / course.ds))[4]
+        lateral = rand.uniform(0.5 - course.side_at(s, "R")[2], course.side_at(s, "L")[2] - 0.5)
+        x, z, _ = course.pose_at(s, lateral)
+        heading = rand.uniform(-math.pi, math.pi)
+        found = course.query(x, z, int(s / course.ds))
+        forward, sideways = course.slopes(found, heading)
+
+        def rise(angle: float) -> float:
+            """angle の向きへ進んだときの、高さの変化 ÷ 距離。"""
+            ahead, behind = (course.query(x + sign * step * math.cos(angle), z + sign * step * math.sin(angle), found.index).height for sign in (1.0, -1.0))
+            return (ahead - behind) / (2.0 * step)
+
+        gap = max(abs(forward - rise(heading)), abs(sideways - rise(heading + 0.5 * math.pi)))  # 前が高い、左が高い、が正
+        key = "asphalt" if abs(lateral) < half - step else "run-off"
+        worst[key] = max(worst[key], gap)
+    # 試作の実測は、舗装の上で0.0105、壁までの全部で0.031。バンクの変化の項を抜くと、0.046 と 0.128。
+    assert worst["asphalt"] < 0.02 and worst["run-off"] < 0.045, worst
+
+
+def test_track_slopes_of_a_plain_slope_and_a_flat_track():
+    # 向きごとの、符号。前が高い、左が高い、が正。
+    course, query = loop(), TrackQuery()
+    query.grade, query.bank_slope = 0.05, 0.02  # コースの向きに登り、左の縁が高い
+    for turn, want in ((0.0, (0.05, 0.02)), (90.0, (0.02, -0.05)), (180.0, (-0.05, -0.02)), (-90.0, (-0.02, 0.05))):
+        assert course.slopes(query, math.radians(turn)) == pytest.approx(want, abs=1e-12), turn
+    # 曲がりの内側では、同じ高さの差を、短い距離で登る。バンクの変化は、横のずれの分だけ、効く。
+    query.bank_slope, query.curvature, query.lateral = 0.0, 0.05, 10.0
+    assert course.slopes(query, 0.0)[0] == pytest.approx(0.05 / 0.5)
+    query.bank_rate = 0.001
+    assert course.slopes(query, 0.0)[0] == pytest.approx((0.05 + 0.01) / 0.5)
+    query.lateral = 20.0  # 曲率の中心の上（壁の内では、起きない）でも、0で割らない
+    assert math.isfinite(course.slopes(query, 0.0)[0])
+    assert course.slopes(course.query(100.0, 3.0), 1.0) == (0.0, 0.0)

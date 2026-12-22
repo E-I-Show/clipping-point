@@ -22,7 +22,8 @@ from test_screens import APP_PY, app_method, is_attribute_of, is_self_attribute,
 # 一時の置き場に置く項目。実物の項目を読んで作る（鍵が増えても、見本が、足りない鍵の問題を出さない）。
 CAR, TRACK, ASSIST, CAMERA, PALETTE = real_car(), real_loop(), real_assist(), real_camera(), real_palette()
 PACKS = ROOT / "testpacks"
-ONE_OF_EACH = {"cars": 1, "tracks": 1, "assists": 1, "cameras": 1, "palettes": 1}  # 出荷するデータの、表ごとの件数
+ONE_OF_EACH = {"cars": 1, "tracks": 1, "assists": 1, "cameras": 1, "palettes": 1}  # 一時の置き場（good_data）の、表ごとの件数
+SHIPPED = {**ONE_OF_EACH, "tracks": 2}  # 出荷するデータの、表ごとの件数（コースは、アカネ・ショートと、仮の周回路）
 # 表のファイルが1つも無いときに並ぶ行（表の定義の順）。
 ALL_MISSING = ["cars.json: missing file", "tracks/: no entry files", "assists.json: missing file", "cameras.json: missing file", "palettes.json: missing file"]
 
@@ -199,7 +200,7 @@ def test_data_files_real_directories_are_found_from_the_place_of_the_module():
 
 def test_data_files_real_shipped_data_loads_with_the_default_places():
     loaded = load({}, None)
-    assert loaded.warnings == () and loaded.pack is None and loaded.counts() == ONE_OF_EACH
+    assert loaded.warnings == () and loaded.pack is None and loaded.counts() == SHIPPED
 
 
 def test_data_files_every_real_pack_loads_on_top_of_the_shipped_data():
@@ -213,7 +214,7 @@ def test_data_files_every_real_pack_loads_on_top_of_the_shipped_data():
         assert set(plain.ids("cars")) <= set(loaded.ids("cars")) and set(plain.ids("tracks")) <= set(loaded.ids("tracks"))
     # extreme：車の名を14字に差し替え、14字の名の車を1台と、14字の名のコースを1本足す。
     extreme = load({PACK_ENV: "extreme"}, None)
-    assert extreme.counts() == {**ONE_OF_EACH, "cars": 2, "tracks": 2}  # 重ねなかった表（操作補正、カメラ、パレット）は、そのまま
+    assert extreme.counts() == {**SHIPPED, "cars": 2, "tracks": 3}  # 重ねなかった表（操作補正、カメラ、パレット）は、そのまま
     assert len(extreme.entry("cars", "kazane")["name"]) == 14 != len(plain.entry("cars", "kazane")["name"])
     added_cars = [ident for ident in extreme.ids("cars") if ident not in plain.ids("cars")]
     added_tracks = [ident for ident in extreme.ids("tracks") if ident not in plain.ids("tracks")]

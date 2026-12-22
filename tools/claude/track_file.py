@@ -1,0 +1,101 @@
+"""コースの定義データのファイル（tracks/<id>.json）を組み立てて、書く、照らす。作業用のスクリプト（単独では回さない）。
+
+使うのは make_akane.py と make_test_loop.py。2つのコースで同じ値（表の刻み、路面の種類、壁、メッシュの寸法）と、その注は、ここの1か所に持つ。
+ファイルの形：上の鍵は1行に1つ。_notes、control_points、sides、corners は1行に1件、ideal の offsets_m は1行に OFFSETS_PER_LINE 個。
+"""
+import argparse
+import json
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))  # tools/ を読めるようにする
+
+import ideal_bake  # noqa: E402
+from _common import FAIL, INCOMPLETE, OK, ROOT, finish  # noqa: E402
+
+TRACKS_DIR = "clipping_point/data/tracks"  # 出荷するコースのファイルの置き場（リポジトリの根から）
+NOTES_KEY = "_notes"
+ROWS_KEYS = ("control_points", "sides", "corners")  # 1行に1件で書く並び
+OFFSETS_PER_LINE = 20
+TABLE = {"sample_step_m": 2.0, "dense_step_m": 0.25}
+SURFACES = {
+    "asphalt": {"mu": 1.0, "roll_extra": 0.0, "bump": 0.0},
+    "kerb": {"mu": 0.92, "roll_extra": 0.0, "bump": 0.5},
+    "grass": {"mu": 0.55, "roll_extra": 0.03, "bump": 0.3},
+    "gravel": {"mu": 0.45, "roll_extra": 0.12, "bump": 0.5},
+}
+WALL = {"restitution": 0.15, "friction": 0.35}
+MESH = {"step_m": 4.0, "road_strips": 4, "line_m": 0.2, "wall_height_m": 0.9, "chunk_m": 60.0}
+COMMON_NOTES = {
+    "table": "仮の値：sample_step_m は、コースの表の刻みの目安。dense_step_m は、表にする前に、スプラインを細かく引く刻み。試作の値。段4で合わせる。",
+    "surfaces": "仮の値：路面の種類ごとの、摩擦係数（mu）、抵抗（roll_extra。転がり抵抗に足す係数で、輪の荷重に掛ける）、荒れ（bump。0〜1）。mu と bump は、試作の値。抵抗は、芝と、正本の「大きく減速」のグラベルに足した。グラベルの抵抗は、0.12 より大きくしない（後輪駆動の車が、グラベルで止まった所から、抜け出せなくなる）。roll_extra と bump は、段1の「車両モデル」の区切りで、世界が車へ渡してから効く。段4で合わせる。",
+    "wall": "仮の値：壁の反発（restitution）と、摩擦（friction）。試作の値。手触りは、確かめていない。段1の1回目の試走と、段4で合わせる。",
+    "mesh": "仮の値：メッシュ用の数値の寸法。描画用で、走りには効かない。step_m は、コースに沿った断面（コースを横切る線）の間隔の目安。road_strips は、路面を、幅の向きに割る数（約3 m×4 mの四角。設計の「カメラ近くで3 m角以下」に近い大きさ）。line_m は、舗装の端の白線の幅（舗装の、外側）。wall_height_m は、壁の高さ。chunk_m は、塊の長さの目安（設計の、約60 m）。縁石、グラベル、スタート線は、段1の「運転役と drive」の区切り、細かい版と粗い版の切り替えは「コースの描画」の区切りで足して、合わせる。",
+    "ideal": "仮の値：理想ライン。1周を等しく割った点の、横のずれ（offsets_m。左が正）。計算して焼いた値で、手で書き換えない（計算は tools/claude/ideal_bake.py）。margin_m は、舗装の端からの余裕（試作の値）。shape_digest は、焼いた時の、平面の形の要約値。形を変えたら、このファイルを作るスクリプトを --write で回して、焼き直す。段4で合わせる。",
+}
+
+
+def track_entry(*, notes: dict, ident: str, name: str, line_s: float, grid: dict, checkpoints: list, sides_default: dict, sides: list, corners: list, points: list) -> dict:
+    """コースの項目（頭に注を付けたもの）。鍵の順は、表の定義（cp_core/datadefs.py の TRACK_FIELDS）と同じ。理想ラインは、ここで焼く。"""
+    entry = {
+        "id": ident, "name": name, "data_version": 1, "layout": "forward", "table": TABLE, "surfaces": SURFACES, "wall": WALL,
+        "line": {"s_m": line_s}, "grid": grid, "checkpoints_s_m": checkpoints, "sides_default": sides_default, "sides": sides, "corners": corners,
+        "mesh": MESH, "ideal": None, "control_points": points,
+    }
+    entry["ideal"] = ideal_bake.bake(entry)
+    return {NOTES_KEY: {**notes, **COMMON_NOTES}, **entry}
+
+
+def _rows(rows: list, indent: str) -> str:
+    """並びの中の行（コンマつき）。"""
+    return "".join(f"{indent}{row}{',' if index < len(rows) - 1 else ''}\n" for index, row in enumerate(rows))
+
+
+def _dumps(value) -> str:
+    return json.dumps(value, ensure_ascii=False)
+
+
+def text_of(entry: dict) -> str:
+    """ファイルの文。"""
+    blocks = []
+    for key, value in entry.items():
+        if key == NOTES_KEY:
+            body = "{\n" + _rows([f"{_dumps(name)}: {_dumps(note)}" for name, note in value.items()], "    ") + "  }"
+        elif key in ROWS_KEYS and value:
+            body = "[\n" + _rows([_dumps(row) for row in value], "    ") + "  ]"
+        elif key == "ideal":
+            offsets = value["offsets_m"]
+            lines = [_dumps(offsets[start:start + OFFSETS_PER_LINE])[1:-1] for start in range(0, len(offsets), OFFSETS_PER_LINE)]
+            head = _dumps({name: item for name, item in value.items() if name != "offsets_m"})[:-1]
+            body = f'{head}, "offsets_m": [\n' + _rows(lines, "    ") + "  ]}"
+        else:
+            body = _dumps(value)
+        blocks.append(f"  {_dumps(key)}: {body}")
+    return "{\n" + ",\n".join(blocks) + "\n}\n"
+
+
+def main(tool: str, description: str, detail: str, files: dict) -> int:
+    """作ったファイルを、書くか、照らす。files は {根からの相対パス: 文}。引数が無ければ、何も書かずに、寸法の行（detail）だけを出す。"""
+    ap = argparse.ArgumentParser(description=description)
+    mode = ap.add_mutually_exclusive_group()
+    mode.add_argument("--write", action="store_true", help="定義データのファイルを書く")
+    mode.add_argument("--check", action="store_true", help="定義データのファイルの全体と照らす")
+    args = ap.parse_args()
+    if args.write:
+        for name, text in files.items():
+            (ROOT / name).write_text(text, encoding="utf-8")
+        return finish(tool, OK, f"{detail} written={len(files)}")
+    if not args.check:
+        return finish(tool, OK, detail)
+    different = []
+    for name, text in files.items():
+        try:
+            recorded = (ROOT / name).read_text(encoding="utf-8")
+        except (OSError, ValueError) as exc:
+            return finish(tool, INCOMPLETE, f"{detail} reason=cannot_read ({name}: {type(exc).__name__})")
+        if recorded != text:
+            different.append(name)
+            seen, want = recorded.splitlines(), text.splitlines()
+            where = next((index for index, (a, b) in enumerate(zip(seen, want)) if a != b), min(len(seen), len(want)))
+            print(f"  {tool}: {name} が、作ったものと違う（{where + 1} 行目から。{len(seen)} 行と {len(want)} 行）")
+    return finish(tool, FAIL if different else OK, f"{detail} files={len(files)} same={'no' if different else 'yes'}")

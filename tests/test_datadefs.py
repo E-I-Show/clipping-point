@@ -44,6 +44,7 @@ from cp_core.datadefs import (
 
 DATA = ROOT / "clipping_point" / "data"
 CARS, LOOP, ASSISTS = "cars.json", "tracks/test_loop.json", "assists.json"  # 実物の定義データのファイル
+AKANE = "tracks/akane_short.json"  # 同じく、アカネ・ショート（どの並びも空でない、コースの項目の見本）
 CAMERAS, PALETTES = "cameras.json", "palettes.json"  # 同じく、カメラとパレット（段0 区切り10）
 
 
@@ -60,6 +61,11 @@ def real_car() -> dict:
 def real_loop() -> dict:
     """実物のコースの項目（test_loop）。ファイルの頭の注は、落とす。引くたびに、新しい辞書。"""
     return without(json.loads(real_sources()[LOOP]), "_notes")
+
+
+def real_akane() -> dict:
+    """実物のコースの項目（akane_short）。ファイルの頭の注は、落とす。引くたびに、新しい辞書。"""
+    return without(json.loads(real_sources()[AKANE]), "_notes")
 
 
 def real_assist() -> dict:
@@ -82,9 +88,14 @@ def without(entry: dict, *keys) -> dict:
     return {key: value for key, value in entry.items() if key not in keys}
 
 
+def sources_around(name: str) -> dict:
+    """ファイル name を壊す件の、まわりの定義データ。壊すのがアカネ・ショートでなければ、アカネ・ショートを外す（形の検査が重い。読む回数が、1,000回を超えるため）。"""
+    return real_sources() if name == AKANE else without(real_sources(), AKANE)
+
+
 def edited(name: str, change, sources=None) -> dict:
     """定義データのファイル1つを、JSONとして読んで、change で書き換えたもの。元の辞書は変えない。"""
-    sources = dict(real_sources() if sources is None else sources)
+    sources = dict(sources_around(name) if sources is None else sources)
     doc = json.loads(sources[name])
     change(doc)
     sources[name] = json.dumps(doc)
@@ -93,7 +104,7 @@ def edited(name: str, change, sources=None) -> dict:
 
 def with_text(name: str, text, sources=None) -> dict:
     """定義データのファイル1つを、文のまま置き換えたもの（足すこともできる）。"""
-    return {**(real_sources() if sources is None else sources), name: text}
+    return {**(sources_around(name) if sources is None else sources), name: text}
 
 
 def problems_of(sources: dict, pack=None, tables=TABLES) -> list:
@@ -108,20 +119,28 @@ def test_datadefs_shipped_data_loads_with_no_warnings():
     data = load_game_data(real_sources())
     assert type(data) is GameData
     assert data.warnings == ()  # 出荷するデータは、警告0件
-    assert data.counts() == {"cars": 1, "tracks": 1, "assists": 1, "cameras": 1, "palettes": 1}
-    assert data.ids("cars") == ("kazane",) and data.ids("tracks") == ("test_loop",) and data.ids("assists") == ("default",)
+    assert data.counts() == {"cars": 1, "tracks": 2, "assists": 1, "cameras": 1, "palettes": 1}
+    assert data.ids("cars") == ("kazane",) and data.ids("tracks") == ("akane_short", "test_loop") and data.ids("assists") == ("default",)
     assert data.ids("cameras") == ("chase",) and data.ids("palettes") == ("evening",)
     car, loop, assist = data.entry("cars", "kazane"), data.entry("tracks", "test_loop"), data.entry("assists", "default")
     chase, evening = data.entry("cameras", "chase"), data.entry("palettes", "evening")
     assert (car["id"], car["name"], car["data_version"]) == ("kazane", "KAZANE", 1)
     assert (loop["id"], loop["name"], loop["data_version"]) == ("test_loop", "TEST LOOP", 1)
+    akane = data.entry("tracks", "akane_short")
+    assert (akane["id"], akane["name"], akane["data_version"]) == ("akane_short", "AKANE SHORT", 1)
     # 読み込んだ項目は、ファイルの項目と同じ（注の鍵のほかは、何も落とさず、何も足さない）。
     assert car == real_car() and loop == real_loop() and assist == real_assist() and chase == real_camera() and evening == real_palette()
+    assert akane == real_akane() and list(akane) == list(TABLES["tracks"].fields)
     assert list(car) == list(TABLES["cars"].fields) and list(loop) == list(TABLES["tracks"].fields) and list(assist) == list(TABLES["assists"].fields)
     assert list(chase) == list(TABLES["cameras"].fields) and list(evening) == list(TABLES["palettes"].fields)
     # 走りの値、コースの形、操作補正の値の、頭の所を、数字でも固定する。
     assert car["body"]["mass_kg"] == 960.0 and car["drivetrain"]["gears"] == [3.136, 1.888, 1.33, 1.0, 0.86] and len(car["engine"]["torque_curve"]) == 6
-    assert len(loop["control_points"]) == 72 and loop["control_points"][0] == {"x_m": 0.0, "z_m": 0.0} and loop["width_m"] == 12.0
+    assert len(loop["control_points"]) == 72 and loop["control_points"][0] == {"x_m": 0.0, "z_m": 0.0, "y_m": 0.0, "width_m": 12.0, "bank_deg": 0.0}
+    assert loop["sides"] == [] and loop["sides_default"] == {"kerb_m": 0.0, "grass_m": 8.0, "gravel_m": 0.0} and loop["line"] == {"s_m": 66.0}
+    assert [len(akane[key]) for key in ("control_points", "sides", "corners", "checkpoints_s_m")] == [135, 30, 9, 3] and len(akane["ideal"]["offsets_m"]) == 450
+    # 2つのコースで、路面の種類の値、壁、表の刻み、メッシュの寸法は、同じ。
+    assert all(loop[key] == akane[key] for key in ("layout", "table", "surfaces", "wall", "mesh"))
+    assert loop["surfaces"]["gravel"] == {"mu": 0.45, "roll_extra": 0.12, "bump": 0.5} and loop["layout"] == "forward"
     assert assist["reverse"] == {"stop_speed_m_s": 0.5, "brake_hold_s": 0.5, "pedal_press_min": 0.1}
     # 描画の値（車の仮の形、メッシュの寸法、カメラ、パレット）も、数字で固定する。
     assert car["shape"] == {
@@ -139,9 +158,10 @@ def test_datadefs_shipped_entries_build_the_car_the_track_and_the_controls():
 
     data = load_game_data(real_sources())
     assert vehicle.spec_from_entry(data.entry("cars", "kazane")).car_id == "kazane"
-    assert track.build_track(data.entry("tracks", "test_loop")).track_id == "test_loop"
     assert controls.params_from_entry(data.entry("assists", controls.DEFAULT_SET)).brake_hold_ticks == 30
-    assert sorted(data.entry("tracks", "test_loop")["surface_mu"]) == sorted(track.SURFACES)  # 路面の種類ごとに、摩擦係数がある
+    for ident in data.ids("tracks"):
+        assert track.build_track(data.entry("tracks", ident)).track_id == ident
+        assert list(data.entry("tracks", ident)["surfaces"]) == list(track.SURFACES)  # 路面の種類ごとに、値がある
     # 描画の側（車の仮の形、メッシュ用の数値、カメラの値、パレット）も、読み込んだ項目から作れる。使う項目の id は、使う側の定数。
     assert car_shape.build_car_shape(data.entry("cars", "kazane")).triangle_count == 72
     assert len(track.build_track(data.entry("tracks", "test_loop")).mesh_chunks()) == 12
@@ -172,7 +192,28 @@ def test_datadefs_real_table_definitions_are_cars_tracks_assists_cameras_and_pal
         assert type(table.fields["data_version"]) is Int
         assert (table.fields["data_version"].low, table.fields["data_version"].high) == (1, None)  # データの版は、1以上の整数
     assert list(TABLES["cars"].fields)[3:] == ["body", "steering", "engine", "drivetrain", "lsd", "tires", "suspension", "brakes", "aero", "rest", "outputs", "shape"]
-    assert list(TABLES["tracks"].fields)[3:] == ["table", "width_m", "grass_m", "surface_mu", "wall", "start", "mesh", "control_points"]
+    assert list(TABLES["tracks"].fields)[3:] == [
+        "layout", "table", "surfaces", "wall", "line", "grid", "checkpoints_s_m", "sides_default", "sides", "corners", "mesh", "ideal", "control_points",
+    ]
+    # コースの項目の、範囲と、並びの長さ（設計の「コースの項目の形」）。どの鍵も必須。空でよい並びは、路肩の区間だけ。
+    fields = TABLES["tracks"].fields
+    assert fields["layout"].choices == ("forward",) and fields["grid"].fields["pole_side"].choices == ("L", "R") == fields["sides"].item.fields["side"].choices
+    ranges = {
+        "surfaces.gravel.mu": (0.05, 2.0), "surfaces.kerb.roll_extra": (0.0, 1.0), "surfaces.grass.bump": (0.0, 1.0), "line.s_m": (0.0, 20000.0),
+        "grid.slots": (1, 32), "grid.first_gap_m": (0.0, 100.0), "grid.slot_gap_m": (3.0, 50.0), "grid.lateral_m": (0.0, 20.0),
+        "sides_default.kerb_m": (0.0, 60.0), "sides.gravel_m": (0.0, 60.0), "sides.from_s_m": (0.0, 20000.0), "corners.to_s_m": (0.0, 20000.0),
+        "ideal.shape_digest": (0, 2 ** 32 - 1), "control_points.y_m": (-500.0, 500.0), "control_points.width_m": (4.0, 30.0), "control_points.bank_deg": (-15.0, 15.0),
+    }
+    for path, want in ranges.items():
+        rule = rules_along(fields, path)[-1][1]
+        assert (rule.low, rule.high) == want, path
+    lists = {path: rules_along(fields, path)[-1][1] for path in key_paths(fields) if type(rules_along(fields, path)[-1][1]) is ListOf}
+    assert {path: (rule.min_len, rule.max_len) for path, rule in lists.items()} == {
+        "checkpoints_s_m": (2, 8), "sides": (0, 200), "corners": (1, 40), "ideal.offsets_m": (8, 4000), "control_points": (4, 2000),
+    }
+    assert (lists["ideal.offsets_m"].item.low, lists["ideal.offsets_m"].item.high) == (-30.0, 30.0)
+    groups = [fields, *(rule.fields for rule in fields.values() if type(rule) is Obj), *(rule.item.fields for rule in lists.values() if type(rule.item) is Obj)]
+    assert all(type(rule) is not Opt for group in groups for rule in group.values())  # 省ける鍵は、無い
     assert list(TABLES["assists"].fields) == ["id", "steer", "reverse"] and type(TABLES["assists"].fields["id"]) is Ident
     assert list(TABLES["cameras"].fields) == ["id", "back_m", "height_m", "look_ahead_m", "look_height_m", "fov_deg", "near_m", "far_m"]
     assert list(TABLES["palettes"].fields) == ["id", "colors", "unshaded"]
@@ -216,15 +257,17 @@ def test_datadefs_values_that_would_divide_by_zero_cannot_be_zero():
     assert car["body"].fields["front_weight"].high < 1.0  # 1でも、後軸の荷重が0になる
     assert zero_is_outside(car["drivetrain"].fields["gears"].item) and zero_is_outside(car["engine"].fields["torque_curve"].item.fields["ratio"])
     loop = TABLES["tracks"].fields
-    assert all(zero_is_outside(loop["table"].fields[key]) for key in ("sample_step_m", "dense_step_m")) and zero_is_outside(loop["width_m"])
-    assert all(zero_is_outside(rule) for rule in loop["surface_mu"].fields.values())  # 摩擦係数が0の路面では、進めない
+    width = loop["control_points"].item.fields["width_m"]
+    assert all(zero_is_outside(loop["table"].fields[key]) for key in ("sample_step_m", "dense_step_m")) and zero_is_outside(width)
+    assert all(zero_is_outside(rule.fields["mu"]) for rule in loop["surfaces"].fields.values())  # 摩擦係数が0の路面では、進めない
+    assert loop["control_points"].item.fields["bank_deg"].high < 90.0  # バンクの傾きは tan(バンク)
     assist = TABLES["assists"].fields
     assert zero_is_outside(assist["steer"].fields["limit_min_speed_m_s"]) and zero_is_outside(assist["reverse"].fields["pedal_press_min"])
     assert all(zero_is_outside(assist["steer"].fields[kind].fields["full_time_s"]) for kind in ("analog", "digital"))
     # 描画の値。メッシュの断面の間隔と塊の長さ、路面を割る数、タイヤの幅、画角（焦点距離は、tan(画角÷2) で割る）。
     mesh = loop["mesh"].fields
     assert zero_is_outside(mesh["step_m"]) and zero_is_outside(mesh["chunk_m"]) and zero_is_outside(mesh["line_m"]) and mesh["road_strips"].low == 1
-    assert 2.0 * mesh["line_m"].high < loop["width_m"].low  # 白線2本は、舗装の幅の下限に収まる（路面の幅が、0にならない）
+    assert 2.0 * mesh["line_m"].high < width.low  # 白線2本は、舗装の幅の下限に収まる（路面の幅が、0にならない）
     assert zero_is_outside(car["shape"].fields["tire_width_m"]) and zero_is_outside(car["shape"].fields["height_m"])
     lens = TABLES["cameras"].fields
     assert zero_is_outside(lens["fov_deg"]) and lens["fov_deg"].high < 180.0 and zero_is_outside(lens["back_m"]) and zero_is_outside(lens["near_m"])
@@ -251,9 +294,14 @@ def car_group(group: str, **values):
     return edited(CARS, lambda doc: doc["cars"][0][group].update(values))
 
 
-def loop_mesh(**values):
-    """実物のコースの、メッシュの寸法（mesh）の中の値を、書き換えたもの。"""
-    return edited(LOOP, lambda doc: doc["mesh"].update(values))
+def loop_group(group: str, **values):
+    """実物の仮の周回路の、入れ子の項目（line、grid、mesh など）の中の値を、書き換えたもの。"""
+    return edited(LOOP, lambda doc: doc[group].update(values))
+
+
+def akane(change):
+    """実物のアカネ・ショートの項目を、change で書き換えたもの。"""
+    return edited(AKANE, change)
 
 
 def chase_camera(**values):
@@ -321,7 +369,26 @@ BROKEN = {
     # 入れ子の項目の中の、知らない鍵（鍵の名の打ち間違い）。
     "cars unknown key in a group": ("cars", None, car_group("body", mass=960.0), ["cars.json:cars[0].body.mass: unknown key"]),
     "tracks unknown key in a point": (
-        "tracks", None, edited(LOOP, lambda doc: doc["control_points"][3].update(y_m=0.0)), ["tracks/test_loop.json:control_points[3].y_m: unknown key"],
+        "tracks", None, edited(LOOP, lambda doc: doc["control_points"][3].update(radius_m=5.0)), ["tracks/test_loop.json:control_points[3].radius_m: unknown key"],
+    ),
+    "tracks unknown key in a side run": ("tracks", None, akane(lambda doc: doc["sides"][4].update(sand_m=2.0)), ["tracks/akane_short.json:sides[4].sand_m: unknown key"]),
+    # 決めた文字列のほか。整数の鍵の、型と範囲。
+    "tracks unknown layout": ("tracks", "layout", loop(layout="reverse"), ["tracks/test_loop.json:layout: 'reverse' is not one of ['forward']"]),
+    "tracks unknown pole side": ("tracks", "grid.pole_side", loop_group("grid", pole_side="left"), ["tracks/test_loop.json:grid.pole_side: 'left' is not one of ['L', 'R']"]),
+    "tracks unknown side of a run": ("tracks", "sides.side", akane(lambda doc: doc["sides"][29].update(side=1)), ["tracks/akane_short.json:sides[29].side: 1 is not one of ['L', 'R']"]),
+    "tracks no grid slots": ("tracks", "grid.slots", loop_group("grid", slots=0), ["tracks/test_loop.json:grid.slots: 0 is outside 1..32"]),
+    "tracks grid slots that are not an integer": ("tracks", "grid.slots", loop_group("grid", slots=1.0), ["tracks/test_loop.json:grid.slots: expected an integer, got float"]),
+    "tracks shape digest beyond 32 bits": (
+        "tracks", "ideal.shape_digest", loop_group("ideal", shape_digest=2 ** 32), ["tracks/test_loop.json:ideal.shape_digest: 4294967296 is outside 0..4294967295"],
+    ),
+    "tracks ideal offset that is not a number": (
+        "tracks", "ideal.offsets_m", akane(lambda doc: doc["ideal"]["offsets_m"].__setitem__(449, None)), ["tracks/akane_short.json:ideal.offsets_m[449]: expected a number, got NoneType"],
+    ),
+    "tracks corner name too long": (
+        "tracks", "corners.name", akane(lambda doc: doc["corners"][2].update(name="HAIRPIN 1")), ["tracks/akane_short.json:corners[2].name: 'HAIRPIN 1' is 9 characters (at most 8)"],
+    ),
+    "tracks a single checkpoint": (
+        "tracks", "checkpoints_s_m", loop(checkpoints_s_m=[400.0]), ["tracks/test_loop.json:checkpoints_s_m: expected a list of 2..8 items, got 1"],
     ),
     # 並びの中の値。3番目の変速比が、数でない。
     "cars gear that is not a number": (
@@ -346,23 +413,36 @@ BROKEN = {
         ["tracks/test_loop.json:control_points[72]: this point and the next are 0.000 m apart (at least 0.5; do not repeat the first point at the end)"],
     ),
     "tracks inner wall that folds over": (
-        "tracks", "control_points", loop(grass_m=34.0),
+        "tracks", "control_points", loop_group("sides_default", grass_m=34.0),
         ["tracks/test_loop.json:control_points: the inner wall (40.0 m from the centre line) folds over at s=679 m (radius 44.8 m)"],
     ),
-    "tracks start off the asphalt": (
-        "tracks", "start.lateral_m", loop(start={"s_m": 60.0, "lateral_m": 5.5}),
-        ["tracks/test_loop.json:start.lateral_m: 5.5 is not on the asphalt (half width 6.0 m, keep 1.0 m from the edge)"],
+    "tracks grid slot off the asphalt": (
+        "tracks", "grid.lateral_m", loop_group("grid", lateral_m=5.5),
+        ["tracks/test_loop.json:grid.lateral_m: slot 0, 5.5 m from the centre line, is not on the asphalt (half width 6.0 m, keep 1.0 m from the edge)"],
     ),
-    "tracks start beyond the lap": (
-        "tracks", "start.s_m", loop(start={"s_m": 800.0, "lateral_m": 0.0}),
-        ["tracks/test_loop.json:start.s_m: 800.0 is beyond the lap length 732.7 m"],
+    "tracks line beyond the lap": ("tracks", "line.s_m", loop_group("line", s_m=800.0), ["tracks/test_loop.json:line.s_m: 800.0 is beyond the lap length 732.7 m"]),
+    "tracks checkpoint too close to the line": (
+        "tracks", "checkpoints_s_m", akane(lambda doc: doc.update(checkpoints_s_m=[10.0, 700.0, 1269.8])),
+        ["tracks/akane_short.json:checkpoints_s_m[0]: checkpoint 0 comes 10.0 m after the line (must be more than 20.0 m and less than half a lap)"],
+    ),
+    "tracks side run beyond the lap": (
+        "tracks", "sides.to_s_m", akane(lambda doc: doc["sides"][29].update(to_s_m=1801.0)), ["tracks/akane_short.json:sides[29].to_s_m: 1801.0 is beyond the lap length 1800.0 m"],
+    ),
+    "tracks corner used twice": ("tracks", "corners.name", akane(lambda doc: doc["corners"][8].update(name="T1")), ["tracks/akane_short.json:corners[8].name: 'T1' is already used"]),
+    "tracks ideal line baked for another shape": (
+        "tracks", "ideal.shape_digest", akane(lambda doc: doc["ideal"].update(shape_digest=1)),
+        [f"tracks/akane_short.json:ideal.shape_digest: baked for another shape (1, this shape gives {real_akane()['ideal']['shape_digest']}): re-bake the ideal line (tools/claude/ideal_bake.py)"],
+    ),
+    "tracks ideal line off the asphalt": (
+        "tracks", "ideal.offsets_m", akane(lambda doc: doc["ideal"]["offsets_m"].__setitem__(10, 9.0)),
+        ["tracks/akane_short.json:ideal.offsets_m[10]: 9.0 is not on the asphalt (half width 6.0 m, keep 0.5 m from the edge)"],
     ),
     # 描画の値（段0 区切り10）。メッシュの寸法の、整数の鍵（数の鍵の、型と範囲は、下で、鍵の道から作る）。
-    "tracks unknown key in the mesh": ("tracks", None, loop_mesh(lod_m=30.0), ["tracks/test_loop.json:mesh.lod_m: unknown key"]),
+    "tracks unknown key in the mesh": ("tracks", None, loop_group("mesh", lod_m=30.0), ["tracks/test_loop.json:mesh.lod_m: unknown key"]),
     "tracks mesh strips that are not an integer": (
-        "tracks", "mesh.road_strips", loop_mesh(road_strips=4.0), ["tracks/test_loop.json:mesh.road_strips: expected an integer, got float"],
+        "tracks", "mesh.road_strips", loop_group("mesh", road_strips=4.0), ["tracks/test_loop.json:mesh.road_strips: expected an integer, got float"],
     ),
-    "tracks mesh with no strips": ("tracks", "mesh.road_strips", loop_mesh(road_strips=0), ["tracks/test_loop.json:mesh.road_strips: 0 is outside 1..16"]),
+    "tracks mesh with no strips": ("tracks", "mesh.road_strips", loop_group("mesh", road_strips=0), ["tracks/test_loop.json:mesh.road_strips: 0 is outside 1..16"]),
     # 車の仮の形の、寸法の矛盾（項目をまたぐ検査。cp_core/car_shape.py）。
     "cars shape body box below the ground clearance": (
         "cars", "shape.body_top_m", car_group("shape", ground_clearance_m=0.9),
@@ -415,10 +495,11 @@ BROKEN = {
 }
 
 # --- 数、入れ子の項目、並びの鍵の、壊した場合を、鍵の道から作る ---
-# 表ごとの、(実物のファイル, 問題の行の、項目までの頭, ファイルの中身から項目を取る関数)。
+# 表ごとの、(実物のファイル, 問題の行の、項目までの頭, ファイルの中身から項目を取る関数)。どの並びにも、項目が1つ以上あるファイルを使う
+# （コースは、アカネ・ショート。仮の周回路は、路肩の区間が空なので、並びの中の鍵を壊せない）。
 HEADS = {
     "cars": (CARS, "cars.json:cars[0].", lambda doc: doc["cars"][0]),
-    "tracks": (LOOP, "tracks/test_loop.json:", lambda doc: doc),
+    "tracks": (AKANE, "tracks/akane_short.json:", lambda doc: doc),
     "assists": (ASSISTS, "assists.json:assists[0].", lambda doc: doc["assists"][0]),
     "cameras": (CAMERAS, "cameras.json:cameras[0].", lambda doc: doc["cameras"][0]),
     "palettes": (PALETTES, "palettes.json:palettes[0].", lambda doc: doc["palettes"][0]),
@@ -460,7 +541,8 @@ def generated_cases() -> dict:
     """実物の表の定義の、鍵の道の全部について、壊した場合を作る。{名前: (表, 札, 壊したファイルの辞書, 並ぶはずの問題の行)}。
 
     どの鍵も、鍵を消す（missing）。数は、型の違い（文字列）と、範囲の外（上限＋1）。入れ子の項目は、型の違い（整数）。
-    並びは、型の違い（文字列）と、長さ（空）。並ぶはずの行は、鍵の道と、決まった文から組み立てる（読み込み検査の出力からは、作らない）。
+    決めた文字列（列挙）は、知らない文字列。並びは、型の違い（文字列）と、長さ（空。長さの下限が0の並びには、作らない。空でよいので）。
+    並ぶはずの行は、鍵の道と、決まった文から組み立てる（読み込み検査の出力からは、作らない）。
     """
     cases = {}
     for table, (name, head, entry_of) in HEADS.items():
@@ -473,11 +555,11 @@ def generated_cases() -> dict:
                 changes += [("wrong type", "x", "expected a number, got str"), ("out of range", too_big, f"{too_big} is outside {rule.low}..{rule.high}")]
             elif type(rule) is Obj:
                 changes += [("wrong type", 5, "expected an object, got int")]
+            elif type(rule) is Enum:
+                changes += [("unknown choice", "x", f"'x' is not one of {list(rule.choices)}")]
             elif type(rule) is ListOf:
-                changes += [
-                    ("wrong type", "x", "expected a list, got str"),
-                    ("empty", [], f"expected a list of {rule.min_len}..{rule.max_len} items, got 0"),
-                ]
+                changes += [("wrong type", "x", "expected a list, got str")]
+                changes += [("empty", [], f"expected a list of {rule.min_len}..{rule.max_len} items, got 0")] if rule.min_len > 0 else []
             for label, value, message in changes:
                 places = []
                 sources = edited(name, lambda doc: places.append(set_at(entry_of(doc), steps, value)))  # noqa: B023 - その場で呼ばれる
@@ -640,7 +722,8 @@ def test_datadefs_file_that_no_table_reads_is_a_problem(name):
 def test_datadefs_missing_table_files_are_problems():
     sources = real_sources()
     assert problems_of(without(sources, CARS)) == ["cars.json: missing file"]
-    assert problems_of(without(sources, LOOP)) == ["tracks/: no entry files"]
+    assert problems_of(without(sources, LOOP, AKANE)) == ["tracks/: no entry files"]
+    assert load_game_data(without(sources, AKANE)).ids("tracks") == ("test_loop",)  # 1ファイル1項目の表は、1つでも残っていれば、読める
     assert problems_of(without(sources, ASSISTS)) == ["assists.json: missing file"]
     assert problems_of(without(sources, CAMERAS)) == ["cameras.json: missing file"]
     assert problems_of(without(sources, PALETTES)) == ["palettes.json: missing file"]
@@ -655,7 +738,10 @@ LOOP_ENTRY = real_loop()  # 実物のコースの項目。読み込み検査を�
 # コースの項目の、id のほかの鍵が、全部足りないときに並ぶ行（表の定義の順）。
 LOOP_KEYS_MISSING = [
     f"tracks/test_loop.json:{key}: missing"
-    for key in ("name", "data_version", "table", "width_m", "grass_m", "surface_mu", "wall", "start", "mesh", "control_points")
+    for key in (
+        "name", "data_version", "layout", "table", "surfaces", "wall", "line", "grid", "checkpoints_s_m", "sides_default", "sides", "corners",
+        "mesh", "ideal", "control_points",
+    )
 ]
 
 
@@ -705,6 +791,10 @@ def test_datadefs_one_entry_file_with_a_wrong_head_is_a_problem_of_the_file(doc,
     assert problems_of(with_text(LOOP, json.dumps(doc))) == want
 
 
+def P(x: float, z: float) -> dict:  # noqa: N802 - 制御点1つ（平ら。幅12 m）。下の表を、短く書くための名
+    return {"x_m": float(x), "z_m": float(z), "y_m": 0.0, "width_m": 12.0, "bank_deg": 0.0}
+
+
 WEIRD = [None, True, False, 0, 1, -1, 1.5, "", "x", [], [None], [[]], {}, {"id": None}, {"id": []}, {"id": {}}, {"cars": 1}, {"_": 1}]
 
 
@@ -729,9 +819,16 @@ def test_datadefs_strange_values_anywhere_never_raise_anything_but_data_error():
             with_text(CARS, json.dumps({"cars": [{**ENTRY, "engine": {**ENTRY["engine"], "torque_curve": [value, value]}}]})),
             with_text(LOOP, json.dumps({**LOOP_ENTRY, "control_points": value})),
             with_text(LOOP, json.dumps({**LOOP_ENTRY, "control_points": [value] * 4})),
-            with_text(LOOP, json.dumps({**LOOP_ENTRY, "control_points": [{"x_m": value, "z_m": 0.0}] * 4})),
-            with_text(LOOP, json.dumps({**LOOP_ENTRY, "start": value})),
+            with_text(LOOP, json.dumps({**LOOP_ENTRY, "control_points": [{**P(0.0, 0.0), "x_m": value}] * 4})),
             with_text(LOOP, json.dumps({**LOOP_ENTRY, "table": value})),
+            with_text(LOOP, json.dumps({**LOOP_ENTRY, "line": {"s_m": value}})),
+            with_text(LOOP, json.dumps({**LOOP_ENTRY, "grid": {**LOOP_ENTRY["grid"], "slots": value}})),
+            with_text(LOOP, json.dumps({**LOOP_ENTRY, "checkpoints_s_m": [value, value]})),
+            with_text(LOOP, json.dumps({**LOOP_ENTRY, "sides": value})),
+            with_text(LOOP, json.dumps({**LOOP_ENTRY, "sides": [value]})),
+            with_text(LOOP, json.dumps({**LOOP_ENTRY, "corners": [{**LOOP_ENTRY["corners"][0], "from_s_m": value}]})),
+            with_text(LOOP, json.dumps({**LOOP_ENTRY, "ideal": {**LOOP_ENTRY["ideal"], "shape_digest": value}})),
+            with_text(LOOP, json.dumps({**LOOP_ENTRY, "ideal": {**LOOP_ENTRY["ideal"], "offsets_m": [value] * 8}})),
             with_text(ASSISTS, json.dumps({"assists": [{**real_assist(), "steer": value}]})),
             with_text(ASSISTS, json.dumps({"assists": [{**real_assist(), "reverse": {"stop_speed_m_s": value}}]})),
             # 描画の値。車の仮の形と、メッシュの寸法（項目をまたぐ検査と、表を作る計算が読む鍵）、カメラ、パレット。
@@ -753,14 +850,10 @@ def test_datadefs_strange_values_anywhere_never_raise_anything_but_data_error():
                 assert exc.problems
             # 試験用データの側に置いても、同じ。
             try:
-                load_game_data(real_sources(), ("p", sources))
+                load_game_data(sources_around(CARS), ("p", sources))
             except DataError as exc:
                 heads = ("testpacks/p/", "cars.json", "tracks/", "assists.json", "cameras.json", "palettes.json")
                 assert exc.problems and all(line.startswith(heads) for line in exc.problems)
-
-
-def P(x: float, z: float) -> dict:  # noqa: N802 - 制御点1つ。下の表を、短く書くための名
-    return {"x_m": float(x), "z_m": float(z)}
 
 
 # 鍵ごとの規則は通るが、形が退化したコース。項目をまたぐ検査が、表を作る計算で止まらずに、問題の行にする。
@@ -784,10 +877,17 @@ def test_datadefs_degenerate_loops_are_data_errors_and_never_anything_else(case)
     points = DEGENERATE_LOOPS[case]
     for table in ({"sample_step_m": 2.0, "dense_step_m": 0.25}, {"sample_step_m": 8.0, "dense_step_m": 1.0}, {"sample_step_m": 0.5, "dense_step_m": 0.05}):
         got = problems_of(loop(control_points=points, table=table))  # DataError のほかの例外は、ここで外へ出る
-        assert got and all(line.startswith("tracks/test_loop.json:control_points") for line in got), got
+        assert_shape_problems(got, "tracks/test_loop.json:")
     # 試験用データの側に置いても、同じ。
     got = problems_of(real_sources(), ("p", {LOOP: json.dumps({**LOOP_ENTRY, "control_points": points})}))
-    assert got and all(line.startswith("testpacks/p/tracks/test_loop.json:control_points") for line in got)
+    assert_shape_problems(got, "testpacks/p/tracks/test_loop.json:")
+
+
+def assert_shape_problems(lines: list, head: str) -> None:
+    """頭の行は、制御点の問題。表を作れた形（短い輪）では、輪の外になった、ラインや通過点やコーナーの行も続く。計算の例外と、理想ラインの行は、無い。"""
+    assert lines[0].startswith(f"{head}control_points") and " cannot check the entry" not in "\n".join(lines), lines
+    places = tuple(f"{head}{key}" for key in ("control_points", "line", "grid", "checkpoints_s_m", "corners"))
+    assert all(line.startswith(places) for line in lines), lines
 
 
 def test_datadefs_degenerate_car_values_are_data_errors_and_never_anything_else():
@@ -1065,7 +1165,7 @@ def test_datadefs_pack_replaces_the_same_id_and_appends_a_new_id():
     assert replaced == PACK_CARS["cars"][0] and (replaced["name"], replaced["data_version"]) == ("KAZANE RS TEST", 3)
     assert replaced["body"]["mass_kg"] == 1234.5  # 項目ごと差し替える（入れ子の中の値も、試験用データの値）
     assert data.entry("cars", "wide_test_car")["name"] == "W" * 14
-    assert data.counts() == {"cars": 2, "tracks": 1, "assists": 1, "cameras": 1, "palettes": 1}  # 重ねなかった表は、そのまま
+    assert data.counts() == {"cars": 2, "tracks": 2, "assists": 1, "cameras": 1, "palettes": 1}  # 重ねなかった表は、そのまま
     # 元のデータは変わらない。
     plain = load_game_data(sources)
     assert plain.pack is None and plain.ids("cars") == ("kazane",) and plain.entry("cars", "kazane")["name"] == "KAZANE"
@@ -1089,16 +1189,16 @@ def test_datadefs_pack_keeps_the_position_of_a_replaced_entry():
 
 
 def test_datadefs_pack_of_one_entry_files_replaces_the_same_name_and_adds_a_new_name():
-    replaced = {**LOOP_ENTRY, "name": "REPLACED LOOP", "data_version": 9, "width_m": 10.0}
+    replaced = {**LOOP_ENTRY, "name": "REPLACED LOOP", "data_version": 9, "wall": {"restitution": 0.5, "friction": 0.0}}
     pack = {
         LOOP: json.dumps(replaced),
         "tracks/wide_test_loop.json": json.dumps({**LOOP_ENTRY, "id": "wide_test_loop", "name": "M" * 14}),
         "tracks/another_loop.json": json.dumps({**LOOP_ENTRY, "id": "another_loop", "name": "ANOTHER"}),
     }
     data = load_game_data(real_sources(), ("extreme", pack))
-    assert data.ids("tracks") == ("test_loop", "another_loop", "wide_test_loop")  # 元の順のあとに、新しい名（名を整列した順）
-    assert data.entry("tracks", "test_loop") == replaced and data.entry("tracks", "test_loop")["width_m"] == 10.0
-    assert data.counts() == {"cars": 1, "tracks": 3, "assists": 1, "cameras": 1, "palettes": 1}
+    assert data.ids("tracks") == ("akane_short", "test_loop", "another_loop", "wide_test_loop")  # 元の順のあとに、新しい名（名を整列した順）
+    assert data.entry("tracks", "test_loop") == replaced and data.entry("tracks", "test_loop")["wall"]["restitution"] == 0.5
+    assert data.counts() == {"cars": 1, "tracks": 4, "assists": 1, "cameras": 1, "palettes": 1}
     assert load_game_data(real_sources()).entry("tracks", "test_loop")["name"] == "TEST LOOP"
 
 
@@ -1273,17 +1373,23 @@ def test_datadefs_generated_broken_cases_are_built_from_the_key_paths_and_fixed_
     assert GENERATED["cars engine.torque_curve.rpm out of range"][3] == ["cars.json:cars[0].engine.torque_curve[0].rpm: 20001.0 is outside 0.0..20000.0"]
     assert GENERATED["cars engine.torque_curve empty"][3] == ["cars.json:cars[0].engine.torque_curve: expected a list of 2..32 items, got 0"]
     assert GENERATED["cars drivetrain wrong type"][3] == ["cars.json:cars[0].drivetrain: expected an object, got int"]
-    assert GENERATED["tracks control_points.x_m wrong type"][3] == ["tracks/test_loop.json:control_points[0].x_m: expected a number, got str"]
-    assert GENERATED["tracks control_points wrong type"][3] == ["tracks/test_loop.json:control_points: expected a list, got str"]
-    assert GENERATED["tracks start.s_m out of range"][3] == ["tracks/test_loop.json:start.s_m: 20001.0 is outside 0.0..20000.0"]
+    assert GENERATED["tracks control_points.x_m wrong type"][3] == ["tracks/akane_short.json:control_points[0].x_m: expected a number, got str"]
+    assert GENERATED["tracks control_points wrong type"][3] == ["tracks/akane_short.json:control_points: expected a list, got str"]
+    assert GENERATED["tracks line.s_m out of range"][3] == ["tracks/akane_short.json:line.s_m: 20001.0 is outside 0.0..20000.0"]
+    assert GENERATED["tracks surfaces.gravel.roll_extra out of range"][3] == ["tracks/akane_short.json:surfaces.gravel.roll_extra: 2.0 is outside 0.0..1.0"]
+    assert GENERATED["tracks sides.side unknown choice"][3] == ["tracks/akane_short.json:sides[0].side: 'x' is not one of ['L', 'R']"]
+    assert GENERATED["tracks sides.kerb_m missing"][3] == ["tracks/akane_short.json:sides[0].kerb_m: missing"]
+    assert GENERATED["tracks checkpoints_s_m empty"][3] == ["tracks/akane_short.json:checkpoints_s_m: expected a list of 2..8 items, got 0"]
+    # 空でよい並びには、「空にする」場合を作らない（空でも、読み込み検査を通る。仮の周回路は、空のまま）。
+    assert "tracks sides empty" not in GENERATED and "tracks sides wrong type" in GENERATED and real_loop()["sides"] == []
     assert GENERATED["assists steer.digital.full_time_s missing"][3] == ["assists.json:assists[0].steer.digital.full_time_s: missing"]
     assert GENERATED["assists reverse.pedal_press_min out of range"][3] == ["assists.json:assists[0].reverse.pedal_press_min: 2.0 is outside 0.001..1.0"]
     # 描画の値（車の仮の形、メッシュの寸法、カメラ、パレット）。
     assert GENERATED["cars shape.roof_front_m out of range"][3] == ["cars.json:cars[0].shape.roof_front_m: 6.0 is outside -5.0..5.0"]
     assert GENERATED["cars shape wrong type"][3] == ["cars.json:cars[0].shape: expected an object, got int"]
-    assert GENERATED["tracks mesh.step_m out of range"][3] == ["tracks/test_loop.json:mesh.step_m: 21.0 is outside 1.0..20.0"]
-    assert GENERATED["tracks mesh.road_strips missing"][3] == ["tracks/test_loop.json:mesh.road_strips: missing"]
-    assert GENERATED["tracks mesh missing"][3] == ["tracks/test_loop.json:mesh: missing"]
+    assert GENERATED["tracks mesh.step_m out of range"][3] == ["tracks/akane_short.json:mesh.step_m: 21.0 is outside 1.0..20.0"]
+    assert GENERATED["tracks mesh.road_strips missing"][3] == ["tracks/akane_short.json:mesh.road_strips: missing"]
+    assert GENERATED["tracks mesh missing"][3] == ["tracks/akane_short.json:mesh: missing"]
     assert GENERATED["cameras fov_deg out of range"][3] == ["cameras.json:cameras[0].fov_deg: 121.0 is outside 10.0..120.0"]
     assert GENERATED["cameras far_m wrong type"][3] == ["cameras.json:cameras[0].far_m: expected a number, got str"]
     assert GENERATED["palettes colors empty"][3] == ["palettes.json:palettes[0].colors: expected a list of 32..32 items, got 0"]
@@ -1293,16 +1399,19 @@ def test_datadefs_generated_broken_cases_are_built_from_the_key_paths_and_fixed_
     doc = json.loads(GENERATED["cars body.mass_kg wrong type"][2][CARS])["cars"][0]
     assert doc["body"]["mass_kg"] == "x" and {**doc, "body": {**doc["body"], "mass_kg": 960.0}} == real_car()
     assert "mass_kg" not in json.loads(GENERATED["cars body.mass_kg missing"][2][CARS])["cars"][0]["body"]
-    # どの鍵にも、鍵を消した場合。数の鍵には、型の違いと、範囲の外の、2通り。入れ子の項目と並びには、型の違い。
+    # どの鍵にも、鍵を消した場合。数の鍵には、型の違いと、範囲の外の、2通り。入れ子の項目と並びには、型の違い。並びには、空（空でよい並びは、除く）。
     for table, definition in TABLES.items():
         for path in key_paths(definition.fields):
             rule = rules_along(definition.fields, path)[-1][1]
-            want = {"missing"} | ({"wrong type", "out of range"} if type(rule) is Num else set())
-            want |= {"wrong type"} if type(rule) is Obj else {"wrong type", "empty"} if type(rule) is ListOf else set()
+            want = {"missing"} | ({"wrong type", "out of range"} if type(rule) is Num else {"unknown choice"} if type(rule) is Enum else set())
+            want |= {"wrong type"} if type(rule) in (Obj, ListOf) else set()
+            want |= {"empty"} if type(rule) is ListOf and path != "sides" else set()
             assert {name.rsplit(f" {path} ", 1)[1] for name in GENERATED if name.startswith(f"{table} {path} ")} == want, (table, path)
     # 実物の表の定義の、数の鍵の数（足したら、ここも変える。鍵が、規則ごと消えていないこと）。
     numbers = [path for table in TABLES.values() for path in key_paths(table.fields) if type(rules_along(table.fields, path)[-1][1]) is Num]
-    assert len(numbers) == 79 + 7 + 4 + 7  # 段0 区切り9までの79に、車の仮の形の7、メッシュの寸法の4（路面を割る数は、整数）、カメラの7
+    # 車の63（うち仮の形の7）、操作補正の11、カメラの7。コースの40は、表の刻み2、路面の種類12、壁2、ライン1、スタートの枠3、路肩の既定3と区間5、
+    # コーナー2、メッシュ4（路面を割る数は、整数）、理想ライン1、制御点5。
+    assert len(numbers) == 63 + 40 + 11 + 7
 
 
 # --- 項目をまたぐ検査の口（TableDef.check）。作り物の表の定義で、呼ばれる条件と、問題の行の形を見る ---
@@ -1412,14 +1521,14 @@ def test_datadefs_real_cross_checks_run_only_when_the_key_rules_pass_and_list_ev
         doc["cars"][0]["drivetrain"].update(gears=[3.0, 3.5, 1.0]), doc["cars"][0]["engine"]["torque_curve"][1].update(rpm=900.0),
         doc["cars"][0]["shape"].update(height_m=0.5, roof_rear_m=-3.0),
     ))
-    sources = edited(LOOP, lambda doc: doc.update(grass_m=34.0, start={"s_m": 900.0, "lateral_m": 0.0}), sources)
+    sources = edited(LOOP, lambda doc: (doc["sides_default"].update(grass_m=34.0), doc["line"].update(s_m=900.0)), sources)
     assert problems_of(sources) == [
         "cars.json:cars[0].drivetrain.gears[1]: gear ratio 3.5 is not below the gear before it (3.0)",
         "cars.json:cars[0].engine.torque_curve[1].rpm: rpm 900.0 is not above the point before it (1000.0)",
         "cars.json:cars[0].shape.height_m: 0.5 is not above the top of the body box (0.78)",
         "cars.json:cars[0].shape.roof_rear_m: -3.0 is behind the tail (half length 2.1)",
         "tracks/test_loop.json:control_points: the inner wall (40.0 m from the centre line) folds over at s=679 m (radius 44.8 m)",
-        "tracks/test_loop.json:start.s_m: 900.0 is beyond the lap length 732.7 m",
+        "tracks/test_loop.json:line.s_m: 900.0 is beyond the lap length 732.7 m",
     ]
     # 仮の形の寸法の矛盾と、足りない鍵を、同じ車に仕込む。並ぶのは、足りない鍵だけ。
     both = edited(CARS, lambda doc: (doc["cars"][0]["shape"].update(height_m=0.5), doc["cars"][0]["shape"].pop("tire_width_m")))
@@ -1476,11 +1585,16 @@ def test_datadefs_broken_case_guard_collects_the_key_paths_down_to_the_nested_ke
     ]
     # 実物。入れ子の項目と、並びの中の項目の鍵まで、開く。
     assert key_paths(TABLES["tracks"].fields) == [
-        "id", "name", "data_version", "table", "table.sample_step_m", "table.dense_step_m", "width_m", "grass_m",
-        "surface_mu", "surface_mu.asphalt", "surface_mu.grass", "wall", "wall.restitution", "wall.friction",
-        "start", "start.s_m", "start.lateral_m",
+        "id", "name", "data_version", "layout", "table", "table.sample_step_m", "table.dense_step_m",
+        "surfaces", *(f"surfaces.{name}{key}" for name in ("asphalt", "kerb", "grass", "gravel") for key in ("", ".mu", ".roll_extra", ".bump")),
+        "wall", "wall.restitution", "wall.friction", "line", "line.s_m",
+        "grid", "grid.slots", "grid.first_gap_m", "grid.slot_gap_m", "grid.lateral_m", "grid.pole_side", "checkpoints_s_m",
+        "sides_default", "sides_default.kerb_m", "sides_default.grass_m", "sides_default.gravel_m",
+        "sides", "sides.side", "sides.from_s_m", "sides.to_s_m", "sides.kerb_m", "sides.grass_m", "sides.gravel_m",
+        "corners", "corners.name", "corners.from_s_m", "corners.to_s_m",
         "mesh", "mesh.step_m", "mesh.road_strips", "mesh.line_m", "mesh.wall_height_m", "mesh.chunk_m",
-        "control_points", "control_points.x_m", "control_points.z_m",
+        "ideal", "ideal.margin_m", "ideal.shape_digest", "ideal.offsets_m",
+        "control_points", "control_points.x_m", "control_points.z_m", "control_points.y_m", "control_points.width_m", "control_points.bank_deg",
     ]
     assert key_paths(TABLES["cameras"].fields) == ["id", "back_m", "height_m", "look_ahead_m", "look_height_m", "fov_deg", "near_m", "far_m"]
     assert key_paths(TABLES["palettes"].fields) == ["id", "colors", "unshaded"]  # 並びの中が、数だけなら、鍵の道は、並びまで

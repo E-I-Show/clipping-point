@@ -427,7 +427,7 @@ def test_sim_surface_grip_follows_the_surface_one_tick_later(monkeypatch):
     # tick n の車両モデルは、tick n−1 の終わりの路面の値を受ける（芝へ入ったtickは、まだ舗装の値）。
     assert given[1:] == [GRASS_MU if surface == "grass" else ASPHALT_MU for surface in surfaces[:-1]]
     assert given[first_grass] == ASPHALT_MU and given[first_grass + 1] == GRASS_MU
-    assert sim.mu == GRASS_MU == sim.track.surface_mu("grass")
+    assert sim.mu == GRASS_MU == sim.track.surface("grass").mu
 
 
 def test_sim_car_stops_later_on_the_grass_than_on_the_asphalt():
@@ -553,6 +553,21 @@ def test_sim_place_car_moves_the_car_and_looks_the_position_up_afresh():
     assert (sim.tick, sim.input_digest, sim.odometer, sim.top_speed, sim.shifts, sim.requery_count) == (tick, digest, odometer, top_speed, shifts, 0)
     sim.step(NEUTRAL)
     assert sim.requery_count == 0 and 0.0 < sim.odometer - odometer < 1.0  # 次のtickは、置いた所から、ふつうに進む
+
+
+def test_sim_on_the_real_course_starts_in_the_first_grid_slot_and_takes_the_grip_of_every_surface():
+    # アカネ・ショート。スタートの枠0（ラインの6 m手前の左）から走り出せる。4種類の路面の、摩擦係数を受ける。
+    sim = Sim(0, game_data(), CAR_ID, "akane_short")
+    course = sim.track
+    assert (sim.s, sim.lateral, sim.surface, sim.mu) == (pytest.approx(course.length - 6.0, abs=1e-3), pytest.approx(2.6, abs=1e-3), "asphalt", ASPHALT_MU)
+    run(sim, GAS, 180)
+    assert 5.0 < sim.s < 60.0 and sim.requery_count == 0 and sim.wall_hits == 0  # ライン（表の頭）を越えて、進んだ
+    half, (kerb, grass, _) = course.query(*course.pose_at(280.0)[:2]).half_left, course.side_at(280.0, "L")  # T1の外側
+    for lateral, name, mu in ((half + 0.5, "kerb", 0.92), (kerb + 0.7, "grass", 0.55), (grass + 3.0, "gravel", 0.45)):
+        place(sim, 280.0, lateral)
+        assert (sim.surface, sim.mu) == (name, mu)
+        sim.step(NEUTRAL)
+        assert (sim.surface, sim.mu) == (name, mu) == (name, course.surface(name).mu)
 
 
 def test_sim_ordinary_driving_never_looks_the_whole_track_up_again():

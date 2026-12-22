@@ -2,42 +2,59 @@
 元は、設計時の試作（spikes/track/track.py）。
 
 コースの表（Track）は、定義データのコースの項目（tracks/<id>.json）から作る（build_track）。作った後は、書き換えない。
-  制御点（x、z）→ 周期的な3次スプライン（弦の長さで媒介。曲率が連続）→ 細かい点列 → 約 sample_step_m 刻みの、等間隔の表
-  表の点ごとの値：位置、接線、向き（巻き戻さない）、曲率、幅の半分（＝舗装の端）、左右の壁の位置
-  座標は、平面 (x, z)。向きは +x が 0、+z が +π/2。左の法線は (−sin h, cos h)。横のずれは、左が正。曲率は、左へ曲がるとき正
-照会（Track.query）は、位置から、コースに沿った距離、横のずれ、向き、曲率、路面の種類、舗装の端と壁の位置、壁までの距離を返す。
+  制御点（x、z、高さ）→ 周期的な3次スプライン（弦の長さで媒介。曲率が連続）→ 細かい点列 → 約 sample_step_m 刻みの、等間隔の表
+  幅とバンク（傾きにした値）は、制御点の間を、直線で補間する。
+  表の点ごとの値：位置、接線、向き（巻き戻さない）、曲率、高さ、勾配、バンク、幅の半分（＝舗装の端）、左右の縁石の端、芝の端、壁の位置
+  座標は、平面 (x, z)、高さ y。向きは +x が 0、+z が +π/2。左の法線は (−sin h, cos h)。横のずれは、左が正。曲率は、左へ曲がるとき正。
+  バンクは、左の縁が高いとき正（右コーナーの、内へ傾いた路面で正）。全長と、コースに沿った距離は、平面で測る（高さの分は入れない）
+路肩は、舗装の外の帯。内から、縁石、芝、グラベルの順で、その外が壁。幅は、コースの項目の sides_default と、区間の指定 sides から、
+  表の点ごとに引く（同じ側で重なったら、後の指定が勝つ。from が to より大きい区間は、表の頭をまたぐ）。帯ごとに、前後 SIDE_TAPER 点の
+  移動平均で、ならす（幅が、1点で飛ばないように）。
+照会（Track.query）は、位置から、コースに沿った距離、横のずれ、向き、曲率、高さと傾き、路面の種類、舗装の端と壁の位置、壁までの距離を返す。
   前回の区間の番号（hint）があれば、その近くだけを探す（QUERY_MAX_WALK 点まで）。届かなければ、全部を探して取り直し、
   返す値の requeried を True にする（答えは同じで、遅い。毎tick取り直す退行を、数で見えるようにする）。
   hint が無い呼び出し（スタートと、置き直した後）は、全部を探す。取り直しには数えない。前回の区間の番号は、呼ぶ側（世界）が持つ。
   hint の近くに、位置を挟む区間があれば、それを答えにする（隣の道へ飛ばないため）。向かい側の直線のような、別の道の区間を
   hint に渡すと、その道の上の答えが返る（取り直さない）。車を、離れた所へ置き直した後は、hint を渡さない（None にする）。
-位置を引く口（Track.pose_at）は、照会の逆（コースに沿った距離と横のずれ → 位置と向き）。
+位置を引く口（Track.pose_at）は、照会の逆（コースに沿った距離と横のずれ → 位置と向き）。同じ引き方で、高さ（height_at）、路面の種類
+  （surface_at。車輪ごとに引くための、安い口）、路肩の境（side_at）、スタートの枠（slot_pose）を引く。車の向きから見た傾きは slopes。
 壁の押し戻し（Track.push_out）は、車を向きつきの長方形として、壁へのめり込みを求め、押し戻して、減速させる。
 形の検査（shape_problems）は、読み込み検査（cp_core/datadefs.py）が呼ぶ。ここからは datadefs を読み込まない。
+理想ライン（コースの項目の ideal）は、道具（tools/claude/ideal_bake.py）が計算して、横のずれを焼いた値。ここでは、古くないこと
+（焼いた時の平面の形の要約値が、いまの形の shape_digest() と同じ）と、舗装の内にあることだけを検査する。
 同じ中身の項目から作った表は、覚えておいて、同じものを渡す（build_track。直近の BUILT_MAX 個まで）。表は、読み込み検査の中の
-形の検査と、世界を作るときに要る。2度作らない（1度に、デスクトップ版で約4ミリ秒、ブラウザ版で約15〜25ミリ秒。段0 区切り9の実測）。
+形の検査と、世界を作るときに要る。2度作らない（1度に、デスクトップ版で数ミリ秒、ブラウザ版では、その数倍）。
 表は書き換えられないので、同じものを、いくつの世界が持ってもよい。
 メッシュ用の数値（Track.mesh_chunks）は、コースの表から作る、描画用の形（段0 区切り10）。Pyxelに触れない。Pyxelの3Dの物にするのは cp_app/render.py。
   コースを、約 step_m ごとの断面で分け、断面の間を、約 chunk_m ごとの塊（MeshChunk）にまとめる。塊は、中心と半径（平面）を持つ（見えない塊を、描かないため）。
   幅の向きの並びは、重ねない：左の壁、左の芝、左の白線（舗装の、外側 line_m）、路面（road_strips に割る）、右の白線、右の芝、右の壁。
-  高さは、路面、白線、芝が0、壁は0〜wall_height_m（壁は、壁の位置に立つ板。コースの側を向く面だけ）。
+  高さは、路面、白線、芝が0、壁は0〜wall_height_m（壁は、壁の位置に立つ板。コースの側を向く面だけ）。コースの高さは、まだ描かない。
+  舗装の端から壁までは、縁石とグラベルの所も、いまは全部、芝の部品にする。
   頂点は、ロジックの座標 (x, y, z)。面の向きは、(b−a)×(c−a) が外向き（路面と白線と芝は上、壁はコースの側。決まりは cp_core/mesh.py）。
   寸法は、コースの項目の mesh。部品ごとの色の役割の名は MESH_ROLES（模様は入れない。単色）。
 入れていないもの：
-  段1の「コースデータと照会」の区切り  高さ、勾配、バンク（平地だけ。高さは、いつも0）、縁石、グラベル、区間ごとの路肩と幅、通過点と周回判定、
-                                    理想ライン、自己交差の検査
+  段1の「コースデータと照会」の区切り  周回判定（置き場は cp_core/race.py）、目標速度と理想のラップ（cp_core/ideal_line.py）
+  段1の「車両モデル」の区切り          路面の種類ごとの抵抗と荒れ、傾きを、車へ渡すこと（世界が使うのは、まだ摩擦係数だけ）
   段1の「運転役と drive」の区切り      縁石、グラベル、スタート線のメッシュ
-  段1の「コースの描画」の区切り        景観物、メッシュの、細かい版と粗い版の切り替え、路面の継ぎ目
-  段2と段3                            カメラ（段2の「TVカメラとヘリ」）、グリッドからのスタート（段3の「レース進行」。スタートの枠の位置の計算は「コースデータと照会」）、車同士の当たり（段3の「車同士の接触」）
+  段1の「コースの描画」の区切り        高さのあるメッシュ、景観物、メッシュの、細かい版と粗い版の切り替え、路面の継ぎ目
+  段2と段3                            カメラ（段2の「TVカメラとヘリ」）、グリッドからのスタート（段3の「レース進行」）、車同士の当たり（段3の「車同士の接触」）
 """
 import json
 from dataclasses import dataclass
-from math import atan2, ceil, cos, hypot, pi, sin, sqrt
+from math import atan2, ceil, cos, floor, hypot, pi, radians, sin, sqrt, tan
+from typing import NamedTuple
 
+from cp_core.input_frame import DIGEST_START, fold
 from cp_core.mesh import MeshPart, quad
 
-SURFACE_ASPHALT, SURFACE_GRASS = "asphalt", "grass"
-SURFACES = (SURFACE_ASPHALT, SURFACE_GRASS)  # 路面の種類。いまは、舗装と芝だけ（縁石とグラベルは、段1の「コースデータと照会」の区切り）
+SURFACE_ASPHALT, SURFACE_KERB, SURFACE_GRASS, SURFACE_GRAVEL = "asphalt", "kerb", "grass", "gravel"
+SURFACES = (SURFACE_ASPHALT, SURFACE_KERB, SURFACE_GRASS, SURFACE_GRAVEL)  # 路面の種類。並びは、舗装から壁へ
+SURFACE_INDEX = {name: index for index, name in enumerate(SURFACES)}  # 路面の種類の名 → SURFACES の中の番号
+GRAVEL_MIN_M = 0.05  # グラベルの幅が、これ以下の所は、芝にする（グラベルの無い所の、丸めの残りを、グラベルと読まない）
+SIDE_LEFT, SIDE_RIGHT = "L", "R"
+SIDES = (SIDE_LEFT, SIDE_RIGHT)  # コースの側の名（路肩の区間、スタートの枠0の側）。並びの番号は、形の要約値で、側を表す整数
+SIDE_BANDS = ("kerb_m", "grass_m", "gravel_m")  # 路肩の帯の幅の鍵。並びは、内から外へ
+SIDE_TAPER = 2  # 路肩の帯の幅をならす、移動平均の、前後の点の数（2 m刻みの表で、前後4 m）
 TWO_PI = 2.0 * pi
 # 照会が、前回の区間から歩く点の数の上限。1 tickに車が動くのは、2 m刻みの表で1〜2点。試作で、ヘアピンでも隣の道へ飛ばないことを
 # 確かめた値（届かなければ、全部を探して取り直すので、答えは変わらない。変わるのは、取り直しの回数だけ）。
@@ -52,14 +69,29 @@ MAX_LENGTH_M = 20000.0  # 制御点を結んだ長さの上限（m）。これ�
 TURNING_TOLERANCE_RAD = 0.01  # 1周の向きの変化が、±2π からこれを超えて外れたら「1周で閉じていない」（8の字、2重の輪）
 MIN_RADIUS_M = 8.0  # 最小半径（m）
 FOLD_MARGIN = 0.15  # 内側の折り返し。1 − |曲率| × 内側の壁の位置 が、これ未満なら、壁の内で照会が1つに決まらない
-START_EDGE_MARGIN_M = 1.0  # スタート位置が、舗装の端から、これより内にあること（m）
+MAX_GRADE = 0.12  # 中心線の勾配の上限（高さの変化 ÷ 平面の距離）
+CROSS_CELL_M = 8.0  # 自己交差の検査で、近くの線分の組だけを見るための、格子の1辺（m）
+GRID_EDGE_MARGIN_M = 1.0  # スタートの枠の中心が、舗装の端から、これ以上内にあること（m）
+GRID_MIN_RADIUS_M = 150.0  # スタートの枠を置く所の、中心線の半径の下限（m）。コーナーの途中に、枠を並べない
+GATE_MIN_GAP_M = 20.0  # スタートラインと通過点の、隣どうしの間隔。これより広いこと（m）。上限は、1周の半分
+IDEAL_STEP_MIN_M, IDEAL_STEP_MAX_M = 2.0, 6.0  # 理想ラインの点の間隔（全長 ÷ 点の数）の範囲（m）
+IDEAL_EDGE_MARGIN_M = 0.5  # 理想ラインの点が、舗装の端から、これ以上内にあること（m）
 # --- メッシュ用の数値の決まり ---
 MESH_ROAD, MESH_LINE, MESH_GRASS, MESH_WALL = "road", "line", "grass", "wall"
 MESH_PARTS = (MESH_ROAD, MESH_LINE, MESH_GRASS, MESH_WALL)  # 部品の名。塊の中の並びも、この順
 # 部品ごとの、色の役割の名（cp_core/palette.py の ROLES）。路面の種類ごとの色と模様は、段1の「コースの描画」。
 MESH_ROLES = {MESH_ROAD: "asphalt_mid", MESH_LINE: "white", MESH_GRASS: "grass_mid", MESH_WALL: "silver"}
 MESH_MIN_SEGMENTS = 3  # 1周の断面の数の下限（これより少ないと、輪にならない）
-MESH_MIN_BAND_M = 0.01  # 芝の帯の幅が、これ以下の所（隣り合う断面の間）には、芝を作らない（芝の幅が0のコース。つぶれた三角形を出さない）
+MESH_MIN_BAND_M = 0.01  # 芝の帯の幅が、これ以下の断面では、帯を1点とみなす（つぶれた三角形を出さない）
+
+
+class Surface(NamedTuple):
+    """路面の種類1つの値。コースの項目の surfaces から作る。引くのは Track.surface()。"""
+
+    name: str  # 路面の種類（SURFACES のどれか）
+    mu: float  # 摩擦係数
+    roll_extra: float  # 抵抗。転がり抵抗に足す係数（輪の荷重に掛ける）
+    bump: float  # 荒れ（0〜1）
 
 
 class TrackQuery:
@@ -67,7 +99,7 @@ class TrackQuery:
 
     __slots__ = (
         "index", "s", "lateral", "heading", "curvature", "surface", "half_left", "half_right",
-        "wall_left", "wall_right", "to_wall_left", "to_wall_right", "height", "requeried",
+        "wall_left", "wall_right", "to_wall_left", "to_wall_right", "height", "grade", "bank_slope", "bank_rate", "requeried",
     )
 
     def __init__(self) -> None:
@@ -83,7 +115,10 @@ class TrackQuery:
         self.wall_right = 0.0  # 中心線から、右の壁まで（m）
         self.to_wall_left = 0.0  # この点から、左の壁まで（m）。負は、壁の外
         self.to_wall_right = 0.0  # この点から、右の壁まで（m）
-        self.height = 0.0  # 路面の高さ（m）。いまは、いつも0（平地だけ）
+        self.height = 0.0  # この点の、路面の高さ（m）。中心線の高さ ＋ 横のずれ × バンクの傾き
+        self.grade = 0.0  # 中心線の勾配（高さの変化 ÷ 平面の距離。コースの向きに登るとき正）
+        self.bank_slope = 0.0  # バンクの傾き（横のずれ1 mあたりの高さ。tan(バンク)。左の縁が高いとき正）
+        self.bank_rate = 0.0  # バンクの傾きの、コースに沿った変化（1/m）
         self.requeried = False  # 前回の区間の近くで探し当てられず、全部を探して取り直したか
 
 
@@ -143,41 +178,91 @@ def _solve_cyclic(lower: list, diag: list, upper: list, rhs: list) -> list:
     return [y[i] - f * q[i] for i in range(n)]
 
 
-def _dense_points(px: list, pz: list, gaps: list, dense_step: float) -> list:
-    """制御点を通る、周期的な3次スプライン（曲率が連続）を、約 dense_step 刻みの点列 [(x, z)] にする。gaps は、隣の制御点までの間隔。"""
+def _dense_points(px: list, pz: list, py: list, widths: list, banks: list, gaps: list, dense_step: float) -> list:
+    """制御点を通る、周期的な3次スプライン（曲率が連続）を、約 dense_step 刻みの点列 [(x, z, 高さ, 幅, バンクの傾き)] にする。
+
+    gaps は、隣の制御点までの間隔（平面）。高さは、x と z と同じスプライン。幅と、バンクの傾きは、制御点の間を、直線で補う。
+    """
     n = len(px)
     lower = [gaps[i - 1] for i in range(n)]
     diag = [2.0 * (gaps[i - 1] + gaps[i]) for i in range(n)]
     second = []
-    for p in (px, pz):
+    for p in (px, pz, py):
         rhs = [6.0 * ((p[(i + 1) % n] - p[i]) / gaps[i] - (p[i] - p[i - 1]) / gaps[i - 1]) for i in range(n)]
         second.append(_solve_cyclic(lower, diag, gaps, rhs))
     dense = []
     for k in range(n):
         j = (k + 1) % n
         hk = gaps[k]
+        six = 6.0 * hk
+        # 区間の中で変わらない値：両端の2階微分と、1次の項の係数。
+        (mx0, mx1, cx0, cx1), (mz0, mz1, cz0, cz1), (my0, my1, cy0, cy1) = (
+            (mm[k], mm[j], p[k] / hk - mm[k] * hk / 6.0, p[j] / hk - mm[j] * hk / 6.0) for p, mm in zip((px, pz, py), second)
+        )
+        width, width_change, bank, bank_change = widths[k], widths[j] - widths[k], banks[k], banks[j] - banks[k]
         count = max(2, int(ceil(hk / dense_step)))
         for q in range(count):
             u = q / float(count)
             a = (1.0 - u) * hk
             b = u * hk
-            point = []
-            for p, mm in zip((px, pz), second):
-                point.append(
-                    mm[k] * a * a * a / (6.0 * hk) + mm[j] * b * b * b / (6.0 * hk)
-                    + (p[k] / hk - mm[k] * hk / 6.0) * a + (p[j] / hk - mm[j] * hk / 6.0) * b
-                )
-            dense.append((point[0], point[1]))
+            dense.append((
+                mx0 * a * a * a / six + mx1 * b * b * b / six + cx0 * a + cx1 * b,
+                mz0 * a * a * a / six + mz1 * b * b * b / six + cz0 * a + cz1 * b,
+                my0 * a * a * a / six + my1 * b * b * b / six + cy0 * a + cy1 * b,
+                width + u * width_change, bank + u * bank_change,
+            ))
     return dense
+
+
+def _points_between(start: float, end: float, ds: float, n: int) -> list:
+    """コースに沿った範囲 start〜end（m。両端を含む）に入る、表の点の番号。start が end より大きければ、表の頭（s = 0）をまたぐ範囲。"""
+    first = int(ceil(start / ds - 1e-9))
+    last = min(n - 1, int(floor(end / ds + 1e-9)))
+    if start > end:
+        return [*range(first, n), *range(last + 1)]
+    return list(range(first, last + 1))
+
+
+def _side_edges(entry: dict, half: list, ds: float) -> dict:
+    """路肩の境。{側: (縁石の端, 芝の端, 壁)}。どれも、表の点ごとの、中心線からの距離（m）の組。half は、点ごとの幅の半分。"""
+    n = len(half)
+    edges = {}
+    for side in SIDES:
+        widths = {band: [float(entry["sides_default"][band])] * n for band in SIDE_BANDS}
+        for run in entry["sides"]:
+            if run["side"] == side:
+                for index in _points_between(run["from_s_m"], run["to_s_m"], ds, n):
+                    for band in SIDE_BANDS:
+                        widths[band][index] = float(run[band])
+        edge, found = half, []
+        for band in SIDE_BANDS:
+            around = widths[band][-SIDE_TAPER:] + widths[band] + widths[band][:SIDE_TAPER]
+            count = 2 * SIDE_TAPER + 1
+            edge = [inner + sum(window) / count for inner, window in zip(edge, zip(*(around[k:] for k in range(count))))]
+            found.append(tuple(edge))
+        edges[side] = tuple(found)
+    return edges
+
+
+def _band(a: int, b: int, here_m: float, there_m: float) -> tuple:
+    """隣り合う断面の間の、帯1つの三角形（上向き）。a と a+1 は、手前の断面の、帯の右の端と左の端。b と b+1 は、先の断面。
+
+    here_m と there_m は、手前と先の断面での、帯の幅（m）。幅が無い断面では、端の2点が重なるので、その2点を使う三角形を、作らない。
+    """
+    near, far = quad(a, a + 1, b + 1, b)
+    return (*((near,) if here_m > MESH_MIN_BAND_M else ()), *((far,) if there_m > MESH_MIN_BAND_M else ()))
 
 
 class Track:
     """コースの表。作った後は、書き換えない（値は、タプルで持つ）。作るのは build_track()。"""
 
     __slots__ = (
-        "track_id", "length", "n", "ds", "turning", "wall_restitution", "wall_friction", "start_s", "start_lateral",
+        "track_id", "length", "n", "ds", "turning", "wall_restitution", "wall_friction",
+        "line_s", "checkpoints", "grid_slots", "grid_first_gap", "grid_slot_gap", "grid_lateral",
         "mesh_step", "mesh_strips", "mesh_line", "mesh_wall_height", "mesh_chunk",
-        "_mu", "_x", "_z", "_tx", "_tz", "_h", "_k", "_half", "_wall_l", "_wall_r", "_dh", "_dk", "_dxs", "_dzs", "_qa", "_built",
+        "_surfaces", "_x", "_z", "_y", "_tx", "_tz", "_h", "_k", "_grade", "_bank", "_half",
+        "_kerb_l", "_grass_l", "_wall_l", "_kerb_r", "_grass_r", "_wall_r",
+        "_dh", "_dk", "_dy", "_dgrade", "_dbank", "_bank_rate", "_dxs", "_dzs", "_qa", "_built",
     )
 
     def __setattr__(self, name: str, value) -> None:
@@ -190,8 +275,11 @@ class Track:
         px = [float(point["x_m"]) for point in points]
         pz = [float(point["z_m"]) for point in points]
         count = len(px)
+        py = [float(point["y_m"]) for point in points]
+        widths = [float(point["width_m"]) for point in points]
+        slopes = [tan(radians(point["bank_deg"])) for point in points]
         gaps = [hypot(px[(i + 1) % count] - px[i], pz[(i + 1) % count] - pz[i]) for i in range(count)]
-        dense = _dense_points(px, pz, gaps, entry["table"]["dense_step_m"])
+        dense = _dense_points(px, pz, py, widths, slopes, gaps, entry["table"]["dense_step_m"])
         # 細かい点列の、頭からの長さ。これを、等間隔に取り直す。
         m = len(dense)
         cum = [0.0] * (m + 1)
@@ -204,6 +292,9 @@ class Track:
         ds = total / n
         xs = [0.0] * n
         zs = [0.0] * n
+        ys = [0.0] * n
+        half = [0.0] * n
+        bank = [0.0] * n
         j = 0
         for i in range(n):
             s = i * ds
@@ -215,11 +306,15 @@ class Track:
             b = dense[(j + 1) % m]
             xs[i] = a[0] + u * (b[0] - a[0])
             zs[i] = a[1] + u * (b[1] - a[1])
-        # 点ごとの値：接線、向き（巻き戻さない）、曲率。
+            ys[i] = a[2] + u * (b[2] - a[2])
+            half[i] = 0.5 * (a[3] + u * (b[3] - a[3]))
+            bank[i] = a[4] + u * (b[4] - a[4])
+        # 点ごとの値：接線、向き（巻き戻さない）、曲率、勾配。
         tx = [0.0] * n
         tz = [0.0] * n
         hd = [0.0] * n
         kap = [0.0] * n
+        grade = [0.0] * n
         for i in range(n):
             a = (i - 1) % n
             b = (i + 1) % n
@@ -231,22 +326,27 @@ class Track:
             h_in = atan2(zs[i] - zs[a], xs[i] - xs[a])
             h_out = atan2(zs[b] - zs[i], xs[b] - xs[i])
             kap[i] = _wrap_pi(h_out - h_in) / ds
+            grade[i] = (ys[b] - ys[a]) / (2.0 * ds)
         hd[0] = atan2(tz[0], tx[0])
         for i in range(1, n):
             hd[i] = hd[i - 1] + _wrap_pi(atan2(tz[i], tx[i]) - hd[i - 1])
         nxt = [(i + 1) % n for i in range(n)]
-        half = entry["width_m"] * 0.5
-        wall = half + entry["grass_m"]
+        edges = _side_edges(entry, half, ds)
         self.track_id = entry["id"]  # コースの id
         self.length = total  # 全長（m）
         self.n = n  # 表の点の数（＝区間の数）
         self.ds = ds  # 表の刻み（m）
         self.turning = hd[n - 1] + _wrap_pi(hd[0] - hd[n - 1]) - hd[0]  # 1周の向きの変化（rad）。ふつうの輪なら ±2π
-        self._mu = tuple(float(entry["surface_mu"][name]) for name in SURFACES)  # 路面の摩擦係数。並びは SURFACES の順。引くのは surface_mu()
+        self._surfaces = tuple(Surface(name, *(float(entry["surfaces"][name][key]) for key in Surface._fields[1:])) for name in SURFACES)  # 引くのは surface()
         self.wall_restitution = float(entry["wall"]["restitution"])  # 壁の反発（0〜1）
         self.wall_friction = float(entry["wall"]["friction"])  # 壁の摩擦
-        self.start_s = float(entry["start"]["s_m"])  # スタート位置の、コースに沿った距離（m）
-        self.start_lateral = float(entry["start"]["lateral_m"])  # スタート位置の、横のずれ（m）
+        self.line_s = float(entry["line"]["s_m"])  # スタートラインの、コースに沿った距離（m）
+        self.checkpoints = tuple(float(s) for s in entry["checkpoints_s_m"])  # 通過点の、コースに沿った距離（m）。ラインの後に通る順
+        grid = entry["grid"]
+        self.grid_slots = int(grid["slots"])  # スタートの枠の数
+        self.grid_first_gap = float(grid["first_gap_m"])  # スタートラインから、枠0まで（m。ラインの手前）
+        self.grid_slot_gap = float(grid["slot_gap_m"])  # 隣の番号の枠までの、コースに沿った間隔（m）
+        self.grid_lateral = float(grid["lateral_m"]) if grid["pole_side"] == SIDE_LEFT else -float(grid["lateral_m"])  # 枠0の、横のずれ（m）。番号ごとに、左右を入れ替える
         # メッシュ用の数値の寸法（コースの項目の mesh）。使うのは mesh_chunks()。
         self.mesh_step = float(entry["mesh"]["step_m"])  # 断面の間隔の目安（m）
         self.mesh_strips = int(entry["mesh"]["road_strips"])  # 路面を、幅の向きに割る数
@@ -255,28 +355,32 @@ class Track:
         self.mesh_chunk = float(entry["mesh"]["chunk_m"])  # 塊の長さの目安（m）
         self._x = tuple(xs)
         self._z = tuple(zs)
+        self._y = tuple(ys)
         self._tx = tuple(tx)
         self._tz = tuple(tz)
         self._h = tuple(hd)
         self._k = tuple(kap)
-        # 幅は、いまは一定（区間ごとの幅と路肩は、段1の「コースデータと照会」の区切り）。点ごとに持つ形だけ、先に作る。
-        self._half = (half,) * n  # 幅の半分＝中心線から舗装の端まで（左右同じ）
-        self._wall_l = (wall,) * n  # 中心線から、左の壁まで
-        self._wall_r = (wall,) * n  # 中心線から、右の壁まで
+        self._grade = tuple(grade)
+        self._bank = tuple(bank)
+        self._half = tuple(half)  # 幅の半分＝中心線から舗装の端まで（左右同じ）
+        self._kerb_l, self._grass_l, self._wall_l = edges[SIDE_LEFT]  # 中心線から、左の縁石の端、芝の端、壁まで
+        self._kerb_r, self._grass_r, self._wall_r = edges[SIDE_RIGHT]  # 中心線から、右の縁石の端、芝の端、壁まで
         # 区間ごとの差（区間 i は、点 i から点 i+1 まで）。
         self._dh = tuple(_wrap_pi(hd[nxt[i]] - hd[i]) for i in range(n))
         self._dk = tuple(kap[nxt[i]] - kap[i] for i in range(n))
+        self._dy = tuple(ys[nxt[i]] - ys[i] for i in range(n))
+        self._dgrade = tuple(grade[nxt[i]] - grade[i] for i in range(n))
+        self._dbank = tuple(bank[nxt[i]] - bank[i] for i in range(n))
+        self._bank_rate = tuple(change / ds for change in self._dbank)
         self._dxs = tuple(xs[nxt[i]] - xs[i] for i in range(n))
         self._dzs = tuple(zs[nxt[i]] - zs[i] for i in range(n))
         # 照会の、区間の中の位置を求める式の、2次の項。
         self._qa = tuple(-(self._dxs[i] * (tx[nxt[i]] - tx[i]) + self._dzs[i] * (tz[nxt[i]] - tz[i])) for i in range(n))
         self._built = True  # ここから後は、書き換えられない
 
-    def surface_mu(self, surface: str) -> float:
-        """路面の種類（SURFACES のどれか）の、摩擦係数。知らない名は KeyError。"""
-        if surface not in SURFACES:
-            raise KeyError(surface)
-        return self._mu[SURFACES.index(surface)]
+    def surface(self, name: str) -> Surface:
+        """路面の種類（SURFACES のどれか）の値。知らない名は KeyError。"""
+        return self._surfaces[SURFACE_INDEX[name]]
 
     def sample(self, index: int) -> tuple:
         """表の点1つ。返すのは (x, z, 向き, 曲率, 幅の半分, 左の壁, 右の壁)。向きは、巻き戻さない値。"""
@@ -381,21 +485,79 @@ class Track:
         half = self._half[i] + t * (self._half[j] - self._half[i])
         wall_left = self._wall_l[i] + t * (self._wall_l[j] - self._wall_l[i])
         wall_right = self._wall_r[i] + t * (self._wall_r[j] - self._wall_r[i])
-        result = TrackQuery()
+        bank_slope = self._bank[i] + t * self._dbank[i]
+        result = object.__new__(TrackQuery)  # 頭の値を入れずに作る（全部の項目を、すぐ下で入れる。毎tick呼ばれるので、2度入れない）
         result.index = i
         result.s = (i + t) * self.ds
         result.lateral = lateral
         result.heading = heading
         result.curvature = self._k[i] + t * self._dk[i]
-        result.surface = SURFACE_ASPHALT if -half <= lateral <= half else SURFACE_GRASS
+        result.surface = SURFACE_ASPHALT if -half <= lateral <= half else self._run_off_surface(lateral, i, j, t)
         result.half_left = half
         result.half_right = half
         result.wall_left = wall_left
         result.wall_right = wall_right
         result.to_wall_left = wall_left - lateral
         result.to_wall_right = wall_right + lateral
+        result.height = self._y[i] + t * self._dy[i] + lateral * bank_slope
+        result.grade = self._grade[i] + t * self._dgrade[i]
+        result.bank_slope = bank_slope
+        result.bank_rate = self._bank_rate[i]
         result.requeried = requeried
         return result
+
+    def _run_off_surface(self, lateral: float, i: int, j: int, t: float) -> str:
+        """舗装の外の、路面の種類。i と j は、区間の両端の点、t は、区間の中の位置（0〜1）。壁の外も、いちばん外の帯の種類を返す。"""
+        if lateral > 0.0:
+            reach, kerb, grass, wall = lateral, self._kerb_l, self._grass_l, self._wall_l
+        else:
+            reach, kerb, grass, wall = -lateral, self._kerb_r, self._grass_r, self._wall_r
+        if reach <= kerb[i] + t * (kerb[j] - kerb[i]):
+            return SURFACE_KERB
+        grass_edge = grass[i] + t * (grass[j] - grass[i])
+        if reach <= grass_edge or wall[i] + t * (wall[j] - wall[i]) - grass_edge <= GRAVEL_MIN_M:
+            return SURFACE_GRASS
+        return SURFACE_GRAVEL
+
+    def _locate_s(self, s: float) -> tuple:
+        """コースに沿った距離 s（m。1周で折り返す）の、区間。返すのは (区間の頭の点, 次の点, 区間の中の位置 0〜1)。"""
+        n = self.n
+        f = (s % self.length) / self.ds
+        i = int(f)
+        if i >= n:
+            i = n - 1
+        return i, i + 1 if i + 1 < n else 0, f - i
+
+    def surface_at(self, s: float, lateral: float) -> str:
+        """コースに沿った距離 s（m）と、横のずれ lateral（m。左が正）の所の、路面の種類。照会を通さない、安い口（車輪ごとに引く）。"""
+        i, j, t = self._locate_s(s)
+        half = self._half[i] + t * (self._half[j] - self._half[i])
+        return SURFACE_ASPHALT if -half <= lateral <= half else self._run_off_surface(lateral, i, j, t)
+
+    def height_at(self, s: float, lateral: float = 0.0) -> float:
+        """コースに沿った距離 s（m）と、横のずれ lateral（m。左が正）の所の、路面の高さ（m）。照会の height と、同じ式。"""
+        i, _, t = self._locate_s(s)
+        return self._y[i] + t * self._dy[i] + lateral * (self._bank[i] + t * self._dbank[i])
+
+    def side_at(self, s: float, side: str) -> tuple:
+        """コースに沿った距離 s（m）の、側 side（SIDES のどちらか）の、路肩の境。返すのは (縁石の端, 芝の端, 壁)。どれも、中心線からの距離（m）。"""
+        if side not in SIDES:
+            raise ValueError(f"side={side!r} must be one of {SIDES}")
+        i, j, t = self._locate_s(s)
+        columns = (self._kerb_l, self._grass_l, self._wall_l) if side == SIDE_LEFT else (self._kerb_r, self._grass_r, self._wall_r)
+        return tuple(column[i] + t * (column[j] - column[i]) for column in columns)
+
+    def slopes(self, query: TrackQuery, heading: float) -> tuple:
+        """車の向き heading（rad）から見た、路面の傾き。返すのは (前後, 左右)。前が高い、左が高い、が正。query は、車の位置の照会の結果。
+
+        コースに沿った傾きは (勾配 ＋ 横のずれ × バンクの傾きの変化) ÷ (1 − 曲率 × 横のずれ)。バンクの傾きの変化を入れないと、
+        バンクが変わる所の路肩で、大きく外れる（試作の実測。壁までの全部で、最大0.13）。
+        """
+        # 横のずれが、曲率の中心へ近づくと、割る数が0へ向かう。壁の内では FOLD_MARGIN より小さくならない（内側の折り返しの検査）。
+        along = (query.grade + query.lateral * query.bank_rate) / max(FOLD_MARGIN, 1.0 - query.curvature * query.lateral)
+        angle = heading - query.heading
+        ca, sa = cos(angle), sin(angle)
+        return ca * along + sa * query.bank_slope, ca * query.bank_slope - sa * along
 
     def pose_at(self, s: float, lateral: float = 0.0) -> tuple:
         """コースに沿った距離 s（m。1周で折り返す）と、横のずれ lateral（m。左が正）から、位置と向きを引く。返すのは (x, z, 向き)。"""
@@ -416,17 +578,27 @@ class Track:
             heading += TWO_PI
         return self._x[i] + t * self._dxs[i] + lateral * nx / ln, self._z[i] + t * self._dzs[i] + lateral * nz / ln, heading
 
+    def slot_pose(self, k: int) -> tuple:
+        """スタートの枠 k（0〜枠の数−1）の、車を置く位置。返すのは (x, z, 向き)。無い番号は IndexError。
+
+        ラインの手前に、番号の順に並ぶ。横のずれは、番号ごとに、左右を入れ替える（枠0の側は、コースの項目の pole_side）。
+        """
+        if not 0 <= k < self.grid_slots:
+            raise IndexError(f"grid slot {k} does not exist ({self.track_id} has {self.grid_slots})")
+        s = self.line_s - self.grid_first_gap - k * self.grid_slot_gap
+        return self.pose_at(s, self.grid_lateral if k % 2 == 0 else -self.grid_lateral)
+
     def start_pose(self) -> tuple:
-        """スタート位置。返すのは (x, z, 向き)。"""
-        return self.pose_at(self.start_s, self.start_lateral)
+        """スタート位置（スタートの枠0）。返すのは (x, z, 向き)。"""
+        return self.slot_pose(0)
 
     def wall_contact(self, query: TrackQuery, heading: float, half_length: float, half_width: float) -> tuple:
         """車（向きつきの長方形。中心が照会の点）の、壁へのめり込み。返すのは (めり込み m, 側)。側は、+1＝左の壁、−1＝右の壁、0＝無し。
 
         heading は、車の向き（rad）。half_length、half_width は、車体の半長と半幅（m）。
         """
-        # 割り切り：長方形を、車の中心の区間の法線へ投影する（壁の曲がりを見ない。半径15 mで、最大約0.15 mの差。試作の見積り）。
-        # 見直すのは、ヘアピンのある本物のコースを作る段1の「コースデータと照会」の区切り。
+        # 割り切り：長方形を、車の中心の区間の法線へ投影する（壁の曲がりを見ない）。外側の壁の半径は、いちばんきついT7でも約30 mで、
+        # 車の前後の端の誤差は約0.07 m（見積もり）。内側は、多めに押し戻すだけ。見直す時：車同士の接触（段3）。
         angle = heading - query.heading
         extent = abs(sin(angle)) * half_length + abs(cos(angle)) * half_width
         pen_left = query.lateral + extent - query.wall_left
@@ -517,10 +689,8 @@ class Track:
             a, b = k * 4, (k + 1) * 4
             line_triangles += quad(a, a + 1, b + 1, b) + quad(a + 2, a + 3, b + 3, b + 2)
             here, there = rows[k], rows[k + 1]
-            if here[6] - here[4] > MESH_MIN_BAND_M or there[6] - there[4] > MESH_MIN_BAND_M:  # 右の芝
-                grass_triangles += quad(a, a + 1, b + 1, b)
-            if here[5] - here[4] > MESH_MIN_BAND_M or there[5] - there[4] > MESH_MIN_BAND_M:  # 左の芝
-                grass_triangles += quad(a + 2, a + 3, b + 3, b + 2)
+            grass_triangles += _band(a, b, here[6] - here[4], there[6] - there[4])  # 右の芝
+            grass_triangles += _band(a + 2, b + 2, here[5] - here[4], there[5] - there[4])  # 左の芝
             # 壁。頂点は、断面ごとに（右の下, 右の上, 左の下, 左の上）。右の壁は左（コースの側）を、左の壁は右を向く。
             wall_triangles += quad(a, b, b + 1, a + 1) + quad(a + 2, a + 3, b + 3, b + 2)
         parts = (
@@ -569,11 +739,28 @@ def build_track(entry: dict) -> Track:
     return built
 
 
+def shape_digest(entry: dict) -> int:
+    """平面の形の要約値（32ビットの整数）。理想ラインが、いまの形で焼いたものかを見るための値。
+
+    入れるのは、理想ラインに効くものだけ：制御点の x、z、幅、路肩（既定と、区間の指定）、表の2つの刻み。長さは mm に丸めた整数、
+    側は SIDES の中の番号。高さとバンクは、平面の形を変えないので、入れない。
+    """
+    values = [value for point in entry["control_points"] for value in (point["x_m"], point["z_m"], point["width_m"])]
+    digest = fold(DIGEST_START, [round(value * 1000) for value in values])
+    digest = fold(digest, [round(entry["sides_default"][band] * 1000) for band in SIDE_BANDS])
+    for run in entry["sides"]:
+        lengths = (run["from_s_m"], run["to_s_m"], *(run[band] for band in SIDE_BANDS))
+        digest = fold(digest, [SIDES.index(run["side"]), *(round(value * 1000) for value in lengths)])
+    return fold(digest, [round(entry["table"][key] * 1000) for key in ("sample_step_m", "dense_step_m")])
+
+
 def shape_problems(entry: dict) -> list:
     """コースの形の検査。読み込み検査が、鍵ごとの規則を全部通った項目にだけ呼ぶ。返すのは [(鍵の道, 問題の文)]。
 
-    先に、退化した形（点が足りない、制御点の間隔が短すぎる、閉じていない、全長が短すぎる・長すぎる）を見る。1つでもあれば、
-    表を作る計算に進まない。次に、表を作って、1周で閉じること、最小半径、内側の折り返し、スタートが舗装の上にあることを見る。
+    先に、退化した形（点が足りない、制御点の間隔が短すぎる、閉じていない、全長が短すぎる・長すぎる、1周で閉じない）を見る。
+    1つでもあれば、そこで止まる（表を作る計算か、その先の検査が、成り立たない）。
+    次に、中心線と壁の形（_line_problems）と、コースの上に置くもの（_placement_problems）を、続けて見る。
+    理想ライン（_ideal_problems）は、ほかの問題が1件も無いときだけ見る。形を壊すと、理想ラインも必ず古くなるので、原因と違う行が混ざらないように。
     """
     points = entry["control_points"]
     count = len(points)
@@ -597,6 +784,17 @@ def shape_problems(entry: dict) -> list:
     track = build_track(entry)
     if abs(abs(track.turning) - TWO_PI) > TURNING_TOLERANCE_RAD:
         return [(where, f"not one closed loop: the heading turns {track.turning:.3f} rad over the lap (must be 2*pi either way)")]
+    problems = _line_problems(track) + _placement_problems(entry, track)
+    return problems if problems else _ideal_problems(entry, track)
+
+
+def _line_problems(track: Track) -> list:
+    """中心線と壁の形の検査。最小半径、内側の折り返し、勾配、自己交差。どれも、いちばん悪い所（交差は、見つかった所）の1件。
+
+    自己交差は、最小半径と内側の折り返しの問題が無いときだけ見る（折り返した壁は、必ず自分と交わる）。
+    """
+    where = ("control_points",)
+    problems = []
     worst = max(range(track.n), key=lambda i: abs(track._k[i]))
     if abs(track._k[worst]) > 1.0 / MIN_RADIUS_M:
         problems.append((where, f"radius {1.0 / abs(track._k[worst]):.1f} m at s={worst * track.ds:.0f} m (at least {MIN_RADIUS_M})"))
@@ -612,14 +810,117 @@ def shape_problems(entry: dict) -> list:
             where,
             f"the inner wall ({inner:.1f} m from the centre line) folds over at s={i * track.ds:.0f} m (radius {1.0 / abs(track._k[i]):.1f} m)",
         ))
-    start = entry["start"]
-    if start["s_m"] >= track.length:
-        problems.append((("start", "s_m"), f"{start['s_m']} is beyond the lap length {track.length:.1f} m"))
-    else:
-        half = track._half[int(start["s_m"] / track.ds) % track.n]
-        if abs(start["lateral_m"]) + START_EDGE_MARGIN_M > half:
-            problems.append((
-                ("start", "lateral_m"),
-                f"{start['lateral_m']} is not on the asphalt (half width {half:.1f} m, keep {START_EDGE_MARGIN_M} m from the edge)",
-            ))
+    crossing = "" if problems else _crossing(track)
+    if crossing:
+        problems.append((where, crossing))
+    steepest = max(range(track.n), key=lambda i: abs(track._grade[i]))
+    if abs(track._grade[steepest]) > MAX_GRADE:
+        problems.append((where, f"grade {track._grade[steepest]:.3f} at s={steepest * track.ds:.0f} m (at most {MAX_GRADE} either way)"))
+    return problems
+
+
+def _crossing(track: Track) -> str:
+    """自己交差の検査。中心線と、左右の壁の折れ線が、自分とも、互いにも、交わらないこと。返すのは、問題の文（無ければ、空の文字列）。
+
+    線分の全部の組は見ない。1辺 CROSS_CELL_M の格子に入れて、同じ升に入る組だけを見る。中心線どうしの交差があれば、それを返す。
+    """
+    n = track.n
+    xs, zs, tx, tz = track._x, track._z, track._tx, track._tz
+    lines = (
+        ("centre line", list(zip(xs, zs))),
+        ("left wall", [(xs[i] - track._wall_l[i] * tz[i], zs[i] + track._wall_l[i] * tx[i]) for i in range(n)]),
+        ("right wall", [(xs[i] + track._wall_r[i] * tz[i], zs[i] - track._wall_r[i] * tx[i]) for i in range(n)]),
+    )
+    segments = []  # (線の番号, 区間, 両端の x, z)
+    cells = {}  # 升 → 入る線分の番号の並び
+    for which, (_, points) in enumerate(lines):
+        places = [(int(x // CROSS_CELL_M), int(z // CROSS_CELL_M)) for x, z in points]  # 点ごとの、升
+        for i in range(n):
+            j = i + 1 if i + 1 < n else 0
+            here, there = places[i], places[j]
+            for cx in range(min(here[0], there[0]), max(here[0], there[0]) + 1):
+                for cz in range(min(here[1], there[1]), max(here[1], there[1]) + 1):
+                    cells.setdefault((cx, cz), []).append(len(segments))
+            segments.append((which, i, *points[i], *points[j]))
+    overlap = ""
+    for members in cells.values():
+        for p, first in enumerate(members):
+            wa, ia, ax, az, bx, bz = segments[first]
+            ux, uz = bx - ax, bz - az
+            for second in members[p + 1:]:
+                wb, ib, cx, cz, dx, dz = segments[second]
+                if (ux * (cz - az) - uz * (cx - ax) > 0.0) == (ux * (dz - az) - uz * (dx - ax) > 0.0):
+                    continue  # 相手の両端が、こちらの線分の、同じ側
+                if wa == wb and (abs(ia - ib) <= 1 or abs(ia - ib) == n - 1):
+                    continue  # 同じ線の、隣の線分（端を共有する）
+                if ((dx - cx) * (az - cz) - (dz - cz) * (ax - cx) > 0.0) == ((dx - cx) * (bz - cz) - (dz - cz) * (bx - cx) > 0.0):
+                    continue
+                found = f"the {lines[wa][0]} at s={ia * track.ds:.0f} m crosses the {lines[wb][0]} at s={ib * track.ds:.0f} m"
+                if wa == wb == 0:
+                    return found
+                overlap = overlap or f"{found} (the run-off areas overlap)"
+    return overlap
+
+
+def _placement_problems(entry: dict, track: Track) -> list:
+    """コースの上に置くものの検査。スタートライン、スタートの枠、通過点、路肩の区間、コーナーの範囲。"""
+    length = track.length
+    problems = []
+    beyond = f"is beyond the lap length {length:.1f} m"
+    line_ok = track.line_s < length
+    if not line_ok:
+        problems.append((("line", "s_m"), f"{track.line_s} {beyond}"))
+    off_road = on_curve = ""  # スタートの枠。舗装の外と、コーナーの途中を、それぞれ、頭の1つだけ挙げる
+    for k in range(track.grid_slots if line_ok else 0):
+        s = (track.line_s - track.grid_first_gap - k * track.grid_slot_gap) % length
+        index = int(s / track.ds) % track.n
+        half, curvature = track._half[index], abs(track._k[index])
+        if not off_road and abs(track.grid_lateral) + GRID_EDGE_MARGIN_M > half:
+            off_road = f"slot {k}, {abs(track.grid_lateral)} m from the centre line, is not on the asphalt (half width {half:.1f} m, keep {GRID_EDGE_MARGIN_M} m from the edge)"
+        if not on_curve and curvature > 1.0 / GRID_MIN_RADIUS_M:
+            on_curve = f"slot {k} at s={s:.0f} m is on a curve (radius {1.0 / curvature:.0f} m, at least {GRID_MIN_RADIUS_M})"
+    problems += [(("grid", "lateral_m"), off_road)] if off_road else []
+    problems += [(("grid",), on_curve)] if on_curve else []
+    outside = [(("checkpoints_s_m", i), f"{s} {beyond}") for i, s in enumerate(track.checkpoints) if s >= length]
+    problems += outside
+    if line_ok and not outside:
+        # ラインから、通過点を順に通って、ラインへ戻るまでの、隣どうしの間隔。順が違うと、負になる。
+        count = len(track.checkpoints)
+        gates = [0.0, *((s - track.line_s) % length for s in track.checkpoints), length]
+        names = ["the line", *(f"checkpoint {i}" for i in range(count)), "the line"]
+        for i in range(1, count + 2):
+            gap = gates[i] - gates[i - 1]
+            if not GATE_MIN_GAP_M < gap < 0.5 * length:
+                where = ("checkpoints_s_m", min(i, count) - 1)
+                problems.append((where, f"{names[i]} comes {gap:.1f} m after {names[i - 1]} (must be more than {GATE_MIN_GAP_M} m and less than half a lap)"))
+    for key in ("sides", "corners"):
+        for i, row in enumerate(entry[key]):
+            start, end = row["from_s_m"], row["to_s_m"]
+            outside = [((key, i, name), f"{row[name]} {beyond}") for name in ("from_s_m", "to_s_m") if row[name] > length]
+            problems += outside
+            if not outside and (start == end or not _points_between(start, end, track.ds, track.n)):
+                problems.append(((key, i), f"{start}..{end} covers no point of the table"))
+    seen = set()
+    for i, row in enumerate(entry["corners"]):
+        if row["name"] in seen:
+            problems.append((("corners", i, "name"), f"{row['name']!r} is already used"))
+        seen.add(row["name"])
+    return problems
+
+
+def _ideal_problems(entry: dict, track: Track) -> list:
+    """理想ラインの検査。いまの平面の形で焼いたものであること、点の間隔、どの点も舗装の内にあること。"""
+    ideal, offsets = entry["ideal"], entry["ideal"]["offsets_m"]
+    digest = shape_digest(entry)
+    if ideal["shape_digest"] != digest:
+        return [(("ideal", "shape_digest"), f"baked for another shape ({ideal['shape_digest']}, this shape gives {digest}): re-bake the ideal line (tools/claude/ideal_bake.py)")]
+    problems = []
+    step = track.length / len(offsets)
+    if not IDEAL_STEP_MIN_M <= step <= IDEAL_STEP_MAX_M:
+        problems.append((("ideal", "offsets_m"), f"{len(offsets)} points are {step:.2f} m apart (must be {IDEAL_STEP_MIN_M}..{IDEAL_STEP_MAX_M})"))
+    for index, offset in enumerate(offsets):
+        i, j, t = track._locate_s(index * step)
+        half = track._half[i] + t * (track._half[j] - track._half[i])
+        if abs(offset) + IDEAL_EDGE_MARGIN_M > half:
+            problems.append((("ideal", "offsets_m", index), f"{offset} is not on the asphalt (half width {half:.1f} m, keep {IDEAL_EDGE_MARGIN_M} m from the edge)"))
     return problems

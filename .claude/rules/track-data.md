@@ -1,0 +1,50 @@
+---
+paths:
+  - "clipping_point/data/tracks/**"
+  - "clipping_point/cp_core/track.py"
+  - "tools/claude/make_akane.py"
+  - "tools/claude/make_test_loop.py"
+  - "tools/claude/ideal_bake.py"
+  - "tools/claude/track_file.py"
+  - "tests/test_track.py"
+---
+
+# コースの定義データ（項目の形、形の検査、理想ライン、作る補助）
+
+コースの表、照会、壁、メッシュは `.claude/rules/track.md`。定義データの共通の決まりは `data.md`。
+
+## 約束
+
+- コースは2本。アカネ・ショート（`akane_short`）と、仮の周回路（`test_loop`。テストと指紋の土台として残す。平らで、幅と路肩は一定）。アプリと道具の既定は、まだ `test_loop`（アプリは「運転役と drive」の区切りで替える）。
+- コースのファイルは、手で書き換えない。`make_akane.py` と `make_test_loop.py` の寸法を変えて、`--write` で書く（試験用データの `wide_test_loop.json` も、一緒に書く）。2本で同じ値（表の刻み、路面の種類、壁、メッシュ）は `track_file.py` に持つ。`-0.0` を書かない。
+- 項目の鍵は、どれも必須（`Opt` を使わない）。鍵の順も、表の定義と同じ。空でよい並びは、路肩の区間 `sides` だけ。
+- 制御点は、頭の点を、末尾に繰り返さない。幅とバンクと高さは、制御点が持つ。
+- 路肩の区間 `sides` は、並びの順に塗り、同じ側で重なったら後の指定が勝つ。3つの帯の幅を、いつも全部書く（前の指定の縁石を残したければ、区間を割る）。`from_s_m` が `to_s_m` より大きい区間は、表の頭（s = 0）をまたぐ。
+- グラベルの抵抗（`roll_extra`）は、0.12 より大きくしない（グラベルで止まった車が、抜け出せなくなる）。
+- 理想ライン `ideal` は、`ideal_bake.py` が計算して焼いた横のずれ。出荷するコードは、読むだけ。平面の形（制御点の x、z、幅、路肩、表の刻み）を変えたら、焼き直す。形の要約値（`shape_digest`）が違えば、読み込み検査で止まる。高さとバンクは、要約値に入らない。
+- 形の検査（`shape_problems`）は、`track.py` に置き、`datadefs.py` が読み込む。`track.py` からは `datadefs` を読み込まない。
+- 形の検査の順：(1) 退化した形（点が足りない、間隔が0.5 m未満、閉じていない、短すぎる、長すぎる、1周で閉じない）。あれば、そこで止まる。(2) 最小半径、内側の折り返し、自己交差（中心線と壁）、勾配。(3) スタートライン、スタートの枠、通過点、路肩の区間、コーナー。(4) 理想ライン（要約値、点の間隔、舗装の内）。ほかの問題が1件も無いときだけ。
+
+## 値を読む口
+
+- コースの項目の鍵と範囲：`cp_core/datadefs.py` の `TRACK_FIELDS`
+- 形の検査の線：`track.py` の頭の `MIN_RADIUS_M`、`FOLD_MARGIN`、`MAX_GRADE`、`GRID_…`、`GATE_…`、`IDEAL_…` など
+- 部品の並び（コーナーの半径、角度、幅、バンク、グラベル）：`make_akane.py` の `PARTS`。理想ラインの余裕：`ideal_bake.py` の `MARGIN_M`
+
+## Xを足したらYも
+
+- 項目に鍵を足したら、`TRACK_FIELDS`、`Track`、`track_file.py` の `track_entry()`（と `_notes` の「仮の値：」）に足し、2つの補助を `--write` で回す。壊した場合は、`tests/test_datadefs.py` が鍵の道から作る（`akane_short` の項目を使う）。
+- 平面の形に効く鍵なら、`shape_digest()` にも足す。
+- 形の検査を足したら、`tests/test_track.py`、`tests/test_datadefs.py` の `BROKEN`、`tools/selftest_break.py` の `check_data_track_` で始まる件に足す。
+- 仮の周回路の寸法を変えたら、`tests/test_track.py` の頭の寸法も直し、指紋の写しを取り直す（単独のコミット）。
+- 補助の寸法を変えたら、`_notes` の寸法も直す。
+
+## テストと道具
+
+- テスト `tests/test_track.py`：形の検査の1つずつ。コースのファイルの全部が、補助が作る文と同じ。アカネ・ショートの制御点、路肩、理想ラインが、設計時の試作（`spikes/track/`）と同じ。
+- 作業の補助 `python3 tools/claude/make_akane.py`、`make_test_loop.py`（`--write` で書く、`--check` で照らす。どちらも約1秒）。selftest-break が `--check` を回す。
+
+## 落とし穴
+
+- 鍵ごとの規則を通っても、形によっては、表を作る計算が止まる（0で割る）。読み込み検査が、その項目の問題の行に直す。
+- 制御点か路肩を動かす壊し方は、ほかに問題が無くても、「焼き直す」の1件になる。形の要約値に入らない値（`line` の `s_m`、高さ）を動かせば、出ない。

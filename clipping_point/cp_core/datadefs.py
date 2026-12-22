@@ -35,8 +35,10 @@ import math
 from dataclasses import dataclass
 
 from cp_core import car_shape, palette, storage, track, vehicle
+from cp_core.input_frame import MASK_32
 
 NAME_MAX = 14  # 表示名（車名、コース名）の字数の上限。変えるときは、画面と一緒に変える
+CORNER_NAME_MAX = 8  # コーナーの名の字数の上限
 ID_CHARS = frozenset("abcdefghijklmnopqrstuvwxyz0123456789_")  # id に使える字（小文字のASCII、数字、_）
 NOTE_PREFIX = "_"  # この字で始まる鍵は、どの階でも注
 SUFFIX = ".json"  # 定義データのファイルの名の終わり
@@ -224,20 +226,38 @@ CAR_FIELDS = {
         "roof_inset_m": Num(0.0, 1.5), "ground_clearance_m": Num(0.0, 1.0), "tire_width_m": Num(0.05, 1.0),
     }),
 }
-# コースの項目の鍵。意味は cp_core/track.py。制御点は、頭の点を、末尾に繰り返さない。
+# コースの項目の鍵。意味は cp_core/track.py。鍵は、どれも必須（省ける鍵は、置かない）。鍵の名の終わりは単位。
+# コースに沿った距離（m）は、表の頭（頭の制御点）から。全長の内であることは、形の検査が見る。
+ALONG = Num(0.0, track.MAX_LENGTH_M)
+SIDE_WIDTHS = {band: Num(0.0, 60.0) for band in track.SIDE_BANDS}  # 路肩の帯の幅（縁石、芝、グラベル）
 TRACK_FIELDS = {
     ID_KEY: Ident(), "name": Label(NAME_MAX), "data_version": Int(1),
+    "layout": Enum("forward"),  # レイアウト（走る向きの別）。初期版は、順走だけ
     "table": Obj({"sample_step_m": Num(0.5, 8.0), "dense_step_m": Num(0.05, 1.0)}),
-    "width_m": Num(4.0, 30.0),
-    "grass_m": Num(0.0, 60.0),
-    "surface_mu": Obj({track.SURFACE_ASPHALT: Num(0.05, 2.0), track.SURFACE_GRASS: Num(0.05, 2.0)}),
+    "surfaces": Obj({name: Obj({"mu": Num(0.05, 2.0), "roll_extra": Num(0.0, 1.0), "bump": Num(0.0, 1.0)}) for name in track.SURFACES}),
     "wall": Obj({"restitution": Num(0.0, 1.0), "friction": Num(0.0, 2.0)}),
-    "start": Obj({"s_m": Num(0.0, track.MAX_LENGTH_M), "lateral_m": Num(-30.0, 30.0)}),
+    "line": Obj({"s_m": ALONG}),  # スタートライン
+    # スタートの枠。枠 k は、ラインの手前 first_gap_m ＋ k × slot_gap_m。横のずれは ±lateral_m を交互。枠0の側が pole_side。
+    "grid": Obj({
+        "slots": Int(1, 32), "first_gap_m": Num(0.0, 100.0), "slot_gap_m": Num(3.0, 50.0), "lateral_m": Num(0.0, 20.0), "pole_side": Enum(*track.SIDES),
+    }),
+    "checkpoints_s_m": ListOf(ALONG, 2, 8),  # 通過点。ラインの後に、通る順
+    "sides_default": Obj(SIDE_WIDTHS),  # 路肩の、既定の幅
+    # 路肩の区間。同じ側で重なったら、後の指定が勝つ。from が to より大きい区間は、表の頭をまたぐ。空の並びは、全部が既定の幅。
+    "sides": ListOf(Obj({"side": Enum(*track.SIDES), "from_s_m": ALONG, "to_s_m": ALONG, **SIDE_WIDTHS}), 0, 200),
+    "corners": ListOf(Obj({"name": Label(CORNER_NAME_MAX), "from_s_m": ALONG, "to_s_m": ALONG}), 1, 40),
     # メッシュ用の数値の寸法（描画用。走りには効かない）。意味は cp_core/track.py の mesh_chunks()。白線2本は、舗装の幅の下限（4 m）に収まる。
     "mesh": Obj({
         "step_m": Num(1.0, 20.0), "road_strips": Int(1, 16), "line_m": Num(0.05, 1.0), "wall_height_m": Num(0.1, 5.0), "chunk_m": Num(10.0, 500.0),
     }),
-    "control_points": ListOf(Obj({"x_m": Num(-track.MAX_LENGTH_M, track.MAX_LENGTH_M), "z_m": Num(-track.MAX_LENGTH_M, track.MAX_LENGTH_M)}), track.MIN_POINTS, 2000),
+    # 理想ライン。計算して焼いた、横のずれ（左が正）。1周を等しく割った点の並び。焼くのは tools/claude/ideal_bake.py。手で書き換えない。
+    # margin_m は、焼いた時の、舗装の端からの余裕。shape_digest は、焼いた時の、平面の形の要約値（cp_core/track.py の shape_digest()）。
+    "ideal": Obj({"margin_m": Num(0.0, 5.0), "shape_digest": Int(0, MASK_32), "offsets_m": ListOf(Num(-30.0, 30.0), 8, 4000)}),
+    # 制御点。頭の点を、末尾に繰り返さない。高さ y_m、舗装の幅 width_m、バンク bank_deg（左の縁が高いとき正）。
+    "control_points": ListOf(Obj({
+        "x_m": Num(-track.MAX_LENGTH_M, track.MAX_LENGTH_M), "z_m": Num(-track.MAX_LENGTH_M, track.MAX_LENGTH_M),
+        "y_m": Num(-500.0, 500.0), "width_m": Num(4.0, 30.0), "bank_deg": Num(-15.0, 15.0),
+    }), track.MIN_POINTS, 2000),
 }
 # 操作補正の項目の鍵。意味は cp_core/controls.py の ControlParams。いまは、仮の1組だけ（段階と既定の組は、段1の「操作補正とアシスト」の区切り）。
 STEER_SET_FIELDS = {"limit_ka": Num(0.0, 5.0), "limit_km": Num(0.0, 2.0), "full_time_s": Num(0.01, 5.0)}
@@ -365,7 +385,7 @@ def _parse_json(text: str) -> tuple:
     # 出ない（その表を参照する側には「無い id への参照」が並ぶ）。後勝ちの値で検査を続けると、誤った値を検査して、原因と違う行が
     # 並ぶので、続けない。問題の行は、ファイルと鍵の名までで、何番目の項目かは出ない（標準のJSONの読みは、場所を渡さない）。
     # 表が大きくなって、問題の行だけでは直す所を見つけにくくなった時に見直す。段0 区切り9で、車の値とコースの形が入ったが、
-    # 車は1台、コースは1本なので、ファイルと鍵の名で足りている。4車種がそろう段1の「車両モデル」の区切りで、もう一度見る。
+    # 車は1台、コースは1ファイルに1本なので、ファイルと鍵の名で足りている。4車種がそろう段1の「車両モデル」の区切りで、もう一度見る。
     found = []
 
     def pairs(items):

@@ -274,7 +274,7 @@ def test_verify_data_files_map_to_the_main_loop_area_and_the_load_checks_to_the_
     # 計画の表の「保存、データの検査、乱数、メインループ、世界の状態」：全部を回す。ファイルを読む所、実物の定義データ、試験用データ。
     for path in (
         "clipping_point/cp_app/data_files.py", "clipping_point/data/cars.json", "clipping_point/data/tracks/test_loop.json",
-        "clipping_point/data/assists.json", "clipping_point/data/cameras.json", "clipping_point/data/palettes.json",
+        "clipping_point/data/tracks/akane_short.json", "clipping_point/data/assists.json", "clipping_point/data/cameras.json", "clipping_point/data/palettes.json",
         "testpacks/extreme/cars.json", "testpacks/extreme/tracks/wide_test_loop.json", "testpacks/another/cars.json",
         "tests/test_data_files.py",
     ):

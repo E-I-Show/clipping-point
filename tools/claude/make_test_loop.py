@@ -1,34 +1,49 @@
-"""仮の周回路（clipping_point/data/tracks/test_loop.json）の制御点を、式から作る。作業用のスクリプト。
+"""仮の周回路（clipping_point/data/tracks/test_loop.json）を、寸法の式から作る。作業用のスクリプト。
 
-  python3 tools/claude/make_test_loop.py           制御点を、定義データに書く形（1行に1点）で出す
-  python3 tools/claude/make_test_loop.py --check   定義データの制御点と照らす。0＝同じ、1＝違う、2＝定義データが読めない
+  python3 tools/claude/make_test_loop.py           寸法の行だけを出す（ファイルは書かない）
+  python3 tools/claude/make_test_loop.py --write   定義データのファイルを書く
+  python3 tools/claude/make_test_loop.py --check   定義データのファイルの全体と照らす。0＝同じ、1＝違う、2＝読めない
 
-形は、直線2本と、緩和区間つきの半円2つ（左回り）。寸法は、下の定数（定義データの _notes にも、同じ値を書く）。
+試験用データのコース（testpacks/extreme/tracks/wide_test_loop.json）も、一緒に書き、一緒に照らす。中身は、id と表示名と注のほかは、同じ。
+形は、直線2本と、緩和区間つきの半円2つ（左回り）。寸法は、下の定数（定義データの _notes にも、同じ値を書く）。平らで、幅と路肩は一定。
   直線 → 半円（入口の緩和区間、円弧、出口の緩和区間）→ 直線 → 半円。緩和区間は、曲率を、0から 1/半径 まで、距離に比例して変える。
   半円1つの長さは、半径×π＋緩和区間（緩和区間の中で向きが変わる分だけ、円弧が短くなる）。
 制御点は、約10 m刻み。直線は等間隔、緩和区間は2つに割り、円弧は等間隔に割る。座標は、mm に丸める。
 頭の点は、1本目の直線の始まり（原点。向きは +x）。末尾の点は、頭の点を繰り返さない。
-定義データへは、出した行を、手で写す（このスクリプトは、ファイルを書かない）。寸法を変えたら、--check が1になる。
+仮の周回路は、テストと指紋の土台。寸法を変えると、指紋の写しと、台本と、3Dの絵の見本が動く。
 出荷するコードと、検証の道具は、このスクリプトを読まない。テスト（tests/test_track.py）が、定義データの制御点と照らす。
 元は、設計時の試作（spikes/track/design_akane.py の、緩和区間つきの円弧）。
 """
-import argparse
-import json
 import math
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))  # tools/ を読めるようにする
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # tools/claude/ を読めるようにする
 
-from _common import FAIL, INCOMPLETE, OK, ROOT, finish  # noqa: E402
+import ideal_bake  # noqa: E402
+import track_file  # noqa: E402
 
-LOOP_JSON = "clipping_point/data/tracks/test_loop.json"
+LOOP_JSON = f"{track_file.TRACKS_DIR}/test_loop.json"
+PACK_LOOP_JSON = "testpacks/extreme/tracks/wide_test_loop.json"
 STRAIGHT_M = 200.0  # 直線の長さ
 RADIUS_M = 45.0  # 半円の半径
 TRANSITION_M = 25.0  # 緩和区間の長さ（入口と出口のそれぞれ）
 SPACING_M = 10.0  # 制御点の刻みの目安
 INTEGRATE_STEP_M = 0.02  # 円弧の位置を積み上げる刻み
 TURN_RAD = math.pi  # 半円1つで変わる向き（左回り）
+WIDTH_M, GRASS_M = 12.0, 8.0  # 舗装の幅と、その外の芝の幅（どこでも同じ）
+LINE_S_M, FIRST_GAP_M = 66.0, 6.0  # スタートラインと、そこからスタートの枠0までの距離（車は、s = 60 に置く）
+CHECKPOINTS_S_M = [250.0, 430.0, 610.0]
+NOTES = {
+    "test_loop": "仮の値：仮の周回路。テストと指紋の土台として残す（アプリが走るコースは、段1の「運転役と drive」の区切りで、アカネ・ショートに替える）。直線2本（200 m）と、緩和区間つきの半円2つ（半径45 m、緩和区間25 m）の、左回り。全長は約733 m。平らで、舗装の幅12 m、その外に芝8 m（どこでも同じ）、その外が壁。このファイルは、手で書き換えない（python3 tools/claude/make_test_loop.py --write で作る。--check で照らす）。合わせる予定は無い（変えると、指紋の写しが動く）。",
+    "control_points": "仮の値：制御点は、寸法の式から作った（約10 m刻みの72点。座標は mm に丸める）。頭の点は、1本目の直線の始まり。頭の点を、末尾に繰り返さない。寸法を変えるときは、スクリプトの定数を変える。",
+    "line": "仮の値：スタートライン（s_m。コースに沿った距離。頭の制御点から）と、スタートの枠（grid。1つだけ。ラインの first_gap_m 手前の、中心線の上）。車を置く所は、1本目の直線の途中（s = 60）。グリッドからのスタートは試さない（枠が並ぶのは、アカネ・ショート）。",
+    "checkpoints_s_m": "仮の値：通過点。1周を、ラインと合わせて、ほぼ4つに分けた所。周回判定のテストで使う。",
+    "corners": "仮の値：コーナーの名と範囲（2つの半円。緩和区間を含む）。テストで使う。走りには効かない。",
+}
+PACK_NOTES = {
+    "pack": "試験用データ（extreme）。14字の表示名のコースを、1本足す。出荷物に入らない（clipping_point/ の外に置く）。コースの形と、ほかの値は、出荷するデータのコース（test_loop）と同じ値（python3 tools/claude/make_test_loop.py --write が、一緒に書く）。",
+}
 
 
 def arc_length() -> float:
@@ -73,7 +88,7 @@ def arc_offsets() -> list:
 
 
 def control_points() -> tuple:
-    """制御点 [{"x_m", "z_m"}] と、1周して戻った所のずれ（m と rad）、全長（m）。"""
+    """制御点 [{"x_m", "z_m", "y_m", "width_m", "bank_deg"}] と、1周して戻った所のずれ（m と rad）、全長（m）。"""
     points = []
     x = z = heading = 0.0
     for _ in range(2):
@@ -88,34 +103,39 @@ def control_points() -> tuple:
         x += dx
         z += dz
         heading += TURN_RAD
-    rounded = [{"x_m": round(px, 3) + 0.0, "z_m": round(pz, 3) + 0.0} for px, pz in points]  # + 0.0 は、−0.0 を 0.0 にする
+    rounded = [
+        {"x_m": round(px, 3) + 0.0, "z_m": round(pz, 3) + 0.0, "y_m": 0.0, "width_m": WIDTH_M, "bank_deg": 0.0} for px, pz in points  # + 0.0 は、−0.0 を 0.0 にする
+    ]
     return rounded, (math.hypot(x, z), heading - 2.0 * TURN_RAD), 2.0 * (STRAIGHT_M + arc_length())
 
 
-def lines_of(points: list) -> list:
-    """定義データに書く形。1行に1点。"""
-    return [f'    {{"x_m": {point["x_m"]}, "z_m": {point["z_m"]}}}' + ("," if index < len(points) - 1 else "") for index, point in enumerate(points)]
+def loop_entry() -> dict:
+    """仮の周回路の、コースの項目（頭に注）。"""
+    arc = arc_length()
+    return track_file.track_entry(
+        notes=NOTES, ident="test_loop", name="TEST LOOP", line_s=LINE_S_M,
+        grid={"slots": 1, "first_gap_m": FIRST_GAP_M, "slot_gap_m": 7.0, "lateral_m": 0.0, "pole_side": "L"},
+        checkpoints=CHECKPOINTS_S_M, sides_default={"kerb_m": 0.0, "grass_m": GRASS_M, "gravel_m": 0.0}, sides=[],
+        corners=[
+            {"name": name, "from_s_m": round(start, 1), "to_s_m": round(start + arc, 1)}
+            for name, start in (("C1", STRAIGHT_M), ("C2", 2.0 * STRAIGHT_M + arc))
+        ],
+        points=control_points()[0],
+    )
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="仮の周回路の制御点を、式から作る")
-    ap.add_argument("--check", action="store_true", help="定義データの制御点と照らす")
-    args = ap.parse_args()
     points, (gap_m, gap_rad), length = control_points()
-    detail = f"points={len(points)} length_m={length:.2f} closing_gap_m={gap_m:.4f} closing_turn_rad={gap_rad:.6f}"
-    if not args.check:
-        print('  "control_points": [')
-        print("\n".join(lines_of(points)))
-        print("  ]")
-        return finish("make_test_loop", OK, detail)
-    try:
-        recorded = json.loads((ROOT / LOOP_JSON).read_text(encoding="utf-8"))["control_points"]
-    except (OSError, ValueError, KeyError, TypeError) as exc:
-        return finish("make_test_loop", INCOMPLETE, f"{detail} reason=cannot_read ({type(exc).__name__})")
-    different = recorded != points
-    if different:
-        print(f"  make_test_loop: {LOOP_JSON} の制御点が、式から作った制御点と違う（{len(recorded)} 点と {len(points)} 点）")
-    return finish("make_test_loop", FAIL if different else OK, f"{detail} same={'no' if different else 'yes'}")
+    entry = loop_entry()
+    pack_entry = {**entry, track_file.NOTES_KEY: PACK_NOTES, "id": "wide_test_loop", "name": "M" * 14}
+    detail = (
+        f"points={len(points)} length_m={length:.2f} closing_gap_m={gap_m:.4f} closing_turn_rad={gap_rad:.6f} "
+        f"ideal={len(entry['ideal']['offsets_m'])} ideal_line_m={ideal_bake.line_length(entry):.1f}"
+    )
+    return track_file.main(
+        "make_test_loop", "仮の周回路の定義データを、寸法の式から作る", detail,
+        {LOOP_JSON: track_file.text_of(entry), PACK_LOOP_JSON: track_file.text_of(pack_entry)},
+    )
 
 
 if __name__ == "__main__":

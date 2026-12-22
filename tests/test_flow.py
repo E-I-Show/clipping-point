@@ -175,7 +175,7 @@ def test_flow_car_view_rejects_values_that_are_not_integers(change):
         dataclasses.replace(CAR, **change)
 
 
-@pytest.mark.parametrize("change", [{"speed_kmh": -1}, {"rpm": -1}, {"gear": 0}, {"surface": "gravel"}, {"surface": "ASPHALT"}, {"surface": ""}, {"surface": None}])
+@pytest.mark.parametrize("change", [{"speed_kmh": -1}, {"rpm": -1}, {"gear": 0}, {"surface": "sand"}, {"surface": "ASPHALT"}, {"surface": ""}, {"surface": None}])
 def test_flow_car_view_rejects_values_out_of_range(change):
     with pytest.raises(ValueError):
         dataclasses.replace(CAR, **change)
