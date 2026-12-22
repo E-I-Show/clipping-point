@@ -1,13 +1,12 @@
 # 段1の設計で使った、挙動の場面の計算（2026-12-22）。
-# 使い方：python3 spikes/stage1/scenes.py [lift|knobs|counter|levels|all]
+# 使い方：python3 spikes/stage1/scenes.py [lift|knobs|levels|all]
 #   lift     半径60 m・0.85 G から、アクセルを離す。試作、段0のコード、式を直した形を比べる
-#   knobs    車の値を振って、設計の 5.5 の (a)(c) と、全開 → 逆へ切る場面を見る
-#   levels   COUNTER の段階の値の候補を、18場面で比べる
+#   knobs    車の値を振って、設計の 5.6 の (a)(c) と、全開 → 逆へ切る場面を見る
+#   levels   COUNTER の段階の値の候補（採らなかった、旧い段階2と、高速で絞る形も）を、24場面で比べる
 # 段0の vehicle.py（コミット 854cd7a のころ）を読み、エンジンブレーキの間もデフの左右の移しを働かせる形（式の直し）を、
 # 読み込むときに差し込む。区切り2で本体を直した後は、差し込む所が見つからずに止まる（そのときは、差し込みを外す）。
 import copy
 import importlib.util
-import re
 import sys
 import types
 from math import atan2, degrees, hypot, sqrt, tan
@@ -171,8 +170,9 @@ def corner_exit(veh, e, pedal):
 
 def counter(veh, e, kmh, level, start="throttle", react=.25, late=.15):
     """直進から、舵をいっぱい、全開（または、0.5秒の後にブレーキ0.35）。滑り角8度の react 秒後に、アクセル0.2・逆へいっぱい。
-    滑りが戻り始めて late 秒たったら、滑り角に比例した舵で合わせる。level は (余裕 km, 切る速さの倍率) か、None（緩和なし）。
-    返すのは (スピンしたか, 最大の滑り角, 逆側への振り返し)。"""
+    滑りが戻り始めて late 秒たったら、滑り角に比例した舵で合わせる。level は (強さ, 余裕 km, 切る速さの倍率, 時速120 km以上での広げる量の倍率) か、None（緩和なし）。
+    最後の値が1.0未満なら、時速80 kmから120 kmへ直線で絞る。
+    返すのは (スピンしたか, 最大の滑り角, 逆側への振り返し, 逆へ切る操作が始まったか)。"""
     spec = veh.spec_from_entry(e)
     c = veh.Car(spec)
     c.reset(0, 0, 0, kmh / 3.6)
@@ -204,20 +204,28 @@ def counter(veh, e, kmh, level, start="throttle", react=.25, late=.15):
         if c.vx > 5 and level and abs(b) > 3 and b * rear > 0:
             raw = max(0.0, min(1.0, (tan(min(abs(rear), 1.4)) * spec.tan_peak_inv - .95) / .4))
         slide = raw if raw >= slide else slide + (raw - slide) * DT / .3
-        if slide > .02 and y * rear > 0:
-            wide = min(spec.max_steer, (abs(front) if front * rear > 0 else 0.0) + level[0] * spec.peak_slip)
-            if wide > lim:
-                lim += slide * (wide - lim)
-            rate = 1 + (level[1] - 1) * slide
+        if slide < .02:
+            slide = 0.0
+        if slide > 0.0:
+            gain, margin, fast, narrow = level
+            rate = 1 + (fast - 1) * slide  # 切る速さは、入力の向きに関わらず上げる（中央へ戻すときも）
+            if y * rear > 0:
+                part = gain * (1 - (1 - narrow) * max(0.0, min(1.0, (c.speed - 22) / 11)))
+                wide = min(spec.max_steer, (abs(front) if front * rear > 0 else 0.0) + margin * spec.peak_slip)
+                if wide > lim:
+                    lim += part * slide * (wide - lim)
         move = min(max(lim, abs(steer)) / .09 * rate, rate) * DT
         steer += max(-move, min(move, y * lim - steer))
         c.step(steer, throttle, brake, 1.0)
         if c.speed < 2:
             break
-    return peak > 60, peak, back
+    return peak > 60, peak, back, hit is not None and t - hit >= react
 
 
-LEVELS = {"1（OFF）": None, "2": (.05, 1.7), "3": (.15, 2.0), "4": (.30, 2.5), "5": (.50, 3.0)}
+LEVELS = {
+    "1（OFF）": None, "2": (1.0, .05, 1.7, 1.0), "3": (1.0, .15, 2.0, 1.0), "4": (1.0, .30, 2.5, 1.0), "5": (1.0, .50, 3.0, 1.0),
+    "旧い2": (.6, 0.0, 1.5, 1.0), "3を絞る0.7": (1.0, .15, 2.0, .7), "3を絞る0.4": (1.0, .15, 2.0, .4),
+}
 
 
 def main() -> None:
@@ -235,12 +243,17 @@ def main() -> None:
                 turns = " ".join(f"{k}:{counter(fixed, e, k, None)[1]:.0f}/{counter(fixed, e, k, LEVELS['3'])[1]:.0f}" for k in (50, 60, 70, 80, 100, 120))
                 print(f"{cid:9s} {name} (a) {fast_lift(fixed, e):4.1f}  (c) 0.7で {half[0]:4.1f}、全開で25度まで {full[1]}秒  全開→逆（緩和なし/段階3） {turns}")
     if what in ("levels", "all"):
-        for cid in ("kazane", "shirogane", "arashi"):
+        for cid in CARS:
+            base = {}
             for name, level in LEVELS.items():
-                rows = [counter(fixed, tuned(cid), k, level, start, react, late) for react, late in ((.25, .15), (.25, .3), (.4, .15))
-                        for start, speeds in (("throttle", (50, 70, 100)), ("brake", (100, 130, 160))) for k in speeds]
-                print(f"{cid:9s} 段階{name:7s} スピン {sum(r[0] for r in rows)}/{len(rows)}  最大の滑り 平均{sum(r[1] for r in rows) / len(rows):5.1f} 最大{max(r[1] for r in rows):4.0f}"
-                      f"  振り返し 平均{sum(r[2] for r in rows) / len(rows):5.1f} 最大{max(r[2] for r in rows):4.0f}")
+                rows = {(react, late, start, k): counter(fixed, tuned(cid), k, level, start, react, late) for react in (.25, .40) for late in (.15, .30)
+                        for start, speeds in (("throttle", (50, 70, 100)), ("brake", (100, 130, 160))) for k in speeds}
+                base = base or rows
+                live = [key for key, r in rows.items() if r[3] or base[key][3]]  # どちらかで、逆へ切る操作が始まった組
+                used = [rows[key] for key in live] or [(False, 0.0, 0.0, False)]
+                worse = sum(rows[key][0] and not base[key][0] for key in live), sum(not rows[key][0] and not base[key][0] and rows[key][1] > base[key][1] + 3 for key in live)
+                print(f"{cid:9s} 段階{name:9s} 始まった組 {len(live):2d}/24  スピン {sum(r[0] for r in used):2d}  最大の滑り 平均{sum(r[1] for r in used) / len(used):5.1f} 最大{max(r[1] for r in used):4.0f}"
+                      f"  振り返し 平均{sum(r[2] for r in used) / len(used):5.1f} 最大{max(r[2] for r in used):4.0f}  OFFより悪い組 スピン{worse[0]} 3度超{worse[1]}", flush=True)
 
 
 if __name__ == "__main__":
