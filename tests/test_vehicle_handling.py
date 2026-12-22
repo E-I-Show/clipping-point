@@ -15,6 +15,7 @@ import math
 
 import pytest
 
+import input_reference
 from cp_app import data_files
 from cp_core import controls, vehicle
 from cp_core.input_frame import InputFrame
@@ -22,6 +23,7 @@ from cp_core.sim import Sim
 from cp_core.vehicle import DT, GRAVITY, REVERSE, Car
 
 CAR_IDS = ("kazane", "tsubame", "shirogane", "arashi")
+OPTIONS = input_reference.tool_options()  # 走らせ方。道具の走らせ方
 SPIN_DEG = 25.0  # 滑り角が、これを超えたら、スピン
 LEVEL_3 = (1.0, 0.2)  # (a) の舵の上限の係数（ka、km）。操作設定の SPEED LOCK の、段階3の値（設計の「操作設定」の表）
 
@@ -66,7 +68,7 @@ def on_the_circle(car_id: str, radius: float, lateral_g: float) -> tuple:
 def fast_turn_in(car_id: str) -> float:
     """(a) の、最大の滑り角（度）。"""
     made = spec(car_id)
-    params = controls.params_from_entry(game_data().entry("assists", controls.DEFAULT_SET))
+    params = controls.resolve(game_data().entry("assists", controls.DEFAULT_SET), OPTIONS)
     car = Car(made)
     car.reset(0.0, 0.0, 0.0, 180.0 / 3.6)
     steer = peak = 0.0
@@ -153,7 +155,7 @@ def escape(car_id: str, s: float, forward: bool, limit_s: float = 15.0) -> float
     アクセルは、駆動輪の前後の使用率を、0.97に保つ（後退の駆動は、使用率が負なので、大きさで見る）。舵は、コースの向きを保つ簡単な式。
     世界へ、アナログの入力で渡す（後退は、ブレーキの入力。後退へ入るまでの、約0.5秒も含む）。
     """
-    sim = Sim(0, game_data(), car_id, "akane_short")
+    sim = Sim(0, game_data(), car_id, "akane_short", OPTIONS)
     course, made = sim.track, sim.spec
     _, grass, wall = course.side_at(s, "L")
     sim.place_car(*course.pose_at(s, 0.5 * (grass + wall)))
@@ -182,7 +184,7 @@ def escape(car_id: str, s: float, forward: bool, limit_s: float = 15.0) -> float
 @pytest.mark.parametrize("car_id", CAR_IDS)
 @pytest.mark.parametrize("ahead_from, back_from, bank_deg", [(130.0, 140.0, 0.0), (200.0, 200.0, 2.0)], ids=["flat", "banked"])
 def test_handling_every_car_gets_out_of_the_gravel_forwards_and_backwards(car_id, ahead_from, back_from, bank_deg):
-    course = Sim(0, game_data(), car_id, "akane_short").track
+    course = Sim(0, game_data(), car_id, "akane_short", OPTIONS).track
     for s in (ahead_from, back_from):
         here = course.query(*course.pose_at(s, 12.0)[:2])
         assert math.degrees(math.atan(here.bank_slope)) == pytest.approx(bank_deg, abs=0.01) and here.bank_rate == pytest.approx(0.0, abs=1e-6)  # 平らか、バンクが一定
@@ -193,7 +195,7 @@ def test_handling_every_car_gets_out_of_the_gravel_forwards_and_backwards(car_id
 def test_handling_every_car_backs_out_of_the_gravel_where_the_bank_changes(car_id):
     # T4の手前。バンクが、約6 mの間に3度変わり、路肩は、コースの向きに約9%の登りになる。後輪駆動の2台は、前へは登れない（割り切り。設計の
     # 「仮の値と割り切り」。見直すのは、カスミ・ヒルズを足すとき）。後ろへは、下りなので、必ず出られる。
-    sim = Sim(0, game_data(), car_id, "akane_short")
+    sim = Sim(0, game_data(), car_id, "akane_short", OPTIONS)
     _, grass, wall = sim.track.side_at(584.0, "L")
     sim.place_car(*sim.track.pose_at(584.0, 0.5 * (grass + wall)))
     assert sim.slope_long > 0.08
@@ -225,7 +227,7 @@ def test_handling_every_car_leaves_the_gravel_with_the_keys_even_when_it_faces_t
     # 壁ぎわで、壁へ鼻先を向けて（尾を向けて、斜めに）止まった車。前は壁なので、出る道は1つだけになる。場所は、主が全周の5 mごと（2,320か所 × 4台）を総当たりで
     # 回した中の、出にくかった所（グラベルの抵抗が0.12のとき、カザネが、290と1175で、同じ所を回って抜けられなかった。力で負けるのは、約0.17から）と、T4の出口の右（グラベルが、バンクの低い側まで
     # 伸びていて、後輪駆動の2台が動けなかった所。いまは芝）。
-    sim = Sim(0, game_data(), car_id, "akane_short")
+    sim = Sim(0, game_data(), car_id, "akane_short", OPTIONS)
     course, made = sim.track, sim.spec
     on_gravel = 0
     for s, side, turns in ((290.0, "L", (90, 270, 315)), (1175.0, "R", (90, 270, 135)), (646.0, "R", (90, 270, 225)), (655.0, "L", (90, 270))):

@@ -2,7 +2,8 @@
 
 世界は、tick を数え、受け取った入力フレームを畳み込み、用途ごとの乱数の流れを持ち、車1台（4車種のどれか）を、コースの上で走らせて、
 周回とラップを数える（ほかの車と一緒に走るのは、段3）。
-作るとき：種、読み込んだ定義（cp_core.datadefs の GameData）、車の id、コースの id を受ける（既定の値は、置かない。決めるのは、アプリと道具）。
+作るとき：種、読み込んだ定義（cp_core.datadefs の GameData）、車の id、コースの id、走らせ方（cp_core.options の RunOptions）を受ける
+  （既定の値は、置かない。決めるのは、アプリと道具）。走らせ方は、操作補正の値（control_params）に引き直し、options にも持つ（書き換えられない）。
   定義は、ここで1度だけ引く（車の項目、コースの項目、操作補正の項目）。毎tickは引かない。無い id は、分かる文の ValueError。
   車は、コースのスタート位置に、止まった状態で置く。
 1 tickの順（step）：
@@ -34,6 +35,7 @@ from math import atan, cos, pi, sin
 from cp_core import controls, race, track, vehicle
 from cp_core.datadefs import GameData
 from cp_core.input_frame import DIGEST_START, InputFrame, fold, quantize
+from cp_core.options import RunOptions
 from cp_core.rng import PURPOSES, RngSet
 
 RNG_STATE_FORMAT = "016x"  # 乱数の流れの状態（64ビットの整数）を、要約に入れる形。16桁の16進の文字列
@@ -102,10 +104,10 @@ def _entry(data: GameData, table: str, ident, what: str) -> dict:
 class Sim:
     """世界。step() の1回が1 tick（1/60秒）。fps、フレーム番号、実時間は読まない。"""
 
-    def __init__(self, seed: int, data: GameData, car_id: str, track_id: str) -> None:
+    def __init__(self, seed: int, data: GameData, car_id: str, track_id: str, options: RunOptions) -> None:
         """seed は、世界の種（bool でない整数）。用途ごとの乱数の流れの、始まりの状態を決める。
 
-        data は、読み込んだ定義。car_id と track_id は、車とコースの id。どれも、既定の値は無い。
+        data は、読み込んだ定義。car_id と track_id は、車とコースの id。options は、走らせ方。どれも、既定の値は無い。
         """
         self.rng = RngSet(seed)  # 用途ごとの乱数の流れ。いまは、引く所が無い（AIを作る段3から）
         self.seed = self.rng.seed  # 世界の種
@@ -114,7 +116,8 @@ class Sim:
         # 定義は、ここで1度だけ引く（引くたびに、奥まで複製される。毎tick引かない）。
         self.spec = vehicle.spec_from_entry(_entry(data, "cars", car_id, "car"))  # 車の値
         self.track = track.build_track(_entry(data, "tracks", track_id, "track"))  # コースの表
-        self.control_params = controls.params_from_entry(_entry(data, "assists", controls.DEFAULT_SET, "assist set"))  # 操作補正の値
+        self.control_params = controls.resolve(_entry(data, "assists", controls.DEFAULT_SET, "assist set"), options)  # 操作補正の値
+        self.options = options  # 走らせ方（アシスト、調整項目の段階、ペダルの割り当て）。要約には入れない
         self.car_id = self.spec.car_id  # 車の id（要約の car）
         self.track_id = self.track.track_id  # コースの id（要約の track）
         self.car = vehicle.Car(self.spec)  # 車（状態を持つ）

@@ -271,9 +271,10 @@ def test_input_reference_with_a_test_pack_overlays_the_same_pack_the_app_would()
     # 試験用データを重ねた回（run --pack）の参照は、同じ試験用データを重ねて作る。重ねた定義には、足した車とコースがある。
     packed = input_reference.load_data("extreme")
     assert packed.pack == "extreme" and "wide_test_car" in packed.ids("cars") and "wide_test_loop" in packed.ids("tracks")
-    assert input_reference.make_sim(0, "extreme", "wide_test_car", "wide_test_loop").summary()["track"] == "wide_test_loop"
+    wide = input_reference.tool_start("wide_test_car", "wide_test_loop")
+    assert input_reference.make_sim(0, "extreme", wide).summary()["track"] == "wide_test_loop"
     with pytest.raises(ValueError):
-        input_reference.make_sim(0, None, "wide_test_car")  # 重ねなければ、無い id
+        input_reference.make_sim(0, None, wide)  # 重ねなければ、無い id
     with pytest.raises(ValueError):
         input_reference.load_data("no_such_pack_zz")
     # 試験用データ（extreme）の車とコースは、走りの値が実物と同じなので、既定の id の要約は、重ねても同じ。
@@ -281,13 +282,24 @@ def test_input_reference_with_a_test_pack_overlays_the_same_pack_the_app_would()
     assert input_reference.sim_summary(parsed, 100, 0, "extreme") == input_reference.sim_summary(parsed, 100)
 
 
-def test_input_reference_world_ids_problem_names_the_ids_when_they_differ_from_the_defaults():
-    summary = input_reference.sim_summary(None, 1)
-    assert input_reference.world_ids_problem(summary) == ""
-    for bad in ({**summary, "track": "wide_test_loop"}, {**summary, "car": "wide_test_car"}, {"tick": 1}, None, []):
-        problem = input_reference.world_ids_problem(bad)
-        assert "kazane" in problem and "test_loop" in problem
-    assert "wide_test_loop" in input_reference.world_ids_problem({**summary, "track": "wide_test_loop"})
+def test_input_reference_start_problem_compares_what_the_world_used_with_the_expected_start():
+    want = input_reference.tool_start()
+    value = want.as_value()
+    assert input_reference.start_problem({"start": value}, want) == ""
+    options = value["options"]
+    for bad in (
+        {**value, "track": "wide_test_loop"}, {**value, "car": "wide_test_car"}, {**value, "options": {**options, "assist": False}},
+        {**value, "options": {**options, "analog": options["digital"], "digital": options["analog"]}},  # 組の取り違え
+        {**value, "options": {**options, "pedals": "button"}},
+        {**value, "options": {**options, "assist": 1}}, {**value, "options": {**options, "analog": [float(level) for level in options["analog"]]}},  # 型の違い
+        input_reference.app_start().as_value(),  # 渡した走らせ方を捨てて、アプリの既定で回った
+    ):
+        problem = input_reference.start_problem({"start": bad}, want)
+        assert "kazane" in problem and "test_loop" in problem, bad
+    # 結果に start が無い（古い形の結果）、結果が辞書でない、は合っていない。
+    for result in ({}, {"start": None}, None, []):
+        assert input_reference.start_problem(result, want)
+    assert "wide_test_loop" in input_reference.start_problem({"start": {**value, "track": "wide_test_loop"}}, want)
 
 
 def test_input_reference_digest_of_the_rows_is_the_input_digest():

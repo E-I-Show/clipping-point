@@ -110,7 +110,8 @@ STALE_SCENE = {
 # 保存の往復、定義データ）。読まれたら合格になる形。保存の往復が残したファイル（STALE_SAVE）も、一緒に置く。
 STALE_FIELDS = {
     "ticks": 120, "renders": 60, "sim": input_reference.sim_summary(input_reference.load_script(input_reference.SMOKE_SCRIPT)[1], 120),
-    "scene": STALE_SCENE, "screen_diff": 0, "driver": "flip", "input_source": "script", "adapter_reads": 0, "direct_reads": 0,
+    "scene": STALE_SCENE, "screen_diff": 0, "driver": "flip", "start": input_reference.tool_start().as_value(),
+    "input_source": "script", "adapter_reads": 0, "direct_reads": 0,
     "storage": {"backend": "file", "ok": True, "notice": "", "detail": ""},
 }
 # 定義データの件数は、道具が自分で数えた値（いまの定義データで、読まれたら合格になる値）。
@@ -126,7 +127,7 @@ EXIT_0_TEST = "import os\n\n\ndef test_zz_exit():\n    os._exit(0)\n"
 # 前回の実行が残した、合格の形の、ブラウザの実行役の結果（240 tickの probe。入力アダプタから、何も押していない入力を読んだ形）。
 STALE_WEB_RESULT = {
     "ticks": 240, "renders": 120, "sim": input_reference.sim_summary(None, 240), "platform": "emscripten", "python": "3.14.2",
-    "input_source": "adapter", "adapter_reads": 240, "direct_reads": 240, "warmup_ticks": 60,
+    "start": input_reference.tool_start().as_value(), "input_source": "adapter", "adapter_reads": 240, "direct_reads": 240, "warmup_ticks": 60,
     # draw() の呼び出しごとの記し（慣らしの後から、最後のtickの前の周期まで）は、抜けも食い違いも無い形。実描画の数は、下の回数と合う。
     "perf": {
         "updates": 180, "renders": 90, "updates_per_s": 60.0, "renders_per_s": 30.0, "update_ms_p95": 0.1, "render_ms_p95": 0.2,
@@ -299,7 +300,7 @@ HEAVY_FRAME = DRAW_ENDED + (
 # 入力の土台。台本を渡す筋書きと、偽のコントローラーの筋書きは、1本ずつ回す（偽のコントローラーの予定の区間の長さは縮めない）。
 WEB_SCRIPT, WEB_PAD = tool("web_smoke", "--only", "script"), tool("web_smoke", "--only", "gamepad")
 FROM_SCRIPT = "            return self.script.frame_at(self.sim.tick)\n"  # 台本から入力フレームを作る所
-FROM_ADAPTER = "        return self.adapter.read(self.js is not None, self.triggers.read())\n"  # 入力アダプタから作る所
+FROM_ADAPTER = "        return self.adapter.read(self.js is not None, direct, pedals)\n"  # 入力アダプタから作る所
 DIRECT_READ = "self.triggers.read()\n"  # 直読みを、余分に1度呼ぶ文
 # 道具が、台本を相対パスで渡す。パスは、アプリの作業ディレクトリ（out/run）から見て実在する形にする。
 # 実在しないパスだと、アプリの絶対パスの検査が無くても、ファイルが見つからずに同じ落ち方になり、検査の有無を見分けられない。
@@ -432,7 +433,11 @@ OTHER_ENVIRONMENT = [rm(FINGERPRINT_JSON), add(FINGERPRINT_JSON, OTHER_ENVIRONME
 # check は、data の節だけに絞る。絞らないと、ファイルを足す件、消す件が、分野の見張り（areas）や規則ファイルの見張り（rules）でも
 # 落ちて、読み込み検査で落ちたのかを見分けられない。期待の語の data=2 は、調べた組の数（出荷するデータと、試験用データ extreme）。
 CHECK_DATA = tool("check", "--only", "data")
-RUN_PACK = tool("run", "--pack", "extreme")  # 試験用データを重ねて回す
+RUN_PACK = tool("run", "--pack", "extreme")  # 試験用データを重ねて回す（車とコースは、道具の既定）
+# 全体の検証の手順 run-pack と run-default と同じ形。試験用データにだけある車とコースを渡す回と、開始の指定を渡さない回。
+RUN_PACK_WIDE = tool("run", *verify.STEPS["run-pack"][2:])
+RUN_DEFAULT = tool("run", *verify.STEPS["run-default"][2:])
+RUN_PACK_DEFAULT = tool("run", "--pack", "extreme", "--app-default")  # 試験用データを重ねて、開始の指定を渡さずに回す
 CARS_JSON = "clipping_point/data/cars.json"
 LOOP_JSON = "clipping_point/data/tracks/test_loop.json"
 PACK_DIR = "testpacks/extreme"
@@ -489,9 +494,9 @@ NO_DATA_AT_START = LOAD_DATA.replace("data_files.load(os.environ, js)", "data_fi
 # 表ごとの件数だけが、道具が、定義データのファイルを自分で読んで数えた件数と違う（件数の確かめだけが落ちる形）。
 ENTRY_NOT_ON_DISK = '    data._entries["cars"]["zz_not_on_disk"] = {}\n'
 READ_PACK_ENV = '        name = env.get(PACK_ENV, "")\n'  # デスクトップ版が、重ねる試験用データの名を読む所
-SETTINGS_STORE = "        self.store = SaveStore(selected.backend, data.save_namespace)\n"  # アプリが、設定を読む保存の口を作る所
+SETTINGS_STORE = "    store = SaveStore(selected.backend, data.save_namespace)\n"  # アプリの main() が、設定を読む保存の口を作る所
 # 重ねたのに、設定を読む保存の口へ、名前空間を渡さない（main のままになる）。
-NAMESPACE_NOT_PASSED = rep(APP_PY, SETTINGS_STORE, "        self.store = SaveStore(selected.backend)\n")
+NAMESPACE_NOT_PASSED = rep(APP_PY, SETTINGS_STORE, "    store = SaveStore(selected.backend)\n")
 EXPORT_DATA_CHECK = "    problems += inspect_data(names, source_data_files(), data_reference.datadefs.TABLES)\n"  # 道具 export が、出荷物の中の定義データのファイルを調べる所
 UNKNOWN_KEY_FOUND = '        found.append(((*path, key), "unknown key"))\n'  # 読み込み検査が、知らない鍵を問題にする所
 RAISE_ALL = "        raise DataError(problems)\n"  # 読み込み検査が、全部の問題を並べて止まる所
@@ -633,7 +638,20 @@ SIM_QUERY_AFTER_PUSH = "            query = course.query(x, z, query.index)\n"  
 SIM_TICK = "        self.tick += 1\n"  # 世界が、tick を数える所（step の終わり）
 # 世界が、標準の乱数を読む（毎tick、乱数を、照会を取り直した回数に足す）。同じ入力でも、回すたびに、要約が変わる。
 SIM_READS_RANDOM = SIM_TICK + "        import random\n\n        self.requery_count += random.getrandbits(20)\n"
-APP_TRACK_ID = 'TRACK_ID = "test_loop"\n'  # アプリの、コースの id の定数
+APP_TRACK_ID = 'TRACK_ID = "test_loop"\n'  # アプリの、既定のコースの id の定数
+# --- 開始の指定（車、コース、走らせ方）、ペダルの割り当て、操作補正の段階、大きい速度の表示（段1 区切り3の前半） ---
+DIGITS_PY = "clipping_point/cp_ui/digits.py"
+READ_START = "    start = start_from_value(json.loads(start_text)) if start_text else None  # 同じく、起動時に例外\n"  # デスクトップ版が、開始の指定を読む所
+BRIDGE_START = "    return Probe(ticks, warmup_ticks, parsed, trace_max, parsed_start)\n"  # ブラウザ版が、開始の指定を渡す所
+CHOOSE_START = "    start = given if given is not None else default_start(data, loaded.settings)\n"  # 渡された開始の指定か、既定かを決める所
+GIVEN_OPTIONS_DROPPED = "    start = StartSpec(start.car, start.track, default_start(data, loaded.settings).options)\n"  # 渡された走らせ方を、既定で上書きする
+DEFAULT_LEVELS = '    analog, digital = controls.preset_levels(data.entry("assists", controls.DEFAULT_SET))\n'  # アプリの既定の、段階の組
+MAKE_WORLD = "        self.sim = Sim(WORLD_SEED, data, start.car, start.track, start.options)\n"  # アプリが、世界を作る所
+REPORT_START = "        return StartSpec(self.sim.car_id, self.sim.track_id, self.sim.options).as_value()\n"  # 結果の start を作る所
+MAKE_SCENE = "    scene = render.Scene(pyxel, data, start.car, start.track)\n"  # アプリが、3Dの場面を作る所
+DIRECT_ONLY_FOR_TRIGGER = "        direct = self.triggers.read() if pedals == PEDALS_TRIGGER else None  # 直読みは、トリガーで踏む割り当てのときだけ\n"  # 直読みを呼ぶ所
+ASSIST_LOCK_KA = "[1.25, 1.1, 1.0, 0.92, 0.85]"  # 実物の操作補正の、SPEED LOCK の ka の段階
+SPEED_PLACE = "SPEED_BOX = (252, 170, 66, 19)"  # 大きい速度の囲みの、位置と大きさ
 CAR_MASS = '"mass_kg": 960.0'  # 実物の車の、質量（走りに効く値）
 DRIVE_FLOOR_ODOMETER = '("odometer_mm", ">=", 235_000)'  # 走る台本の筋書きの、走った距離の下限
 CAR_VIEW_GEAR_CHECK = '        if _whole("gear", self.gear) == 0:\n'  # 仮の表示の車の値が、ギアを検査する所
@@ -702,7 +720,7 @@ APP_UPDATE_RING = "        self.update_ring.add(started_s, ended_s)\n"  # アプ
 PERF_TEXTS = "        canvas.text(72, 17, times, COL_TEXT)\n        canvas.text(72, 25, rates, COL_TEXT)\n"  # 仮の表示の、処理時間の2行
 TOUR_SCENE_LOOP = "        for sample in SCENE_SHOTS:\n"  # 巡回が、3Dの絵の見本を順に回す所
 TOUR_SCENE_SAVE = "    shot.save(os.path.join(shot_dir, file), SHOT_SCALE)\n"  # 巡回が、3Dの絵を保存する所
-DRIVE_PROBE = 'probe_script({"ticks": scenario.ticks, "warmup_ticks": warmup_ticks, "script": script_value})'  # 走行の場面の筋書きが、台本を渡す所
+DRIVE_PROBE = '"warmup_ticks": warmup_ticks, "script": script_value, "start": scenario.start.as_value()})'  # 走行の場面の筋書きが、台本と、開始の指定を渡す所
 SCENE_CAR_BUDGET = '  "scene_car_min_px": 3000,\n'  # 道具の値の、車の画素の下限
 DRAW_RENDER = "            self.render()\n"  # draw() の中の、周期の中の実描画（scene_report() の描き直しは、字下げが浅い）
 # 周期の中の実描画を、最初の1回だけにする。検証の口があるときにだけ、呼ぶ。
@@ -749,7 +767,7 @@ def verify_words(names, *failed) -> str:
 
 # 全体の検証の道具が、手順の落ち方を正しく数えることを見る件の組。落とす手順と、その前後の、軽い手順だけ（丸ごと回すのは control_verify_all）。
 STEPS_AROUND_TEST = ("check", "test", "fingerprint")
-STEPS_AROUND_RUN = ("screen-check", "run", "run-realtime", "run-pack", "run-drive", "run-wall", "tour")
+STEPS_AROUND_RUN = ("screen-check", "run", "run-default", "run-realtime", "run-pack", "run-drive", "run-wall", "tour")
 STEPS_AROUND_SCREENS = ("fingerprint", "screen-check", "run", "tour", "export")
 STEPS_AROUND_FINGERPRINT = ("check", "fingerprint", "screen-check", "run", "run-pack", "run-drive", "run-wall", "export")
 
@@ -979,10 +997,10 @@ CASES = [
         [rep("tests/test_sim.py", "    assert make().tick == 0\n", "    assert make().tick == 1\n")],
         verify_steps(*STEPS_AROUND_TEST), {1}, "mode=steps " + verify_words(STEPS_AROUND_TEST, "test"),
     ),
-    # 道具 run のファイルを消す。run、run --realtime、run --pack、走る台本の回、壁の台本の回は、起動できない（回らなかった手順）。
+    # 道具 run のファイルを消す。run、run --app-default、run --realtime、run --pack、走る台本の回、壁の台本の回は、起動できない（回らなかった手順）。
     (
         "verify_step_cannot_run", [rm("tools/run.py")],
-        verify_steps(*STEPS_AROUND_RUN), {1}, "mode=steps " + verify_words(STEPS_AROUND_RUN, "run", "run-realtime", "run-pack", "run-drive", "run-wall"),
+        verify_steps(*STEPS_AROUND_RUN), {1}, "mode=steps " + verify_words(STEPS_AROUND_RUN, "run", "run-default", "run-realtime", "run-pack", "run-drive", "run-wall"),
     ),
     # screen-check と tour が落ちる（文字を、画面の外に置く）。間の run は、通る。
     (
@@ -1044,7 +1062,7 @@ CASES = [
         RUN, {0}, "run: OK driver=flip input=script",
     ),
     # --- 入力の土台：run --realtime（台本を渡さず、入力アダプタを実物のPyxelで毎tick呼ぶ） ---
-    ("run_realtime_adapter_read_twice_per_tick", [rep(APP_PY, FROM_ADAPTER, "        self.adapter.read(self.js is not None, None)\n" + FROM_ADAPTER)], RUN_RT, {1}, "failed=adapter_reads not_yet="),
+    ("run_realtime_adapter_read_twice_per_tick", [rep(APP_PY, FROM_ADAPTER, "        self.adapter.read(self.js is not None, None, pedals)\n" + FROM_ADAPTER)], RUN_RT, {1}, "failed=adapter_reads not_yet="),
     # 直読みを、1 tickに2度呼ぶ。デスクトップ版では値を返さないが、呼んだ回数は数える。
     ("run_realtime_direct_read_twice_per_tick", [rep(APP_PY, FROM_ADAPTER, "        " + DIRECT_READ + FROM_ADAPTER)], RUN_RT, {1}, "failed=direct_reads not_yet="),
     # 軸のキーを btn で読む。実物のPyxelの中で落ちる。
@@ -1614,7 +1632,7 @@ CASES = [
     # 仮の表示へ、進めている世界の車でない車の値を渡す（作ったばかりの世界の、止まった車）。道具は全部通る。守りのテストで拾う。
     (
         "test_app_draws_a_car_that_is_not_the_one_in_the_world",
-        [rep(APP_PY, DRAW_FRAME, DRAW_FRAME.replace("car_view(self.sim)", "car_view(Sim(WORLD_SEED, self.data, CAR_ID, TRACK_ID))"))],
+        [rep(APP_PY, DRAW_FRAME, DRAW_FRAME.replace("car_view(self.sim)", "car_view(Sim(WORLD_SEED, self.data, CAR_ID, TRACK_ID, self.sim.options))"))],
         tool("test", "-k", "screens and app_shows_the_car"), {1}, "reason=failed",
     ),
     # 世界が、周回判定を進めない。コース中央へ戻した周を、無効にしない。
@@ -1659,14 +1677,84 @@ CASES = [
     ("run_drive_script_does_not_drive", DRIVE_SCRIPT_DOES_NOT_DRIVE, RUN_DRIVE, {1}, f"checks={CHECKS_DRIVE} problems=2 failed=fingerprint,floor not_yet="),
     # 試験用データを重ねた回は、指紋を照らさない。筋書きが同じなら、走行の下限は見る。
     ("run_pack_drive_script_does_not_drive", DRIVE_SCRIPT_DOES_NOT_DRIVE, RUN_PACK_DRIVE, {1}, f"checks={CHECKS_PACK_DRIVE} problems=1 failed=floor fingerprint=skipped"),
-    # アプリのコースの id を、試験用データ（extreme）にだけあるコースに変える。重ねた回は、起動して回る（コースの形は、同じ）。
-    # 要約の、車とコースの id が、道具の既定と違う（参照と、アプリの世界が、別のコースで回っている）。
+    # アプリの既定のコースの id を、試験用データ（extreme）にだけあるコースに変える。開始の指定を渡さない回だけが、アプリの既定で始まる。
+    # 重ねた回は、起動して回る（コースの形は、同じ）。世界が使ったコースが、道具の側に書いたアプリの既定と違う。
     (
         "run_pack_app_track_id_differs_from_the_tools", [rep(APP_PY, APP_TRACK_ID, 'TRACK_ID = "wide_test_loop"\n')],
-        RUN_PACK, {1}, f"checks={CHECKS_PACK} problems=2 failed=sim,sim_ids fingerprint=skipped",
+        RUN_PACK_DEFAULT, {1}, f"checks={CHECKS_PACK} problems=2 failed=sim,sim_ids fingerprint=skipped",
     ),
     # 上の件の対。同じ id のまま、重ねずに回すと、その id のコースが無い。起動時に、例外で止まる（分かる文は tests/test_sim.py が見る）。
-    ("run_app_track_id_is_not_in_the_data", [rep(APP_PY, APP_TRACK_ID, 'TRACK_ID = "wide_test_loop"\n')], RUN, {1}, "reason=app_exit_code"),
+    ("run_app_track_id_is_not_in_the_data", [rep(APP_PY, APP_TRACK_ID, 'TRACK_ID = "wide_test_loop"\n')], RUN_DEFAULT, {1}, "reason=app_exit_code"),
+    # 開始の指定を渡す回（既定の run）は、アプリの定数を使わないので、通る（渡さない手順 run-default が要る理由）。
+    ("control_run_does_not_use_the_track_id_of_the_app", [rep(APP_PY, APP_TRACK_ID, 'TRACK_ID = "wide_test_loop"\n')], RUN, {0}, "run: OK driver=flip input=script"),
+    # --- 開始の指定（車、コース、走らせ方）：run、test、web-smoke ---
+    ("control_run_default", [], RUN_DEFAULT, {0}, f"start=app_default:kazane/test_loop pack=none namespace=main save=file checks={CHECKS_PACK} problems=0 fingerprint=skipped"),
+    ("control_run_pack_with_its_own_car_and_track", [], RUN_PACK_WIDE, {0}, f"start=given:wide_test_car/wide_test_loop pack=extreme namespace=pack_extreme save=file checks={CHECKS_PACK} problems=0 fingerprint=skipped"),
+    ("run_app_default_with_a_car_is_refused", [], tool("run", "--app-default", "--car", "kazane"), {2}, "--app-default passes no start"),
+    # アプリが、環境変数の開始の指定を読まない（既定で始まる）。車とコースは同じ値なので、違うのは、走らせ方（道具の段階の組）だけ。
+    ("run_given_start_is_not_read", [rep(APP_PY, READ_START, "    start = None\n")], RUN, {1}, f"checks={CHECKS_RUN} problems=1 failed=sim_ids not_yet="),
+    # 渡された走らせ方を捨てて、既定の走らせ方で走る（車とコースは、渡された値）。
+    ("run_given_options_are_dropped", [rep(APP_PY, CHOOSE_START, CHOOSE_START + GIVEN_OPTIONS_DROPPED)], RUN, {1}, f"checks={CHECKS_RUN} problems=1 failed=sim_ids not_yet="),
+    # 渡された車の id、コースの id を捨てて、アプリの定数で走る。道具の既定の id は、アプリの定数と同じ値なので、既定の run は通る。
+    ("run_pack_given_car_is_dropped", [rep(APP_PY, MAKE_WORLD, MAKE_WORLD.replace("start.car", "CAR_ID"))], RUN_PACK_WIDE, {1}, f"checks={CHECKS_PACK} problems=2 failed=sim,sim_ids fingerprint=skipped"),
+    ("run_pack_given_track_is_dropped", [rep(APP_PY, MAKE_WORLD, MAKE_WORLD.replace("start.track", "TRACK_ID"))], RUN_PACK_WIDE, {1}, f"checks={CHECKS_PACK} problems=2 failed=sim,sim_ids fingerprint=skipped"),
+    ("control_run_passes_when_the_given_track_is_dropped", [rep(APP_PY, MAKE_WORLD, MAKE_WORLD.replace("start.track", "TRACK_ID"))], RUN, {0}, "run: OK driver=flip input=script"),
+    # アプリの既定の、アナログの組とデジタルの組を、入れ替える。test の側は、default_start() を動かすテスト。
+    ("run_default_level_sets_are_swapped", [rep(APP_PY, DEFAULT_LEVELS, DEFAULT_LEVELS.replace("analog, digital", "digital, analog"))], RUN_DEFAULT, {1}, f"checks={CHECKS_PACK} problems=1 failed=sim_ids fingerprint=skipped"),
+    ("test_options_default_level_sets_are_swapped", [rep(APP_PY, DEFAULT_LEVELS, DEFAULT_LEVELS.replace("analog, digital", "digital, analog"))], tool("test", "-k", "options and default_start"), {1}, "reason=failed"),
+    # アシストのONとOFFを、保存した設定から取らない（いつもON）。設定が保存されていない回では、道具は通る。
+    ("test_options_default_assist_ignores_the_settings", [rep(APP_PY, "RunOptions(assist=settings.assist, ", "RunOptions(assist=True, ")], tool("test", "-k", "options and default_start"), {1}, "reason=failed"),
+    # 結果の start を、世界からでなく、渡された値から写す。正しく走っている間は、道具では見えない。守りのテスト（ソースを読む）で拾う。
+    (
+        "test_options_result_start_is_copied_from_the_given_value",
+        [rep(APP_PY, MAKE_WORLD, MAKE_WORLD + "        self.start = start\n"), rep(APP_PY, REPORT_START, "        return self.start.as_value()\n")],
+        tool("test", "-k", "options and reports_the_start"), {1}, "reason=failed",
+    ),
+    # 3Dの場面だけを、アプリの定数の車とコースで作る（渡された開始の指定を使わない）。これも、道具では見えない。
+    (
+        "test_render_scene_ignores_the_given_start", [rep(APP_PY, MAKE_SCENE, MAKE_SCENE.replace("start.car, start.track", "CAR_ID, TRACK_ID"))],
+        tool("test", "-k", "render and makes_one_scene"), {1}, "reason=failed",
+    ),
+    # ブラウザ版の、外から渡す値の start を読まない（既定で始まる）。デスクトップ版の道具（run）は通る。
+    ("web_script_given_start_is_not_read", [rep(BRIDGE_PY, BRIDGE_START, "    return Probe(ticks, warmup_ticks, parsed, trace_max, None)\n")], WEB_SCRIPT, {1}, "failed=script.sim_ids"),
+    # ブラウザ版でだけ、アプリの既定のデジタルの組を、アナログの組にする。開始の指定を渡さない筋書き（storage_blocked）が拾う。
+    (
+        "web_blocked_default_levels_differ_only_in_browser",
+        [rep(APP_PY, DEFAULT_LEVELS, DEFAULT_LEVELS + "    if sys.platform == 'emscripten':\n        digital = analog\n")],
+        WEB_BLOCKED, {1}, "failed=storage_blocked.sim_ids",
+    ),
+    # --- 操作補正の定義データ：段階、既定の段階、固定の値（読み込み検査） ---
+    ("check_data_assist_levels_out_of_order", [rep(ASSISTS_JSON, ASSIST_LOCK_KA, "[1.25, 1.1, 1.2, 0.92, 0.85]")], CHECK_DATA, {1}, "check: FAILED data=2 problems=1 failed=data"),
+    ("check_data_assist_levels_are_all_the_same", [rep(ASSISTS_JSON, ASSIST_LOCK_KA, "[1.0, 1.0, 1.0, 1.0, 1.0]")], CHECK_DATA, {1}, "check: FAILED data=2 problems=1 failed=data"),
+    ("check_data_assist_four_levels", [rep(ASSISTS_JSON, ASSIST_LOCK_KA, "[1.25, 1.1, 1.0, 0.92]")], CHECK_DATA, {1}, "check: FAILED data=2 problems=1 failed=data"),
+    ("check_data_assist_counter_is_never_off", [rep(ASSISTS_JSON, '"gain": [0.0, ', '"gain": [0.5, ')], CHECK_DATA, {1}, "check: FAILED data=2 problems=1 failed=data"),
+    ("check_data_assist_time_is_too_short", [rep(ASSISTS_JSON, '"analog_full_s": [0.16, 0.12, 0.09, 0.07, 0.05]', '"analog_full_s": [0.16, 0.12, 0.09, 0.07, 0.01]')], CHECK_DATA, {1}, "check: FAILED data=2 problems=1 failed=data"),
+    ("check_data_assist_pair_is_upside_down", [rep(ASSISTS_JSON, '"slip_to": 1.05', '"slip_to": 0.5')], CHECK_DATA, {1}, "check: FAILED data=2 problems=1 failed=data"),
+    ("check_data_assist_lowered_target_is_above_the_full_one", [rep(ASSISTS_JSON, '"drive_target_low_rear": 0.3', '"drive_target_low_rear": 1.3')], CHECK_DATA, {1}, "check: FAILED data=2 problems=1 failed=data"),
+    ("check_data_assist_preset_item_is_missing", [rep(ASSISTS_JSON, '"steer_curve": 4, ', "")], CHECK_DATA, {1}, "check: FAILED data=2 problems=1 failed=data"),
+    # 項目をまたぐ検査を、表の定義につながない。鍵ごとの規則だけでは、段階の並びの誤りは通る（出荷するデータは、正しいので、check も通る）。
+    ("test_data_assist_cross_check_is_not_connected", [rep(DATADEFS_PY, "ASSIST_FIELDS, controls.assist_problems)", "ASSIST_FIELDS)")], tool("test", "-k", "datadefs and real_table_definitions"), {1}, "reason=failed"),
+    # 段階を引くときに、番号を1つずらす。アナログとデジタルの組を取り違える。
+    ("test_controls_levels_are_off_by_one", [rep(CONTROLS_PY, "values[level - 1]", "values[level - 2]")], tool("test", "-k", "controls and resolve_picks"), {1}, "reason=failed"),
+    ("test_controls_digital_values_come_from_the_analog_levels", [rep(CONTROLS_PY, "picked(options.digital_levels)", "picked(options.analog_levels)")], tool("test", "-k", "controls and resolve_picks"), {1}, "reason=failed"),
+    # 上の2つは、指紋の写しとも違う（走りが変わる）。
+    ("fingerprint_controls_levels_are_off_by_one", [rep(CONTROLS_PY, "values[level - 1]", "values[level - 2]")], FINGERPRINT, {1}, "failed=world"),
+    # 右スティックで踏むときに、スティックの遊びを使わない。
+    ("test_controls_r_stick_keeps_the_trigger_dead_zone", [rep(CONTROLS_PY, "stick_dead if options.pedals == PEDALS_R_STICK else pedal_dead", "pedal_dead")], tool("test", "-k", "controls and dead_zone"), {1}, "reason=failed"),
+    # --- ペダルの割り当て：test ---
+    # 右スティックの上下を取り違える。button のときも、トリガーを読む。直読みを、どの割り当てでも呼ぶ。
+    ("test_input_pyxel_r_stick_is_upside_down", [rep(PYXEL_INPUT_PY, "_clamp(-stick / AXIS_MAX, 0.0, 1.0), _clamp(stick / AXIS_MAX, 0.0, 1.0)", "_clamp(stick / AXIS_MAX, 0.0, 1.0), _clamp(-stick / AXIS_MAX, 0.0, 1.0)")], tool("test", "-k", "input_pyxel and r_stick_up"), {1}, "reason=failed"),
+    ("test_input_pyxel_button_still_reads_the_triggers", [rep(PYXEL_INPUT_PY, "        elif pedals == PEDALS_TRIGGER:\n", "        else:\n")], tool("test", "-k", "input_pyxel and only_its_own_axes"), {1}, "reason=failed"),
+    ("test_input_pyxel_app_reads_the_browser_triggers_in_every_assignment", [rep(APP_PY, DIRECT_ONLY_FOR_TRIGGER, "        direct = self.triggers.read()\n")], tool("test", "-k", "input_pyxel and browser_triggers"), {1}, "reason=failed"),
+    # --- 大きい速度の表示：test、screen-check ---
+    # 囲み speed を、画面の中ほどへ上げる（はみ出しではないので、screen-check は通る）。横に広げて、真ん中へ出す。
+    ("test_screens_speed_box_goes_up_into_the_middle", [rep(SCREENS_PY, SPEED_PLACE, SPEED_PLACE.replace("170, 66", "150, 66")), rep(SCREENS_PY, "316, 172  #", "316, 152  #")], tool("test", "-k", "screens and leaves_the_middle"), {1}, "reason=failed"),
+    ("test_screens_speed_box_spreads_into_the_middle", [rep(SCREENS_PY, SPEED_PLACE, SPEED_PLACE.replace("252, 170, 66", "200, 170, 118"))], tool("test", "-k", "screens and leaves_the_middle"), {1}, "reason=failed"),
+    # 大きい速度の数字を、2度並べる。極端な値（999999）のときだけ、囲みの外へ出る（ふつうの値の8787は、収まる）。
+    ("screen_check_big_speed_leaves_its_box_only_when_extreme", [rep(SCREENS_PY, 'str(view.car.speed_kmh), SPEED_RIGHT', 'str(view.car.speed_kmh) * 2, SPEED_RIGHT')], SCREEN, {1}, "failed=placeholder/extreme kinds=out_of_box"),
+    # 点の表の1つを、別の字と同じにする（6を8と読み違える）。無い字を、黙って空ける。
+    ("test_digits_six_looks_like_eight", [rep(DIGITS_PY, '"6": ("###", "#..", ', '"6": ("###", "#.#", ')], tool("test", "-k", "digits and all_different"), {1}, "reason=failed"),
+    ("test_digits_unknown_characters_are_skipped", [rep(DIGITS_PY, "    if strange:\n", "    text = ''.join(char for char in text if char in GLYPHS)\n    if False:\n")], tool("test", "-k", "digits and unknown_characters"), {1}, "reason=failed"),
     # 仮の表示の車の値が、後退のギアを受けない。壁の台本の回だけが、後退に入ったtickの実描画で、例外になる（既定の run では、
     # 車が後退に入らないので、通る。壁の台本を、アプリに通す手順が要る理由）。
     (
@@ -1896,7 +1984,7 @@ CASES = [
     ("web_drive_heading_sign_flipped", [HEADING_SIGN_FLIPPED], WEB_DRIVE, {1}, "problems=1 failed=drive.mirror"),
     # 筋書きが、台本を渡さない。入力アダプタから、何も押していない入力を読んで、車は動かない。走行の下限で落ちる。
     (
-        "web_drive_script_is_not_passed", [rep(WEB_SMOKE_PY, DRIVE_PROBE, 'probe_script({"ticks": scenario.ticks, "warmup_ticks": warmup_ticks})')],
+        "web_drive_script_is_not_passed", [rep(WEB_SMOKE_PY, DRIVE_PROBE, DRIVE_PROBE.replace('"script": script_value, ', ""))],
         WEB_DRIVE, {1}, "failed=drive.input_source,drive.adapter_reads,drive.direct_reads,drive.sim,drive.sim_reference,drive.floor",
     ),
 ]

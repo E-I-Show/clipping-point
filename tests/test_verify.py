@@ -11,6 +11,7 @@ import subprocess
 
 import pytest
 
+import input_reference
 import verify
 from conftest import ROOT
 
@@ -25,13 +26,13 @@ LOOP = "メインループと世界の状態"
 RECORDS = "件数の下限とふるまいの写し"
 TOOLS_AREA = "検証の道具と検査の決まり"
 FULL_STEPS = [
-    "check", "test", "selftest-plants", "fingerprint", "screen-check", "run", "run-realtime", "run-pack", "run-drive", "run-wall", "tour", "export",
+    "check", "test", "selftest-plants", "fingerprint", "screen-check", "run", "run-default", "run-realtime", "run-pack", "run-drive", "run-wall", "tour", "export",
     "web-smoke",
 ]
-UI_WORDS = "canvas or screens or ui_check or fixtures or tour"
+UI_WORDS = "canvas or screens or ui_check or fixtures or tour or digits"
 FLOW_WORDS = "camera or flow or fixtures or screens or fingerprint"
-RENDER_WORDS = "palette or mesh or car_shape or camera or render or canvas or screens or ui_check or fixtures or tour"
-INPUT_WORDS = "input_frame or input_script or input_pyxel or input_trace or controls or profile"
+RENDER_WORDS = "palette or mesh or car_shape or camera or render or canvas or screens or ui_check or fixtures or tour or digits"
+INPUT_WORDS = "input_frame or input_script or input_pyxel or input_trace or controls or options or profile"
 VEHICLE_WORDS = "vehicle or sim or fingerprint"
 TRACK_WORDS = "track or ideal_line or sim or fingerprint or datadefs or data_files"
 RACE, RACE_WORDS = "レース進行", "test_race or sim or fingerprint"
@@ -185,6 +186,7 @@ def test_verify_input_files_map_to_the_input_area_and_the_direct_read_to_the_web
         "clipping_point/cp_app/input_trace.py", "tests/test_input_frame.py", "tests/test_input_script.py",
         "tests/test_input_pyxel.py", "tests/test_input_trace.py",
         "clipping_point/cp_core/controls.py", "tests/test_controls.py",  # 操作補正の最小版（段0 区切り9）
+        "clipping_point/cp_core/options.py", "tests/test_options.py",  # 走らせ方と、開始の指定（段1 区切り3）
     ):
         assert names_of(path) == [INPUT], path
     # 直読みは、計画の表の「ブラウザ連携（入力の直読み、保存先、ファイルの受け渡し）」。
@@ -197,10 +199,10 @@ def test_verify_input_files_map_to_the_input_area_and_the_direct_read_to_the_web
 
 def test_verify_focused_plan_for_the_input_area_follows_the_plan_table():
     # 計画の表の「操作補正と入力」：run、drive、web-smoke。drive は、まだ無い手順。走る台本の回と、壁の台本の回を足してある
-    # （操作補正の、舵の上限と、後退の出入りを、アプリを通して通すのは、この2つの回）。
+    # （操作補正の、舵の上限と、後退の出入りを、アプリを通して通すのは、この2つの回）。アプリの既定の走らせ方を通す回（run-default）も足してある。
     plan, kind, not_yet = verify.plan_for([area(INPUT)], [], focused=True)
     assert kind == "focused"
-    assert step_names(plan) == ["check", "test", "run", "run-drive", "run-wall", "web-smoke"]
+    assert step_names(plan) == ["check", "test", "run", "run-default", "run-drive", "run-wall", "web-smoke"]
     # 計画の表の「操作補正、保存する項目、セッティングの順」のうち、操作補正（controls）と、保存する項目（profile）まで入っている。
     assert plan[1][1][-2:] == ["-k", INPUT_WORDS]
     assert not_yet == ["drive"]
@@ -304,11 +306,23 @@ def test_verify_data_files_map_to_the_main_loop_area_and_the_load_checks_to_the_
 
 
 def test_verify_run_with_the_test_pack_is_a_step_of_the_full_verification_right_after_the_realtime_run():
-    # 試験用データを重ねて回す手順。重ねる口と、保存の名前空間の切り替えを、毎回通す。
+    # 試験用データを重ねて、足した車とコースで回す手順。重ねる口、保存の名前空間の切り替え、渡した id で世界が作られることを、毎回通す。
     names = list(verify.STEPS)
     assert names[names.index("run-realtime") + 1] == "run-pack" and "run-pack" not in verify.NOT_YET
-    assert [str(part) for part in verify.STEPS["run-pack"][1:]] == [str(ROOT / "tools" / "run.py"), "--pack", "extreme"]
-    assert (ROOT / "testpacks" / "extreme").is_dir()  # 手順が渡す名の、試験用データがある
+    words = [str(part) for part in verify.STEPS["run-pack"][1:]]
+    assert words == [str(ROOT / "tools" / "run.py"), "--pack", "extreme", "--car", "wide_test_car", "--track", "wide_test_loop"]
+    # 渡す id は、試験用データにだけあり、アプリの定数とも、道具の既定とも違う（渡した id を捨てて、定数で走ると、落ちる）。
+    packed, plain = input_reference.load_data("extreme"), input_reference.load_data()
+    for table, ident in (("cars", "wide_test_car"), ("tracks", "wide_test_loop")):
+        assert ident in packed.ids(table) and ident not in plain.ids(table)
+
+
+def test_verify_run_with_the_defaults_of_the_app_is_a_step_of_the_full_verification():
+    # 開始の指定を渡さずに回す、ただ1つの手順。アプリの既定（車、コース、走らせ方）の取り違えは、ここでしか見えない。
+    names = list(verify.STEPS)
+    assert names[names.index("run") + 1] == "run-default" and "run-default" not in verify.NOT_YET
+    assert [str(part) for part in verify.STEPS["run-default"][1:]] == [str(ROOT / "tools" / "run.py"), "--app-default", "--no-script"]
+    assert [name for name, cmd in verify.STEPS.items() if "--app-default" in cmd] == ["run-default"]
 
 
 def test_verify_runs_with_the_drive_script_and_the_wall_script_are_steps_of_the_full_verification():
@@ -438,8 +452,8 @@ def test_verify_focused_plan_does_not_repeat_a_word_two_areas_share():
 def test_verify_screen_check_and_tour_are_no_longer_waiting_to_be_built():
     assert "screen-check" in verify.STEPS and "tour" in verify.STEPS
     assert "screen-check" not in verify.NOT_YET and "tour" not in verify.NOT_YET
-    # 全体の検証での順：check → test → selftest-plants → fingerprint → screen-check → run → run-realtime → run-pack → run-drive
-    # → run-wall → tour → export → web-smoke。
+    # 全体の検証での順：check → test → selftest-plants → fingerprint → screen-check → run → run-default → run-realtime → run-pack
+    # → run-drive → run-wall → tour → export → web-smoke。
     assert list(verify.STEPS) == FULL_STEPS
 
 

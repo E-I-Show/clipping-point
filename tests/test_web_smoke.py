@@ -56,6 +56,8 @@ SCENE = {
     },
     "palette": list(WANT_PALETTE), "digest": 3123312044,
 }
+# 開始の指定。検証の口を通す筋書きが渡す値と、渡さない筋書き（storage_blocked）での、アプリの既定。
+GIVEN_START, APP_START = input_reference.tool_start().as_value(), input_reference.app_start().as_value()
 SCENE_CHECKS = ["backdrop", "scene3d", "mirror", "palette", "scene_same", "back_ink", "back_live"]
 
 
@@ -107,6 +109,7 @@ def result(**changes) -> dict:
         "python": "3.14.2",
         "pyxel": "3.0.1",
         "perf": {**measured, "with_warmup": whole, "cycles": CYCLES},
+        "start": GIVEN_START,  # 世界が使った車、コース、走らせ方。渡した開始の指定と同じ
         # 台本を渡さない筋書き。入力アダプタと直読みを、1 tickに1度ずつ呼んでいる。
         "input_source": "adapter",
         "adapter_reads": TICKS,
@@ -639,6 +642,7 @@ def blocked_result(**changes) -> dict:
         "input_source": "adapter",
         "adapter_reads": BLOCKED_TICKS,
         "direct_reads": BLOCKED_TICKS,
+        "start": APP_START,  # 開始の指定を渡さないので、アプリの既定
         "storage": {"backend": "memory", "ok": True, "notice": storage.NOTICE_MEMORY_FALLBACK, "detail": ""},
     }
     return {**base, **changes}
@@ -720,6 +724,37 @@ def test_web_smoke_browser_runner_reads_local_storage_only_when_asked_and_throug
     assert "window.localStorage.getItem(key)" in block and "key.startsWith(prefix)" in block
 
 
+# --- 開始の指定（車、コース、走らせ方）が、ブラウザ版の世界に届いていること。shipped のほかの、どの筋書きでも見る ---
+def test_web_smoke_every_scenario_with_a_probe_checks_what_the_world_used():
+    judged = {
+        "probe": (probe_failed, result), "script": (script_failed, script_result), "gamepad": (pad_failed, pad_result), "drive": (drive_failed, drive_result),
+        "storage_blocked": (blocked_failed, blocked_result),
+    }
+    assert set(judged) == set(web_smoke.SCENARIOS) - {"shipped"}
+    for name, (failed_of, result_of) in judged.items():
+        # 開始の指定を渡さないのは、storage_blocked だけ（ブラウザ版の、アプリの既定の道を照らす）。
+        want, other = (APP_START, GIVEN_START) if name == "storage_blocked" else (GIVEN_START, APP_START)
+        assert want != other and failed_of(result_of(start=want)) == [], name
+        assert failed_of(result_of(start=other)) == ["sim_ids"], name  # 渡した値を捨てて、既定で回った（storage_blocked は、その逆）
+        assert failed_of(result_of(start={**want, "track": "akane_short"})) == ["sim_ids"], name
+        assert failed_of(result_of(start=None)) == ["sim_ids"], name
+
+
+def test_web_smoke_desktop_reference_starts_from_the_same_start(monkeypatch, tmp_path):
+    # デスクトップ版の参照も、同じ開始の指定で回す（渡さないと、アプリの既定の走らせ方になり、ブラウザ版と、別の走らせ方を比べる）。
+    seen = []
+
+    def fake_run(cmd, timeout=None, env=None, cwd=None):
+        seen.append(env)
+        return 1, "", ""
+
+    monkeypatch.setattr(web_smoke, "WORK", tmp_path)
+    monkeypatch.setattr(web_smoke, "run", fake_run)
+    other = input_reference.tool_start("tsubame", "akane_short")
+    assert web_smoke.desktop_result("probe", 60) is None and web_smoke.desktop_result("drive", 60, None, other) is None
+    assert [json.loads(env["CP_SMOKE_START"]) for env in seen] == [GIVEN_START, other.as_value()]
+
+
 # --- 筋書きの並びと、直読みの警告（どの筋書きでも見る） ---
 def test_web_smoke_scenarios_come_in_the_fixed_order():
     assert web_smoke.SCENARIOS == ("shipped", "probe", "script", "gamepad", "storage_blocked", "drive")
@@ -763,6 +798,7 @@ def script_result(**changes) -> dict:
         "input_source": "script",
         "adapter_reads": 0,
         "direct_reads": 0,  # 台本のときは、入力アダプタも直読みも呼ばない
+        "start": GIVEN_START,
         "inputs": trace_report(script_rows()),
     }
     return {**base, **changes}
@@ -1137,6 +1173,7 @@ def pad_result(rows=None, **changes) -> dict:
         "input_source": "adapter",
         "adapter_reads": PAD_TICKS,
         "direct_reads": PAD_TICKS,  # 入力アダプタと同じく、1 tickに1度
+        "start": GIVEN_START,
         "inputs": trace_report(rows),
     }
     return {**base, **changes}
@@ -1197,7 +1234,7 @@ def test_web_smoke_pad_init_script_is_the_plan_line_then_the_fake_gamepad_then_t
     script = web_smoke.pad_init_script(STAGE, 400)
     lines = script.splitlines()
     assert lines[0] == f"window.{web_smoke.PAD_PLAN_NAME} = {json.dumps(web_smoke.pad_plan(STAGE))};"
-    assert lines[-1] == f"window.{web_bridge.PROBE_NAME} = " + json.dumps({"ticks": PAD_TICKS, "trace_max": 400}) + ";"
+    assert lines[-1] == f"window.{web_bridge.PROBE_NAME} = " + json.dumps({"ticks": PAD_TICKS, "trace_max": 400, "start": GIVEN_START}) + ";"
     assert web_smoke.FAKE_PAD_JS.read_text(encoding="utf-8").strip() in script
     assert "script" not in json.loads(lines[-1].split(" = ", 1)[1].rstrip(";"))  # 台本は渡さない
 
@@ -1424,7 +1461,7 @@ def test_web_smoke_drive_checks_come_in_a_fixed_order():
     names = [name for name, _, _ in web_smoke.judge_drive(page(untilAt=20000), SHA, drive_result(), DRIVE_SIM, DRIVE_SCRIPT, DRIVE, WARMUP, BUDGETS, PERIODS, WANT_PALETTE)]
     at = names.index("platform")
     assert names[at:] == [
-        "platform", "ticks", "input_source", "adapter_reads", "direct_reads", "measured_ticks", "sim", "sim_reference", "floor",
+        "platform", "ticks", "input_source", "adapter_reads", "direct_reads", "measured_ticks", "sim_ids", "sim", "sim_reference", "floor",
         *SCENE_CHECKS, *DRIVE_LINES,
     ]
     assert len(set(names)) == len(names)
@@ -1493,8 +1530,8 @@ def fake_drive_openings(monkeypatch, res, desktop) -> list:
         seen = res[len(pages) - 1] if isinstance(res, list) else res
         return (page(untilAt=20000), seen, None, "") if seen is not None else (None, None, None, "no_runner_result")
 
-    def desktop_result(name, ticks, script_path=None):
-        opened.append(("desktop", name, ticks, script_path))
+    def desktop_result(name, ticks, script_path=None, start=None):
+        opened.append(("desktop", name, ticks, script_path, start))
         return desktop
 
     monkeypatch.setattr(web_smoke, "open_with_probe", open_with_probe)
@@ -1514,11 +1551,12 @@ def test_web_smoke_drive_scenario_passes_the_script_and_the_warmup_and_takes_no_
     checks, facts, reason = run_drive_scenario()
     assert reason == "" and failed(checks) == []
     # デスクトップ版の参照は、同じ台本を、同じtick数で回したアプリ。
-    assert opened[0] == ("desktop", "drive", DRIVE_TICKS, input_reference.DRIVE_SCRIPT)
+    assert opened[0] == ("desktop", "drive", DRIVE_TICKS, input_reference.DRIVE_SCRIPT, DRIVE.start)
     name, init_script = opened[1]
     assert name == "drive" and len(opened) == 2
     value = json.loads(init_script[len(f"window.{web_bridge.PROBE_NAME} = "):-1])
-    assert value == {"ticks": DRIVE_TICKS, "warmup_ticks": BUDGETS["web_probe_warmup_ticks"], "script": DRIVE_VALUE}  # 入力の跡は、取らない
+    want = {"ticks": DRIVE_TICKS, "warmup_ticks": BUDGETS["web_probe_warmup_ticks"], "script": DRIVE_VALUE, "start": DRIVE.start.as_value()}
+    assert value == want and want["start"] == GIVEN_START  # 入力の跡は、取らない。開始の指定は、指紋の筋書きの値
     # 最後の1行に出す値。絵の要約値が、デスクトップ版の参照と同じ。
     # 測った回数と、抜けの数も出す（1回で通った）。
     assert facts[0] == "drive_attempts=1 drive_gate_mismatch=0 drive_env_skips=0 drive_app_skips=0 drive_rates=60.0:29.97"

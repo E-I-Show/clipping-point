@@ -10,18 +10,20 @@
 壊した場合の札（どの鍵を壊したか）は、並ぶはずの行の場所と照らす（書いた人の申告のままにしない）。
 数、入れ子の項目、並びの鍵の、壊した場合は、鍵の道から作る（GENERATED）。並ぶはずの行は、鍵の道と、決まった文から組み立てる
 （読み込み検査の出力からは、作らない）。
-項目をまたぐ検査（車の値の矛盾、コースの形の誤り）は、読み込み検査を通して、問題の行の形と、呼ばれる条件を見る。検査の中身は
-tests/test_vehicle.py と tests/test_track.py。
+項目をまたぐ検査（車の値の矛盾、コースの形の誤り、操作補正の段階の並びと対の順）は、読み込み検査を通して、問題の行の形と、呼ばれる条件を見る。
+検査の中身は tests/test_vehicle.py、tests/test_track.py、tests/test_controls.py。
 ファイルを読む所は tests/test_data_files.py、道具 check の data の節は tests/test_check_tool.py。
 """
+import functools
 import json
 import math
 import re
 
 import pytest
 
+import input_reference
 from conftest import ROOT
-from cp_core import camera, car_shape, datadefs, palette, profile, storage, track, vehicle
+from cp_core import camera, car_shape, controls, datadefs, palette, profile, storage, track, vehicle
 from cp_core.datadefs import (
     ONE_ENTRY,
     ONE_TABLE,
@@ -180,11 +182,9 @@ def test_datadefs_the_four_cars_have_the_same_keys_in_the_same_order_and_the_val
 
 def test_datadefs_shipped_entries_build_the_car_the_track_and_the_controls():
     # 読み込んだ項目から、車の値、コースの表、操作補正の値が作れる（使う側が読む鍵が、表の定義と食い違っていない）。
-    from cp_core import controls
-
     data = load_game_data(real_sources())
     assert [vehicle.spec_from_entry(data.entry("cars", ident)).car_id for ident in data.ids("cars")] == list(CAR_IDS)
-    assert controls.params_from_entry(data.entry("assists", controls.DEFAULT_SET)).brake_hold_ticks == 30
+    assert controls.resolve(data.entry("assists", controls.DEFAULT_SET), input_reference.tool_options()).brake_hold_ticks == 30
     for ident in data.ids("tracks"):
         assert track.build_track(data.entry("tracks", ident)).track_id == ident
         assert list(data.entry("tracks", ident)["surfaces"]) == list(track.SURFACES)  # 路面の種類ごとに、値がある
@@ -240,7 +240,18 @@ def test_datadefs_real_table_definitions_are_cars_tracks_assists_cameras_and_pal
     assert (lists["ideal.offsets_m"].item.low, lists["ideal.offsets_m"].item.high) == (-30.0, 30.0)
     groups = [fields, *(rule.fields for rule in fields.values() if type(rule) is Obj), *(rule.item.fields for rule in lists.values() if type(rule.item) is Obj)]
     assert all(type(rule) is not Opt for group in groups for rule in group.values())  # 省ける鍵は、無い
-    assert list(TABLES["assists"].fields) == ["id", "steer", "reverse"] and type(TABLES["assists"].fields["id"]) is Ident
+    # 操作補正。調整項目の並びは、どれも段階1〜5の5つ。既定の段階は、2つの組とも、8項目の名を鍵にした、1〜5の整数。
+    assist = TABLES["assists"].fields
+    assert list(assist) == ["id", "items", "presets", "fixed", "reverse"] and type(assist["id"]) is Ident
+    assert tuple(assist["items"].fields) == controls.ITEMS and list(assist["presets"].fields) == ["analog", "digital"]
+    for item in assist["items"].fields.values():
+        words, levels = dict(list(item.fields.items())[:3]), dict(list(item.fields.items())[3:])
+        assert tuple(words) == controls.ITEM_WORDS and all(type(rule) is Label and rule.max_len == 14 for rule in words.values())
+        assert levels and all(type(rule) is ListOf and (rule.min_len, rule.max_len) == (5, 5) and type(rule.item) is Num for rule in levels.values())
+    for preset in assist["presets"].fields.values():
+        assert tuple(preset.fields) == controls.ITEMS and all(type(rule) is Int and (rule.low, rule.high) == (1, 5) for rule in preset.fields.values())
+    groups = [assist, *(rule.fields for rule in assist.values() if type(rule) is Obj), *(item.fields for item in assist["items"].fields.values())]
+    assert all(type(rule) is not Opt for group in groups for rule in group.values())  # 省ける鍵は、無い
     assert list(TABLES["cameras"].fields) == ["id", "back_m", "height_m", "look_ahead_m", "look_height_m", "fov_deg", "near_m", "far_m"]
     assert list(TABLES["palettes"].fields) == ["id", "colors", "unshaded"]
     assert type(TABLES["cameras"].fields["id"]) is Ident and type(TABLES["palettes"].fields["id"]) is Ident
@@ -253,7 +264,7 @@ def test_datadefs_real_table_definitions_are_cars_tracks_assists_cameras_and_pal
     # 項目をまたぐ検査は、車とコースが持つ。検査の関数は、使う側のモジュールに置く（datadefs が読み込む向き）。
     # 車は、車の値の矛盾（vehicle）と、仮の形の寸法の矛盾（car_shape）を、続けて並べる。
     assert TABLES["cars"].check is datadefs.car_problems and TABLES["tracks"].check is track.shape_problems
-    assert TABLES["assists"].check is None and TABLES["cameras"].check is None and TABLES["palettes"].check is None
+    assert TABLES["assists"].check is controls.assist_problems and TABLES["cameras"].check is None and TABLES["palettes"].check is None
     entry = real_car()
     entry["drivetrain"]["gears"] = [1.0, 2.0]
     entry["shape"]["roof_inset_m"] = 1.0
@@ -293,9 +304,17 @@ def test_datadefs_values_that_would_divide_by_zero_cannot_be_zero():
     assert all(zero_is_outside(loop["table"].fields[key]) for key in ("sample_step_m", "dense_step_m")) and zero_is_outside(width)
     assert all(zero_is_outside(rule.fields["mu"]) for rule in loop["surfaces"].fields.values())  # 摩擦係数が0の路面では、進めない
     assert loop["control_points"].item.fields["bank_deg"].high < 90.0  # バンクの傾きは tan(バンク)
+    # 操作補正。時間は、段階の値も、固定の値も、1 tick（約0.017秒）より長い0.02秒から。
     assist = TABLES["assists"].fields
-    assert zero_is_outside(assist["steer"].fields["limit_min_speed_m_s"]) and zero_is_outside(assist["reverse"].fields["pedal_press_min"])
-    assert all(zero_is_outside(assist["steer"].fields[kind].fields["full_time_s"]) for kind in ("analog", "digital"))
+    items, fixed = assist["items"].fields, assist["fixed"].fields
+    times = [rule.item for item in items.values() for key, rule in item.fields.items() if key.endswith("_s")] + [fixed["counter_hold_s"], fixed["pedal_analog_s"]]
+    assert len(times) == 9 and all(rule.low == 0.02 for rule in times)
+    assert zero_is_outside(fixed["limit_min_speed_m_s"]) and zero_is_outside(fixed["digital_ramp"]) and zero_is_outside(assist["reverse"].fields["pedal_press_min"])
+    assert zero_is_outside(items["steer_curve"].fields["digital_start"].item) and items["steer_curve"].fields["digital_start"].item.high == 1.0  # 0だと、押しても動き出さない
+    assert all(zero_is_outside(fixed[key]) for key in ("brake_recover_per_s", "drive_recover_per_s", "brake_cap_min", "drive_cap_min"))  # 0だと、絞った上限が、戻らない
+    assert all((items[name].fields[key].item.low, items[name].fields[key].item.high) == (0.0, 1.0) for name, key in (("steer_curve", "analog_k"), ("throttle_curve", "k"), ("brake_curve", "k")))
+    # 遊びの上限は、全倒し（全踏み）の線の下限より小さい（遊びと全倒しの間で、0で割らない）。
+    assert max(items["dead_zone"].fields["dead"].item.high, fixed["pedal_dead"].high) < min(fixed["steer_full"].low, fixed["pedal_full"].low)
     # 描画の値。メッシュの断面の間隔と塊の長さ、路面を割る数、タイヤの幅、画角（焦点距離は、tan(画角÷2) で割る）。
     mesh = loop["mesh"].fields
     assert zero_is_outside(mesh["step_m"]) and zero_is_outside(mesh["chunk_m"]) and zero_is_outside(mesh["line_m"]) and mesh["road_strips"].low == 1
@@ -319,6 +338,11 @@ def loop(**values):
 
 def assist(**values):
     return edited(ASSISTS, lambda doc: doc["assists"][0].update(values))
+
+
+def assist_at(*path, **values):
+    """実物の操作補正の項目の、入れ子（items、counter など）の中の値を、書き換えたもの（足すこともできる）。"""
+    return edited(ASSISTS, lambda doc: functools.reduce(lambda holder, key: holder[key], path, doc["assists"][0]).update(values))
 
 
 def car_group(group: str, **values):
@@ -396,6 +420,59 @@ BROKEN = {
         ["tracks/Test Loop.json:id: 'Test Loop' is not an id (lowercase ASCII, digits, _)"],
     ),
     "assists unknown key": ("assists", None, assist(steeer={}), ["assists.json:assists[0].steeer: unknown key"]),
+    "assists unknown key in an item": (
+        "assists", None, assist_at("items", "counter", strength=1.0), ["assists.json:assists[0].items.counter.strength: unknown key"],
+    ),
+    "assists unknown item": ("assists", None, assist_at("presets", "digital", steer_curv=4), ["assists.json:assists[0].presets.digital.steer_curv: unknown key"]),
+    "assists four levels": (
+        "assists", "items.speed_lock.ka", assist_at("items", "speed_lock", ka=[1.25, 1.1, 1.0, 0.92]),
+        ["assists.json:assists[0].items.speed_lock.ka: expected a list of 5..5 items, got 4"],
+    ),
+    "assists six levels": (
+        "assists", "items.dead_zone.dead", assist_at("items", "dead_zone", dead=[0.03, 0.06, 0.1, 0.15, 0.2, 0.25]),
+        ["assists.json:assists[0].items.dead_zone.dead: expected a list of 5..5 items, got 6"],
+    ),
+    "assists level that is not a number": (
+        "assists", "items.counter.rate", assist_at("items", "counter", rate=[1.0, 1.7, None, 2.5, 3.0]),
+        ["assists.json:assists[0].items.counter.rate[2]: expected a number, got NoneType"],
+    ),
+    "assists curve beyond one": (
+        "assists", "items.steer_curve.analog_k", assist_at("items", "steer_curve", analog_k=[0.0, 0.2, 0.4, 0.6, 1.1]),
+        ["assists.json:assists[0].items.steer_curve.analog_k[4]: 1.1 is outside 0.0..1.0"],
+    ),
+    "assists time shorter than a tick": (
+        "assists", "items.steer_speed.analog_full_s", assist_at("items", "steer_speed", analog_full_s=[0.16, 0.12, 0.09, 0.07, 0.01]),
+        ["assists.json:assists[0].items.steer_speed.analog_full_s[4]: 0.01 is outside 0.02..5.0"],
+    ),
+    "assists key that never starts to turn": (
+        "assists", "items.steer_curve.digital_start", assist_at("items", "steer_curve", digital_start=[1.0, 0.7, 0.5, 0.35, 0.0]),
+        ["assists.json:assists[0].items.steer_curve.digital_start[4]: 0.0 is outside 0.01..1.0"],
+    ),
+    "assists preset level zero": ("assists", "presets.analog.counter", assist_at("presets", "analog", counter=0), ["assists.json:assists[0].presets.analog.counter: 0 is outside 1..5"]),
+    "assists preset level six": ("assists", "presets.digital.counter", assist_at("presets", "digital", counter=6), ["assists.json:assists[0].presets.digital.counter: 6 is outside 1..5"]),
+    "assists preset level that is a bool": (
+        "assists", "presets.analog.dead_zone", assist_at("presets", "analog", dead_zone=True), ["assists.json:assists[0].presets.analog.dead_zone: expected an integer, got bool"],
+    ),
+    "assists label that is too long": (
+        "assists", "items.throttle_curve.label", assist_at("items", "throttle_curve", label="THROTTLE CURVES"),
+        ["assists.json:assists[0].items.throttle_curve.label: 'THROTTLE CURVES' is 15 characters (at most 14)"],
+    ),
+    # 項目をまたぐ検査（段階の並び、対の順。cp_core/controls.py）。
+    "assists levels out of order": (
+        "assists", "items.steer_speed.digital_full_s", assist_at("items", "steer_speed", digital_full_s=[0.5, 0.4, 0.32, 0.35, 0.19]),
+        ["assists.json:assists[0].items.steer_speed.digital_full_s[3]: 0.35 breaks the order of the levels ([0.5, 0.4, 0.32, 0.35, 0.19]): they must keep rising or keep falling"],
+    ),
+    "assists levels that are all the same": (
+        "assists", "items.brake_curve.k", assist_at("items", "brake_curve", k=[0.4] * 5), ["assists.json:assists[0].items.brake_curve.k: every level has the same value (0.4)"],
+    ),
+    "assists counter that is never off": (
+        "assists", "items.counter.gain", assist_at("items", "counter", gain=[0.5, 1.0, 1.0, 1.0, 1.0]),
+        ["assists.json:assists[0].items.counter.gain[0]: level 1 is OFF: the gain must be 0, got 0.5"],
+    ),
+    "assists slip range upside down": ("assists", "fixed.slip_to", assist_at("fixed", slip_to=0.5), ["assists.json:assists[0].fixed.slip_to: 0.5 is not above slip_from (0.55)"]),
+    "assists lowered target above the full one": (
+        "assists", "fixed.rear_brake_target_low", assist_at("fixed", rear_brake_target_low=1.2), ["assists.json:assists[0].fixed.rear_brake_target_low: 1.2 is above brake_target (0.97)"],
+    ),
     "assists bad id": ("assists", "id", assist(id="Default Set"), ["assists.json:assists[0].id: 'Default Set' is not an id (lowercase ASCII, digits, _)"]),
     "assists empty table": ("assists", None, edited(ASSISTS, lambda doc: doc["assists"].clear()), ["assists.json:assists: no entries"]),
     # 入れ子の項目の中の、知らない鍵（鍵の名の打ち間違い）。
@@ -880,7 +957,9 @@ def test_datadefs_strange_values_anywhere_never_raise_anything_but_data_error():
             with_text(LOOP, json.dumps({**LOOP_ENTRY, "corners": [{**LOOP_ENTRY["corners"][0], "from_s_m": value}]})),
             with_text(LOOP, json.dumps({**LOOP_ENTRY, "ideal": {**LOOP_ENTRY["ideal"], "shape_digest": value}})),
             with_text(LOOP, json.dumps({**LOOP_ENTRY, "ideal": {**LOOP_ENTRY["ideal"], "offsets_m": [value] * 8}})),
-            with_text(ASSISTS, json.dumps({"assists": [{**real_assist(), "steer": value}]})),
+            with_text(ASSISTS, json.dumps({"assists": [{**real_assist(), "items": value}]})),
+            assist_at("items", steer_curve=value), assist_at("items", "counter", gain=value), assist_at("items", "counter", gain=[value] * 5),
+            assist_at("presets", analog=value), assist_at("presets", "digital", counter=value), assist_at("fixed", slip_from=value),
             with_text(ASSISTS, json.dumps({"assists": [{**real_assist(), "reverse": {"stop_speed_m_s": value}}]})),
             # 描画の値。車の仮の形と、メッシュの寸法（項目をまたぐ検査と、表を作る計算が読む鍵）、カメラ、パレット。
             with_text(CARS, json.dumps({"cars": [{**ENTRY, "shape": value}]})),
@@ -1433,7 +1512,10 @@ def test_datadefs_generated_broken_cases_are_built_from_the_key_paths_and_fixed_
     assert GENERATED["tracks checkpoints_s_m empty"][3] == ["tracks/akane_short.json:checkpoints_s_m: expected a list of 2..8 items, got 0"]
     # 空でよい並びには、「空にする」場合を作らない（空でも、読み込み検査を通る。仮の周回路は、空のまま）。
     assert "tracks sides empty" not in GENERATED and "tracks sides wrong type" in GENERATED and real_loop()["sides"] == []
-    assert GENERATED["assists steer.digital.full_time_s missing"][3] == ["assists.json:assists[0].steer.digital.full_time_s: missing"]
+    assert GENERATED["assists items.steer_speed.digital_full_s missing"][3] == ["assists.json:assists[0].items.steer_speed.digital_full_s: missing"]
+    assert GENERATED["assists items.counter.margin empty"][3] == ["assists.json:assists[0].items.counter.margin: expected a list of 5..5 items, got 0"]
+    assert GENERATED["assists presets.digital.speed_lock missing"][3] == ["assists.json:assists[0].presets.digital.speed_lock: missing"]
+    assert GENERATED["assists fixed.pedal_analog_s out of range"][3] == ["assists.json:assists[0].fixed.pedal_analog_s: 6.0 is outside 0.02..5.0"]
     assert GENERATED["assists reverse.pedal_press_min out of range"][3] == ["assists.json:assists[0].reverse.pedal_press_min: 2.0 is outside 0.001..1.0"]
     # 描画の値（車の仮の形、メッシュの寸法、カメラ、パレット）。
     assert GENERATED["cars shape.roof_front_m out of range"][3] == ["cars.json:cars[0].shape.roof_front_m: 6.0 is outside -5.0..5.0"]
@@ -1460,9 +1542,11 @@ def test_datadefs_generated_broken_cases_are_built_from_the_key_paths_and_fixed_
             assert {name.rsplit(f" {path} ", 1)[1] for name in GENERATED if name.startswith(f"{table} {path} ")} == want, (table, path)
     # 実物の表の定義の、数の鍵の数（足したら、ここも変える。鍵が、規則ごと消えていないこと）。
     numbers = [path for table in TABLES.values() for path in key_paths(table.fields) if type(rules_along(table.fields, path)[-1][1]) is Num]
-    # 車の71（うち仮の形の7、目標速度の限界の3、ターボの5。変速の長さは、整数）、操作補正の11、カメラの7。コースの40は、表の刻み2、路面の種類12、壁2、ライン1、スタートの枠3、路肩の既定3と区間5、
+    # 車の71（うち仮の形の7、目標速度の限界の3、ターボの5。変速の長さは、整数）、操作補正の35（固定の値の32と、後退の条件の3）、カメラの7。コースの40は、表の刻み2、路面の種類12、壁2、ライン1、スタートの枠3、路肩の既定3と区間5、
     # コーナー2、メッシュ4（路面を割る数は、整数）、理想ライン1、制御点5。
-    assert len(numbers) == 71 + 40 + 11 + 7
+    assert len(numbers) == 71 + 40 + 35 + 7
+    # 段階の値の並び（調整項目の17）は、並びとして壊す（中の値の件は、上の BROKEN に、手で書いてある）。
+    assert len([path for path in key_paths(TABLES["assists"].fields) if type(rules_along(TABLES["assists"].fields, path)[-1][1]) is ListOf]) == 17
 
 
 # --- 項目をまたぐ検査の口（TableDef.check）。作り物の表の定義で、呼ばれる条件と、問題の行の形を見る ---
@@ -1650,9 +1734,29 @@ def test_datadefs_broken_case_guard_collects_the_key_paths_down_to_the_nested_ke
     assert key_paths(TABLES["cameras"].fields) == ["id", "back_m", "height_m", "look_ahead_m", "look_height_m", "fov_deg", "near_m", "far_m"]
     assert key_paths(TABLES["palettes"].fields) == ["id", "colors", "unshaded"]  # 並びの中が、数だけなら、鍵の道は、並びまで
     assert key_paths(TABLES["assists"].fields) == [
-        "id", "steer", "steer.limit_mu_min", "steer.limit_min_speed_m_s",
-        "steer.analog", "steer.analog.limit_ka", "steer.analog.limit_km", "steer.analog.full_time_s",
-        "steer.digital", "steer.digital.limit_ka", "steer.digital.limit_km", "steer.digital.full_time_s",
+        "id", "items",
+        *(
+            f"items.{item}{key}"
+            for item, keys in (
+                ("steer_curve", ("analog_k", "digital_start")), ("steer_speed", ("analog_full_s", "digital_full_s", "digital_return_s")),
+                ("speed_lock", ("ka", "km")), ("counter", ("gain", "margin", "rate")), ("throttle_curve", ("k",)), ("brake_curve", ("k",)),
+                ("pedal_speed", ("throttle_press_s", "throttle_release_s", "brake_press_s", "brake_release_s")), ("dead_zone", ("dead",)),
+            )
+            for key in ("", ".label", ".low", ".high", *(f".{name}" for name in keys))
+        ),
+        "presets", *(f"presets.{kind}{key}" for kind in ("analog", "digital") for key in ("", *(f".{item}" for item in controls.ITEMS))),
+        "fixed",
+        *(
+            f"fixed.{key}"
+            for key in (
+                "limit_mu_min", "limit_min_speed_m_s", "steer_full", "digital_ramp", "steer_rate_max_rad_s",
+                "counter_slide_from", "counter_slide_to", "counter_slip_min_rad", "counter_min_speed_m_s", "counter_hold_s", "counter_off",
+                "pedal_dead", "pedal_full", "pedal_analog_s", "slip_from", "slip_to",
+                "brake_target", "brake_target_turning", "rear_brake_target_low", "brake_recover_per_s", "brake_cap_min",
+                "drive_target", "drive_target_low_rear", "drive_target_low_front", "drive_recover_per_s", "drive_cap_min", "drive_side_from_m_s", "drive_side_to_m_s",
+                "coast_throttle", "coast_from", "coast_to", "coast_min_speed_m_s",
+            )
+        ),
         "reverse", "reverse.stop_speed_m_s", "reverse.brake_hold_s", "reverse.pedal_press_min",
     ]
     car_paths = key_paths(TABLES["cars"].fields)

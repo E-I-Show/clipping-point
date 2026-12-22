@@ -20,7 +20,7 @@ paths:
 
 ## 値を読む口
 
-- 外から渡す値の名前と形（`window.CP_PROBE = {ticks, warmup_ticks, script, trace_max}`）、tick の印、結果の行の頭、完了の合図：`cp_app/web_bridge.py` の `PROBE_NAME`、`TICK_NAME`、`RESULT_MARK`、`DONE_MARK`。道具もここから読む。
+- 外から渡す値の名前と形（`window.CP_PROBE = {ticks, warmup_ticks, script, trace_max, start}`。`start` は開始の指定で、形は `cp_core/options.py`。省けば、アプリの既定）、tick の印、結果の行の頭、完了の合図：`cp_app/web_bridge.py` の `PROBE_NAME`、`PROBE_KEYS`、`TICK_NAME`、`RESULT_MARK`、`DONE_MARK`。道具もここから読む。
 - ランタイムの版、置き場、取得元：`tools/web/fetch_runtime.py` の頭の定数。置き場と取得の関数は、`main()` の引数で替えられる。
 - 失敗の種類：`tools/web_smoke.py` の `FAILURE_KINDS`（`webrun.js` の頭の注と同じ）
 

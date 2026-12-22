@@ -50,7 +50,7 @@ def snapshot() -> dict:
 def run_scenario(scenario, extra_ticks: int = 0, seed=None, change_tick=None) -> dict:
     """筋書きを、手で回す。extra_ticks は、余分に回すtick数。change_tick は、入力を1つ変えるtick。"""
     _, script = fingerprint.load_scenario_script(scenario)
-    sim = input_reference.make_sim(scenario.seed if seed is None else seed, None, scenario.car, scenario.track)
+    sim = input_reference.make_sim(scenario.seed if seed is None else seed, None, scenario.start)
     for tick in range(scenario.ticks + extra_ticks):
         frame = input_reference.frame_at(script, tick)
         if tick == change_tick:
@@ -107,11 +107,18 @@ def test_fingerprint_scenarios_are_the_two_runs_of_the_full_verification():
     assert fingerprint.script_name(script) == "tools/input_script_smoke.json" and fingerprint.script_name(no_script) is None
     # run の既定（道具の台本、120 tick）と、run --realtime の既定（台本なし、120 tick）が、どちらも筋書きに当たる。
     script_value, _ = input_reference.load_script(input_reference.SMOKE_SCRIPT)
-    assert fingerprint.scenario_for(script_value, 120) is script
-    assert fingerprint.scenario_for(None, 120) is no_script
+    start = input_reference.tool_start()
+    assert fingerprint.scenario_for(script_value, 120, start) is script
+    assert fingerprint.scenario_for(None, 120, start) is no_script
     # 同じ筋書きが無い回し方。
-    assert fingerprint.scenario_for(script_value, 200) is None and fingerprint.scenario_for(None, 121) is None
-    assert fingerprint.scenario_for({"segments": [{"ticks": 3}]}, 120) is None
+    assert fingerprint.scenario_for(script_value, 200, start) is None and fingerprint.scenario_for(None, 121, start) is None
+    assert fingerprint.scenario_for({"segments": [{"ticks": 3}]}, 120, start) is None
+    # 台本とtick数が同じでも、車、コース、走らせ方のどれかが違えば、別の回（指紋と照らさない）。アプリの既定で回す回も、走らせ方が違う。
+    for other in (
+        input_reference.tool_start("tsubame"), input_reference.tool_start(track_id="akane_short"), input_reference.app_start(),
+        dataclasses.replace(start, options=input_reference.tool_options(assist=False)),
+    ):
+        assert fingerprint.scenario_for(script_value, 120, other) is None and fingerprint.scenario_for(None, 120, other) is None
     assert script.floors == () and no_script.floors == ()  # 車が、ほとんど動かない筋書き。走行の下限は、持たない
 
 
@@ -126,7 +133,7 @@ def test_fingerprint_drive_and_wall_scenarios_come_last_and_are_the_two_script_r
     for scenario, step in ((DRIVE_SCENARIO, "run-drive"), (WALL_SCENARIO, "run-wall")):
         value, script = fingerprint.load_scenario_script(scenario)
         assert script.total_ticks == scenario.ticks  # 台本の終わりまで、回す
-        assert fingerprint.scenario_for(value, scenario.ticks) is scenario
+        assert fingerprint.scenario_for(value, scenario.ticks, input_reference.tool_start()) is scenario
         # 全体の検証の手順が、同じ台本を、同じtick数で、アプリに通す（道具 run が、指紋の写しと、走行の下限を照らす）。
         words = [str(part) for part in verify.STEPS[step][1:]]
         assert words == [str(ROOT / "tools" / "run.py"), "--script", str(scenario.script), "--ticks", str(scenario.ticks)]
@@ -135,6 +142,7 @@ def test_fingerprint_drive_and_wall_scenarios_come_last_and_are_the_two_script_r
 def test_fingerprint_every_scenario_names_the_car_and_the_track_of_the_one_place_in_the_tools():
     for scenario in fingerprint.SCENARIOS:
         assert (scenario.car, scenario.track) == (input_reference.CAR_ID, input_reference.TRACK_ID) == ("kazane", "test_loop")
+        assert scenario.options == input_reference.tool_options() and scenario.start == input_reference.tool_start()
         summary = fingerprint.summary_of(scenario)
         assert (summary["car"], summary["track"]) == (scenario.car, scenario.track)  # 要約だけで、どの車とコースで回ったかを照らせる
     other = dataclasses.replace(NO_SCRIPT_SCENARIO, car="no_such_car")

@@ -16,8 +16,8 @@
   例外：JSONでない文、重複した鍵、NaN と Infinity のあるファイルは、項目を検査へ渡さない（並ぶのは、そのファイルの問題の行だけ）。
   項目をまたぐ検査（車の値の矛盾、コースの形の誤り）。表の定義が、関数（項目 → [(鍵の道, 問題の文)]）として持つ（TableDef.check）。
   呼ぶのは、鍵ごとの規則を全部通った項目だけ。関数が、計算の例外（0で割る、など）を出したら、その項目の問題の行に直す。
-  車の検査は cp_core/vehicle.py と cp_core/car_shape.py（仮の形の寸法）、コースの検査は cp_core/track.py に置く
-  （そちらからは、ここを読み込まない）。
+  車の検査は cp_core/vehicle.py と cp_core/car_shape.py（仮の形の寸法）、コースの検査は cp_core/track.py、操作補正の検査は
+  cp_core/controls.py に置く（そちらからは、ここを読み込まない）。
 問題の行の形：「cars.json:cars[0].name: …」「tracks/test_loop.json:name: …」。試験用データの中の問題は、頭に testpacks/<名>/ が付く。
 警告：参照される側の表で、どこからも参照されていない定義。出荷するデータは0件（テストと道具 check が見張る）。
 注：_ で始まる鍵は、どの階でも注。検査の外で、使う側へも渡さない。根拠の薄い値は、同じファイルの頭の _notes に
@@ -34,11 +34,12 @@ import json
 import math
 from dataclasses import dataclass
 
-from cp_core import car_shape, palette, storage, track, vehicle
+from cp_core import car_shape, controls, options, palette, storage, track, vehicle
 from cp_core.input_frame import MASK_32
 
 NAME_MAX = 14  # 表示名（車名、コース名）の字数の上限。変えるときは、画面と一緒に変える
 CORNER_NAME_MAX = 8  # コーナーの名の字数の上限
+ITEM_WORD_MAX = 14  # 調整項目の名と、両端の言葉の、字数の上限（いちばん長いのは THROTTLE CURVE の14字）
 ID_CHARS = frozenset("abcdefghijklmnopqrstuvwxyz0123456789_")  # id に使える字（小文字のASCII、数字、_）
 NOTE_PREFIX = "_"  # この字で始まる鍵は、どの階でも注
 SUFFIX = ".json"  # 定義データのファイルの名の終わり
@@ -268,13 +269,52 @@ TRACK_FIELDS = {
         "y_m": Num(-500.0, 500.0), "width_m": Num(4.0, 30.0), "bank_deg": Num(-15.0, 15.0),
     }), track.MIN_POINTS, 2000),
 }
-# 操作補正の項目の鍵。意味は cp_core/controls.py の ControlParams。いまは、仮の1組だけ（段階と既定の組は、段1の「操作補正とアシスト」の区切り）。
-STEER_SET_FIELDS = {"limit_ka": Num(0.0, 5.0), "limit_km": Num(0.0, 2.0), "full_time_s": Num(0.01, 5.0)}
+# 操作補正とアシストの項目の鍵。意味は cp_core/controls.py の ControlParams。鍵は、どれも必須。項目は、1つだけ（default）。
+# 0にすると、割れなくなる値（時間、滑りの幅）、いつまでも戻らない値（毎秒の戻しの速さ）、いつも効いている値（線）は、範囲で0を外す。
+# 段階の値の並びの順（上がり続けるか、下がり続ける）と、対の順は、項目をまたぐ検査（controls.assist_problems）。
+
+
+def _levels(low: float, high: float) -> ListOf:
+    """調整項目の、段階1〜5の値の並び。"""
+    return ListOf(Num(low, high), options.LEVEL_MAX, options.LEVEL_MAX)
+
+
+def _item(**levels) -> Obj:
+    """調整項目1つ。画面に出す名と、両端の言葉と、段階の値の並び。"""
+    return Obj({**{word: Label(ITEM_WORD_MAX) for word in controls.ITEM_WORDS}, **levels})
+
+
+SHORTEST_S = 0.02  # 時間の下限（秒）。1 tick（約0.017秒）より長い値（短いと、1 tickで行き過ぎる）
+CURVE_K = _levels(0.0, 1.0)  # 応答カーブの k。1を超えると、中央で、入力と逆へ動く
+SECONDS = _levels(SHORTEST_S, 5.0)
+STICK_DEAD_MAX, FULL_MIN = 0.4, 0.5  # 遊びの上限と、「ここから上は、全倒し（全踏み）」の下限。重ならない（遊びと全倒しの間が、必ず開く）
+PRESET_LEVELS = Obj({name: Int(options.LEVEL_MIN, options.LEVEL_MAX) for name in controls.ITEMS})
 ASSIST_FIELDS = {
     ID_KEY: Ident(),
-    "steer": Obj({
-        "limit_mu_min": Num(0.05, 2.0), "limit_min_speed_m_s": Num(0.1, 50.0),
-        "analog": Obj(STEER_SET_FIELDS), "digital": Obj(STEER_SET_FIELDS),
+    "items": Obj({
+        "steer_curve": _item(analog_k=CURVE_K, digital_start=_levels(0.01, 1.0)),
+        "steer_speed": _item(analog_full_s=SECONDS, digital_full_s=SECONDS, digital_return_s=SECONDS),
+        "speed_lock": _item(ka=_levels(0.0, 5.0), km=_levels(0.0, 2.0)),
+        "counter": _item(gain=_levels(0.0, 1.0), margin=_levels(0.0, 2.0), rate=_levels(1.0, 10.0)),
+        "throttle_curve": _item(k=CURVE_K),
+        "brake_curve": _item(k=CURVE_K),
+        "pedal_speed": _item(throttle_press_s=SECONDS, throttle_release_s=SECONDS, brake_press_s=SECONDS, brake_release_s=SECONDS),
+        "dead_zone": _item(dead=_levels(0.0, STICK_DEAD_MAX)),
+    }),
+    "presets": Obj({"analog": PRESET_LEVELS, "digital": PRESET_LEVELS}),
+    "fixed": Obj({
+        "limit_mu_min": Num(0.05, 2.0), "limit_min_speed_m_s": Num(0.1, 50.0), "steer_full": Num(FULL_MIN, 1.0),
+        "digital_ramp": Num(0.05, 1.0), "steer_rate_max_rad_s": Num(0.1, 20.0),
+        "counter_slide_from": Num(0.0, 5.0), "counter_slide_to": Num(0.0, 5.0), "counter_slip_min_rad": Num(0.0, 1.0),
+        "counter_min_speed_m_s": Num(0.0, 50.0), "counter_hold_s": Num(SHORTEST_S, 5.0), "counter_off": Num(0.001, 0.5),
+        "pedal_dead": Num(0.0, STICK_DEAD_MAX), "pedal_full": Num(FULL_MIN, 1.0), "pedal_analog_s": Num(SHORTEST_S, 5.0),
+        "slip_from": Num(0.0, 5.0), "slip_to": Num(0.0, 5.0),
+        "brake_target": Num(0.01, 2.0), "brake_target_turning": Num(0.01, 2.0), "rear_brake_target_low": Num(0.01, 2.0),
+        "brake_recover_per_s": Num(0.1, 60.0), "brake_cap_min": Num(0.01, 1.0),
+        "drive_target": Num(0.01, 2.0), "drive_target_low_rear": Num(0.01, 2.0), "drive_target_low_front": Num(0.01, 2.0),
+        "drive_recover_per_s": Num(0.1, 60.0), "drive_cap_min": Num(0.01, 1.0),
+        "drive_side_from_m_s": Num(0.0, 50.0), "drive_side_to_m_s": Num(0.0, 50.0),
+        "coast_throttle": Num(0.0, 0.5), "coast_from": Num(0.0, 5.0), "coast_to": Num(0.0, 5.0), "coast_min_speed_m_s": Num(0.0, 50.0),
     }),
     "reverse": Obj({"stop_speed_m_s": Num(0.01, 10.0), "brake_hold_s": Num(0.0, 10.0), "pedal_press_min": Num(0.001, 1.0)}),
 }
@@ -302,7 +342,7 @@ def car_problems(entry: dict) -> list:
 TABLES = {
     "cars": TableDef(ONE_TABLE, CAR_FIELDS, car_problems),
     "tracks": TableDef(ONE_ENTRY, TRACK_FIELDS, track.shape_problems),
-    "assists": TableDef(ONE_TABLE, ASSIST_FIELDS),
+    "assists": TableDef(ONE_TABLE, ASSIST_FIELDS, controls.assist_problems),
     "cameras": TableDef(ONE_TABLE, CAMERA_FIELDS),
     "palettes": TableDef(ONE_TABLE, PALETTE_FIELDS),
 }

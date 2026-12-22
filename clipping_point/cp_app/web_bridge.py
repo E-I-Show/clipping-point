@@ -4,8 +4,9 @@
 このモジュールは pyxel を読み込まない。js を読み込むのは browser_js() の中だけ（ブラウザ版でだけ通る）。
 
 外から渡す値（ブラウザ版の煙テストが、ページを開く前に差し込むスクリプトで置く）：
-  window.CP_PROBE = {ticks: 660, warmup_ticks: 60, script: {…}, trace_max: 400}
+  window.CP_PROBE = {ticks: 660, warmup_ticks: 60, script: {…}, trace_max: 400, start: {…}}
     ticks         回すtick数。この数の更新の後に、結果の1行と完了の合図をコンソールへ出す
+    start         開始の指定（車、コース、走らせ方。辞書。形は cp_core/options.py）。省くか null なら、アプリの既定で始める
     warmup_ticks  慣らし。頭の、処理時間と回数の線の判定に入れないtick数（省けば0）
     script        台本（辞書。形は cp_core/input_script.py）。省くか null なら、入力アダプタから読む
     trace_max     入力の跡を取る件数の上限（0以上の整数。省けば0）。1以上なら、入力の跡を取り、
@@ -19,10 +20,11 @@ import json
 from dataclasses import dataclass
 
 from cp_core import input_script
+from cp_core.options import StartSpec, start_from_value
 
 WEB_PLATFORM = "emscripten"  # ブラウザ版の sys.platform
 PROBE_NAME = "CP_PROBE"  # window に置く値の名前
-PROBE_KEYS = ("ticks", "warmup_ticks", "script", "trace_max")
+PROBE_KEYS = ("ticks", "warmup_ticks", "script", "trace_max", "start")
 TICK_NAME = "CP_PROBE_TICK"  # window に置く、tick の印の名前。値は、回した更新の数
 RESULT_MARK = "CP_PROBE_RESULT"  # 結果の1行の頭。後ろにJSONが続く
 DONE_MARK = "CP_PROBE_DONE"  # 完了の合図
@@ -36,6 +38,7 @@ class Probe:
     warmup_ticks: int
     script: input_script.InputScript | None = None  # 台本。無ければ、入力アダプタから読む
     trace_max: int = 0  # 入力の跡を取る件数の上限。0なら取らない
+    start: StartSpec | None = None  # 開始の指定（車、コース、走らせ方）。無ければ、アプリの既定
 
 
 def browser_js(platform: str):
@@ -81,7 +84,12 @@ def read_probe(js) -> Probe | None:
         parsed = None if script is None else input_script.parse(script)  # null は「無い」と読む
     except ValueError as exc:
         raise ValueError(f"{PROBE_NAME}.script: {exc}") from exc
-    return Probe(ticks, warmup_ticks, parsed, trace_max)
+    start = value.get("start")
+    try:
+        parsed_start = None if start is None else start_from_value(start)  # null は「無い」と読む
+    except ValueError as exc:
+        raise ValueError(f"{PROBE_NAME}.start: {exc}") from exc
+    return Probe(ticks, warmup_ticks, parsed, trace_max, parsed_start)
 
 
 def page_elapsed_s(js):

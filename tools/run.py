@@ -1,12 +1,17 @@
 """デスクトップ版を、画面なしで決まったtickだけ別プロセスで回す。
 
-  python3 tools/run.py [--ticks N] [--realtime] [--script FILE | --no-script] [--pack 名] [--timeout 秒]
+  python3 tools/run.py [--ticks N] [--realtime] [--script FILE | --no-script] [--car ID] [--track ID] [--app-default] [--pack 名] [--timeout 秒]
 
   既定        速い経路。アプリ自前のループ（pyxel.flip）で回す。入力は、道具の台本（tools/input_script_smoke.json）
   --realtime  本番と同じ経路。pyxel.run で実時間（毎秒60回）で回す。台本を渡さず、入力アダプタを実物のPyxelで毎tick呼ぶ
   --script FILE  この台本（JSON）を渡す。どちらの経路でも使える
   --no-script    台本を渡さない（入力アダプタから読む）。どちらの経路でも使える
+  --car ID、--track ID  この車とコースで回す。省けば、道具の既定（tools/input_reference.py）
+  --app-default  開始の指定を渡さない（アプリの既定で始まる）。--car、--track とは一緒に使えない
   --pack 名      試験用データ（testpacks/<名>/）を重ねて回す（環境変数 CP_DATA_PACK でアプリへ渡す）。指紋は照らさない
+
+開始の指定（車、コース、走らせ方）は、環境変数 CP_SMOKE_START でアプリへ渡す。走らせ方は、道具の走らせ方（tools/input_reference.py の
+tool_options()）。参照の世界も、同じ車、コース、走らせ方で作る。--app-default の回は、道具の側に書いたアプリの既定（app_start()）で作る。
 
 終了コード：0＝合格、1＝回ったが合わない、2＝全tickを回り切れない（時間切れ、結果ファイルが無い）・
 台本が読めない・回すtick数が台本の合計より短い・指紋の写しが無い（読めない）・--pack の名の試験用データが無い（置き場が無い、
@@ -18,8 +23,9 @@
 （どちらも、台本なら0、入力アダプタなら回したtickと同じ。直読みは、デスクトップ版では値を返さないが、呼んだ回数は数える）、
 世界の要約が参照（tools/input_reference.py。台本なしなら、何も押していない入力。世界は、アプリと同じ読み方で読んだ定義データから作る。
 --pack の回は、同じ試験用データを重ねて作る）と違う、
-世界の要約の、車とコースの id が、道具の既定（tools/input_reference.py の CAR_ID、TRACK_ID）と違う（確かめの名は sim_ids）、
-世界の要約が、指紋の写し（tests/snapshots/fingerprint.json）の、同じ筋書き（台本の有無と中身、回したtick数が同じもの）の要約と違う、
+世界が実際に使った車、コース、走らせ方（結果の start）が、渡した開始の指定（--app-default の回は、道具の側に書いたアプリの既定）と違う
+（確かめの名は sim_ids）、
+世界の要約が、指紋の写し（tests/snapshots/fingerprint.json）の、同じ筋書き（台本の有無と中身、回したtick数、開始の指定が同じもの）の要約と違う、
 同じ筋書きに、走行の下限（tools/fingerprint.py の Scenario.floors）があって、アプリの世界の要約が、それを満たさない（確かめの名は floor。
 指紋を照らさない --pack の回でも、筋書きが同じなら見る）、
 保存の往復が通っていない・保存先の名が file でない、道具が自分で読んだ保存のファイルが往復の見本と違う、
@@ -31,7 +37,8 @@
 保存の往復を回して、書いた鍵を残す。道具は、そのファイルを自分で読み、封筒を開けて、往復の見本と比べる（アプリの申告だけに頼らない）。
 「名前空間 main のファイルができていない」は、保存の往復が main に触れないことの確かめ。試験用データを重ねたときの、
 名前空間の切り替えは、結果の data の namespace で見る（段0の起動は、設定を書かないので、ファイルでは分からない）。
-指紋の筋書きに無い回し方（--ticks N、--script FILE、--pack 名 など）では、指紋の確かめを外して、最後の1行に fingerprint=skipped と出す。
+指紋の筋書きに無い回し方（--ticks N、--script FILE、--car ID、--app-default、--pack 名 など）では、指紋の確かめを外して、最後の1行に
+fingerprint=skipped と出す。最後の1行の start= は、開始の指定を渡したか（given）、渡さなかったか（app_default）と、期待した車とコース。
 3Dの絵の判定（結果の scene。アプリが、結果を書く直前に、判定用の実描画で数えた値。判定の関数と、値の形は tools/scene_reference.py）：
   backdrop    背景が写っている（空の役割の色の画素が、下限以上）
   scene3d     3Dが描かれている（コースの画素と、車の画素が、どちらも下限以上。車だけの絵、コースだけの絵を、通さない）
@@ -109,9 +116,18 @@ def main() -> int:
     choice = ap.add_mutually_exclusive_group()
     choice.add_argument("--script", default=None, metavar="FILE", help="渡す台本（JSON）。既定は、速い経路だけ tools/input_script_smoke.json")
     choice.add_argument("--no-script", action="store_true", help="台本を渡さない（入力アダプタから読む）")
+    ap.add_argument("--car", default=None, metavar="ID", help="回す車の id。既定は、道具の既定")
+    ap.add_argument("--track", default=None, metavar="ID", help="回すコースの id。既定は、道具の既定")
+    ap.add_argument("--app-default", action="store_true", help="開始の指定を渡さない（アプリの既定で始まる）")
     ap.add_argument("--pack", default=None, metavar="NAME", help="試験用データ（testpacks/NAME/）を重ねて回す。指紋は照らさない")
     ap.add_argument("--timeout", type=float, default=None, help="秒。既定は tick数から決める")
     args = ap.parse_args()
+    if args.app_default and (args.car is not None or args.track is not None):
+        ap.error("--app-default passes no start: it cannot be used with --car or --track")
+    if "" in (args.car, args.track):
+        ap.error("--car and --track need an id")
+    # 期待する、車、コース、走らせ方。--app-default の回のほかは、これを、開始の指定としてアプリへ渡す。
+    start = input_reference.app_start() if args.app_default else input_reference.tool_start(args.car or input_reference.CAR_ID, args.track or input_reference.TRACK_ID)
     driver = "run" if args.realtime else "flip"
     if args.no_script:
         script_path = None
@@ -159,9 +175,9 @@ def main() -> int:
             print(f"  run: 指紋の写し（{fingerprint.FINGERPRINT_SNAPSHOT}）が無いか、読めない")
             return finish("run", INCOMPLETE, f"{head} reason=no_fingerprint_snapshot")
     try:
-        # 同じ筋書き（台本の有無と中身、回すtick数が同じもの）。無ければ、指紋の確かめを外す。
+        # 同じ筋書き（台本の有無と中身、回すtick数、車、コース、走らせ方が同じもの）。無ければ、指紋の確かめを外す。
         # 試験用データを重ねた回は、指紋を照らさないが、筋書きの走行の下限は見る。
-        scenario = fingerprint.scenario_for(script_value, args.ticks)
+        scenario = fingerprint.scenario_for(script_value, args.ticks, start)
     except ValueError as exc:
         print(f"  run: 指紋の筋書きの台本が読めない：{exc}")
         return finish("run", INCOMPLETE, f"{head} reason=script_unreadable")
@@ -177,6 +193,8 @@ def main() -> int:
     env = child_env(CP_SMOKE=result_path, CP_SMOKE_TICKS=args.ticks, CP_SMOKE_DRIVER=driver, **{storage_select.SAVE_DIR_ENV: save_dir})
     if script_path is not None:
         env["CP_SMOKE_SCRIPT"] = str(script_path)
+    if not args.app_default:
+        env["CP_SMOKE_START"] = json.dumps(start.as_value())
     if args.pack is not None:
         env[data_files.PACK_ENV] = args.pack  # 重ねる試験用データの名
     code, out, err = run([sys.executable, APP / "main.py"], timeout=timeout, env=env, cwd=work)
@@ -200,12 +218,12 @@ def main() -> int:
     want_reads = 0 if script is not None else args.ticks
     try:
         # 参照。台本なしなら、何も押していない入力。世界は、アプリと同じ読み方で読んだ定義データ（--pack の回は、同じ試験用データを
-        # 重ねたもの）と、道具の既定の車とコースの id から作る。
-        want_sim = input_reference.sim_summary(script, args.ticks, 0, args.pack)
+        # 重ねたもの）と、同じ車、コース、走らせ方から作る。
+        want_sim = input_reference.sim_summary(script, args.ticks, 0, args.pack, start)
     except ValueError as exc:
         print(f"  run: 参照の世界を作れない（定義データが読めない）：{exc}")
         return finish("run", INCOMPLETE, f"{head} reason=no_reference")
-    ids_problem = input_reference.world_ids_problem(data.get("sim"))
+    start_problem = input_reference.start_problem(data, start)
     checks = {  # 名前: (合っているか, 合わないときの文)
         "app_exit": (True, ""),  # ここまで来たら、終了コードは0で、結果ファイルは読めている
         "result_file": (True, ""),
@@ -239,8 +257,8 @@ def main() -> int:
             data.get("sim") == want_sim,
             f"世界の要約が {data.get('sim')}（参照は {want_sim}。入力フレームが、順のまま世界へ届いていないか、アプリの世界が、別の車かコースで回っている）",
         ),
-        # アプリの世界の、車とコースの id。道具の既定と違えば、参照と、アプリの世界が、別のデータで回っている。
-        "sim_ids": (not ids_problem, ids_problem),
+        # アプリの世界が実際に使った、車とコースの id と、走らせ方。期待する値と違えば、参照と、アプリの世界が、別のデータか、別の走らせ方で回っている。
+        "sim_ids": (not start_problem, start_problem),
     }
     if compare_fingerprint:
         # 指紋。参照（上の sim）は、いまのコードで計算し直した値。こちらは、保存してある指紋の写し。世界の式が変わると、こちらだけが落ちる。
@@ -276,6 +294,7 @@ def main() -> int:
         f"driver={driver} input={data.get('input_source')} ticks={data.get('ticks')} renders={data.get('renders')} "
         f"{scene_reference.scene_words(data)} screen_diff={data.get('screen_diff')} wall_s={data.get('wall_s')} "
         f"{scene_reference.perf_words(data)} {scene_reference.stats_words(data)} "
+        f"start={'app_default' if args.app_default else 'given'}:{start.car}/{start.track} "
         f"pack={'none' if loaded.get('pack') is None else loaded.get('pack')} namespace={loaded.get('namespace')} "
         f"save={saved.get('backend')} checks={len(checks)} problems={len(failed)}"
     )

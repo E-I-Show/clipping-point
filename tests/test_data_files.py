@@ -281,18 +281,23 @@ def test_data_files_app_loads_the_data_at_start_and_gives_its_namespace_to_the_s
     bound = [node for node in ast.walk(main) if isinstance(node, ast.Assign) and node.value is loads[0]]
     assert len(bound) == 1 and isinstance(bound[0].targets[0], ast.Name)
     assert isinstance(apps[0].args[1], ast.Name) and apps[0].args[1].id == bound[0].targets[0].id
-    # (3) __init__() が、設定を読む保存の口を1つだけ作り、名前空間に、読み込んだ定義の保存の名前空間を渡す。
+    # (3) main() が、定義データを読んだ後に、設定を読む保存の口を1つだけ作り、名前空間に、読み込んだ定義の保存の名前空間を渡す。
     init = app_method("__init__")
-    assert [arg.arg for arg in init.args.args][:3] == ["self", "selected", "data"]
-    stores = self_attribute_values(init, "store")
-    assert len(stores) == 1 and isinstance(stores[0], ast.Call) and isinstance(stores[0].func, ast.Name) and stores[0].func.id == "SaveStore"
-    namespaces = [*stores[0].args[1:2], *(keyword.value for keyword in stores[0].keywords if keyword.arg == "namespace")]
-    assert len(namespaces) == 1 and is_attribute_of(namespaces[0], "data", "save_namespace")
-    # (4) 設定は、その保存の口から読む（別の保存の口を、その場で作らない）。
-    reads = calls_of(init, "profile", "load_settings")
-    assert len(reads) == 1 and len(reads[0].args) == 1 and is_self_attribute(reads[0].args[0], "store")
-    made = [call for call in ast.walk(init) if isinstance(call, ast.Call) and isinstance(call.func, ast.Name) and call.func.id == "SaveStore"]
-    assert len(made) == 1
+    names = [arg.arg for arg in init.args.args]
+    assert names[:3] == ["self", "selected", "data"]
+    made = [call for call in ast.walk(tree) if isinstance(call, ast.Call) and isinstance(call.func, ast.Name) and call.func.id == "SaveStore"]
+    stores = [node for node in ast.walk(main) if isinstance(node, ast.Assign) and node.value in made]
+    assert len(made) == len(stores) == 1 and loads[0].lineno < made[0].lineno  # アプリの全体で、1つだけ
+    namespaces = [*made[0].args[1:2], *(keyword.value for keyword in made[0].keywords if keyword.arg == "namespace")]
+    assert is_attribute_of(made[0].args[0], "selected", "backend") and len(namespaces) == 1 and is_attribute_of(namespaces[0], "data", "save_namespace")
+    # (4) 設定は、その保存の口から読む（別の保存の口を、その場で作らない）。アプリへ渡すのも、その保存の口と、読み込みの結果。
+    reads = calls_of(tree, "profile", "load_settings")
+    loaded = [node for node in ast.walk(main) if isinstance(node, ast.Assign) and node.value in reads]
+    assert len(reads) == len(loaded) == 1 and [ast.unparse(arg) for arg in reads[0].args] == [stores[0].targets[0].id]
+    given = dict(zip(names[1:], (ast.unparse(arg) for arg in apps[0].args), strict=True))
+    assert (given["store"], given["loaded"]) == (stores[0].targets[0].id, loaded[0].targets[0].id)
+    kept = self_attribute_values(init, "store")
+    assert len(kept) == 1 and ast.unparse(kept[0]) == "store"
     # (5) 結果の名前空間は、設定を読んだ保存の口から取る。読み込んだ定義の側の値（save_namespace）を、直に入れない。
     report = app_method("data_report")
     assert not [node for node in ast.walk(report) if isinstance(node, ast.Attribute) and node.attr == "save_namespace"]

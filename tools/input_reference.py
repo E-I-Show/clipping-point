@@ -5,8 +5,11 @@ pyxel を読み込まないモジュールだけを読む）。
 アプリ（cp_app）が、入力フレームを順のまま、欠かさずに世界へ渡していれば、アプリの世界の要約は、ここの値と同じになる。
 世界は、アプリと同じ読み方（cp_app/data_files.py と cp_core/datadefs.py）で読んだ定義データから作る（load_data、make_sim）。
 試験用データを重ねた回の参照は、同じ試験用データを重ねて作る（pack）。
-車とコースの id の既定は、ここの1か所（CAR_ID、TRACK_ID）に置く。指紋の筋書きも、筋書きに当たらない回の参照も、ここから引く。
-アプリの定数（cp_app/app.py の CAR_ID、TRACK_ID）と同じであることは、道具 run が、アプリの要約の id で照らす（world_ids_problem）。
+道具が世界を回すときの、車、コース、走らせ方は、ここの1か所に置く（CAR_ID、TRACK_ID、tool_options()。まとめた開始の指定が tool_start()）。
+指紋の筋書きも、筋書きに当たらない回の参照も、ここから引く。道具は、開始の指定を、検証の口からアプリへ渡す。
+  道具の走らせ方は、アナログ操作の組の、応答カーブ3つと遊びを段階1にする（台本と運転役の入力が、そのまま効くように）。ほかは、既定の段階。
+アプリの既定（開始の指定を渡さないときの、車、コース、走らせ方）も、ここに書く（app_start()）。アプリの側の値を読まない、道具の期待する値。
+アプリの世界が、期待する値で回っていることは、結果の start（世界が実際に使った値）と照らして見る（start_problem。道具 run と web-smoke）。
 道具が使う台本：
   tools/input_script_smoke.json（SMOKE_SCRIPT）  入力の跡の確かめ用。合計は100 tick以内。舵、アクセル、ブレーキのアナログ値とデジタル値、
       10個のボタンのどれも、1度は0でない値になる。アナログ値に 1.0 と -1.0 を1か所ずつ持つ（ブラウザへ渡すと整数で届く）。
@@ -28,17 +31,44 @@ if str(APP) not in sys.path:
     sys.path.append(str(APP))  # cp_core と cp_app を読む。後ろに足す（標準ライブラリの名前を隠さないように）
 
 from cp_app import data_files  # noqa: E402 - pyxel を読み込まないモジュール
-from cp_core import input_script  # noqa: E402
+from cp_core import controls, input_script  # noqa: E402
 from cp_core import sim as world  # noqa: E402
 from cp_core.input_frame import DIGEST_START, NEUTRAL, fold, quantize  # noqa: E402
+from cp_core.options import LEVEL_MIN, PEDALS_TRIGGER, RunOptions, StartSpec  # noqa: E402
 from cp_core.sim import Sim  # noqa: E402
 
 SMOKE_SCRIPT = TOOLS / "input_script_smoke.json"  # 道具が使う台本（入力の跡の確かめ用）
 DRIVE_SCRIPT = TOOLS / "input_script_drive.json"  # 走る台本
 WALL_SCRIPT = TOOLS / "input_script_wall.json"  # 壁の台本
-# 車とコースの id の既定。道具が世界を作るときは、ここから引く（アプリの定数と同じ値。違えば、道具 run が落ちる）。
+# 道具の、車とコースの id の既定。道具が世界を作るときは、ここから引く。
 CAR_ID = "kazane"
 TRACK_ID = "test_loop"
+# アプリの既定の、車とコースの id（cp_app/app.py の CAR_ID、TRACK_ID と同じはずの値）。いまは、道具の既定と同じ。アプリのコースを替える
+# 段1の「運転役と drive」の区切りで、TRACK の側だけが変わる。
+APP_CAR_ID = "kazane"
+APP_TRACK_ID = "test_loop"
+# 既定の段階（定義データ assists.json の presets と同じはずの値）。並びは controls.ITEMS。定義データを読まずに、ここに書く（アプリが、
+# アナログとデジタルの組を取り違えたことを、同じ間違いを写さずに拾うため）。presets を変えたら、ここも変える（tests/test_options.py が照らす）。
+PRESET_ANALOG = (3, 3, 3, 3, 2, 2, 3, 3)
+PRESET_DIGITAL = (4, 3, 4, 3, 3, 3, 3, 3)
+# 道具の走らせ方で、アナログ操作の組の、段階1にする調整項目（応答カーブが直線、遊びが、いちばん小さい）。
+STRAIGHT_ITEMS = ("steer_curve", "throttle_curve", "brake_curve", "dead_zone")
+
+
+def tool_options(assist: bool = True) -> RunOptions:
+    """道具（指紋、参照、煙テスト、テスト）が世界を回すときの、走らせ方。"""
+    analog = tuple(LEVEL_MIN if name in STRAIGHT_ITEMS else level for name, level in zip(controls.ITEMS, PRESET_ANALOG, strict=True))
+    return RunOptions(assist=assist, analog_levels=analog, digital_levels=PRESET_DIGITAL, pedals=PEDALS_TRIGGER)
+
+
+def tool_start(car_id: str = CAR_ID, track_id: str = TRACK_ID) -> StartSpec:
+    """道具が、検証の口からアプリへ渡す、開始の指定。"""
+    return StartSpec(car_id, track_id, tool_options())
+
+
+def app_start() -> StartSpec:
+    """開始の指定を渡さないときに、アプリが使うはずの値（アプリの既定。設定が、まだ保存されていないので、アシストはON）。"""
+    return StartSpec(APP_CAR_ID, APP_TRACK_ID, RunOptions(assist=True, analog_levels=PRESET_ANALOG, digital_levels=PRESET_DIGITAL, pedals=PEDALS_TRIGGER))
 
 
 def load_script(path) -> tuple:
@@ -65,14 +95,14 @@ def load_data(pack=None):
     return data_files.load({} if pack is None else {data_files.PACK_ENV: pack}, None)
 
 
-def make_sim(seed: int = 0, pack=None, car_id: str = CAR_ID, track_id: str = TRACK_ID) -> Sim:
-    """世界を作る。種は seed（アプリの世界の種は、いまは0）。車とコースの id の既定は、道具の既定。"""
-    return Sim(seed, load_data(pack), car_id, track_id)
+def make_sim(seed: int = 0, pack=None, start: StartSpec = tool_start()) -> Sim:
+    """世界を作る。種は seed（アプリの世界の種は、いまは0）。車、コース、走らせ方の既定は、道具の既定。"""
+    return Sim(seed, load_data(pack), start.car, start.track, start.options)
 
 
-def sim_summary(script, ticks: int, seed: int = 0, pack=None, car_id: str = CAR_ID, track_id: str = TRACK_ID) -> dict:
+def sim_summary(script, ticks: int, seed: int = 0, pack=None, start: StartSpec = tool_start()) -> dict:
     """世界に、台本の入力フレームを tick 0 から順に ticks 回流したときの、世界の要約。pack は、重ねる試験用データの名。"""
-    sim = make_sim(seed, pack, car_id, track_id)
+    sim = make_sim(seed, pack, start)
     for tick in range(ticks):
         sim.step(frame_at(script, tick))
     return sim.summary()
@@ -91,19 +121,22 @@ def digest_of(rows) -> int:
     return digest
 
 
-# --- アプリの要約の、車とコースの id ---
-def world_ids_problem(summary, car_id: str = CAR_ID, track_id: str = TRACK_ID) -> str:
-    """アプリの世界の要約の、車とコースの id が、道具の既定と同じか。返すのは、違うときの文（同じなら、空の文字列）。"""
-    seen = (summary.get("car"), summary.get("track")) if isinstance(summary, dict) else (None, None)
-    if seen == (car_id, track_id):
+# --- アプリの世界が使った、車、コース、走らせ方 ---
+def start_problem(result, want: StartSpec) -> str:
+    """アプリの結果の start（世界が実際に使った、車、コース、走らせ方）が、期待する値 want と同じか。返すのは、違うときの文（同じなら、空の文字列）。
+
+    型の違い（true と 1、3 と 3.0）も、違いに数える（JSONの文にして比べる）。
+    """
+    seen, wanted = (json.dumps(value, sort_keys=True) for value in (result.get("start") if isinstance(result, dict) else None, want.as_value()))
+    if seen == wanted:
         return ""
-    return f"世界の車とコースの id が {seen[0]!r} と {seen[1]!r}（道具の既定は {car_id!r} と {track_id!r}。アプリの定数と、tools/input_reference.py を合わせる）"
+    return f"世界が使った車、コース、走らせ方が {seen}（{wanted} のはず。渡した開始の指定が届いていないか、アプリの既定が、tools/input_reference.py と違う）"
 
 
 # --- デスクトップ版とブラウザ版の突き合わせ ---
-def summary_periods(pack=None) -> dict:
-    """折り返して比べる項目の、1周の長さ（量子化した整数）。道具の既定の車とコースの世界から引く。"""
-    return make_sim(0, pack).summary_periods()
+def summary_periods(pack=None, start: StartSpec = tool_start()) -> dict:
+    """折り返して比べる項目の、1周の長さ（量子化した整数）。同じ車とコースの世界から引く（既定は、道具の既定）。"""
+    return make_sim(0, pack, start).summary_periods()
 
 
 def unknown_summary_fields(*summaries) -> list:

@@ -6,12 +6,15 @@
 囲みは `with canvas.box(...):` の形で書く。`with` を付けないと開かれず、はみ出しの検査が、開かれなかった囲みとして数える。
 色の番号は、役割の名（cp_core.palette）で引く。番号を、直に書かない。
 いまは起動時の仮の表示だけ。仮の表示は、3Dの絵の上に重ねる。上の帯と、下の帯に分け、画面の中ほどは、3Dの絵を隠さない。
+空けておくのは、y が44〜170の全幅と、170〜190の真ん中（x が68〜252）。下の帯の両肩だけが、170まで上がってよい（右の肩が、大きい速度とギアの
+囲み speed）。ほかの囲みは、上の帯が44より上、下の帯が190より下（tests/test_screens.py が見る）。
 """
 from cp_core import palette
 from cp_core.flow import CarView, PerfView, PlaceholderView
 from cp_core.input_frame import BUTTONS, quantize
 from cp_core.vehicle import REVERSE
 from cp_ui.canvas import SCREEN_W, Canvas
+from cp_ui.digits import big_text, big_text_width
 
 TITLE = "CLIPPING POINT"
 # 仮の表示の色（色の役割の名で引く）。COL_BACK は、2Dだけを描くとき（巡回の、画面の絵）の背景の色。アプリの実描画では、3Dの絵が背景になる。
@@ -27,6 +30,10 @@ RPM_DIGITS = 5  # 仮の表示の、回転数の桁の数
 MS_DIGITS = 2  # 更新1回と実描画1回の時間（ms）。99.9 まで
 RATE_DIGITS = 3  # 毎秒の回数。999.9 まで
 SECONDS_DIGITS = 3  # 起動にかかった時間（秒）。999.9 まで
+# 大きい速度とギア。囲み speed（下の帯のすぐ上の、右の肩）の中に、右にそろえて置く。
+SPEED_BOX = (252, 170, 66, 19)  # (x, y, 幅, 高さ)
+BIG_SCALE = 3  # 点の表（3×5）の倍率。1字が9×15画素
+SPEED_RIGHT, GEAR_RIGHT, BIG_TOP = 296, 316, 172  # 速度の右端、ギアの右端（どちらも、その画素を含まない）、字の上端
 
 
 def _tenths(value: int) -> str:
@@ -41,11 +48,15 @@ def _measured(value, whole_digits: int) -> str:
     return f"{text:>{whole_digits + 2}}"
 
 
+def gear_text(car: CarView) -> str:
+    """ギアの字（後退は R）。"""
+    return REVERSE_TEXT if car.gear == REVERSE else str(car.gear)
+
+
 def car_lines(car: CarView) -> tuple:
     """車の値の2行。1行目は、速度（km/h）、ギア（後退は R）、回転数。2行目は、位置（m。小数第1位まで）と、路面の種類。"""
-    gear = REVERSE_TEXT if car.gear == REVERSE else str(car.gear)
     return (
-        f"SPEED {car.speed_kmh:{SPEED_DIGITS}d} KM/H  GEAR {gear}  RPM {car.rpm:{RPM_DIGITS}d}",
+        f"SPEED {car.speed_kmh:{SPEED_DIGITS}d} KM/H  GEAR {gear_text(car)}  RPM {car.rpm:{RPM_DIGITS}d}",
         f"POS X {_tenths(car.x_dm):>{POSITION_WIDTH}} Z {_tenths(car.z_dm):>{POSITION_WIDTH}}  ON {car.surface.upper()}",
     )
 
@@ -65,7 +76,8 @@ def build_placeholder(canvas: Canvas, view: PlaceholderView) -> None:
     """仮の表示。3Dの絵の上に重ねる。画面に出す文字は英数字と記号のみ。文字の後ろには、囲みごとに、暗い色の矩形を敷く。
 
     上の帯：タイトル、tick数と実描画の回数、処理時間の2行。下の帯：入力フレームの値の2行、車の値の2行、知らせの1行。
-    画面の中ほど（上の帯の下から、下の帯の上まで）には、何も置かない（3Dの絵を隠さない）。
+    下の帯の右の肩：速度（km/h）とギアの、大きい数字（走りながら読むため。文字の1行目と、同じ値）。
+    画面の中ほど（空けておく範囲は、このファイルの頭の注）には、何も置かない（3Dの絵を隠さない）。
     処理時間の2行は、実機で、人が読んで知らせるための表示（更新1回と実描画1回の時間、毎秒の回数、起動にかかった時間）。
     入力フレームの2行は、実機で、実物のコントローラーの値を見るための表示。
     1行目は、舵、アクセル、ブレーキのアナログ値（A。千分率の整数）とデジタル値（D）。舵は左が正。
@@ -87,6 +99,11 @@ def build_placeholder(canvas: Canvas, view: PlaceholderView) -> None:
         times, rates = perf_lines(view.perf)
         canvas.text(72, 17, times, COL_TEXT)
         canvas.text(72, 25, rates, COL_TEXT)
+    # --- 下の帯の、右の肩。桁が減っても、右端は動かない（頭の空きは、空けたまま） ---
+    with canvas.box("speed", *SPEED_BOX):
+        canvas.rect(*SPEED_BOX, COL_PANEL)
+        for text, right in ((str(view.car.speed_kmh), SPEED_RIGHT), (gear_text(view.car), GEAR_RIGHT)):
+            big_text(canvas, right - big_text_width(text, BIG_SCALE), BIG_TOP, text, COL_TEXT, BIG_SCALE)
     # --- 下の帯 ---
     with canvas.box("input", 2, 190, SCREEN_W - 4, 19):
         canvas.rect(2, 190, SCREEN_W - 4, 19, COL_PANEL)

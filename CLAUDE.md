@@ -64,7 +64,7 @@ Pyxel 3.0の3D機能（Pyxel Cube）で作る、初代PS時代風ローポリゴ
 
 | すること | コマンド |
 | --- | --- |
-| 全体の検証（約125秒。check → test → selftest-break --plant-only → fingerprint → screen-check → run → run --realtime → run --pack extreme → run（走る台本）→ run（壁の台本）→ tour → export → web-smoke。`--selftest` を付けると約30分） | `python3 tools/verify.py --all [--selftest]` |
+| 全体の検証（約150秒。check → test → selftest-break --plant-only → fingerprint → screen-check → run → run --app-default → run --realtime → run --pack extreme → run（走る台本）→ run（壁の台本）→ tour → export → web-smoke。`--selftest` を付けると約30分） | `python3 tools/verify.py --all [--selftest]` |
 | 変更したファイルから触れた分野を引いて回す（基点の既定は、直近の区切りのコミット） | `python3 tools/verify.py --touched [--base REV]` |
 | 名を挙げた手順だけを回す（途中の確かめ用。区切りの検証には使わない） | `python3 tools/verify.py --steps 名,名` |
 | 分野ごとの組の表を出す | `python3 tools/verify.py --list` |
@@ -73,7 +73,7 @@ Pyxel 3.0の3D機能（Pyxel Cube）で作る、初代PS時代風ローポリゴ
 | ふるまいの写し（指紋、保存する項目の一覧）と照らす。`--update` は取り直し（理由を添えた単独のコミットでだけ） | `python3 tools/fingerprint.py [--update]` |
 | 2Dの全画面を、見本データで組み立てて、はみ出しを数える | `python3 tools/screen_check.py [--only 画面の名]` |
 | 各画面と、3Dの絵の画像を保存し、描画命令と画素を照らし、3Dの絵を判定する（画像は `out/tour/`。目で見る。`scene` は、3Dの絵だけ） | `python3 tools/tour.py [--only 画面の名\|scene]` |
-| 画面なしで回す（速い経路。道具の台本を渡す。`--pack` は、試験用データを重ねる） | `python3 tools/run.py [--ticks N] [--script FILE\|--no-script] [--pack 名]` |
+| 画面なしで回す（速い経路。道具の台本と、道具の走らせ方を渡す。`--pack` は、試験用データを重ねる。`--app-default` は、走らせ方を渡さず、アプリの既定で回す） | `python3 tools/run.py [--ticks N] [--script FILE\|--no-script] [--car ID] [--track ID] [--app-default] [--pack 名]` |
 | 画面なしで回す（本番と同じ経路。入力アダプタから読む） | `python3 tools/run.py --realtime [--ticks N]` |
 | 走る台本と、壁の台本を、画面なしで回す（全体の検証の run-drive と run-wall。指紋の写しと、走行の下限を照らす） | `python3 tools/run.py --script tools/input_script_drive.json --ticks 900`、`python3 tools/run.py --script tools/input_script_wall.json --ticks 780` |
 | 配布物のHTMLを作って検査する | `python3 tools/export.py` |
@@ -180,12 +180,12 @@ Pyxel 3.0の3D機能（Pyxel Cube）で作る、初代PS時代風ローポリゴ
 | `.claude/rules/verify.md` | 全体の検証（`tools/verify.py`）、道具をわざと壊す道具（`tools/selftest_break.py`）、そのテスト |
 | `.claude/rules/sim-core.md` | 固定刻みの間引き（`cp_core/fixed_loop.py`）、世界（`cp_core/sim.py`）、乱数（`cp_core/rng.py`）、そのテスト |
 | `.claude/rules/fingerprint.md` | 指紋の照合（`tools/fingerprint.py`）、走る台本と壁の台本（`tools/input_script_drive.json`、`input_script_wall.json`）と、作る補助（`tools/claude/make_drive_scripts.py`）、そのテスト |
-| `.claude/rules/ui.md` | `cp_ui/`（描画命令、画面、はみ出しの検査、見本データ）、描画命令の実行（`cp_app/canvas_pyxel.py`）、道具 screen-check、そのテスト |
+| `.claude/rules/ui.md` | `cp_ui/`（描画命令、画面、大きい数字、はみ出しの検査、見本データ）、描画命令の実行（`cp_app/canvas_pyxel.py`）、道具 screen-check、そのテスト |
 | `.claude/rules/flow.md` | 画面の状態（`cp_core/flow.py`）、巡回の口（`cp_app/tour.py`）、道具 tour、そのテスト |
 | `.claude/rules/web.md` | ブラウザ連携（`cp_app/web_bridge.py`）、ブラウザの実行役とランタイムの写し（`tools/web/`）、そのテスト |
 | `.claude/rules/web-smoke.md` | ブラウザ版の煙テストの筋書きと線（`tools/web_smoke.py`）、毎秒の回数の判定（`tools/frame_rate.py`）、そのテスト |
 | `.claude/rules/input.md` | 入力フレームと台本（`cp_core/input_frame.py`、`input_script.py`）、入力アダプタ、直読み、入力の跡（`cp_app/input_pyxel.py`、`input_web.py`、`input_trace.py`）、台本からの参照（`tools/input_reference.py`）、偽のコントローラー、そのテスト |
-| `.claude/rules/controls.md` | 操作補正の最小版（`cp_core/controls.py`、`data/assists.json`）、そのテスト |
+| `.claude/rules/controls.md` | 操作補正（`cp_core/controls.py`、`data/assists.json`）、走らせ方と開始の指定（`cp_core/options.py`）、そのテスト |
 | `.claude/rules/save.md` | 保存の口と保存する項目（`cp_core/storage.py`、`profile.py`）、保存先と、保存先を選ぶ所（`cp_app/storage_file.py`、`storage_web.py`、`storage_select.py`）、保存先に触れると例外にするスクリプト（`tools/web/block_storage.js`）、そのテスト |
 | `.claude/rules/data.md` | 定義データの読み込み検査（`cp_core/datadefs.py`）、ファイルを読む所（`cp_app/data_files.py`）、実物の定義データ（`clipping_point/data/`）、そのテスト |
 | `.claude/rules/packs.md` | 試験用データ（`testpacks/`）と、重ね方（`cp_core/datadefs.py`、`cp_app/data_files.py`） |

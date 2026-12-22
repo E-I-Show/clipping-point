@@ -29,6 +29,8 @@ paths:
 - アナログ値は、bool でない整数も受けて小数に直す。デジタル値は、bool と小数を受けない。
 - 比較は、量子化した整数で行う（アナログ値は千分率。丸めの前の計算は、掛け算と割り算だけ）。
 - `input_pyxel`、`input_web`、`input_trace` は、pyxel と js をimportしない。引数で受け、偽の実装でテストする。
+- ペダルの割り当て（`cp_core/options.py` の `PEDALS`）は、`PyxelInput.read(is_web, direct, pedals)` で受ける。変わるのは、アナログ値を読む軸だけ：`trigger` は両トリガー、`button` は読まない（0）、`r_stick` は右スティックの上がアクセル、下がブレーキ。割り当てから外れた軸は読まない。キーと A、B は、どの割り当てでもデジタル値。遊びは、ここに入れない。
+- 直読みは `trigger` のときだけ。呼ぶかは、アプリ（`app.py` の `read_frame()`）が決める。ほかの割り当てで `direct` を渡したら `ValueError`。
 - ブラウザ版で直読みができたtickは、Pyxel経由のトリガーを読まない。直読みは、最初の空でないコントローラーの枠だけを見る。
 - 直読みは、例外を捕まえたら、印の付いた警告を出す。煙テストは、どの筋書きでも、この警告が0件であることを見る。
 - 台本は、入力フレームをそのまま差し込む。Pyxelの `set_btn` での注入は作らない。
@@ -40,20 +42,21 @@ paths:
 - キーの割り当て（Pyxelの定数の名前）：`cp_app/input_pyxel.py` の表。元は、正本の操作の表
 - 直読みの警告の印：`cp_app/input_web.py` の `WARN_MARK`
 - 入力の跡の形と戻し方：`cp_app/input_trace.py` の頭の注と `expand()`
-- 台本からの参照（世界の要約、tickごとの値）：`tools/input_reference.py`
+- 台本からの参照（世界の要約、tickごとの値）と、道具が使う開始の指定（`tool_options()`、`tool_start()`、`app_start()`、`start_problem()`。決まりは `controls.md`）：`tools/input_reference.py`
 - 偽のコントローラーの予定と、判定に使う値：`tools/web_smoke.py` の `PAD_STAGES`。予定の区間の長さと、判定しないtick数は `tools/budgets.json`
-- 結果に出す入力の値（`input_source`、`adapter_reads`、`direct_reads`）：`cp_app/app.py` の `input_report()`。2つの回数は、台本なら0、入力アダプタなら回したtickと同じ
+- 結果に出す入力の値（`input_source`、`adapter_reads`、`direct_reads`）：`cp_app/app.py` の `input_report()`。2つの回数は、台本なら0、入力アダプタなら回したtickと同じ（直読みは、`trigger` のとき）
 
 ## Xを足したらYも
 
 - ボタンを足したら、`BUTTONS` の末尾、`input_pyxel.py` の `BUTTON_KEYS`、道具の台本、`tests/test_input_pyxel.py` の `ONE_KEY` に足す。
 - 入力フレームに値を足したら、`QUANTIZED_FIELDS`、`quantize()`、台本の `VALUE_KEYS`、仮の表示、道具の台本に足す。
-- 割り当てを変えたら、`ONE_KEY` を直す。正本の操作の表と違えるなら、改訂案を起こす。
+- キーの割り当てを変えたら、`ONE_KEY` を直す。正本の操作の表と違えるなら、改訂案を起こす。
+- ペダルの割り当てを足したら、`PEDALS`、`read()`、`tests/test_input_pyxel.py` の `AXES_READ`（読む軸の集まり）に足す。
 - 偽のコントローラーの予定を変えたら、`PAD_STAGES` の `expect` を、実測して置き直す。
 
 ## テストと道具
 
-- テスト `tests/test_input_frame.py`、`test_input_script.py`、`test_input_pyxel.py`、`test_input_web.py`、`test_input_trace.py`：型と範囲、押した瞬間の導き方、割り当て、トリガーの3通り、空のコントローラーの枠、打ち切り。
+- テスト `tests/test_input_frame.py`、`test_input_script.py`、`test_input_pyxel.py`、`test_input_web.py`、`test_input_trace.py`：型と範囲、押した瞬間の導き方、キーとペダルの割り当て、トリガーの3通り、空のコントローラーの枠、打ち切り。
 - 道具 `python3 tools/run.py`：台本を渡して回し、世界の要約を参照と照らす。`--realtime` は、入力アダプタを実物のPyxelで毎tick呼ぶ。
 - 道具 web-smoke の筋書き `script` と `gamepad`：ブラウザ版で、台本と偽のコントローラーの値が、入力フレームになって世界へ届くこと。
 
@@ -63,6 +66,7 @@ paths:
 - 空のコントローラーの枠は、ブラウザ版のPythonでは `None` でなく `jsnull`（型の名が `JsNull`）。属性を読むと `AttributeError`。`undefined` は `None`。
 - JavaScriptを通った `1.0` は、Pythonでは整数の `1` で届く。
 - ブラウザ版のトリガーは、Pyxel経由では0か最大かの2値。標準でない並びのコントローラーでも同じ。
+- 右スティックの上下（`r_stick`）を、ブラウザ版の実物で通す筋書きは、まだ無い（選ぶ画面を作る「操作設定と保存」の区切りで足す）。
 - ブラウザ版のランタイムは、接続の後の最初の軸の変化を、Pyxelへ届けない。偽のコントローラーは、先に軸をわずかに動かす。
 - 偽のコントローラーには、Gamepad APIの形を全部持たせる。欠けると、ランタイムが落ちる。
 - 切断すると、Pyxel経由の値は、次のtickで0へ戻る。

@@ -7,7 +7,7 @@
 取り直しは、単独のコミットで、理由を添える（cp_core や cp_ui の変更と、同じコミットにしない）。
   tests/snapshots/fingerprint.json     指紋の写し。筋書きごとの世界の要約と、環境の値（Pythonの版、数学関数の試し値）
   tests/snapshots/profile_schema.json  保存する項目の一覧の写し（cp_core/profile.py の schema()）
-筋書きは、名、台本、回すtick数、種、車の id、コースの id、走行の下限の組（SCENARIOS）。いまは4本で、どれも、全体の検証の run が回す形と同じ
+筋書きは、名、台本、回すtick数、種、車の id、コースの id、走らせ方、走行の下限の組（SCENARIOS）。いまは4本で、どれも、全体の検証の run が回す形と同じ
 （run、run --realtime、走る台本の回 run-drive、壁の台本の回 run-wall。tools/run.py が、アプリの世界の要約を、指紋の写しと照らす）。
   script_120、no_script_120   車は、スタート位置から、ほとんど動かない（入力の跡の確かめ用の台本と、何も押していない入力）
   drive_900                   走る台本。発進、加速、変速、コーナー
@@ -37,6 +37,7 @@ import input_reference
 from _common import FAIL, INCOMPLETE, OK, ROOT, finish
 
 from cp_core import profile  # noqa: E402 - cp_core への道は、input_reference が足す
+from cp_core.options import RunOptions, StartSpec  # noqa: E402
 
 FINGERPRINT_SNAPSHOT = "tests/snapshots/fingerprint.json"
 SCHEMA_SNAPSHOT = "tests/snapshots/profile_schema.json"
@@ -64,8 +65,14 @@ class Scenario:
     seed: int  # 世界の種
     car: str = input_reference.CAR_ID  # 車の id。道具の既定（tools/input_reference.py の1か所）
     track: str = input_reference.TRACK_ID  # コースの id
+    options: RunOptions = input_reference.tool_options()  # 走らせ方。道具の走らせ方（同じ1か所）
     # 走行の下限。(要約の項目の名, 比べ方（FLOOR_OPS の名）, 値) の並び。要約の値だけで判定する。無ければ、空
     floors: tuple = ()
+
+    @property
+    def start(self) -> StartSpec:
+        """この筋書きの、開始の指定（車、コース、走らせ方）。"""
+        return StartSpec(self.car, self.track, self.options)
 
 
 # 走行の下限の比べ方。値が整数の比べ方（>=、<=）は、要約の値が整数でなければ、満たさない。
@@ -117,7 +124,7 @@ def load_scenario_script(scenario: Scenario) -> tuple:
 def summary_of(scenario: Scenario) -> dict:
     """筋書きを回した、世界の要約（指紋）。台本か、定義データが読めなければ ValueError。"""
     _, script = load_scenario_script(scenario)
-    return input_reference.sim_summary(script, scenario.ticks, scenario.seed, None, scenario.car, scenario.track)
+    return input_reference.sim_summary(script, scenario.ticks, scenario.seed, None, scenario.start)
 
 
 def floor_problems(scenario: Scenario, summary) -> list:
@@ -139,10 +146,10 @@ def floor_lines(current: dict, scenarios=SCENARIOS) -> list:
     return [line for scenario in scenarios if scenario.name in current for line in floor_problems(scenario, current[scenario.name]["summary"])]
 
 
-def scenario_for(script_value, ticks: int, scenarios=SCENARIOS):
-    """台本（辞書。台本なしなら None）と、回すtick数が同じ筋書き。無ければ None。台本は、中身で比べる。"""
+def scenario_for(script_value, ticks: int, start: StartSpec, scenarios=SCENARIOS):
+    """台本（辞書。台本なしなら None）と、回すtick数と、開始の指定（車、コース、走らせ方）が同じ筋書き。無ければ None。台本は、中身で比べる。"""
     for scenario in scenarios:
-        if scenario.ticks == ticks and load_scenario_script(scenario)[0] == script_value:
+        if scenario.ticks == ticks and scenario.start == start and load_scenario_script(scenario)[0] == script_value:
             return scenario
     return None
 

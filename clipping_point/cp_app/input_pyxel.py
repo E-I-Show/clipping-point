@@ -8,9 +8,14 @@
 「押した瞬間」は btnp で読む。前のtickとの差からは作らない（1回の更新の中で押して離す、短い押しを落とさないため）。
 割り当ては、Pyxelの定数の名前（文字列）の表で持つ。作るとき（起動時）に、全部の名前を引く。無い名前は、そこで落ちる。
 割り当ての元は、正本の「操作・HUD・サウンド」の操作の表。Esc（ポーズと戻る）とメニュー操作は、設計と細目で足した分。
-ペダルの割り当ての切り替え（BUTTON、R-STICK）は、まだ無い。いまは TRIGGER の形だけ（読み方は、段1の「操作補正とアシスト」の区切りで足す）。
+ペダルの割り当て（cp_core.options の PEDALS）で変わるのは、アクセルとブレーキのアナログ値を読む所だけ。キーと、A、B のボタンは、
+どの割り当てでも、デジタル値に入る（正本の操作の表）。割り当てから外れた軸は、読まない（触れていないトリガーが、値を足さないように）。
+  trigger   両トリガー（ブラウザ版の読み方は、read() の注）
+  button    軸を読まない。アナログ値は0
+  r_stick   右スティックの上がアクセル、下がブレーキ
 """
 from cp_core.input_frame import InputFrame
+from cp_core.options import PEDALS, PEDALS_R_STICK, PEDALS_TRIGGER
 
 AXIS_MAX = 32767  # Pyxelが渡す軸の値の最大（スティックは −32768〜32767、トリガーは 0〜32767）
 
@@ -18,6 +23,7 @@ AXIS_MAX = 32767  # Pyxelが渡す軸の値の最大（スティックは −327
 STEER_AXIS = "GAMEPAD1_AXIS_LEFTX"  # 右が正で届く
 THROTTLE_AXIS = "GAMEPAD1_AXIS_TRIGGERRIGHT"
 BRAKE_AXIS = "GAMEPAD1_AXIS_TRIGGERLEFT"
+PEDAL_STICK_AXIS = "GAMEPAD1_AXIS_RIGHTY"  # 右スティックの上下。下が正で届く
 # ボタンとキー。btn と btnp で読む。同じキーが2つの値に入る所がある（矢印の左右は舵とメニュー、Z はアクセルと決定）。
 STEER_LEFT_KEYS = ("KEY_LEFT", "GAMEPAD1_BUTTON_DPAD_LEFT")
 STEER_RIGHT_KEYS = ("KEY_RIGHT", "GAMEPAD1_BUTTON_DPAD_RIGHT")
@@ -49,7 +55,9 @@ class PyxelInput:
     def __init__(self, pyxel) -> None:
         self._btn, self._btnp, self._btnv = pyxel.btn, pyxel.btnp, pyxel.btnv
         # 無い名前は、ここ（起動時）で AttributeError になる。
-        self._steer_axis, self._throttle_axis, self._brake_axis = (getattr(pyxel, name) for name in (STEER_AXIS, THROTTLE_AXIS, BRAKE_AXIS))
+        self._steer_axis, self._throttle_axis, self._brake_axis, self._pedal_stick_axis = (
+            getattr(pyxel, name) for name in (STEER_AXIS, THROTTLE_AXIS, BRAKE_AXIS, PEDAL_STICK_AXIS)
+        )
         # 1 tickに、同じキーを2度読まない。読むキーを、重なりを除いて並べ、1つずつにビットを割り当てる。
         # 読んだ結果は、ビットを重ねた整数1つにまとめる（ブラウザ版では、辞書やジェネレータで組み立てるより軽い。実測）。
         groups = (STEER_LEFT_KEYS, STEER_RIGHT_KEYS, THROTTLE_KEYS, BRAKE_KEYS, *BUTTON_KEYS.values())
@@ -64,18 +72,25 @@ class PyxelInput:
         self._buttons = tuple((name, mask(keys)) for name, keys in BUTTON_KEYS.items())  # (ボタンの名, そのキーのビット)
         self.reads = 0  # read() を呼んだ回数。検証が、1 tickに1度だけ呼ばれていることを見るのに使う
 
-    def read(self, is_web: bool, direct) -> InputFrame:
+    def read(self, is_web: bool, direct, pedals: str) -> InputFrame:
         """入力フレームを1つ作る。1 tickに1度だけ呼ぶ。
 
         is_web は、ブラウザ版かどうか。direct は、直読みの結果（左トリガー, 右トリガー）。直読みができなければ None。
-        トリガーの読み方は3通り。
+        pedals は、ペダルの割り当て（PEDALS のどれか）。直読みは trigger のときだけなので、ほかの割り当てで direct を渡すのは誤り。
+        trigger の、トリガーの読み方は3通り。
           デスクトップ版：Pyxelの軸の値を 0〜1 に直して、アナログ値に入れる。
           ブラウザ版で、直読みができた：直読みの値（左がブレーキ、右がアクセル）を 0〜1 に丸めて、アナログ値に入れる。
             Pyxel経由のトリガーは読まない（2値で届く。デジタル値へ入れると、アナログで踏んでいるのに、デジタル操作と見なされる）。
           ブラウザ版で、直読みができない：Pyxel経由のトリガーが0より大きければ、デジタル値を1にする。アナログ値は0のまま。
+        r_stick と button は、デスクトップ版もブラウザ版も同じ。右スティックは、左スティックと同じく、Pyxelの軸で読む（ブラウザ版の実物で通すのは、
+        選ぶ画面を作る段1の「操作設定と保存」の区切り）。
         """
+        if pedals not in PEDALS:
+            raise ValueError(f"pedals must be one of {PEDALS}, got {pedals!r}")
         if direct is not None and not is_web:
             raise ValueError("direct trigger values are read only in the browser")
+        if direct is not None and pedals != PEDALS_TRIGGER:
+            raise ValueError(f"direct trigger values are used only with the pedals {PEDALS_TRIGGER!r}, got {pedals!r}")
         self.reads += 1
         btn, btnp, btnv = self._btn, self._btnp, self._btnv
         down = hit = 0  # 押しているキーのビットと、押した瞬間のキーのビット
@@ -85,14 +100,17 @@ class PyxelInput:
             if btnp(key):
                 hit |= bit
         throttle_digital, brake_digital = int(bool(down & self._throttle)), int(bool(down & self._brake))
-        if direct is not None:
+        throttle_analog = brake_analog = 0.0  # button は、軸を読まないので、このまま
+        if pedals == PEDALS_R_STICK:
+            stick = btnv(self._pedal_stick_axis)  # 上が負
+            throttle_analog, brake_analog = _clamp(-stick / AXIS_MAX, 0.0, 1.0), _clamp(stick / AXIS_MAX, 0.0, 1.0)
+        elif pedals == PEDALS_TRIGGER and direct is not None:
             left, right = direct
             throttle_analog, brake_analog = _clamp(float(right), 0.0, 1.0), _clamp(float(left), 0.0, 1.0)
-        elif is_web:
-            throttle_analog = brake_analog = 0.0
+        elif pedals == PEDALS_TRIGGER and is_web:
             throttle_digital = 1 if throttle_digital or btnv(self._throttle_axis) > 0 else 0
             brake_digital = 1 if brake_digital or btnv(self._brake_axis) > 0 else 0
-        else:
+        elif pedals == PEDALS_TRIGGER:
             throttle_analog = _clamp(btnv(self._throttle_axis) / AXIS_MAX, 0.0, 1.0)
             brake_analog = _clamp(btnv(self._brake_axis) / AXIS_MAX, 0.0, 1.0)
         return InputFrame(

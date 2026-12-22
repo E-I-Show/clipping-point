@@ -19,7 +19,7 @@ paths:
 
 ## 値を読む口
 
-- 台本から計算した参照と、道具の世界：`tools/input_reference.py` の `sim_summary()`、`make_sim()`。車とコースの id の既定も、そこ
+- 台本から計算した参照と、道具の世界：`tools/input_reference.py` の `sim_summary()`、`make_sim()`。車、コース、走らせ方の既定（`tool_start()`）も、そこ。筋書きの値は `Scenario.start`。道具 run が写しと照らすのは、台本、tick数、開始の指定が、筋書きと同じ回だけ
 - 指紋の筋書き：`tools/fingerprint.py` の `SCENARIOS`
 
 ## Xを足したらYも
@@ -30,7 +30,7 @@ paths:
 
 - 守りのテスト `tests/test_fingerprint.py`：指紋の写しと同じ。1 tick、入力1つ、種の違いを拾う。走行の下限。`PYTHONHASHSEED` を変えた別プロセスで、要約が同じ。
 - 道具 `python3 tools/fingerprint.py`：指紋、走行の下限、保存する項目の一覧を照らす。写しが無ければ2。
-- 道具 `python3 tools/run.py`：世界のtick、世界の要約（参照、指紋の写し、車とコースの id、走行の下限）、実描画の回数を、画面なしで照らす。全体の検証の `run-drive` と `run-wall` が、走る台本と壁の台本を通す。
+- 道具 `python3 tools/run.py`：世界のtick、世界の要約（参照、指紋の写し、走行の下限）、世界が使った開始の指定（`sim_ids`）、実描画の回数を、画面なしで照らす。全体の検証の `run-drive` と `run-wall` が、走る台本と壁の台本を通す。
 
 ## 落とし穴
 

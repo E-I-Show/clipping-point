@@ -9,6 +9,7 @@ import pytest
 
 from cp_app import web_bridge
 from cp_core.input_frame import NEUTRAL, InputFrame
+from cp_core.options import StartSpec
 
 JS_NULL = object()  # JavaScriptの null の代わり。Pyodideでは None と別の物になる
 
@@ -138,6 +139,27 @@ def test_web_bridge_wrong_script_or_trace_limit_is_an_error(extra):
         web_bridge.read_probe(FakeJs(CP_PROBE={"ticks": 120, **extra}))
 
 
+# --- 開始の指定 ---
+START = {"car": "kazane", "track": "test_loop", "options": {"assist": False, "analog": [1, 2, 3, 4, 5, 1, 2, 3], "digital": [5, 4, 3, 2, 1, 5, 4, 3], "pedals": "r_stick"}}
+
+
+def test_web_bridge_reads_the_start_and_defaults_to_none():
+    probe = web_bridge.read_probe(FakeJs(CP_PROBE={"ticks": 120, "start": START}))
+    assert type(probe.start) is StartSpec and probe.start.as_value() == START
+    assert web_bridge.read_probe(FakeJs(CP_PROBE={"ticks": 120})).start is None  # 省けば、アプリの既定で始める
+    assert web_bridge.read_probe(FakeJs(CP_PROBE={"ticks": 120, "start": None})).start is None  # null は「無い」と読む
+
+
+@pytest.mark.parametrize("start", [
+    {}, [], "kazane", 1, {**START, "seed": 0}, {"car": "kazane", "track": "test_loop"}, {**START, "options": {**START["options"], "pedals": "TRIGGER"}},
+    {**START, "options": {**START["options"], "analog": [1, 2, 3]}}, {**START, "options": {**START["options"], "assist": 1}},
+])
+def test_web_bridge_wrong_start_is_an_error_that_names_it(start):
+    # 黙って既定で始めない（道具とアプリが、別の車か、別の走らせ方で回る）。
+    with pytest.raises(ValueError, match="CP_PROBE.start"):
+        web_bridge.read_probe(FakeJs(CP_PROBE={"ticks": 120, "start": start}))
+
+
 def test_web_bridge_tick_mark_is_put_on_the_window():
     js = FakeJs()
     assert not hasattr(js, web_bridge.TICK_NAME)
@@ -147,8 +169,8 @@ def test_web_bridge_tick_mark_is_put_on_the_window():
     assert web_bridge.TICK_NAME == "CP_PROBE_TICK"
 
 
-def test_web_bridge_probe_keys_are_the_four_documented_ones():
-    assert web_bridge.PROBE_KEYS == ("ticks", "warmup_ticks", "script", "trace_max")
+def test_web_bridge_probe_keys_are_the_five_documented_ones():
+    assert web_bridge.PROBE_KEYS == ("ticks", "warmup_ticks", "script", "trace_max", "start")
 
 
 def test_web_bridge_desktop_has_no_js():

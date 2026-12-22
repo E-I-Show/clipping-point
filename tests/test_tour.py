@@ -288,8 +288,9 @@ def test_tour_run_writes_one_entry_per_screen_and_variant(tmp_path):
     assert json.loads((tmp_path / "result.json").read_text(encoding="utf-8")) == result
     assert not (tmp_path / "result.json.tmp").exists()
     assert [(shot["screen"], shot["variant"]) for shot in result["shots"]] == [("placeholder", "typical"), ("placeholder", "extreme")]
-    # 命令の数は、ふつうの値で16（文字9、下地の矩形5、縁だけの矩形1、線1）。極端な値は、知らせの1行の分、文字と下地の矩形が1つずつ多い。
-    for shot, commands in zip(result["shots"], (16, 18), strict=True):
+    # 命令の数は、ふつうの値で34（文字9、下地の矩形6、縁だけの矩形1、線1、大きい速度とギア「87」「3」の矩形17）。極端な値は45
+    # （知らせの1行の分、文字と下地の矩形が1つずつ多く、大きい速度とギア「999」「R」の矩形が26）。
+    for shot, commands in zip(result["shots"], (34, 45), strict=True):
         assert shot["commands"] == shot["checked"] == commands  # どの命令も、1つずつ照らしている
         assert shot["margin_ink"] == 0 and shot["screen_ink"] > 0
         assert shot["command_problems"] == [] and shot["violations"] == []

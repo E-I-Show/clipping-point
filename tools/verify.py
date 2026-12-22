@@ -1,8 +1,8 @@
 """検証の道具を決まった順に、1本ずつ回して、表を1つ出す。分野ごとの組の表は、ここの AREAS だけに持つ。
 
   python3 tools/verify.py --all [--selftest]                 全体の検証（check → test → selftest-break --plant-only → fingerprint
-                                                             → screen-check → run → run --realtime → run --pack extreme
-                                                             → run（走る台本）→ run（壁の台本）→ tour → export → web-smoke）
+                                                             → screen-check → run → run --app-default → run --realtime
+                                                             → run --pack extreme → run（走る台本）→ run（壁の台本）→ tour → export → web-smoke）
   python3 tools/verify.py --touched [--base REV] [--selftest] 変更したファイルから触れた分野を引いて回す
   python3 tools/verify.py --steps 名,名                      名を挙げた手順だけを、全体の検証の順に回す（名は STEPS の鍵。知らない名は2）
   python3 tools/verify.py --list                             分野ごとの組の表を出す
@@ -48,10 +48,14 @@ STEPS = {
     "fingerprint": [PY, TOOLS / "fingerprint.py"],  # 指紋と、保存する項目の一覧を、ふるまいの写しと照らす
     "screen-check": [PY, TOOLS / "screen_check.py"],
     "run": [PY, TOOLS / "run.py"],
+    # 開始の指定を渡さずに回す（アプリの既定の車、コース、走らせ方）。ほかの手順は、どれも、道具の走らせ方を渡すので、既定の取り違え
+    # （アナログとデジタルの組など）は、ここでしか見えない。tick数は、既定の120。
+    "run-default": [PY, TOOLS / "run.py", "--app-default", "--no-script"],
     "run-realtime": [PY, TOOLS / "run.py", "--realtime"],
-    # 試験用データ（testpacks/extreme/）を重ねて回す。重ねる口と、保存の名前空間の切り替えを、毎回通す。
+    # 試験用データ（testpacks/extreme/）を重ねて、足した車とコースで回す。重ねる口、保存の名前空間の切り替え、渡した車とコースの id で世界が
+    # 作られることを、毎回通す（道具の既定の id は、アプリの定数と同じ値なので、渡した id を捨てても、ほかの手順では見えない）。
     # 巡回を重ねて回すのは、車名を出す画面ができる段1の「仮の画面とタイムアタック、MT」の区切り。
-    "run-pack": [PY, TOOLS / "run.py", "--pack", "extreme"],
+    "run-pack": [PY, TOOLS / "run.py", "--pack", "extreme", "--car", "wide_test_car", "--track", "wide_test_loop"],
     # 走る台本の回と、壁の台本の回（段0 区切り9）。画面なしの速い経路。アプリを通して、車が走る道（変速、芝、壁、後退のギアが、
     # 仮の表示の値になる道を含む）を、毎回通す。指紋の写しと、筋書きの走行の下限を照らす。tick数は、指紋の筋書き（tools/fingerprint.py）と同じ。
     # まだ無い手順の drive（運転役の周回。段1の「運転役と drive」の区切り）とは、別の手順。
@@ -118,17 +122,19 @@ AREAS = (
         "操作補正と入力",
         (
             "clipping_point/cp_core/input_frame.py", "clipping_point/cp_core/input_script.py", "clipping_point/cp_core/controls.py",
+            "clipping_point/cp_core/options.py",
             "clipping_point/cp_app/input_pyxel.py", "clipping_point/cp_app/input_trace.py",
             "tests/test_input_frame.py", "tests/test_input_script.py", "tests/test_input_pyxel.py", "tests/test_input_trace.py",
-            "tests/test_controls.py",
+            "tests/test_controls.py", "tests/test_options.py",
         ),
         # 計画の表のテストの絞りは「操作補正、保存する項目、セッティングの順」。保存する項目（profile）は、段0 区切り7で足した。
         # 操作補正（controls）は、最小版を、段0 区切り9で足した（本体は、段1の「操作補正とアシスト」の区切り）。
         # セッティングの順は、まだテストが無い（段1の「セッティングの対応」の区切り）。
-        "input_frame or input_script or input_pyxel or input_trace or controls or profile",
+        # 走らせ方と開始の指定（options）は、段1の「操作補正とアシスト」の区切りで足した。
+        "input_frame or input_script or input_pyxel or input_trace or controls or options or profile",
         # 計画の表は run、drive、web-smoke。drive は段1の「運転役と drive」の区切りで作る（いまは NOT_YET）。run-drive と run-wall を足した（上の「車両」と同じ理由。
-        # 操作補正の、舵の上限と、後退の出入りを、アプリを通して通すのは、この2つの回）。
-        ("run", "run-drive", "run-wall", "drive", "web-smoke"),
+        # 操作補正の、舵の上限と、後退の出入りを、アプリを通して通すのは、この2つの回）。run-default は、アプリの既定の走らせ方を通す、ただ1つの回。
+        ("run", "run-default", "run-drive", "run-wall", "drive", "web-smoke"),
     ),
     Area(
         # 計画の表の「レース進行」。いまは、周回判定とラップ（cp_core/race.py。段1の「コースデータと照会」）だけ。順位は、段3の「レース進行」の区切りで足す。
@@ -153,7 +159,7 @@ AREAS = (
         ),
         # 計画の表のテストの絞りは「画面」。画面（2D）の語に、ここのテスト（色の役割、面の向き、車の仮の形、3Dの場面）と、
         # メッシュ用の数値とカメラ（どちらも、面の向きの決まりと、色の役割の名を使う）を足した。
-        "palette or mesh or car_shape or camera or render or canvas or screens or ui_check or fixtures or tour",
+        "palette or mesh or car_shape or camera or render or canvas or screens or ui_check or fixtures or tour or digits",
         # 計画の表のとおり。
         ("run", "tour", "web-smoke"),
     ),
@@ -175,11 +181,13 @@ AREAS = (
         # はみ出しの検査（check.py）と見本データ（fixtures.py）は、下の「検証の道具と検査の決まり」にも並べる。
         (
             "clipping_point/cp_ui/__init__.py", "clipping_point/cp_ui/canvas.py", "clipping_point/cp_ui/screens.py",
-            "clipping_point/cp_ui/check.py", "clipping_point/cp_ui/fixtures.py",
+            "clipping_point/cp_ui/check.py", "clipping_point/cp_ui/fixtures.py", "clipping_point/cp_ui/digits.py",
             "clipping_point/cp_app/canvas_pyxel.py", "clipping_point/cp_app/tour.py",
             "tests/test_canvas.py", "tests/test_screens.py", "tests/test_ui_check.py", "tests/test_fixtures.py", "tests/test_tour.py",
+            "tests/test_digits.py",
         ),
-        "canvas or screens or ui_check or fixtures or tour",
+        # 大きい数字（digits）は、段1の「操作補正とアシスト」の区切りで足した。
+        "canvas or screens or ui_check or fixtures or tour or digits",
         # 計画の表は screen-check と tour だけ。run を残した。tour は見本データで描くので、アプリが、画面の状態の名で
         # 画面の登録を引いて、表示用の値を渡して描く道（app.py の render()）を通すのは、run だけのため。
         # 入力で画面を進める巡回を作る段1の「仮の画面とタイムアタック、MT」の区切りで見直す。

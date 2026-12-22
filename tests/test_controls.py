@@ -1,6 +1,7 @@
 """操作補正の最小版（cp_core.controls）のテスト。pyxel は読み込まない。
 
-操作補正の値は、実物の定義データ（clipping_point/data/assists.json の default）を、アプリと同じ読み方で読んで作る。
+操作補正の値は、実物の定義データ（clipping_point/data/assists.json の default）を、アプリと同じ読み方で読み、道具の走らせ方で、段階を引いて作る。
+段階から値への引き直し（resolve）、既定の段階（preset_levels）、項目をまたぐ検査（assist_problems）も、ここで見る。
 車の値は、実物の車（kazane）の値。舵の上限の式は、設計の「調整項目」の表（シロガネの、SPEED LOCK の段階ごとの最大舵角）とも照らす。
 後退は、操作補正だけの確かめ（指示が出る条件）と、車両モデルとつないだ確かめ（実際に後ろへ進み、前進へ戻る）の両方で見る。
 """
@@ -10,10 +11,12 @@ import math
 
 import pytest
 
+import input_reference
 from cp_app import data_files
 from cp_core import controls, vehicle
-from cp_core.controls import SHIFT_NONE, SHIFT_TO_FORWARD, SHIFT_TO_REVERSE, Command, ControlParams, ControlState
+from cp_core.controls import ITEMS, SHIFT_NONE, SHIFT_TO_FORWARD, SHIFT_TO_REVERSE, Command, ControlParams, ControlState
 from cp_core.input_frame import NEUTRAL, InputFrame
+from cp_core.options import LEVEL_COUNT, PEDALS
 from cp_core.vehicle import DT, GRAVITY, REVERSE, Car
 
 KMH = 3.6
@@ -23,6 +26,7 @@ GAS = InputFrame(throttle_digital=1)
 BOTH = InputFrame(throttle_digital=1, brake_digital=1)
 LEFT_FULL = InputFrame(steer_analog=1.0)
 LEFT_KEY = InputFrame(steer_digital=1)
+OPTIONS = input_reference.tool_options()  # 走らせ方。道具の走らせ方
 
 
 @functools.cache
@@ -30,9 +34,14 @@ def game_data():
     return data_files.load({}, None)
 
 
+def entry() -> dict:
+    """定義データの表 assists の項目。引くたびに、新しい複製。"""
+    return game_data().entry("assists", controls.DEFAULT_SET)
+
+
 @functools.cache
 def params() -> ControlParams:
-    return controls.params_from_entry(game_data().entry("assists", controls.DEFAULT_SET))
+    return controls.resolve(entry(), OPTIONS)
 
 
 @functools.cache
@@ -58,11 +67,166 @@ def test_controls_params_come_from_the_shipped_entry_and_cannot_be_changed():
     assert type(values) is ControlParams and controls.DEFAULT_SET == "default"
     assert (values.analog_ka, values.analog_km, values.analog_full_time) == (1.0, 0.2, 0.09)  # 設計の、アナログ操作の既定の段階
     assert (values.digital_ka, values.digital_km, values.digital_full_time) == (0.92, 0.12, 0.32)  # デジタル操作の既定の段階
-    assert (values.limit_mu_min, values.limit_min_speed) == (0.5, 1.0)
+    assert (values.limit_mu_min, values.limit_min_speed_m_s) == (0.5, 1.0)
     assert (values.stop_speed, values.brake_hold_ticks, values.pedal_press_min) == (0.5, HOLD_TICKS, 0.1)
     assert type(values.brake_hold_ticks) is int
     with pytest.raises(AttributeError):
         values.stop_speed = 9.0
+
+
+# 設計の「調整項目」の表（COUNTER だけは、段1の設計の6.2の表）。{項目: (画面に出す名, 段階1の側の言葉, 段階5の側の言葉, {鍵: 段階1〜5の値})}。
+DESIGN_ITEMS = {
+    "steer_curve": ("STEER CURVE", "LINEAR", "SOFT", {"analog_k": [0.0, 0.2, 0.4, 0.6, 0.8], "digital_start": [1.0, 0.7, 0.5, 0.35, 0.2]}),
+    "steer_speed": ("STEER SPEED", "SLOW", "FAST", {
+        "analog_full_s": [0.16, 0.12, 0.09, 0.07, 0.05], "digital_full_s": [0.50, 0.40, 0.32, 0.25, 0.19], "digital_return_s": [0.32, 0.26, 0.21, 0.17, 0.13],
+    }),
+    "speed_lock": ("SPEED LOCK", "WIDE", "TIGHT", {"ka": [1.25, 1.10, 1.00, 0.92, 0.85], "km": [0.50, 0.30, 0.20, 0.12, 0.08]}),
+    "counter": ("COUNTER", "OFF", "STRONG", {"gain": [0.0, 1.0, 1.0, 1.0, 1.0], "margin": [0.0, 0.05, 0.15, 0.30, 0.50], "rate": [1.0, 1.7, 2.0, 2.5, 3.0]}),
+    "throttle_curve": ("THROTTLE CURVE", "LINEAR", "SOFT", {"k": [0.0, 0.2, 0.4, 0.6, 0.8]}),
+    "brake_curve": ("BRAKE CURVE", "LINEAR", "SOFT", {"k": [0.0, 0.2, 0.4, 0.6, 0.8]}),
+    "pedal_speed": ("PEDAL SPEED", "SLOW", "FAST", {
+        "throttle_press_s": [0.50, 0.38, 0.28, 0.20, 0.12], "throttle_release_s": [0.20, 0.16, 0.12, 0.09, 0.06],
+        "brake_press_s": [0.32, 0.24, 0.18, 0.13, 0.08], "brake_release_s": [0.16, 0.13, 0.10, 0.08, 0.05],
+    }),
+    "dead_zone": ("DEAD ZONE", "SMALL", "LARGE", {"dead": [0.03, 0.06, 0.10, 0.15, 0.20]}),
+}
+
+
+def test_controls_the_shipped_items_are_the_table_of_the_design_in_its_order():
+    items = entry()["items"]
+    assert tuple(items) == ITEMS == tuple(DESIGN_ITEMS) and len(ITEMS) == LEVEL_COUNT == 8
+    for name, (label, low, high, values) in DESIGN_ITEMS.items():
+        assert items[name] == {"label": label, "low": low, "high": high, **values}, name
+        assert all(word == word.upper() and word.isascii() for word in (label, low, high))  # 画面に出すのは、英大文字
+
+
+def test_controls_preset_levels_are_the_defaults_of_the_design_for_each_handling():
+    # 並びは ITEMS。その扱いで意味の無い項目（アナログ操作の PEDAL SPEED、デジタル操作の THROTTLE CURVE、BRAKE CURVE、DEAD ZONE）は3。
+    assert controls.preset_levels(entry()) == ((3, 3, 3, 3, 2, 2, 3, 3), (4, 3, 4, 3, 3, 3, 3, 3))
+    # 名で引く（ファイルの中の並びに、頼らない）。
+    shuffled = entry()
+    shuffled["presets"]["analog"] = dict(reversed(shuffled["presets"]["analog"].items()))
+    assert controls.preset_levels(shuffled) == controls.preset_levels(entry())
+
+
+# 段階から引く値。{ControlParams の項目: (どちらの組か, 調整項目, 鍵)}。
+LEVEL_FIELDS = {
+    "analog_curve_k": ("analog", "steer_curve", "analog_k"), "analog_full_time": ("analog", "steer_speed", "analog_full_s"),
+    "analog_ka": ("analog", "speed_lock", "ka"), "analog_km": ("analog", "speed_lock", "km"),
+    "analog_counter_gain": ("analog", "counter", "gain"), "analog_counter_margin": ("analog", "counter", "margin"), "analog_counter_rate": ("analog", "counter", "rate"),
+    "digital_start": ("digital", "steer_curve", "digital_start"),
+    "digital_full_time": ("digital", "steer_speed", "digital_full_s"), "digital_return_time": ("digital", "steer_speed", "digital_return_s"),
+    "digital_ka": ("digital", "speed_lock", "ka"), "digital_km": ("digital", "speed_lock", "km"),
+    "digital_counter_gain": ("digital", "counter", "gain"), "digital_counter_margin": ("digital", "counter", "margin"), "digital_counter_rate": ("digital", "counter", "rate"),
+    "stick_dead": ("analog", "dead_zone", "dead"),
+    "throttle_curve_k": ("analog", "throttle_curve", "k"), "brake_curve_k": ("analog", "brake_curve", "k"),
+    "throttle_press_time": ("digital", "pedal_speed", "throttle_press_s"), "throttle_release_time": ("digital", "pedal_speed", "throttle_release_s"),
+    "brake_press_time": ("digital", "pedal_speed", "brake_press_s"), "brake_release_time": ("digital", "pedal_speed", "brake_release_s"),
+}
+
+
+@pytest.mark.parametrize("analog, digital", [
+    ((1, 2, 3, 4, 5, 1, 2, 3), (5, 4, 3, 2, 1, 5, 4, 3)),  # 項目ごと、組ごとに、違う段階（項目と組の取り違えが、値に出る）
+    ((5, 5, 5, 5, 5, 5, 5, 5), (1, 1, 1, 1, 1, 1, 1, 1)),
+    ((1, 1, 1, 1, 1, 1, 1, 1), (5, 5, 5, 5, 5, 5, 5, 5)),
+    ((3, 1, 5, 2, 4, 3, 5, 1), (2, 3, 1, 5, 3, 2, 1, 4)),
+])
+def test_controls_resolve_picks_the_value_of_the_level_of_each_item_from_the_right_set(analog, digital):
+    values = controls.resolve(entry(), dataclasses.replace(OPTIONS, analog_levels=analog, digital_levels=digital))
+    levels = {"analog": dict(zip(ITEMS, analog)), "digital": dict(zip(ITEMS, digital))}
+    for field, (kind, item, key) in LEVEL_FIELDS.items():
+        assert getattr(values, field) == DESIGN_ITEMS[item][3][key][levels[kind][item] - 1], field
+    # 固定の値と、後退の条件は、段階で変わらない。ペダルの遊びのほかは、鍵の名のまま。
+    fixed = entry()["fixed"]
+    assert {key: getattr(values, key) for key in fixed} == fixed
+    # 項目は、これで全部（足した項目を、ここで見ずに通さない）。
+    named = {*LEVEL_FIELDS, *fixed, "assist", "stop_speed", "brake_hold_ticks", "pedal_press_min"}
+    assert {field.name for field in dataclasses.fields(ControlParams)} == named
+
+
+def test_controls_resolve_carries_the_assist_switch_and_the_pedal_dead_zone_of_the_assignment():
+    for assist in (True, False):
+        assert controls.resolve(entry(), dataclasses.replace(OPTIONS, assist=assist)).assist is assist
+    # ペダルの遊び：右スティックで踏むときだけ、スティックの遊び（アナログの組の DEAD ZONE の値）。デジタルの組の段階は、使わない。
+    levels = {"analog_levels": (3, 3, 3, 3, 2, 2, 3, 5), "digital_levels": (4, 3, 4, 3, 3, 3, 3, 1)}
+    dead = {pedals: controls.resolve(entry(), dataclasses.replace(OPTIONS, pedals=pedals, **levels)) for pedals in PEDALS}
+    assert {pedals: values.pedal_dead for pedals, values in dead.items()} == {"trigger": 0.04, "button": 0.04, "r_stick": 0.20}
+    assert all(values.stick_dead == 0.20 for values in dead.values())
+
+
+@pytest.mark.parametrize("options", [None, {}, ((3,) * 8, (3,) * 8), "trigger"])
+def test_controls_resolve_takes_run_options_only(options):
+    with pytest.raises(TypeError):
+        controls.resolve(entry(), options)
+
+
+# --- 項目をまたぐ検査 ---
+def broken(*path, value) -> dict:
+    """実物の項目の、鍵の道 path の所の値を、書き換えたもの。"""
+    made = entry()
+    holder = made
+    for key in path[:-1]:
+        holder = holder[key]
+    holder[path[-1]] = value
+    return made
+
+
+def test_controls_assist_problems_finds_nothing_in_the_shipped_entry():
+    assert controls.assist_problems(entry()) == []
+
+
+@pytest.mark.parametrize("values, index", [
+    ([0.0, 0.2, 0.1, 0.6, 0.8], 2),  # 上がる途中で、1つ下がる
+    ([0.0, 0.2, 0.4, 0.6, 0.5], 4),
+    ([0.8, 0.6, 0.7, 0.2, 0.0], 2),  # 下がる途中で、1つ上がる
+    ([0.4, 0.6, 0.6, 0.6, 0.4], 1),  # 両端が同じ（上がって、下がる）
+    ([0.0, 1.0, 0.0, 1.0, 0.2], 2),
+])
+def test_controls_assist_problems_names_the_level_that_breaks_the_order(values, index):
+    problems = controls.assist_problems(broken("items", "brake_curve", "k", value=values))
+    assert [path for path, _ in problems] == [("items", "brake_curve", "k", index)]
+    assert str(values[index]) in problems[0][1] and "keep rising or keep falling" in problems[0][1]
+
+
+@pytest.mark.parametrize("values", [[0.0, 0.0, 0.0, 0.0, 0.2], [0.0, 0.4, 0.4, 0.4, 0.4], [0.8, 0.8, 0.5, 0.5, 0.1], [0.0, 0.2, 0.4, 0.6, 0.8]])
+def test_controls_assist_problems_lets_neighbours_be_equal(values):
+    assert controls.assist_problems(broken("items", "brake_curve", "k", value=values)) == []
+
+
+def test_controls_assist_problems_rejects_levels_that_are_all_the_same_and_a_counter_that_is_never_off():
+    problems = controls.assist_problems(broken("items", "steer_speed", "digital_full_s", value=[0.3] * 5))
+    assert problems == [(("items", "steer_speed", "digital_full_s"), "every level has the same value (0.3)")]
+    # COUNTER の段階1（OFF）の、緩和の強さが0でない。
+    problems = controls.assist_problems(broken("items", "counter", "gain", value=[0.1, 1.0, 1.0, 1.0, 1.0]))
+    assert problems == [(("items", "counter", "gain", 0), "level 1 is OFF: the gain must be 0, got 0.1")]
+
+
+@pytest.mark.parametrize("low, high", [
+    ("counter_slide_from", "counter_slide_to"), ("slip_from", "slip_to"), ("coast_from", "coast_to"), ("drive_side_from_m_s", "drive_side_to_m_s"),
+])
+def test_controls_assist_problems_wants_the_start_of_a_range_below_its_end(low, high):
+    for value in (entry()["fixed"][high], entry()["fixed"][high] + 0.5):  # 同じ値も、受けない（0で割る）
+        problems = controls.assist_problems(broken("fixed", low, value=value))
+        assert [path for path, _ in problems] == [("fixed", high)] and low in problems[0][1]
+
+
+@pytest.mark.parametrize("low, high", [
+    ("brake_target_turning", "brake_target"), ("rear_brake_target_low", "brake_target"), ("drive_target_low_rear", "drive_target"), ("drive_target_low_front", "drive_target"),
+])
+def test_controls_assist_problems_wants_a_lowered_target_not_above_the_full_one(low, high):
+    assert controls.assist_problems(broken("fixed", low, value=entry()["fixed"][high])) == []  # 同じ値（下げない）は、よい
+    problems = controls.assist_problems(broken("fixed", low, value=entry()["fixed"][high] + 0.01))
+    assert [path for path, _ in problems] == [("fixed", low)] and high in problems[0][1]
+
+
+def test_controls_assist_problems_lists_every_problem_in_a_fixed_order():
+    made = broken("items", "speed_lock", "ka", value=[1.0, 1.1, 0.9, 0.8, 0.7])
+    made["items"]["counter"]["rate"] = [2.0] * 5
+    made["fixed"]["slip_to"] = 0.1
+    made["fixed"]["drive_target_low_rear"] = 1.5
+    assert [path for path, _ in controls.assist_problems(made)] == [
+        ("items", "speed_lock", "ka", 1), ("items", "counter", "rate"), ("fixed", "slip_to"), ("fixed", "drive_target_low_rear"),
+    ]
 
 
 def test_controls_result_is_a_command_of_four_and_the_state_starts_empty():

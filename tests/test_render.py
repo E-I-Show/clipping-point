@@ -903,15 +903,18 @@ def test_render_app_builds_the_probes_and_judges_only_behind_a_verification_swit
 
 
 def test_render_main_makes_one_scene_and_gives_it_to_the_app_and_to_the_tour():
-    # 守りのテスト。場面は、main() が1つだけ作って、アプリと、巡回の口へ渡す。車とコースの id は、世界と同じ定数。
+    # 守りのテスト。場面は、main() が1つだけ作って、アプリと、巡回の口へ渡す。車とコースの id は、世界と同じ、1つの開始の指定から取る
+    # （定数から作ると、別の車で回した回に、3Dの絵だけが、既定の車とコースのまま。正しく走っている間は、道具では見えない）。
     tree = ast.parse(APP_PY.read_text(encoding="utf-8"))
     main = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "main")
     made = [node for node in ast.walk(main) if isinstance(node, ast.Assign) and isinstance(node.value, ast.Call) and is_attribute_of(node.value.func, "render", "Scene")]
-    assert len(made) == 1 and [ast.unparse(arg) for arg in made[0].value.args] == ["pyxel", "data", "CAR_ID", "TRACK_ID"]
+    assert len(made) == 1 and [ast.unparse(arg) for arg in made[0].value.args] == ["pyxel", "data", "start.car", "start.track"]
     name = made[0].targets[0].id
     apps = [call for call in ast.walk(main) if isinstance(call, ast.Call) and isinstance(call.func, ast.Name) and call.func.id == "App"]
     tours = [call for call in ast.walk(main) if isinstance(call, ast.Call) and is_attribute_of(call.func, "tour", "run")]
     assert len(apps) == len(tours) == 1
+    assert ast.unparse(apps[0].args[3]) == "start"  # アプリ（世界を作る側）へも、同じ開始の指定を渡す
+    assert [node.lineno < made[0].lineno for node in ast.walk(main) if isinstance(node, ast.Assign) and ast.unparse(node.targets[0]) == "start"] == [True]  # 決めるのは、1度だけ
     assert isinstance(apps[0].args[2], ast.Name) and apps[0].args[2].id == name
     assert isinstance(tours[0].args[2], ast.Name) and tours[0].args[2].id == name
     init = app_method("__init__")

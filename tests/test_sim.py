@@ -6,6 +6,7 @@
 周回判定の決まり（門、ライン待ち、ラップ）そのものは tests/test_race.py。
 走る台本と壁の台本（tools/input_script_drive.json、input_script_wall.json）を回した世界も、ここで見る。
 """
+import dataclasses
 import functools
 import json
 import math
@@ -24,6 +25,7 @@ GAS = InputFrame(throttle_digital=1)
 BRAKE = InputFrame(brake_digital=1)
 RNG_AI_OF_SEED_0 = "0ad0a11cea5bd376"  # 種0の世界の、用途 ai の流れの、始まりの状態（16桁の16進）
 CAR_ID, TRACK_ID = "kazane", "test_loop"
+OPTIONS = input_reference.tool_options()  # 走らせ方。道具の走らせ方（指紋の筋書きと同じ）
 # 始まりの要約。車は、スタート位置（1本目の直線の、頭から60 m。中心線の上）に、+x を向いて、止まっている。
 START = {
     "tick": 0, "input_digest": DIGEST_START, "seed": 0, "car": CAR_ID, "track": TRACK_ID,
@@ -53,7 +55,7 @@ def game_data():
 
 
 def make(seed: int = 0) -> Sim:
-    return Sim(seed, game_data(), CAR_ID, TRACK_ID)
+    return Sim(seed, game_data(), CAR_ID, TRACK_ID, OPTIONS)
 
 
 def run(sim: Sim, frame: InputFrame, ticks: int) -> Sim:
@@ -88,17 +90,36 @@ def test_sim_starts_at_tick_zero():
     assert DIGEST_START == 2166136261  # 要約の値を、数字でも固定する
 
 
-def test_sim_takes_the_seed_the_loaded_data_and_the_two_ids_without_defaults():
+def test_sim_takes_the_seed_the_loaded_data_the_two_ids_and_the_options_without_defaults():
     with pytest.raises(TypeError):
-        Sim()  # 既定の値は、置かない（車とコースを決めるのは、アプリと道具）
+        Sim()  # 既定の値は、置かない（車、コース、走らせ方を決めるのは、アプリと道具）
     with pytest.raises(TypeError):
         Sim(0)
     with pytest.raises(TypeError):
         Sim(0, game_data(), CAR_ID)
-    sim = Sim(0, game_data(), CAR_ID, TRACK_ID)
-    assert (sim.car_id, sim.track_id) == (CAR_ID, TRACK_ID)
+    with pytest.raises(TypeError):
+        Sim(0, game_data(), CAR_ID, TRACK_ID)
+    sim = Sim(0, game_data(), CAR_ID, TRACK_ID, OPTIONS)
+    assert (sim.car_id, sim.track_id) == (CAR_ID, TRACK_ID) and sim.options is OPTIONS
     assert type(sim.spec) is vehicle.CarSpec and type(sim.car) is vehicle.Car and type(sim.track) is track.Track
     assert type(sim.control_params) is controls.ControlParams and type(sim.control) is controls.ControlState
+
+
+def test_sim_options_decide_the_control_values_and_are_not_in_the_summary():
+    # 世界は、渡された走らせ方で、操作補正の値を作る（段階を取り違えない）。要約の項目は、増えない。
+    entry = game_data().entry("assists", controls.DEFAULT_SET)
+    wide = dataclasses.replace(OPTIONS, assist=False, analog_levels=(1, 5, 1, 1, 1, 1, 3, 5), digital_levels=(4, 1, 5, 3, 3, 3, 1, 3), pedals="r_stick")
+    for options in (OPTIONS, wide):
+        sim = Sim(0, game_data(), CAR_ID, TRACK_ID, options)
+        assert sim.control_params == controls.resolve(entry, options) and sim.options is options
+        assert sim.summary() == START
+    assert controls.resolve(entry, wide) != controls.resolve(entry, OPTIONS)
+
+
+@pytest.mark.parametrize("options", [None, {}, {"assist": True}, (True,), "trigger"])
+def test_sim_options_must_be_run_options(options):
+    with pytest.raises(TypeError):
+        Sim(0, game_data(), CAR_ID, TRACK_ID, options)
 
 
 def test_sim_puts_the_car_on_the_start_position_at_rest():
@@ -118,7 +139,7 @@ def test_sim_puts_the_car_on_the_start_position_at_rest():
 def test_sim_an_id_that_is_not_in_the_data_stops_with_a_message_that_names_it(car_id, track_id, words):
     # 起動時に、分かる文で止まる（KeyError の、id だけの文にしない）。文は、無い id、表の名、表にある id を挙げる。
     with pytest.raises(ValueError) as caught:
-        Sim(0, game_data(), car_id, track_id)
+        Sim(0, game_data(), car_id, track_id, OPTIONS)
     assert not isinstance(caught.value, KeyError)
     for word in words:
         assert word in str(caught.value), str(caught.value)
@@ -129,21 +150,21 @@ def test_sim_empty_data_stops_with_a_message_too():
 
     empty = GameData({name: {} for name in TABLES}, (), None)
     with pytest.raises(ValueError, match="no car with id 'kazane'.*nothing"):
-        Sim(0, empty, CAR_ID, TRACK_ID)
+        Sim(0, empty, CAR_ID, TRACK_ID, OPTIONS)
     with pytest.raises(ValueError, match="no car"):
-        Sim(0, GameData({}, (), None), CAR_ID, TRACK_ID)  # 表そのものが無い
+        Sim(0, GameData({}, (), None), CAR_ID, TRACK_ID, OPTIONS)  # 表そのものが無い
 
 
 @pytest.mark.parametrize("data", [None, {}, {"cars": {}}, "data"])
 def test_sim_data_must_be_the_loaded_data(data):
     with pytest.raises(TypeError):
-        Sim(0, data, CAR_ID, TRACK_ID)
+        Sim(0, data, CAR_ID, TRACK_ID, OPTIONS)
 
 
 @pytest.mark.parametrize("car_id, track_id", [(None, TRACK_ID), (CAR_ID, None), (1, TRACK_ID), (CAR_ID, ["test_loop"])])
 def test_sim_ids_must_be_strings(car_id, track_id):
     with pytest.raises(TypeError):
-        Sim(0, game_data(), car_id, track_id)
+        Sim(0, game_data(), car_id, track_id, OPTIONS)
 
 
 def test_sim_reads_the_data_once_when_it_is_made_and_never_in_a_step(monkeypatch):
@@ -152,7 +173,7 @@ def test_sim_reads_the_data_once_when_it_is_made_and_never_in_a_step(monkeypatch
     asked = []
     entry = data.entry
     monkeypatch.setattr(data, "entry", lambda table, ident: asked.append((table, ident)) or entry(table, ident))
-    sim = Sim(0, data, CAR_ID, TRACK_ID)
+    sim = Sim(0, data, CAR_ID, TRACK_ID, OPTIONS)
     assert asked == [("cars", CAR_ID), ("tracks", TRACK_ID), ("assists", controls.DEFAULT_SET)]
     run(sim, GAS, 120)
     sim.summary()
@@ -320,7 +341,7 @@ def test_sim_worlds_with_different_seeds_differ_only_in_the_seed_and_the_streams
 @pytest.mark.parametrize("seed", [1.0, True, "1", None])
 def test_sim_seed_must_be_an_integer(seed):
     with pytest.raises(TypeError):
-        Sim(seed, game_data(), CAR_ID, TRACK_ID)
+        Sim(seed, game_data(), CAR_ID, TRACK_ID, OPTIONS)
 
 
 # --- 要約の項目（名、倍率、比べ方） ---
@@ -478,7 +499,7 @@ def test_sim_wheels_on_the_two_sides_of_an_edge_get_their_own_surface():
 def test_sim_wheel_surfaces_looked_up_at_the_centre_are_almost_always_right():
     # 割り切り（輪の所の路面を、車の中心の、コースに沿った距離で引く）の誤差。アカネ・ショートの、壁の内の全部で、輪を1つずつ照会した答えと違う割合。
     # 設計の線は2%。細かく測った値（s は1 m、横は0.25 m、向きは5つ）は、4台で0.3〜0.5%。ここは、間を粗くした（s は5 m、横は0.5 m、向きは3つ）。
-    sim = Sim(0, game_data(), CAR_ID, "akane_short")
+    sim = Sim(0, game_data(), CAR_ID, "akane_short", OPTIONS)
     course, car = sim.track, sim.car
     wheels = wrong = off_the_asphalt = 0
     for index in range(int(course.length / 5.0)):
@@ -500,7 +521,7 @@ def test_sim_wheel_surfaces_looked_up_at_the_centre_are_almost_always_right():
 
 def test_sim_slopes_and_height_of_the_ground_come_from_the_lookup():
     # アカネ・ショート。バンクが2度（左が高い）の、T1の円弧の中。コースの向きに置くと、左が高い。逆向きなら右が、右向きなら後ろが高い。
-    sim = Sim(0, game_data(), CAR_ID, "akane_short")
+    sim = Sim(0, game_data(), CAR_ID, "akane_short", OPTIONS)
     bank = math.tan(math.radians(2.0))
     for turn, long, lat in ((0.0, 0.0, bank), (math.pi, 0.0, -bank), (math.pi / 2.0, bank, 0.0), (-math.pi / 2.0, -bank, 0.0)):
         place(sim, 200.0, 0.0, turn=turn)
@@ -515,7 +536,7 @@ def test_sim_slopes_and_height_of_the_ground_come_from_the_lookup():
 
 def test_sim_a_car_let_go_on_a_bank_stays_and_one_on_a_steep_part_of_the_road_rolls_down():
     # 止めて置いて、ペダルを離す。バンク2度の円弧の中と、約9%の登りのグラベル（T4の手前。路面の抵抗のほうが大きい）では、動かない。
-    sim = Sim(0, game_data(), CAR_ID, "akane_short")
+    sim = Sim(0, game_data(), CAR_ID, "akane_short", OPTIONS)
     for s, lateral, turn in ((200.0, -3.0, 0.4), (584.0, 10.8, 0.0)):
         place(sim, s, lateral, turn=turn)
         where = (sim.car.x, sim.car.z, sim.car.heading)
@@ -539,7 +560,7 @@ def test_sim_slopes_reach_the_car_one_tick_later_with_the_right_sign_and_side(mo
         car_step(car, *args, **ground)
 
     monkeypatch.setattr(vehicle.Car, "step", recording_step)
-    sim = Sim(0, game_data(), CAR_ID, "akane_short")
+    sim = Sim(0, game_data(), CAR_ID, "akane_short", OPTIONS)
     place(sim, 200.0, 0.0, turn=0.5, speed=15.0)
     held = [(sim.slope_long, sim.slope_lat)]
     for _ in range(20):
@@ -688,7 +709,7 @@ def test_sim_place_car_moves_the_car_and_looks_the_position_up_afresh():
 
 def test_sim_on_the_real_course_starts_in_the_first_grid_slot_and_takes_the_grip_of_every_surface():
     # アカネ・ショート。スタートの枠0（ラインの6 m手前の左）から走り出せる。4種類の路面の、摩擦係数を、輪ごとに受ける。
-    sim = Sim(0, game_data(), CAR_ID, "akane_short")
+    sim = Sim(0, game_data(), CAR_ID, "akane_short", OPTIONS)
     course = sim.track
     assert (sim.s, sim.lateral, sim.surface, sim.mu) == (pytest.approx(course.length - 6.0, abs=1e-3), pytest.approx(2.6, abs=1e-3), "asphalt", ASPHALT_MU)
     run(sim, GAS, 180)
@@ -740,7 +761,7 @@ def carried(sim: Sim, start: float, laps: float, speed: float = 60.0) -> list:
 
 @pytest.mark.parametrize("track_id", ["test_loop", "akane_short"])
 def test_sim_counts_a_lap_of_the_car_and_puts_it_into_the_summary(track_id):
-    sim = Sim(0, game_data(), CAR_ID, track_id)
+    sim = Sim(0, game_data(), CAR_ID, track_id, OPTIONS)
     events = carried(sim, -6.0, 2.05)
     assert [event.kind for event in events] == ["start", *["gate", "gate", "gate", "lap"] * 2]
     summary = sim.summary()
@@ -781,7 +802,7 @@ def test_sim_return_to_center_puts_the_car_at_rest_on_the_centre_line_and_voids_
 
 def test_sim_return_to_center_leaves_the_ground_of_the_old_place_behind():
     # グラベルから戻した直後のtickに、グラベルの摩擦係数、荒れ、抵抗、傾きを渡さない。
-    sim = Sim(0, game_data(), CAR_ID, "akane_short")
+    sim = Sim(0, game_data(), CAR_ID, "akane_short", OPTIONS)
     place(sim, 583.0, 10.8)  # T4の手前の、左のグラベル（約9%の登り）
     sim.step(NEUTRAL)  # グラベルの値を、step() の側で置いてから戻す（置き直しの側だけを壊した世界でも、ここまでは通る）
     assert set(sim.wheel_surfaces) == {"gravel"} and sim.slope_long > 0.08
@@ -803,7 +824,7 @@ def test_sim_return_to_center_right_after_the_start_leaves_the_first_lap_valid()
 @pytest.mark.parametrize("track_id", ["test_loop", "akane_short"])
 def test_sim_the_car_can_drive_away_from_the_centre_wherever_it_was_put_back(track_id):
     # 詰みの確かめ。1周の20 mごとに、壁際へ、壁へ向けて置いて、コース中央へ戻す。そこから全開で、10 m進める。
-    sim = Sim(0, game_data(), CAR_ID, track_id)
+    sim = Sim(0, game_data(), CAR_ID, track_id, OPTIONS)
     places = [20.0 * index for index in range(int(sim.track.length // 20.0) + 1)]
     for index, s in enumerate(places):
         side = "L" if index % 2 else "R"

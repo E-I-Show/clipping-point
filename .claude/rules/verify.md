@@ -24,7 +24,8 @@ paths:
 
 ## テストと道具
 
-- 手順 `run-pack`（`python3 tools/run.py --pack extreme`）：試験用データを重ねて回す。指紋は照らさない。無い名は2。
+- 手順 `run-default`（`run.py --app-default --no-script`）：開始の指定を渡さずに回し、アプリの既定の車、コース、走らせ方を照らす。ほかの手順は、どれも、道具の開始の指定を渡す。指紋は照らさない。
+- 手順 `run-pack`（`run.py --pack extreme --car wide_test_car --track wide_test_loop`）：試験用データを重ねて、足した車とコースで回す（渡した id が使われていることも、ここで見る）。指紋は照らさない。無い名は2。
 - 手順 `run-drive`、`run-wall`（`run.py --script 台本 --ticks N`）：走る台本と壁の台本を、アプリに通す。tick数は、指紋の筋書きと同じにする。3Dの絵の、向きの符号の誤りは、`run-drive` が拾う。
 - 手順 `selftest-plants`（`python3 tools/selftest_break.py --plant-only`）：全部の件の、壊す所が当たるかだけを、道具を回さずに見る（数秒）。当たらない件は、全部並べて2。
 - 守りのテスト `tests/test_verify.py`：ファイルから分野を引く所、表の手順とテストの語が実在すること、回す手順の決め方、落ちた手順の数え方、基点の選び方、変更したファイルをgitから読む所（一時のリポジトリで回す）。

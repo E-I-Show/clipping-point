@@ -89,6 +89,8 @@
 
 ### 後半
 
+前半の後のコード（主が確かめた）：`fixed` の値は `params.<鍵の名>` で入っている。段階の値は `digital_full_time`、`digital_return_time`、`digital_start`、`stick_dead`、`analog_counter_gain` などの名。ペダルの遊びは `params.pedal_dead`（`r_stick` のときの DEAD ZONE の値も、もう入っている）。`test_vehicle_handling.py` の世界には、`OPTIONS = tool_options()`（アシストON）が渡してある。
+
 | # | 決めたこと | 理由 |
 | --- | --- | --- |
 | 14 | `controls.step(params, state, frame, car, spec, surface_mu, steer_scale=1.0) -> Command`。`Command(steer, throttle, brake, rear_brake, shift, abs_active, tcs_active, counter)` | 細目7で、設計6.1の `options` は要らなくなった |

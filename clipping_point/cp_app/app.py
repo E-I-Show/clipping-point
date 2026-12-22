@@ -23,15 +23,17 @@ Pyxelの描画関数を呼ぶ所は、3つに分ける。背景と3Dは cp_app/r
   CP_SMOKE_TICKS=<回すtick数>                既定は120
   CP_SMOKE_DRIVER=flip|run                   flip：自前のループ（速い）。run：pyxel.run（本番と同じ経路）
   CP_SMOKE_SCRIPT=<台本（JSON）の絶対パス>    あれば、入力フレームを台本から作る。CP_SMOKE があるときだけ読む
+  CP_SMOKE_START=<開始の指定（JSONの文）>      あれば、その車、コース、走らせ方で始める（形は cp_core/options.py）。CP_SMOKE があるときだけ読む。
+                                             無ければ、アプリの既定（下の「開始の指定」）
 結果ファイルは全tickの後にだけ書く。終了コードが0でも、結果ファイルが無ければ回り切っていない。
-台本のパスが相対パス、ファイルが読めない、台本の形が違う、のどれでも、起動時に例外にする。
+台本のパスが相対パス、ファイルが読めない、台本か開始の指定の形が違う、のどれでも、起動時に例外にする。
 
 巡回の口（tools/tour.py が使う）。デスクトップ版で、環境変数 CP_TOUR があるときだけ動く。読む所と形は cp_app/tour.py。
   CP_TOUR、CP_TOUR_DIR、CP_TOUR_ONLY
 あれば、メインループへ入らずに、見本データで画面を描いて照らし、結果ファイルを書いて終わる。CP_SMOKE とは一緒に使えない。
 
 ブラウザ版で外から渡す値（tools/web_smoke.py が使う）。読む所と形は cp_app/web_bridge.py。
-  window.CP_PROBE = {ticks, warmup_ticks, script, trace_max}
+  window.CP_PROBE = {ticks, warmup_ticks, script, trace_max, start}
 あれば、決まったtickの後に、結果の1行と完了の合図をコンソールへ出す。
 値が無ければ普通に起動する。結果を出した後も終了しない（ブラウザ版では sys.exit と pyxel.quit を呼ばない）。
 trace_max が1以上のときだけ、入力の跡を取り（cp_app/input_trace.py）、更新のたびに tick の印（window.CP_PROBE_TICK）を置く。
@@ -50,7 +52,8 @@ trace_max が1以上のときだけ、入力の跡を取り（cp_app/input_trace
 保存。保存先は、起動時に main() が選ぶ（cp_app/storage_select.py）。ブラウザ版は localStorage（試し書きが通らなければメモリ）。
 デスクトップ版は、どの起動でも次の環境変数を読む。相対パスは、起動時に ValueError。
   CP_SAVE_DIR=<保存のファイルの置き場の絶対パス>   あればファイル、無ければメモリ（保存は残らない）
-起動時に、設定を読み込む（壊れた値の退避と、既定値での書き直しを含む）。段0では、設定を変える画面が無いので、保存はしない。
+起動時に main() が、定義データの後に、設定を読み込む（壊れた値の退避と、既定値での書き直しを含む。巡回の口でも読む）。3Dの場面と世界を作るより前
+（アシストのONとOFFが、開始の指定の既定に入るため）。設定を変える画面が、まだ無いので、保存はしない。
 知らせの1行（保存先を切り替えた、保存が読めない）は、仮の表示に出す。一度に出すのは、多くて1つ（保存先の切り替えが先）。
 保存の往復（cp_core/profile.py の selfcheck。名前空間 selfcheck）は、検証の口（CP_SMOKE、window.CP_PROBE）のときだけ回し、
 結果の storage に {backend, ok, notice, detail} を入れる。notice は、最後に組み立てた表示用の値から取る。
@@ -62,8 +65,10 @@ trace_max が1以上のときだけ、入力の跡を取り（cp_app/input_trace
 重ねている間、設定を読む保存の口の名前空間は pack_<名>（main の代わり）。保存の往復の名前空間（selfcheck）は、そのまま。
 結果の data に {tables, warnings, pack, namespace} を入れる。namespace は、設定を読んだ保存の口（SaveStore.namespace）から取る。
 
-世界（Sim）は、読み込んだ定義と、車とコースの id（CAR_ID、TRACK_ID。いまは、ここの定数）から作る。Pyxelを始める前に作る
-（無い id は、分かる文の例外で、ここで止まる）。仮の表示には、車の値（速度、ギア、回転数、位置、路面の種類）を2行で出す。
+開始の指定（車、コース、走らせ方。cp_core/options.py の StartSpec）。検証の口から渡されていれば、それ。無ければ、アプリの既定（default_start()）：
+車とコースは、ここの定数（CAR_ID、TRACK_ID）、アシストは保存した設定、調整項目の段階は定義データの既定、ペダルの割り当ては TRIGGER。
+main() が1度だけ決めて、世界と3Dの場面を、同じ1つの値から作る。結果の start には、世界が実際に使った値を入れる（start_report()）。
+世界（Sim）は、読み込んだ定義と、開始の指定から作る。Pyxelを始める前に作る（無い id は、分かる文の例外で、ここで止まる）。仮の表示には、車の値（速度、ギア、回転数、位置、路面の種類）を2行で出す。
 車の値は、世界の状態から、cp_core.flow の car_view() が作る（ここでは、小数を丸めない）。
 """
 import json
@@ -74,10 +79,11 @@ from dataclasses import dataclass
 
 import pyxel
 
-from cp_core import input_script, profile
+from cp_core import controls, input_script, profile
 from cp_core.fixed_loop import TICK_HZ, RenderGate
 from cp_core.flow import Flow, PlaceholderView, car_view
 from cp_core.input_frame import NEUTRAL, InputFrame, quantize
+from cp_core.options import PEDALS_TRIGGER, RunOptions, StartSpec, start_from_value
 from cp_core.sim import Sim
 from cp_core.storage import SaveStore
 from cp_ui.canvas import SCREEN_H, SCREEN_W, Canvas
@@ -96,20 +102,22 @@ FAST_FPS = 1000
 # 割り切り：世界の種は、いつも0。乱数を引く所が、まだ無い（AIのばらつきは段3）。
 # レースを作る段3で、レースの通し番号と設定から決める形に見直す。
 WORLD_SEED = 0
-# 割り切り：車とコースは、いつも、この id（車1台、仮の周回路1本）。選ぶ画面が、まだ無い。
-# 仮の選択の画面を作る段1の「仮の画面とタイムアタック、MT」の区切りで、選んだ id を渡す形に見直す。道具の既定（tools/input_reference.py）と、同じ値にする。
+# 割り切り：既定の車とコースは、いつも、この id（車1台、仮の周回路1本）。選ぶ画面が、まだ無い。
+# 仮の選択の画面を作る段1の「仮の画面とタイムアタック、MT」の区切りで、選んだ id を渡す形に見直す。道具の側の期待する値（tools/input_reference.py の
+# APP_CAR_ID、APP_TRACK_ID）と、同じ値にする。
 CAR_ID = "kazane"
 TRACK_ID = "test_loop"
 
 
 @dataclass(frozen=True)
 class RunConfig:
-    """画面なしで回すときの指定（結果ファイル、tick数、回す経路、台本）。"""
+    """画面なしで回すときの指定（結果ファイル、tick数、回す経路、台本、開始の指定）。"""
 
     result_path: str
     ticks: int
     driver: str
     script: input_script.InputScript | None = None  # 台本。無ければ、入力アダプタから読む
+    start: StartSpec | None = None  # 開始の指定。無ければ、アプリの既定
 
 
 def read_run_config(env) -> RunConfig | None:
@@ -132,14 +140,25 @@ def read_run_config(env) -> RunConfig | None:
             raise ValueError("CP_SMOKE_SCRIPT must be an absolute path (pyxel.init changes the working directory)")
         with open(script_path, encoding="utf-8") as f:
             script = input_script.parse(json.load(f))  # 読めない、形が違う、は起動時に例外
-    return RunConfig(result_path, ticks, driver, script)
+    start_text = env.get("CP_SMOKE_START", "")
+    start = start_from_value(json.loads(start_text)) if start_text else None  # 同じく、起動時に例外
+    return RunConfig(result_path, ticks, driver, script, start)
+
+
+def default_start(data, settings: profile.Settings) -> StartSpec:
+    """開始の指定が渡されていないときの、アプリの既定。data は、読み込んだ定義。settings は、保存した設定。
+
+    割り切り：アシストのほかは、いつも同じ値。調整項目の段階とペダルの割り当ては、まだ保存する項目に無い（段1の「操作設定と保存」の区切りで見直す）。
+    """
+    analog, digital = controls.preset_levels(data.entry("assists", controls.DEFAULT_SET))
+    return StartSpec(CAR_ID, TRACK_ID, RunOptions(assist=settings.assist, analog_levels=analog, digital_levels=digital, pedals=PEDALS_TRIGGER))
 
 
 class App:
     def __init__(
-        self, selected: storage_select.Selected, data, scene: render.Scene, run_config: RunConfig | None = None,
-        probe: web_bridge.Probe | None = None, js=None, boot_started_s: float | None = None, page_s: float | None = None,
-        data_s: float | None = None,
+        self, selected: storage_select.Selected, data, scene: render.Scene, start: StartSpec, store: SaveStore, loaded: profile.Loaded,
+        run_config: RunConfig | None = None, probe: web_bridge.Probe | None = None, js=None, boot_started_s: float | None = None,
+        page_s: float | None = None, data_s: float | None = None,
     ) -> None:
         self.run_config = run_config
         self.probe = probe  # ブラウザ版で外から渡された、回すtick数などの指定。無ければ None
@@ -156,14 +175,13 @@ class App:
         self.data_s = data_s
         # 読み込んだ定義（cp_core.datadefs の GameData）。読み込み検査は、main() で済んでいる。
         self.data = data
-        # 世界。読み込んだ定義と、車とコースの id から作る（定義は、世界が、ここで1度だけ引く）。無い id は、分かる文の例外で、ここで止まる。
-        self.sim = Sim(WORLD_SEED, data, CAR_ID, TRACK_ID)
-        # 保存。選んだ保存先（selected）から、設定を読み込む。壊れた値の退避と、既定値での書き直しは、読み込みの中で済む。
+        # 世界。読み込んだ定義と、開始の指定（車、コース、走らせ方）から作る（定義は、世界が、ここで1度だけ引く）。無い id は、分かる文の例外で、
+        # ここで止まる。ペダルの割り当ては、世界の持つ走らせ方から引く（read_frame()）。
+        self.sim = Sim(WORLD_SEED, data, start.car, start.track, start.options)
+        # 保存。設定は、main() が読み込んである（loaded）。壊れた値の退避と、既定値での書き直しは、読み込みの中で済んでいる。
         self.storage_name = selected.name  # 保存先の名。結果に入れる
-        # 設定を読む保存の口。名前空間は、読み込んだ定義から取る（試験用データを重ねている間は pack_<名>。ふだんの保存に触れない）。
-        self.store = SaveStore(selected.backend, data.save_namespace)
-        loaded = profile.load_settings(self.store)
-        self.settings = loaded.settings  # 設定。使う所（アシスト、視点、変速、音）は、段1の「操作補正とアシスト」の区切りから作る
+        self.store = store  # 設定を読んだ保存の口
+        self.settings = loaded.settings  # 設定。使う所は、いまは、アシストだけ（default_start()）。視点、変速、音は、作る区切りで足す
         # 知らせの1行。一度に出すのは、多くて1つ。保存先の切り替えを先にする。仮の表示に出す。
         self.notice = selected.notice or loaded.notice
         # 保存の往復は、検証の口のときだけ回す（名前空間 selfcheck。ふつうの鍵には触れない）。返るのは (通ったか, 失敗の理由)。
@@ -213,13 +231,15 @@ class App:
         if self.script is not None:
             self.script_reads += 1
             return self.script.frame_at(self.sim.tick)
-        return self.adapter.read(self.js is not None, self.triggers.read())
+        pedals = self.sim.options.pedals
+        direct = self.triggers.read() if pedals == PEDALS_TRIGGER else None  # 直読みは、トリガーで踏む割り当てのときだけ
+        return self.adapter.read(self.js is not None, direct, pedals)
 
     def input_report(self) -> dict:
         """結果に足す、入力の出どころと、読んだ回数。指定ではなく、実際に読んだ所を書く。
 
         adapter_reads は入力アダプタ、direct_reads は直読みを呼んだ回数。どちらも、台本のときは0、
-        入力アダプタから読むときは回したtickと同じになる（1 tickに1度）。
+        入力アダプタから読むときは回したtickと同じになる（1 tickに1度。直読みは、ペダルの割り当てが trigger のとき）。
         """
         adapter_reads = self.adapter.reads
         if self.script_reads and adapter_reads:
@@ -229,6 +249,11 @@ class App:
         else:
             source = "adapter" if adapter_reads else "none"
         return {"input_source": source, "adapter_reads": adapter_reads, "direct_reads": self.triggers.reads}
+
+    # --- 開始の指定 ---
+    def start_report(self) -> dict:
+        """結果に足す、世界が実際に使った、車、コース、走らせ方（開始の指定と同じ形）。渡された値を写さない（写すと、使っていなくても通る）。"""
+        return StartSpec(self.sim.car_id, self.sim.track_id, self.sim.options).as_value()
 
     # --- 保存 ---
     def storage_report(self) -> dict:
@@ -355,6 +380,7 @@ class App:
             "screen_diff": screen_diff,
             "perf": self.meter.report(),
             "driver": self.loop,  # 指定された経路ではなく、実際に入ったループ
+            "start": self.start_report(),
             **self.input_report(),
             "storage": self.storage_report(),
             "data": self.data_report(),
@@ -384,6 +410,7 @@ class App:
             "scene_stats": self.scene_stats(),
             "warmup_ticks": self.probe.warmup_ticks,
             "perf": self.meter.report(),
+            "start": self.start_report(),
             **self.input_report(),
             "storage": self.storage_report(),
             "data": self.data_report(),
@@ -422,12 +449,19 @@ def main() -> None:
     data_started_s = time.perf_counter()
     data = data_files.load(os.environ, js)
     data_s = time.perf_counter() - data_started_s  # 読むのと検査にかかった時間（結果の scene_stats の data_ms）
+    # 設定を読む保存の口。名前空間は、読み込んだ定義から取る（試験用データを重ねている間は pack_<名>。ふだんの保存に触れない）。
+    store = SaveStore(selected.backend, data.save_namespace)
+    loaded = profile.load_settings(store)
+    # 開始の指定。検証の口から渡されていれば、それ。無ければ、アプリの既定。世界と3Dの場面を、この1つの値から作る。
+    run_config, probe = read_run_config(os.environ), web_bridge.read_probe(js)
+    given = run_config.start if run_config is not None else probe.start if probe is not None else None
+    start = given if given is not None else default_start(data, loaded.settings)
     # 3Dの場面。ここでは、作るだけ（Pyxelの物は、Pyxelを始めた後に、アプリか、巡回の口が、build() で組む）。
-    scene = render.Scene(pyxel, data, CAR_ID, TRACK_ID)
+    scene = render.Scene(pyxel, data, start.car, start.track)
     # 巡回の口。デスクトップ版で、CP_TOUR があるときだけ。ブラウザ版では読まない。
     tour_config = tour.read_config(os.environ) if js is None else None
     if tour_config is not None:
         tour.run(pyxel, tour_config, scene)
         # pyxel.quit() は常に終了コード0で終わり、失敗を消すので使わない。
         sys.exit(0)
-    App(selected, data, scene, read_run_config(os.environ), web_bridge.read_probe(js), js, boot_started_s, page_s, data_s).run()
+    App(selected, data, scene, start, store, loaded, run_config, probe, js, boot_started_s, page_s, data_s).run()

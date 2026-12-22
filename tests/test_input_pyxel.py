@@ -3,6 +3,7 @@
 割り当ては、正本（docs/canon/planning.md）の操作の表と照らす。実物のPyxelで全部の名前が引けることは、
 道具 run（`python3 tools/run.py --realtime`）が見る。ブラウザ版での読み方は、道具 web-smoke の筋書き gamepad が見る。
 """
+import ast
 import math
 import re
 
@@ -12,6 +13,8 @@ from conftest import ROOT
 from cp_app import input_pyxel
 from cp_app.input_pyxel import AXIS_MAX, PyxelInput
 from cp_core.input_frame import BUTTONS, NEUTRAL, InputFrame
+from cp_core.options import PEDALS
+from test_screens import app_method, assigned_once
 
 CANON = ROOT / "docs" / "canon" / "planning.md"
 PAD = "GAMEPAD1_"
@@ -29,6 +32,7 @@ PAD_BUTTON_NAMES = tuple(
 )
 AXIS_NAMES = tuple(PAD + "AXIS_" + name for name in ("LEFTX", "LEFTY", "RIGHTX", "RIGHTY", "TRIGGERLEFT", "TRIGGERRIGHT"))
 STEER, TRIGGER_L, TRIGGER_R = PAD + "AXIS_LEFTX", PAD + "AXIS_TRIGGERLEFT", PAD + "AXIS_TRIGGERRIGHT"
+STICK_R = PAD + "AXIS_RIGHTY"  # 右スティックの上下。下が正
 # 正本の操作の表（操作: (キーボード, ゲームパッド・画面上パッド)）。
 CANON_ROWS = {
     "ステアリング": ("← →", "左スティック（十字キー左右も可）"),
@@ -103,8 +107,8 @@ class FakePyxel:
         return self.axes.get(self._key("btnv", key, extra), 0)
 
 
-def read(is_web=False, direct=None, **state) -> InputFrame:
-    return PyxelInput(FakePyxel(**state)).read(is_web, direct)
+def read(is_web=False, direct=None, pedals="trigger", **state) -> InputFrame:
+    return PyxelInput(FakePyxel(**state)).read(is_web, direct, pedals)
 
 
 # --- 割り当て ---
@@ -162,10 +166,10 @@ def test_input_pyxel_pressed_is_not_made_from_the_change_of_held():
     # 前のtickとの差からは作らない。押しっぱなしでも、btnp が偽なら立たない。
     fake = FakePyxel(down=["KEY_S"])
     adapter = PyxelInput(fake)
-    assert adapter.read(False, None) == InputFrame(held=frozenset({"shift_up"}))
-    assert adapter.read(False, None) == InputFrame(held=frozenset({"shift_up"}))
+    assert adapter.read(False, None, "trigger") == InputFrame(held=frozenset({"shift_up"}))
+    assert adapter.read(False, None, "trigger") == InputFrame(held=frozenset({"shift_up"}))
     fake.hit = {"KEY_S"}
-    assert adapter.read(False, None).pressed == {"shift_up"}
+    assert adapter.read(False, None, "trigger").pressed == {"shift_up"}
 
 
 # --- 舵の符号と丸め ---
@@ -212,7 +216,7 @@ def test_input_pyxel_web_direct_read_goes_to_the_analog_values_left_is_brake():
 def test_input_pyxel_web_direct_read_does_not_read_the_pyxel_triggers():
     # Pyxel経由は2値で届く。デジタル値へ入れると、アナログで踏んでいるのに、デジタル操作と見なされる。
     fake = FakePyxel(axes={TRIGGER_R: 32767, TRIGGER_L: 32767})
-    frame = PyxelInput(fake).read(True, (0.0, 0.3))
+    frame = PyxelInput(fake).read(True, (0.0, 0.3), "trigger")
     assert frame == InputFrame(throttle_analog=0.3)
     assert (frame.throttle_digital, frame.brake_digital) == (0, 0)
     assert [name for how, name in fake.calls if how == "btnv"] == [STEER]
@@ -236,13 +240,94 @@ def test_input_pyxel_direct_read_on_the_desktop_is_an_error():
         read(is_web=False, direct=(0.0, 0.0))
 
 
+# --- ペダルの割り当て（trigger、button、r_stick） × デスクトップ版とブラウザ版 ---
+# 読み方の全部。(ブラウザ版か, 直読みの結果, 割り当て) と、読む軸の集まり。直読みは trigger のときだけなので、ほかの割り当てでは、いつも None。
+AXES_READ = {
+    (False, None, "trigger"): {STEER, TRIGGER_L, TRIGGER_R},
+    (True, (0.2, 0.8), "trigger"): {STEER},
+    (True, None, "trigger"): {STEER, TRIGGER_L, TRIGGER_R},
+    (False, None, "button"): {STEER},
+    (True, None, "button"): {STEER},
+    (False, None, "r_stick"): {STEER, STICK_R},
+    (True, None, "r_stick"): {STEER, STICK_R},
+}
+WAYS = tuple(AXES_READ)
+
+
+@pytest.mark.parametrize("way", WAYS)
+def test_input_pyxel_each_assignment_reads_only_its_own_axes(way):
+    # 割り当てから外れた軸は、読まない。どの軸も、1 tickに1度だけ。
+    assert {pedals for _, _, pedals in WAYS} == set(PEDALS)
+    fake = FakePyxel(axes={name: 12345 for name in AXIS_NAMES})
+    PyxelInput(fake).read(*way)
+    assert sorted(name for how, name in fake.calls if how == "btnv") == sorted(AXES_READ[way])
+
+
+@pytest.mark.parametrize("is_web", [False, True])
+def test_input_pyxel_r_stick_up_is_the_throttle_and_down_is_the_brake(is_web):
+    # Pyxelの右スティックの上下の軸は、下が正。上（負）がアクセル、下（正）がブレーキ。どちらも、アナログ値。
+    def pedals(raw: int) -> tuple:
+        frame = read(is_web=is_web, pedals="r_stick", axes={STICK_R: raw})
+        assert (frame.throttle_digital, frame.brake_digital, frame.steer_analog) == (0, 0, 0.0)
+        return frame.throttle_analog, frame.brake_analog
+
+    assert pedals(-32767) == (1.0, 0.0) and pedals(32767) == (0.0, 1.0)
+    assert pedals(-16384) == (pytest.approx(16384 / 32767), 0.0) and pedals(8191) == (0.0, pytest.approx(8191 / 32767))
+    assert pedals(-32768) == (1.0, 0.0) and pedals(40000) == (0.0, 1.0)  # −1〜1を超えた分は、切る
+    assert pedals(-1) == (pytest.approx(1 / AXIS_MAX), 0.0)  # 遊びは入れない（操作補正に置く）
+    rest = read(is_web=is_web, pedals="r_stick")
+    assert rest == NEUTRAL and math.copysign(1.0, rest.throttle_analog) == math.copysign(1.0, rest.brake_analog) == 1.0
+
+
+@pytest.mark.parametrize("is_web", [False, True])
+@pytest.mark.parametrize("pedals", ["button", "r_stick"])
+def test_input_pyxel_triggers_do_nothing_when_the_pedals_are_somewhere_else(is_web, pedals):
+    # トリガーに触れても、アナログ値にも、デジタル値にも入らない（ブラウザ版の、2値で届くトリガーも）。
+    assert read(is_web=is_web, pedals=pedals, axes={TRIGGER_L: 32767, TRIGGER_R: 32767}) == NEUTRAL
+    # button のときは、右スティックも読まない。
+    stick = read(is_web=is_web, pedals=pedals, axes={STICK_R: -32767})
+    assert stick == (NEUTRAL if pedals == "button" else InputFrame(throttle_analog=1.0))
+
+
+@pytest.mark.parametrize("way", WAYS)
+def test_input_pyxel_keys_and_buttons_press_the_pedals_in_every_assignment(way):
+    # 正本の操作の表：Z と A がアクセル、X と B がブレーキ。どの割り当てでも、デジタル値に入る。舵と、ほかのボタンも、変わらない。
+    is_web, direct, pedals = way
+    direct = None if direct is None else (0.0, 0.0)
+    for key in ONE_KEY:
+        assert read(is_web, direct, pedals, down=[key], hit=[key]) == read(down=[key], hit=[key]), key
+    assert read(is_web, direct, pedals, axes={STEER: -32767}).steer_analog == 1.0
+
+
+@pytest.mark.parametrize("pedals", ["button", "r_stick"])
+def test_input_pyxel_direct_values_with_another_assignment_are_an_error(pedals):
+    # 直読みは、trigger のときだけ呼ぶ（呼ぶかは、アプリが決める）。ほかの割り当てで渡すのは、呼ぶ側の誤り。
+    with pytest.raises(ValueError):
+        read(is_web=True, direct=(0.0, 0.0), pedals=pedals)
+
+
+@pytest.mark.parametrize("pedals", ["", "TRIGGER", "stick", None, 0])
+def test_input_pyxel_unknown_assignment_is_an_error(pedals):
+    with pytest.raises(ValueError):
+        read(pedals=pedals)
+
+
+def test_input_pyxel_app_reads_the_browser_triggers_only_for_the_trigger_assignment():
+    # 守りのテスト。直読みを呼ぶのは、割り当てが trigger のときだけ。割り当ては、世界の持つ走らせ方から引いて、入力アダプタへ、そのまま渡す。
+    read_frame = app_method("read_frame")
+    assert [ast.unparse(node.value) for node in assigned_once(read_frame, "pedals")] == ["self.sim.options.pedals"]
+    assert [ast.unparse(node.value) for node in assigned_once(read_frame, "direct")] == ["self.triggers.read() if pedals == PEDALS_TRIGGER else None"]
+    reads = [call for call in ast.walk(read_frame) if isinstance(call, ast.Call) and ast.unparse(call.func) == "self.adapter.read"]
+    assert len(reads) == 1 and [ast.unparse(arg) for arg in reads[0].args] == ["self.js is not None", "direct", "pedals"]
+
+
 # --- 読み方 ---
 def test_input_pyxel_never_reads_an_axis_with_btn_or_a_button_with_btnv():
-    # 偽の pyxel は、取り違えると例外を出す。3通りのどれでも、最後まで読めること。
+    # 偽の pyxel は、取り違えると例外を出す。どの読み方でも、最後まで読めること。
     everything = dict(down=list(ONE_KEY), hit=list(ONE_KEY), axes={name: 12345 for name in AXIS_NAMES})
-    for is_web, direct in ((False, None), (True, None), (True, (0.2, 0.8))):
+    for is_web, direct, pedals in WAYS:
         fake = FakePyxel(**everything)
-        PyxelInput(fake).read(is_web, direct)
+        PyxelInput(fake).read(is_web, direct, pedals)
         assert all(("_AXIS_" in name) == (how == "btnv") for how, name in fake.calls)
 
 
@@ -257,7 +342,7 @@ def test_input_pyxel_fake_raises_on_the_wrong_key_kind():
 def test_input_pyxel_reads_each_key_once_per_tick():
     fake = FakePyxel()
     adapter = PyxelInput(fake)
-    adapter.read(False, None)
+    adapter.read(False, None, "trigger")
     for how in ("btn", "btnp"):
         names = [name for called, name in fake.calls if called == how]
         assert sorted(names) == sorted(ONE_KEY)  # 2つの値に入るキー（矢印の左右、Z など）も、1度だけ
@@ -268,18 +353,18 @@ def test_input_pyxel_counts_its_reads():
     adapter = PyxelInput(FakePyxel())
     assert adapter.reads == 0
     for expected in (1, 2, 3):
-        adapter.read(False, None)
+        adapter.read(False, None, "trigger")
         assert adapter.reads == expected
 
 
 def test_input_pyxel_constant_names_are_real_pyxel_names():
-    used = {input_pyxel.STEER_AXIS, input_pyxel.THROTTLE_AXIS, input_pyxel.BRAKE_AXIS, *ONE_KEY}
+    used = {input_pyxel.STEER_AXIS, input_pyxel.THROTTLE_AXIS, input_pyxel.BRAKE_AXIS, input_pyxel.PEDAL_STICK_AXIS, *ONE_KEY}
     assert used <= {*KEY_NAMES, *PAD_BUTTON_NAMES, *AXIS_NAMES}
-    assert (input_pyxel.STEER_AXIS, input_pyxel.THROTTLE_AXIS, input_pyxel.BRAKE_AXIS) == (STEER, TRIGGER_R, TRIGGER_L)
+    assert (input_pyxel.STEER_AXIS, input_pyxel.THROTTLE_AXIS, input_pyxel.BRAKE_AXIS, input_pyxel.PEDAL_STICK_AXIS) == (STEER, TRIGGER_R, TRIGGER_L, STICK_R)
     assert all(re.fullmatch(r"[A-Z0-9_]+", name) for name in used)
 
 
-@pytest.mark.parametrize("name", [*ONE_KEY, STEER, TRIGGER_L, TRIGGER_R])
+@pytest.mark.parametrize("name", [*ONE_KEY, STEER, TRIGGER_L, TRIGGER_R, STICK_R])
 def test_input_pyxel_missing_constant_fails_when_the_adapter_is_made(name):
     # 起動時に、全部の名前を引く。押されるまで分からない形にしない。
     with pytest.raises(AttributeError):

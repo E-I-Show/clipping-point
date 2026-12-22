@@ -8,6 +8,7 @@ paths:
   - "tests/test_screens.py"
   - "tests/test_ui_check.py"
   - "tests/test_fixtures.py"
+  - "tests/test_digits.py"
   - "tests/test_screen_tools.py"
 ---
 
@@ -28,7 +29,8 @@ paths:
 - 仮の表示の知らせの1行：`PlaceholderView.notice` は省けない項目（無ければ空の文字列。渡し忘れると、作る時に落ちる）。空でないときだけ、囲み `notice` を作って1行で出す（収まるのは78字まで）。文は `cp_core/storage.py` の `NOTICES` に置く（決まりは `.claude/rules/save.md`）。
 - 仮の表示の車の値の2行：`PlaceholderView.car`（`CarView`。省けない）。値は、整数と文字列だけ（速度は km/h の整数、位置は 0.1 m 刻みの整数、後退のギアは −1）。世界から作るのは `cp_core/flow.py` の `car_view()`。描く側で、小数を丸めない。
 - 仮の表示の処理時間の2行：`PlaceholderView.perf`（`PerfView`。省けない）。値は、0.1 刻みの整数か None（測れていない。「-」と出す）。作るのは `cp_app/perf.py` の `view_of()`（桁いっぱいで頭打ち。桁は `screens.py` の `MS_DIGITS` など）。
-- 仮の表示は、3Dの絵の上に重ねる。上の帯と下の帯に分け、画面の中ほどを隠さない。文字の後ろに、囲みごとに、暗い矩形を敷く。色の番号は、役割の名（`cp_core/palette.py`）で引く。
+- 仮の表示は、3Dの絵の上に重ねる。上の帯と下の帯に分け、画面の中ほどを隠さない。空けておくのは、y が44〜170の全幅と、170〜190の真ん中（x が68〜252）。下の帯の両肩だけが、170まで上がってよい。許した囲みは、いまは右の `speed` だけ（名と範囲は、`tests/test_screens.py` の `SHOULDERS`）。文字の後ろに、囲みごとに、暗い矩形を敷く。色の番号は、役割の名（`cp_core/palette.py`）で引く。
+- 大きい数字（速度とギア。囲み `speed`）は、`cp_ui/digits.py` の `big_text()` で、矩形として描く。字は0〜9、R、N、-（無い字は `ValueError`）。右にそろえるときは `big_text_width()`。値は、車の値の1行目と同じ。
 - `cp_app/canvas_pyxel.py` と `cp_app/tour.py` は pyxel をimportしない。描く先とPyxelは引数で受ける。
 
 ## 値を読む口
@@ -47,7 +49,7 @@ paths:
 
 ## テストと道具
 
-- テスト：`test_canvas.py`（命令、囲み、文字の大きさ、ずらし）、`test_ui_check.py`（6種類、端に接する矩形、入れ子）、`test_screens.py` と `test_fixtures.py`（全画面×全変種が、はみ出し無し。突き合わせ）。
+- テスト：`test_canvas.py`（命令、囲み、文字の大きさ、ずらし）、`test_digits.py`（点の表、幅、無い字）、`test_ui_check.py`（6種類、端に接する矩形、入れ子）、`test_screens.py` と `test_fixtures.py`（全画面×全変種が、はみ出し無し。突き合わせ）。
 - 突き合わせ：ロジックの画面の名、`SCREENS` の鍵、見本データのある画面が、同じ集まり。
 - 守りのテスト（`tests/test_screens.py` の `test_screens_app_…`。`app.py` のソースを読む。道具からは見えない配線）：仮の表示へ、世界へ渡したのと同じ入力フレーム、知らせ（結果の知らせも、表示用の値から取る。道具では、筋書き `storage_blocked` でしか落ちない）、進めている世界の車の値（`car_view(self.sim)`）、処理時間の輪の値（`view_of()`）が、渡っていること。段1で、入力で画面を進める巡回に置き換える。
 - 走る台本と壁の台本の全tickで、仮の表示を組み立てられること（後退、芝、壁）は、`tests/test_screens.py` と `tests/test_flow.py`、道具の `run-drive` と `run-wall` が見る。

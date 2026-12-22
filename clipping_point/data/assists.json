@@ -1,25 +1,107 @@
 {
   "_notes": {
-    "assists": "仮の値：操作補正の最小版（段0 区切り9）の、仮の1組。項目は、舵の上限の式の係数、切る速さ、後退の条件だけ。使う項目の id は default（cp_core/controls.py の DEFAULT_SET）。調整項目の段階ごとの値と、既定の組は、段1の「操作補正とアシスト」の区切りで作り替える。",
-    "steer": "仮の値：limit_ka と limit_km は、舵の上限の式の係数（設計の SPEED LOCK の、既定の段階。アナログ操作は段階3、デジタル操作は段階4）。full_time_s は、舵の上限いっぱいを動く時間（設計の STEER SPEED の、既定の段階。アナログ操作は全域0.09秒、デジタル操作は上限に達する0.32秒）。limit_mu_min は、式に入れる、路面の摩擦係数の下限。limit_min_speed_m_s 未満の車速では、車の最大舵角をそのまま使う。合わせるのは、段1の「操作補正とアシスト」の区切りと、試走。",
-    "reverse": "仮の値：設計の、後退の決め（毎秒0.5 m未満で、ブレーキを0.5秒）。pedal_press_min は、ペダルを「押している」と見る線（遊びの除去を入れていないので、戻りが0にならないトリガーのために置いた）。試作には、後退へ入る経路が無く、実機では確かめていない。合わせるのは、段1の「操作補正とアシスト」の区切りと、試走。"
+    "assists": "仮の値：操作補正とアシストの値の1組。使う項目の id は default（cp_core/controls.py の DEFAULT_SET）。items は調整項目8つの段階1〜5の値、presets は既定の段階、fixed は画面に出さない固定の値、reverse は後退の条件。値は、実装設計の「調整項目」の表と、設計時の試作（spikes/assist）と、段1の設計の6章から。合わせる時は、2回目の試走と、段4。",
+    "items": "仮の値：label は画面に出す項目の名、low と high は段階1と段階5の側の言葉。並びは、どれも段階1〜5の順。値は、実装設計の「調整項目」の表から（counter だけは、段1の設計の6.2の表）。合わせる時は、2回目の試走と、段4。",
+    "items_steer": "仮の値：steer_curve の analog_k は応答カーブ y = x + k (x^3 - x) の k、digital_start は押し始めの速さ（平均に対する倍）。steer_speed は、舵の上限いっぱいを動く秒数（アナログ操作、デジタル操作の押したときと離したとき）。speed_lock は、舵の上限の式の係数 ka と、余裕の係数 km。digital_start の、既定（段階4）のほかの段階は、試作でも確かめていない。合わせる時は、2回目の試走と、段4。",
+    "items_counter": "仮の値：カウンターの緩和の強さ gain（段階1は OFF で0）、余裕 margin（最大グリップの滑り角に掛ける）、切る速さの倍率 rate。段1の設計の6.2の、場面の計算で決めた。強さは、中途半端（0.6）だと、何もしないより悪くなったので、段階2から上は、どれも1。合わせる時は、2回目の試走と、段4。",
+    "items_pedals": "仮の値：throttle_curve と brake_curve は、応答カーブの k。pedal_speed は、デジタル操作のペダルを、踏み切る秒数と、戻し切る秒数。dead_zone の dead は、スティックの遊び（ペダルを右スティックに割り当てたときは、ペダルにも使う）。合わせる時は、2回目の試走と、段4。",
+    "presets": "仮の値：既定の段階。実装設計の「調整項目」の表から。その扱いで意味の無い項目（アナログ操作の pedal_speed、デジタル操作の throttle_curve、brake_curve、dead_zone）は3で、読まない。同じ値を、道具の側（tools/input_reference.py）にも置いてある（アプリの既定を照らすため）。合わせる時は、2回目の試走と、段4。",
+    "fixed_steer": "仮の値：limit_mu_min は、舵の上限の式に入れる、路面の摩擦係数の下限。limit_min_speed_m_s 未満の車速では、車の最大舵角をそのまま使う。steer_full は、スティックの、ここから上は全倒しとする線。digital_ramp は、デジタル操作の、押し始めから全速までの長さ（digital_full_s に対する割合）。steer_rate_max_rad_s は、舵の速さの上限（標準）。試作の固定の値と、実装設計の「ステアリングの補正」から。合わせる時は、2回目の試走と、段4。",
+    "fixed_counter": "仮の値：counter_slide_from と counter_slide_to は、滑りの強さが0から1になる、後軸の滑り（最大グリップの滑りに対する倍）。counter_slip_min_rad は、車体の滑り角の下限（3度）。counter_min_speed_m_s は、速さの下限。counter_hold_s は、緩和の戻しの時定数。counter_off は、緩和の強さを0にする線。試作の固定の値から（counter_off は、段1の設計の6.2）。合わせる時は、2回目の試走と、段4。",
+    "fixed_pedals": "仮の値：pedal_dead はペダルの遊び、pedal_full は、ここから上は全踏みとする線、pedal_analog_s は、アナログ操作の踏む速さ（全域の秒数。値の飛びを除くだけ）。試作の固定の値から。合わせる時は、2回目の試走と、段4。",
+    "fixed_assist": "仮の値：アシストの、輪ごとの力の使用率の許容。slip_from と slip_to は、許容を下げ始める横の使用率と、下げ切る横の使用率。brake_target と brake_target_turning は、前輪の制動の許容（直進と、横の使用率1）。rear_brake_target_low は、後輪の制動の許容の下端。drive_target は、駆動の許容（直進）、drive_target_low_rear と drive_target_low_front は、後軸と前軸の下端。…_recover_per_s は、上限を1へ戻す速さ（毎秒）、…_cap_min は、上限の下限。drive_side_from_m_s と drive_side_to_m_s は、駆動の許容を、横の使用率で下げ始める速さと、下げ切る速さ（止まりかけで働かせない。走り出せなくなるため）。試作の固定の値と、段1の設計の6.5から。合わせる時は、2回目の試走と、段4。",
+    "fixed_coast": "仮の値：エンジンブレーキの抑え。coast_throttle は、アクセルの下限（0なら切れる）。coast_from と coast_to は、抑えを効かせ始める後輪の横の使用率と、いっぱいに効く横の使用率。coast_min_speed_m_s は、速さの下限。試作の固定の値から。入れるかどうかは、段1の「運転役と drive」の区切りの周回で決める。合わせる時は、2回目の試走と、段4。",
+    "reverse": "仮の値：設計の、後退の決め（毎秒0.5 m未満で、ブレーキを0.5秒）。pedal_press_min は、ペダルを「押している」と見る線（戻りが0にならないトリガーのために置いた）。試作には、後退へ入る経路が無く、実機では確かめていない。合わせる時は、2回目の試走と、段4。"
   },
   "assists": [
     {
       "id": "default",
-      "steer": {
-        "limit_mu_min": 0.5,
-        "limit_min_speed_m_s": 1.0,
+      "items": {
+        "steer_curve": {
+          "label": "STEER CURVE", "low": "LINEAR", "high": "SOFT",
+          "analog_k": [0.0, 0.2, 0.4, 0.6, 0.8],
+          "digital_start": [1.0, 0.7, 0.5, 0.35, 0.2]
+        },
+        "steer_speed": {
+          "label": "STEER SPEED", "low": "SLOW", "high": "FAST",
+          "analog_full_s": [0.16, 0.12, 0.09, 0.07, 0.05],
+          "digital_full_s": [0.5, 0.4, 0.32, 0.25, 0.19],
+          "digital_return_s": [0.32, 0.26, 0.21, 0.17, 0.13]
+        },
+        "speed_lock": {
+          "label": "SPEED LOCK", "low": "WIDE", "high": "TIGHT",
+          "ka": [1.25, 1.1, 1.0, 0.92, 0.85],
+          "km": [0.5, 0.3, 0.2, 0.12, 0.08]
+        },
+        "counter": {
+          "label": "COUNTER", "low": "OFF", "high": "STRONG",
+          "gain": [0.0, 1.0, 1.0, 1.0, 1.0],
+          "margin": [0.0, 0.05, 0.15, 0.3, 0.5],
+          "rate": [1.0, 1.7, 2.0, 2.5, 3.0]
+        },
+        "throttle_curve": {
+          "label": "THROTTLE CURVE", "low": "LINEAR", "high": "SOFT",
+          "k": [0.0, 0.2, 0.4, 0.6, 0.8]
+        },
+        "brake_curve": {
+          "label": "BRAKE CURVE", "low": "LINEAR", "high": "SOFT",
+          "k": [0.0, 0.2, 0.4, 0.6, 0.8]
+        },
+        "pedal_speed": {
+          "label": "PEDAL SPEED", "low": "SLOW", "high": "FAST",
+          "throttle_press_s": [0.5, 0.38, 0.28, 0.2, 0.12],
+          "throttle_release_s": [0.2, 0.16, 0.12, 0.09, 0.06],
+          "brake_press_s": [0.32, 0.24, 0.18, 0.13, 0.08],
+          "brake_release_s": [0.16, 0.13, 0.1, 0.08, 0.05]
+        },
+        "dead_zone": {
+          "label": "DEAD ZONE", "low": "SMALL", "high": "LARGE",
+          "dead": [0.03, 0.06, 0.1, 0.15, 0.2]
+        }
+      },
+      "presets": {
         "analog": {
-          "limit_ka": 1.0,
-          "limit_km": 0.2,
-          "full_time_s": 0.09
+          "steer_curve": 3, "steer_speed": 3, "speed_lock": 3, "counter": 3,
+          "throttle_curve": 2, "brake_curve": 2, "pedal_speed": 3, "dead_zone": 3
         },
         "digital": {
-          "limit_ka": 0.92,
-          "limit_km": 0.12,
-          "full_time_s": 0.32
+          "steer_curve": 4, "steer_speed": 3, "speed_lock": 4, "counter": 3,
+          "throttle_curve": 3, "brake_curve": 3, "pedal_speed": 3, "dead_zone": 3
         }
+      },
+      "fixed": {
+        "limit_mu_min": 0.5,
+        "limit_min_speed_m_s": 1.0,
+        "steer_full": 0.97,
+        "digital_ramp": 0.6,
+        "steer_rate_max_rad_s": 1.0,
+        "counter_slide_from": 0.95,
+        "counter_slide_to": 1.35,
+        "counter_slip_min_rad": 0.05235987755982988,
+        "counter_min_speed_m_s": 5.0,
+        "counter_hold_s": 0.3,
+        "counter_off": 0.02,
+        "pedal_dead": 0.04,
+        "pedal_full": 0.97,
+        "pedal_analog_s": 0.06,
+        "slip_from": 0.55,
+        "slip_to": 1.05,
+        "brake_target": 0.97,
+        "brake_target_turning": 0.8,
+        "rear_brake_target_low": 0.15,
+        "brake_recover_per_s": 4.0,
+        "brake_cap_min": 0.05,
+        "drive_target": 0.97,
+        "drive_target_low_rear": 0.3,
+        "drive_target_low_front": 0.55,
+        "drive_recover_per_s": 1.6,
+        "drive_cap_min": 0.06,
+        "drive_side_from_m_s": 1.0,
+        "drive_side_to_m_s": 4.0,
+        "coast_throttle": 0.12,
+        "coast_from": 0.6,
+        "coast_to": 0.95,
+        "coast_min_speed_m_s": 8.0
       },
       "reverse": {
         "stop_speed_m_s": 0.5,

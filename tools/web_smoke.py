@@ -46,6 +46,9 @@
            3Dの絵の確かめ7つ（車が、コーナーの中まで走った所。向きは約2.37 rad、z は約78 m。向きの符号の誤りと、反転の付け忘れを拾う）。
            画面の絵は out/web_smoke/drive.png（目で見る）。
 script、gamepad、storage_blocked は、処理時間と回数の線を見ない（見るのは probe と drive）。慣らしは0。
+開始の指定（車、コース、走らせ方）：probe、script、gamepad、drive は、window.CP_PROBE の start で渡し、世界が実際に使った値（結果の start）が、
+渡した値と同じことを見る（確かめの名は sim_ids）。storage_blocked は、渡さずに開き、アプリの既定（tools/input_reference.py の app_start()）と
+同じことを見る。shipped は、検証の口が無いので、見ない。
 毎秒の回数の判定（probe と drive。中身は tools/frame_rate.py）：
   コンテナのブラウザは、画面の更新を抜かすことがあり（環境の抜け）、その分だけ、実描画の回数が減る。アプリが draw() の呼び出しごとに残した
   値（結果の perf の cycles）から、アプリの間引きの判断が決まりと1回も違わないこと（gate_mismatch）、間引きへ渡した時刻が正しいこと
@@ -120,6 +123,8 @@ DRIVE_SCENARIO = "drive_900"  # 走行の場面の筋書きが使う、指紋の
 # 保存の往復が残す値の、localStorage での鍵（clippingpoint/selfcheck.settings）と、ふつうの保存の鍵の頭（clippingpoint/main.）。
 SELFCHECK_STORAGE_KEY = f"{storage_web.PREFIX}{profile.SELFCHECK_NAMESPACE}{storage.NAMESPACE_SEPARATOR}{profile.SETTINGS_KEY}"
 MAIN_STORAGE_PREFIX = f"{storage_web.PREFIX}{storage.DEFAULT_NAMESPACE}{storage.NAMESPACE_SEPARATOR}"
+# 開始の指定（車、コース、走らせ方）。検証の口を通す筋書きは、これを渡して開く（drive は、指紋の筋書きの値）。渡さないのは、shipped と storage_blocked。
+START = input_reference.tool_start()
 MIN_MEASURED_TICKS = 60  # 慣らしの後に測るtick数の下限。これより短いと、毎秒の回数が1回の揺れで線を外れる
 PAD_PLAN_NAME = "CP_FAKE_PAD_PLAN"  # 偽のコントローラーの予定を置く、window の値の名前（fake_gamepad.js と同じ）
 PAD_LOG = re.compile(r"CP_FAKE_PAD stage=(\d+) tick=(\d+)")  # 偽のコントローラーが、予定の区間へ入るたびにコンソールへ出す行
@@ -277,6 +282,12 @@ def summary_check(name: str, got, want, tolerance: int, periods: dict, label: st
     return name, not lines, f"世界の要約が{label}と違う（ブラウザ版 {got}、{label} {want}）：{'。'.join(lines)}"
 
 
+def start_check(result: dict, want) -> tuple:
+    """世界が実際に使った車、コース、走らせ方（結果の start）が、期待する値と同じか。want は、渡した開始の指定（渡さない筋書きでは、アプリの既定）。"""
+    problem = input_reference.start_problem(result, want)
+    return "sim_ids", not problem, problem
+
+
 def summary_fields_without_rule(*summaries) -> list:
     """世界の要約の項目のうち、比べ方の表（cp_core/sim.py）に無い名。あれば、筋書きは、見ずに通さず、回り切れない（2）にする。"""
     return input_reference.unknown_summary_fields(*summaries)
@@ -344,6 +355,7 @@ def judge_probe(
             perf.get("updates") == ticks - warmup_ticks,
             f"測ったtickが {perf.get('updates')}（慣らしの {warmup_ticks} を除いて {ticks - warmup_ticks} のはず）",
         ),
+        start_check(result, START),
         summary_check("sim", result.get("sim"), desktop_sim, budgets["web_summary_tolerance"], periods, "デスクトップ版"),
         # 保存。アプリの申告（保存先の名、往復が通ったか、知らせ）と、道具が自分で読んだ localStorage の値。
         *storage_checks(result, storage_select.BACKEND_WEB, ""),
@@ -385,8 +397,9 @@ def judge_drive(
             perf.get("updates") == ticks - warmup_ticks,
             f"測ったtickが {perf.get('updates')}（慣らしの {warmup_ticks} を除いて {ticks - warmup_ticks} のはず）",
         ),
+        start_check(result, scenario.start),
         summary_check("sim", sim, desktop_sim, tolerance, periods, "デスクトップ版"),
-        summary_check("sim_reference", sim, input_reference.sim_summary(script, ticks), tolerance, periods, "参照"),
+        summary_check("sim_reference", sim, input_reference.sim_summary(script, ticks, start=scenario.start), tolerance, periods, "参照"),
         # 走行の下限。車が、実際に走っていること（台本が渡っていない、世界へ届いていない、を拾う）。
         ("floor", not below, "。".join(below)),
         # 3Dの絵。車は、コーナーの中まで走っている（向きが、0、π/2、π から離れ、z が0でない）。
@@ -441,8 +454,11 @@ def stored_value_checks(page: dict) -> list:
 
 
 def judge_storage_blocked(page: dict, html_sha256: str, result: dict, ticks: int) -> list:
-    """localStorage に触れると例外になるようにして開く筋書きの確かめ。保存先は、メモリへ切り替わっているはず。"""
-    return page_checks(page, html_sha256) + input_checks(result, ticks, "adapter") + storage_checks(
+    """localStorage に触れると例外になるようにして開く筋書きの確かめ。保存先は、メモリへ切り替わっているはず。
+
+    開始の指定を渡さずに開くので、世界は、アプリの既定で回っているはず（ブラウザ版で、既定の道を照らすのは、この筋書きだけ）。
+    """
+    return page_checks(page, html_sha256) + input_checks(result, ticks, "adapter") + [start_check(result, input_reference.app_start())] + storage_checks(
         result, storage_select.BACKEND_MEMORY, storage.NOTICE_MEMORY_FALLBACK
     )
 
@@ -505,12 +521,13 @@ def judge_script(page: dict, html_sha256: str, result: dict, desktop_sim, script
     periods は、折り返して比べる項目の、1周の長さ（無ければ、道具の既定の世界から引く）。
     """
     periods = input_reference.summary_periods() if periods is None else periods
-    want_sim, want_rows = input_reference.sim_summary(script, ticks), input_reference.quantized_rows(script, ticks)
+    want_sim, want_rows = input_reference.sim_summary(script, ticks, start=START), input_reference.quantized_rows(script, ticks)
     rows, why = read_trace(result, ticks)
     bad_tick = None if rows is None else first_difference(rows, want_rows)
     detail = "" if rows is None or bad_tick is None else f"tick {bad_tick} が {rows[bad_tick]}（台本は {want_rows[bad_tick]}。並びは {QUANTIZED_FIELDS}）"
     sim = result.get("sim")
     return page_checks(page, html_sha256) + input_checks(result, ticks, "script") + [
+        start_check(result, START),
         summary_check("sim", sim, desktop_sim, tolerance, periods, "デスクトップ版"),
         summary_check("sim_reference", sim, want_sim, tolerance, periods, "参照"),
         repeat_check(sim, again_sim),
@@ -570,6 +587,7 @@ def judge_gamepad(page: dict, html_sha256: str, result: dict, stage_ticks: int, 
     sim_tick, sim_digest = (sim.get("tick"), sim.get("input_digest")) if isinstance(sim, dict) else (None, None)
     want_digest = None if rows is None else input_reference.digest_of(rows)
     checks = page_checks(page, html_sha256) + input_checks(result, ticks, "adapter") + [
+        start_check(result, START),
         ("pad_plan", log == want_log, f"偽のコントローラーが、予定の区間を境目のtickで通っていない（通った跡 {log}。tick の印が置かれていない、など）"),
         ("trace_complete", rows is not None, f"入力の跡が使えない（{why}）"),
         (
@@ -616,11 +634,12 @@ def probe_script(value: dict) -> str:
 def pad_init_script(stage_ticks: int, trace_max: int) -> str:
     """偽のコントローラーの筋書きで差し込むスクリプト。予定を置く1行、fake_gamepad.js の中身、外から渡す値を置く1行。"""
     plan_line = f"window.{PAD_PLAN_NAME} = {json.dumps(pad_plan(stage_ticks))};"
-    return "\n".join([plan_line, FAKE_PAD_JS.read_text(encoding="utf-8"), probe_script({"ticks": pad_ticks(stage_ticks), "trace_max": trace_max})])
+    probe_line = probe_script({"ticks": pad_ticks(stage_ticks), "trace_max": trace_max, "start": START.as_value()})
+    return "\n".join([plan_line, FAKE_PAD_JS.read_text(encoding="utf-8"), probe_line])
 
 
 def blocked_init_script(ticks: int) -> str:
-    """保存先に触れると例外になる筋書きで差し込むスクリプト。block_storage.js の中身と、外から渡す値を置く1行。"""
+    """保存先に触れると例外になる筋書きで差し込むスクリプト。block_storage.js の中身と、外から渡す値を置く1行（開始の指定は、渡さない）。"""
     return "\n".join([BLOCK_STORAGE_JS.read_text(encoding="utf-8"), probe_script({"ticks": ticks})])
 
 
@@ -669,10 +688,10 @@ def desktop_reference(name: str, ticks: int, script_path=None):
     return None if data is None else data["sim"]
 
 
-def desktop_result(name: str, ticks: int, script_path=None):
-    """デスクトップ版を同じtick数だけ画面なしで回し、結果の全部（辞書）を返す。取れなければ None。script_path があれば、その台本を渡す。"""
+def desktop_result(name: str, ticks: int, script_path=None, start=START):
+    """デスクトップ版を、同じ開始の指定と、同じtick数で、画面なしで回し、結果の全部（辞書）を返す。取れなければ None。script_path があれば、その台本を渡す。"""
     result_path = WORK / f"desktop_{name}.json"
-    env = child_env(CP_SMOKE=result_path, CP_SMOKE_TICKS=ticks, CP_SMOKE_DRIVER="flip")
+    env = child_env(CP_SMOKE=result_path, CP_SMOKE_TICKS=ticks, CP_SMOKE_DRIVER="flip", CP_SMOKE_START=json.dumps(start.as_value()))
     if script_path is not None:
         env["CP_SMOKE_SCRIPT"] = str(script_path)
     code, out, err = run([sys.executable, APP / "main.py"], timeout=60 + ticks / 20, env=env, cwd=WORK)
@@ -740,7 +759,7 @@ def scenario_probe(args, budgets: dict, html_sha256: str, context: dict) -> tupl
 def open_probe(page_name: str, args, budgets: dict, html_sha256: str, context: dict, desktop_sim: dict) -> tuple:
     """筋書き probe を1度開いて確かめる。返すのは (確かめ, 結果, 値の並び, 回り切れない理由)。"""
     warmup_ticks = budgets["web_probe_warmup_ticks"]
-    init_script = probe_script({"ticks": args.ticks, "warmup_ticks": warmup_ticks})
+    init_script = probe_script({"ticks": args.ticks, "warmup_ticks": warmup_ticks, "start": START.as_value()})
     # 終わった後の localStorage の中身（鍵の頭が合うもの）を、ブラウザの実行役に読ませる。道具が、保存の往復の値を自分で照らす。
     page, result, checks, reason = open_with_probe(page_name, args.timeout, init_script, html_sha256, ("--local-storage", storage_web.PREFIX))
     if result is None:
@@ -776,7 +795,7 @@ def scenario_script(args, budgets: dict, html_sha256: str, context: dict) -> tup
     desktop_sim = desktop_reference("script", ticks, input_reference.SMOKE_SCRIPT)
     if desktop_sim is None:
         return None, [], "no_desktop_reference"
-    init_script = probe_script({"ticks": ticks, "script": script_value, "trace_max": budgets["web_input_trace_max"]})
+    init_script = probe_script({"ticks": ticks, "script": script_value, "trace_max": budgets["web_input_trace_max"], "start": START.as_value()})
     page, result, checks, reason = open_with_probe("script", args.timeout, init_script, html_sha256)
     if result is None:
         return checks, [], reason
@@ -834,7 +853,7 @@ def scenario_drive(args, budgets: dict, html_sha256: str, context: dict) -> tupl
     """走行の場面。走る台本を渡して開き、処理時間と回数の線と、3Dの絵を見る。台本と筋書きは、main() が先に読んで検査したもの。
     環境の抜けで、毎秒の回数だけが外れたら、測り直す（measure()）。"""
     scenario = context["drive_scenario"]
-    desktop = desktop_result("drive", scenario.ticks, scenario.script)
+    desktop = desktop_result("drive", scenario.ticks, scenario.script, scenario.start)
     if desktop is None:
         return None, [], "no_desktop_reference"
     return measure("drive", budgets, lambda page_name: open_drive(page_name, args, budgets, html_sha256, context, desktop), prefix="drive_")
@@ -844,7 +863,7 @@ def open_drive(page_name: str, args, budgets: dict, html_sha256: str, context: d
     """筋書き drive を1度開いて確かめる。返すのは (確かめ, 結果, 値の並び, 回り切れない理由)。"""
     scenario, script_value, script = context["drive_scenario"], context["drive_script_value"], context["drive_script"]
     warmup_ticks = budgets["web_probe_warmup_ticks"]
-    init_script = probe_script({"ticks": scenario.ticks, "warmup_ticks": warmup_ticks, "script": script_value})
+    init_script = probe_script({"ticks": scenario.ticks, "warmup_ticks": warmup_ticks, "script": script_value, "start": scenario.start.as_value()})
     page, result, checks, reason = open_with_probe(page_name, args.timeout, init_script, html_sha256)
     if result is None:
         return checks, None, [], reason
