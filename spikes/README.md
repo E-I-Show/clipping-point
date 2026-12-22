@@ -15,6 +15,7 @@
 | `spikes/replay/` | リプレイの記録、再生、`.cpr` 形式 | `replay.py`、`replay_cam.py`、`golden_v1_0.cpr` |
 | `spikes/audio/` | エンジン音の方式、チャンネル、BGM | `proto/`、`exp/wav/*.wav`（試聴用） |
 | `spikes/harness/` | 検証の道具9本と、わざと壊す検査 | `repo/tools/` |
+| `spikes/stage1/` | 段1の設計で使った、挙動の場面の計算（2026-12-22） | `scenes.py`、`out.txt` |
 | `spikes/brief/BRIEF.md` | 試作の担当に渡した共通の前提 | |
 | `spikes/wf/` | 調査、批評、確かめのワークフローの台本 | `spikes2.js`、`critique.js`、`confirm.js` |
 
