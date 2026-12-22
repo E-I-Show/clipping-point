@@ -383,7 +383,7 @@ def test_sim_full_throttle_moves_the_car_down_the_straight_and_the_distance_grow
 def test_sim_drive_script_accelerates_shifts_brakes_and_turns_into_the_first_corner():
     sim = played(input_reference.DRIVE_SCRIPT, 900)
     summary = sim.summary()
-    assert summary["odometer_mm"] > 250_000 and summary["top_speed_mm_s"] > 27_000  # 約259 m、時速約98 km
+    assert summary["odometer_mm"] > 250_000 and summary["top_speed_mm_s"] > 27_000  # 約261 m、時速約99 km
     assert summary["shifts"] == 3 and summary["gear"] == 2  # 1速 → 2速 → 3速 と上げて、コーナーの手前で2速へ下げた
     assert (summary["surface"], summary["wall_hits"], summary["reverse_count"], summary["requery_count"]) == ("asphalt", 0, 0, 0)
     assert abs(summary["lateral_mm"]) < 1000  # 中心線の近くを、回っている（スピンしていない）
@@ -408,31 +408,132 @@ def test_sim_wall_script_hits_the_wall_backs_up_and_returns_to_the_track():
     assert summary["odometer_mm"] > 30_000 and summary["requery_count"] == 0
 
 
-# --- 路面の摩擦係数は、前のtickの照会から ---
+# --- 路面と傾き。輪ごとに引いて、前のtickの照会の値を、車両モデルへ渡す ---
+SURFACE_VALUES = {"asphalt": (1.0, 0.0, 0.0), "kerb": (0.92, 0.5, 0.0), "grass": (0.55, 0.3, 0.03), "gravel": (0.45, 0.5, 0.12)}  # 実物の (mu, bump, roll_extra)
+WHEEL_PLACES = ((1, 1), (1, -1), (-1, 1), (-1, -1))  # 輪の並び（vehicle.WHEELS）の、前後（前が1）と左右（左が1）
+
+
+def wheel_names(sim: Sim, hint=None) -> tuple:
+    """4輪の所の路面の種類を、輪の位置を1つずつ照会して、引き直したもの（世界の近似を使わない、正しい答え）。hint は、前回の区間（渡すと速い）。"""
+    car, spec = sim.car, sim.spec
+    c, s = math.cos(car.heading), math.sin(car.heading)
+    names = []
+    for front, left in WHEEL_PLACES:
+        ahead, side = (spec.cg_to_front if front > 0 else -spec.cg_to_rear), 0.5 * spec.track * left
+        names.append(sim.track.query(car.x + ahead * c - side * s, car.z + ahead * s + side * c, hint).surface)
+    return tuple(names)
+
+
+def ground_of(names) -> tuple:
+    """4輪の路面の種類から、世界が車両モデルへ渡すはずの (摩擦係数の平均, 輪ごとの摩擦係数, 輪ごとの荒れ, 抵抗の平均)。"""
+    rows = [SURFACE_VALUES[name] for name in names]
+    return (pytest.approx(sum(row[0] for row in rows) / 4.0), tuple(row[0] for row in rows), tuple(row[1] for row in rows), pytest.approx(sum(row[2] for row in rows) / 4.0))
+
+
 def test_sim_surface_grip_follows_the_surface_one_tick_later(monkeypatch):
-    # 舗装の上から、左の芝へ出て行く。車両モデルと操作補正へ渡す摩擦係数は、前のtickの照会の、路面の種類の値。
+    # 舗装の上から、左の芝へ出て行く。車両モデルへ渡す、輪ごとの路面の値と、その平均は、前のtickの照会から出したもの。前の2輪が、先に芝へ入る。
     given = []
     car_step = vehicle.Car.step
 
-    def recording_step(car, steer, throttle, brake, mu):
-        given.append(mu)
-        car_step(car, steer, throttle, brake, mu)
+    def recording_step(car, steer, throttle, brake, mu, **ground):
+        assert set(ground) == {"wheel_mu", "wheel_bump", "roll_extra", "slope_long", "slope_lat"}  # 倍率2つは、まだ渡さない（既定の1）
+        given.append((mu, ground["wheel_mu"], ground["wheel_bump"], ground["roll_extra"]))
+        car_step(car, steer, throttle, brake, mu, **ground)
 
     monkeypatch.setattr(vehicle.Car, "step", recording_step)
     sim = make()
     place(sim, 100.0, 4.0, turn=math.pi / 2.0, speed=8.0)  # 中心線の左4 m。左（芝のほう）を向いて、毎秒8 m
-    assert (sim.surface, sim.mu) == ("asphalt", ASPHALT_MU)
-    surfaces = []
+    assert (sim.surface, sim.mu, sim.wheel_surfaces) == ("asphalt", ASPHALT_MU, ("asphalt",) * 4)
+    wheels, surfaces = [("asphalt",) * 4], []
     for _ in range(40):
         sim.step(NEUTRAL)
+        assert sim.wheel_surfaces == wheel_names(sim)
+        wheels.append(sim.wheel_surfaces)
         surfaces.append(sim.surface)
-    first_grass = surfaces.index("grass")
-    assert 5 < first_grass < 30 and set(surfaces[first_grass:]) == {"grass"}
-    assert given[0] == ASPHALT_MU  # 始まりは、置いた所の照会
-    # tick n の車両モデルは、tick n−1 の終わりの路面の値を受ける（芝へ入ったtickは、まだ舗装の値）。
-    assert given[1:] == [GRASS_MU if surface == "grass" else ASPHALT_MU for surface in surfaces[:-1]]
-    assert given[first_grass] == ASPHALT_MU and given[first_grass + 1] == GRASS_MU
-    assert sim.mu == GRASS_MU == sim.track.surface("grass").mu
+    # tick n の車両モデルは、tick n−1 の終わりの路面の値を受ける（始まりは、置いた所の照会。芝へ入ったtickは、まだ舗装の値）。
+    assert given == [ground_of(names) for names in wheels[:-1]]
+    front, rear = wheels.index(("grass", "grass", "asphalt", "asphalt")), wheels.index(("grass",) * 4)
+    assert 3 < front < 1 + surfaces.index("grass") < rear < 35 and set(wheels[rear:]) == {("grass",) * 4}  # 前の2輪、車の中心、後ろの2輪の順
+    assert given[front - 1][0] == ASPHALT_MU and given[front][0] == pytest.approx(0.5 * (ASPHALT_MU + GRASS_MU)) and given[rear][0] == GRASS_MU
+    assert sim.mu == GRASS_MU == sim.track.surface("grass").mu and sim.roll_extra == 0.03  # 4輪とも同じ路面なら、平均は、ちょうどその値
+
+
+def test_sim_wheels_on_the_two_sides_of_an_edge_get_their_own_surface():
+    # 左の輪だけが芝に乗る。左右を取り違えない（コースの向きと、逆の向きの両方）。右の路肩でも同じ。
+    sim = make()
+    for lateral, turn, want in (
+        (6.0, 0.0, ("grass", "asphalt", "grass", "asphalt")), (6.0, math.pi, ("asphalt", "grass", "asphalt", "grass")),
+        (-6.0, 0.0, ("asphalt", "grass", "asphalt", "grass")), (6.0, -math.pi / 2.0, ("asphalt", "asphalt", "grass", "grass")),
+    ):
+        place(sim, 100.0, lateral, turn=turn)
+        assert sim.wheel_surfaces == want == wheel_names(sim), (lateral, turn)
+        assert (sim.mu, sim.wheel_mu, sim.wheel_bump, sim.roll_extra) == ground_of(want)
+    # 左の輪だけを芝に乗せて、ブレーキを踏む。右の輪のほうが強く止まり、車の向きは、右（負）へ回る。
+    sim = make()
+    place(sim, 100.0, 6.0, speed=20.0)
+    run(sim, BRAKE, 20)
+    assert sim.car.yaw_rate < -0.02
+
+
+def test_sim_wheel_surfaces_looked_up_at_the_centre_are_almost_always_right():
+    # 割り切り（輪の所の路面を、車の中心の、コースに沿った距離で引く）の誤差。アカネ・ショートの、壁の内の全部で、輪を1つずつ照会した答えと違う割合。
+    # 設計の線は2%。細かく測った値（s は1 m、横は0.25 m、向きは5つ）は、4台で0.3〜0.5%。ここは、間を粗くした（s は5 m、横は0.5 m、向きは3つ）。
+    sim = Sim(0, game_data(), CAR_ID, "akane_short")
+    course, car = sim.track, sim.car
+    wheels = wrong = off_the_asphalt = 0
+    for index in range(int(course.length / 5.0)):
+        s = index * 5.0
+        left, right = course.side_at(s, "L")[2], course.side_at(s, "R")[2]
+        for step in range(-int(right / 0.5), int(left / 0.5) + 1):
+            car.x, car.z, along = course.pose_at(s, step * 0.5)
+            query = course.query(car.x, car.z, int(s / course.ds))
+            for turn in (0.0, 0.3, -1.0):
+                car.heading = along + turn
+                sim._take_ground(query)
+                real = wheel_names(sim, query.index)
+                wheels += 4
+                wrong += sum(a != b for a, b in zip(sim.wheel_surfaces, real))
+                off_the_asphalt += sum(name != "asphalt" for name in real)
+    assert wheels > 100_000 and off_the_asphalt > 0.2 * wheels and wrong > 0  # 舗装の中だけを見ていない。近似の食い違いも、測れている
+    assert wrong / wheels <= 0.02, wrong / wheels
+
+
+def test_sim_slopes_and_height_of_the_ground_come_from_the_lookup():
+    # アカネ・ショート。バンクが2度（左が高い）の、T1の円弧の中。コースの向きに置くと、左が高い。逆向きなら右が、右向きなら後ろが高い。
+    sim = Sim(0, game_data(), CAR_ID, "akane_short")
+    bank = math.tan(math.radians(2.0))
+    for turn, long, lat in ((0.0, 0.0, bank), (math.pi, 0.0, -bank), (math.pi / 2.0, bank, 0.0), (-math.pi / 2.0, -bank, 0.0)):
+        place(sim, 200.0, 0.0, turn=turn)
+        query = sim.track.query(sim.car.x, sim.car.z)
+        assert (sim.slope_long, sim.slope_lat) == sim.track.slopes(query, sim.car.heading) == (pytest.approx(long, abs=0.007), pytest.approx(lat, abs=0.007))
+        assert (sim.pitch, sim.roll) == (math.atan(sim.slope_long), math.atan(sim.slope_lat))
+        assert sim.height == query.height == pytest.approx(sim.track.height_at(200.0), abs=1e-6)
+    # 仮の周回路は平ら。
+    flat = make()
+    assert (flat.slope_long, flat.slope_lat, flat.pitch, flat.roll, flat.height) == (0.0, 0.0, 0.0, 0.0, 0.0)
+
+
+def test_sim_a_car_let_go_on_a_bank_stays_and_one_on_a_steep_part_of_the_road_rolls_down():
+    # 止めて置いて、ペダルを離す。バンク2度の円弧の中と、約9%の登りのグラベル（T4の手前。路面の抵抗のほうが大きい）では、動かない。
+    sim = Sim(0, game_data(), CAR_ID, "akane_short")
+    for s, lateral, turn in ((200.0, -3.0, 0.4), (584.0, 10.8, 0.0)):
+        place(sim, s, lateral, turn=turn)
+        where = (sim.car.x, sim.car.z, sim.car.heading)
+        run(sim, NEUTRAL, 300)
+        assert (sim.car.x, sim.car.z, sim.car.heading) == where and sim.car.speed == 0.0, s
+    # T7の出口は、バンクが短い区間で変わり、舗装の端で、斜めに向けて置くと、傾きが6%を超える。そこでは、転がり出す（割り切り。設計の
+    # 「仮の値と割り切り」）。世界の傾きが、車に届いていることの確かめでもある。
+    place(sim, 1240.0, -5.0, turn=0.8)
+    assert sim.wheel_surfaces[1] == "asphalt" and sim.slope_long < -0.06
+    run(sim, NEUTRAL, 60)
+    assert sim.car.vx > 0.1
+
+
+def test_sim_slopes_are_cut_to_the_range_the_car_takes_and_the_angles_are_not(monkeypatch):
+    monkeypatch.setattr(track.Track, "slopes", lambda self, query, heading: (0.8, -3.0))
+    sim = make()
+    assert (sim.slope_long, sim.slope_lat) == (vehicle.SLOPE_MAX, -vehicle.SLOPE_MAX) and (sim.pitch, sim.roll) == (math.atan(0.8), math.atan(-3.0))
+    run(sim, NEUTRAL, 3)  # 範囲の外として、例外にならない
 
 
 def test_sim_car_stops_later_on_the_grass_than_on_the_asphalt():
@@ -465,6 +566,11 @@ def test_sim_controls_get_the_surface_grip_too(monkeypatch):
     spec = sim.spec
     sim.step(GAS)
     assert seen == [(12.0, sim.car.gear, spec.max_steer, spec.wheelbase, spec.peak_slip, spec.tire_mu, GRASS_MU)]
+    # 左の輪だけが芝なら、4輪の平均（車の中心の所の路面の値ではない）。
+    place(sim, 20.0, 5.9, speed=12.0)
+    assert sim.surface == "asphalt"
+    sim.step(GAS)
+    assert seen[1][-1] == pytest.approx(0.5 * (ASPHALT_MU + GRASS_MU))
 
 
 # --- 壁 ---
@@ -561,18 +667,21 @@ def test_sim_place_car_moves_the_car_and_looks_the_position_up_afresh():
 
 
 def test_sim_on_the_real_course_starts_in_the_first_grid_slot_and_takes_the_grip_of_every_surface():
-    # アカネ・ショート。スタートの枠0（ラインの6 m手前の左）から走り出せる。4種類の路面の、摩擦係数を受ける。
+    # アカネ・ショート。スタートの枠0（ラインの6 m手前の左）から走り出せる。4種類の路面の、摩擦係数を、輪ごとに受ける。
     sim = Sim(0, game_data(), CAR_ID, "akane_short")
     course = sim.track
     assert (sim.s, sim.lateral, sim.surface, sim.mu) == (pytest.approx(course.length - 6.0, abs=1e-3), pytest.approx(2.6, abs=1e-3), "asphalt", ASPHALT_MU)
     run(sim, GAS, 180)
     assert 5.0 < sim.s < 60.0 and sim.requery_count == 0 and sim.wall_hits == 0  # ライン（表の頭）を越えて、進んだ
     half, (kerb, grass, _) = course.query(*course.pose_at(280.0)[:2]).half_left, course.side_at(280.0, "L")  # T1の外側
-    for lateral, name, mu in ((half + 0.5, "kerb", 0.92), (kerb + 0.7, "grass", 0.55), (grass + 3.0, "gravel", 0.45)):
+    # 帯の幅は、縁石が1 m、芝が1.5 m で、左右の輪の間（1.42 m）と同じくらい。車の中心が縁石の中央なら、左の輪は芝、右の輪は舗装に乗る。
+    for lateral, name, left, right in ((half + 0.5, "kerb", "grass", "asphalt"), (kerb + 0.7, "grass", "grass", "kerb"), (grass + 3.0, "gravel", "gravel", "gravel")):
         place(sim, 280.0, lateral)
-        assert (sim.surface, sim.mu) == (name, mu)
-        sim.step(NEUTRAL)
-        assert (sim.surface, sim.mu) == (name, mu) == (name, course.surface(name).mu)
+        for _ in range(2):  # 置いた直後も、1 tick 進めた後も
+            assert (sim.surface, sim.wheel_surfaces) == (name, (left, right, left, right)) and sim.wheel_surfaces == wheel_names(sim)
+            assert (sim.mu, sim.wheel_mu, sim.wheel_bump, sim.roll_extra) == ground_of(sim.wheel_surfaces)
+            sim.step(NEUTRAL)
+    assert {name: tuple(course.surface(name))[1:] for name in track.SURFACES} == {name: (mu, extra, bump) for name, (mu, bump, extra) in SURFACE_VALUES.items()}
 
 
 # --- 周回（周回判定の決まりそのものは tests/test_race.py） ---
@@ -648,6 +757,18 @@ def test_sim_return_to_center_puts_the_car_at_rest_on_the_centre_line_and_voids_
     assert (sim.tick, sim.odometer, sim.laps.progress) == (tick, odometer, progress) and sim.laps.lap_valid is False
     sim.step(GAS)
     assert sim.lap_events == () and sim.laps.gate == 1 and sim.laps.progress == pytest.approx(progress, abs=0.01)  # ライン待ちには戻らない
+
+
+def test_sim_return_to_center_leaves_the_ground_of_the_old_place_behind():
+    # グラベルから戻した直後のtickに、グラベルの摩擦係数、荒れ、抵抗、傾きを渡さない。
+    sim = Sim(0, game_data(), CAR_ID, "akane_short")
+    place(sim, 583.0, 10.8)  # T4の手前の、左のグラベル（約9%の登り）
+    assert set(sim.wheel_surfaces) == {"gravel"} and sim.slope_long > 0.08
+    sim.return_to_center()
+    query = sim.track.query(sim.car.x, sim.car.z)
+    assert (sim.wheel_surfaces, sim.wheel_mu, sim.wheel_bump, sim.mu, sim.roll_extra) == (("asphalt",) * 4, (1.0,) * 4, (0.0,) * 4, 1.0, 0.0)
+    assert (sim.slope_long, sim.slope_lat) == sim.track.slopes(query, sim.car.heading) and abs(sim.slope_long) < 0.02
+    assert sim.height == query.height == pytest.approx(sim.track.height_at(583.0), abs=1e-6)
 
 
 def test_sim_return_to_center_right_after_the_start_leaves_the_first_lap_valid():

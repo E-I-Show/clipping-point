@@ -211,7 +211,7 @@ def views_of(path, ticks: int) -> tuple:
 def test_flow_car_view_can_be_made_on_every_tick_of_the_drive_script():
     views = [view for view, _ in views_of(input_reference.DRIVE_SCRIPT, 900)]
     assert len(views) == 900
-    assert max(view.speed_kmh for view in views) == 98 and {view.gear for view in views} == {1, 2, 3}
+    assert max(view.speed_kmh for view in views) == 99 and {view.gear for view in views} == {1, 2, 3}  # 最高速は、毎秒27.5 m
     assert max(view.rpm for view in views) > 6500 and {view.surface for view in views} == {"asphalt"}
     assert views[-1].x_dm > 2000 and views[-1].z_dm > 500  # 最初のコーナーの中
 

@@ -90,7 +90,9 @@ AREAS = (
         # 並びは、計画の表の順（車両 → コース → 操作補正と入力 → 描画 → カメラと画面の状態 → 画面（2D）→ ブラウザ連携 → …）。
         # 車両モデル（段0 区切り9）。車の値（clipping_point/data/cars.json）は、下の「メインループと世界の状態」に並べてある（全部を回す）。
         "車両",
-        ("clipping_point/cp_core/vehicle.py", "tests/test_vehicle.py"),
+        # 挙動の場面と、グラベルからの脱出のテスト（tests/test_vehicle_handling.py）は、段1の「車両モデル」で足した。
+        # 車の項目の固定の写し（tests/reference_cars.py）は、参照値のテストが使う（下の「コース」にも並べてある）。
+        ("clipping_point/cp_core/vehicle.py", "tests/test_vehicle.py", "tests/test_vehicle_handling.py", "tests/reference_cars.py"),
         # 計画の表のテストの絞りは「車両、世界、指紋、セッティングの順」。セッティングの順は、まだテストが無い。段1の「セッティングの対応」の区切りで足す。
         "vehicle or sim or fingerprint",
         # 計画の表は run、drive。drive は段1の「運転役と drive」の区切りで作る（いまは NOT_YET）。計画の表に無い run-drive と run-wall を足した（段0 区切り9）。

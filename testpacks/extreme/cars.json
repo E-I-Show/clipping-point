@@ -37,7 +37,8 @@
           {"rpm": 5500.0, "ratio": 0.98},
           {"rpm": 6500.0, "ratio": 0.9},
           {"rpm": 7200.0, "ratio": 0.78}
-        ]
+        ],
+        "turbo": {"base": 1.0, "lag_up_s": 0.5, "lag_down_s": 0.3, "spool_low_rpm": 2000.0, "spool_high_rpm": 4000.0}
       },
       "drivetrain": {
         "front_drive": 0.0,
@@ -49,7 +50,7 @@
         "shift_up_rpm": 7000.0,
         "shift_down_k": 0.75,
         "shift_down_first_k": 0.55,
-        "shift_time_s": 0.2
+        "shift_ticks": 13
       },
       "lsd": {
         "lock": 0.4,
@@ -58,17 +59,17 @@
         "ramp": 0.25
       },
       "pace": {
-        "lateral_g": 0.91,
+        "lateral_g": 0.907,
         "brake_g": 0.92,
         "traction_g": 0.5
       },
       "tires": {
         "mu": 1.0,
         "grip_front": 1.0,
-        "grip_rear": 1.0,
+        "grip_rear": 1.05,
         "peak_slip_rad": 0.1308996938995747,
         "curve_c": 1.4,
-        "ellipse_k": 0.94,
+        "ellipse_k": 0.85,
         "spin_k": 4.0,
         "slide_force": 0.85,
         "slide_full_inv": 2.0,
@@ -78,7 +79,8 @@
       },
       "suspension": {
         "load_transfer_s": 0.14,
-        "roll_front": 0.53
+        "roll_front": 0.53,
+        "bump_loss": 0.2
       },
       "brakes": {
         "force_g": 1.25,
@@ -87,7 +89,7 @@
       "aero": {
         "drag_area_m2": 0.62,
         "lift_area_m2": 0.3,
-        "front_share": 0.42
+        "front_share": 0.3
       },
       "rest": {
         "speed_m_s": 0.01,
@@ -141,7 +143,8 @@
           {"rpm": 5500.0, "ratio": 0.98},
           {"rpm": 6500.0, "ratio": 0.9},
           {"rpm": 7200.0, "ratio": 0.78}
-        ]
+        ],
+        "turbo": {"base": 1.0, "lag_up_s": 0.5, "lag_down_s": 0.3, "spool_low_rpm": 2000.0, "spool_high_rpm": 4000.0}
       },
       "drivetrain": {
         "front_drive": 0.0,
@@ -153,7 +156,7 @@
         "shift_up_rpm": 7000.0,
         "shift_down_k": 0.75,
         "shift_down_first_k": 0.55,
-        "shift_time_s": 0.2
+        "shift_ticks": 13
       },
       "lsd": {
         "lock": 0.4,
@@ -162,17 +165,17 @@
         "ramp": 0.25
       },
       "pace": {
-        "lateral_g": 0.91,
+        "lateral_g": 0.907,
         "brake_g": 0.92,
         "traction_g": 0.5
       },
       "tires": {
         "mu": 1.0,
         "grip_front": 1.0,
-        "grip_rear": 1.0,
+        "grip_rear": 1.05,
         "peak_slip_rad": 0.1308996938995747,
         "curve_c": 1.4,
-        "ellipse_k": 0.94,
+        "ellipse_k": 0.85,
         "spin_k": 4.0,
         "slide_force": 0.85,
         "slide_full_inv": 2.0,
@@ -182,7 +185,8 @@
       },
       "suspension": {
         "load_transfer_s": 0.14,
-        "roll_front": 0.53
+        "roll_front": 0.53,
+        "bump_loss": 0.2
       },
       "brakes": {
         "force_g": 1.25,
@@ -191,7 +195,7 @@
       "aero": {
         "drag_area_m2": 0.62,
         "lift_area_m2": 0.3,
-        "front_share": 0.42
+        "front_share": 0.3
       },
       "rest": {
         "speed_m_s": 0.01,

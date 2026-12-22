@@ -1,20 +1,20 @@
 {
   "_notes": {
-    "cars": "仮の値：車は1台だけ。走りの値は、設計時の試作（spikes/vehicle/vehicle.py）の、カザネ RS の、標準のセッティングの値。式の値（タイヤの式、LSD、ATの変速点、変速時間、エンジンブレーキ）も、車の項目に持つ。鍵の名の終わりは単位（_kg、_m、_rad、_s、_rpm、_ps、_n、_m_s、_m2）。合わせるのは、段1の「車両モデル」の区切りと、段4。",
+    "cars": "仮の値：4台。並びは、カザネ、ツバメ、シロガネ、アラシ。走りの値の元は、設計時の試作（spikes/vehicle/vehicle.py）の、標準のセッティングの値。そこへ、段1の設計（docs/design/stage1.md の「挙動の課題」）の「始めの値」を当てた：後輪のグリップの倍率（grip_rear）を、カザネは1.05倍、ほかの3台は1.03倍。ダウンフォースの前軸の取り分（aero の front_share）を、4台とも0.42から0.30へ。カザネの摩擦楕円（ellipse_k）を、0.94から0.85へ。式の値（タイヤの式、LSD、ATの変速点、変速の長さ、エンジンブレーキ）も、車の項目に持ち、書いた所のほかは、4台で同じ。鍵の名の終わりは単位（_kg、_m、_rad、_s、_ticks、_rpm、_ps、_n、_m_s、_m2）。合わせるのは、段4。",
     "name": "仮の値：車名の後ろの型番を画面に付けるかは、未定。車名を出す画面を作る段1の「仮の画面とタイムアタック、MT」の区切りで合わせる。",
-    "body": "仮の値：front_weight は、前軸の重量配分。yaw_inertia_k は、ヨーの慣性モーメントの係数（質量×重心から前軸まで×重心から後軸まで に掛ける）。half_length_m と half_width_m は、壁の当たりに使う、車体の半長と半幅（試作の、壁の押し戻しの値）。合わせるのは、段1の「車両モデル」の区切りと、段4。",
+    "body": "仮の値：front_weight は、前軸の重量配分。yaw_inertia_k は、ヨーの慣性モーメントの係数（質量×重心から前軸まで×重心から後軸まで に掛ける）。half_length_m と half_width_m は、壁の当たりに使う、車体の半長と半幅（試作の、壁の押し戻しの値。4台で同じ。車ごとの根拠は、まだ無い）。合わせるのは、段4。",
     "steering": "仮の値：max_steer_rad は、車の最大舵角（約31.5度）。合わせるのは、段1の「操作補正とアシスト」の区切り。",
-    "engine": "仮の値：torque_curve は、回転数ごとの、トルクの割合（読み込むときに、最高出力が power_ps になる倍率を掛ける）。torque_step_rpm は、トルクの表の刻み。engine_brake_k は、エンジンブレーキの係数（最大トルク÷回転数の上限 に掛ける）。rpm_smooth_s は、回転数の表示の値をならす時間。launch_rpm は、全開で発進するときの回転数。合わせるのは、段1の「車両モデル」の区切りと、段4。",
-    "drivetrain": "仮の値：front_drive は、駆動力の、前軸の取り分（0＝FR）。shift_down_k と shift_down_first_k は、ATが下げる線（shift_up_rpm に掛ける。2速から1速へだけ、低い）。shift_time_s の間は、駆動力が0。合わせるのは、段1の「車両モデル」の区切りと、段4。",
-    "lsd": "仮の値：lock は、ロック率（セッティングのトラクションの、標準の値）。coupling_n_s_per_m は、左右の車輪の速さの差（m/s）に対して移す力。preload_n と ramp は、移せる力の上限（プリロードと、駆動力に比例する分）。セッティングの対応は、段1の「セッティングの対応」の区切りで作り直す。",
-    "pace": "仮の値：目標速度と、理想のラップの計算（cp_core/ideal_line.py）に使う、車の限界（重力加速度の倍数）。車の動きには効かない。lateral_g は、測った最大横加速度。brake_g は、限界の制動。traction_g は、駆動の限界（後輪駆動の、舗装の上の目安）。設計時の試作（spikes/assist/sim.py）の、カザネの値。車の値を変えたら、測り直して置き直す。合わせるのは、段1の「車両モデル」の区切りと、段4。",
-    "tires": "仮の値：peak_slip_rad は、タイヤが最大グリップを出す滑り角（7.5度）。curve_c、ellipse_k、spin_k、slide_force、slide_full_inv、load_k は、タイヤの式の値（意味は cp_core/vehicle.py の CarSpec の注）。low_speed_reg_m_s は、低速の正則化。合わせるのは、段1の「車両モデル」の区切りと、段4。",
-    "suspension": "仮の値：load_transfer_s は、荷重移動をならす時間（セッティングのサスペンションの、標準の値）。roll_front は、左右の荷重移動のうち、前軸の取り分。合わせるのは、段1の「車両モデル」の区切りと、段4。",
+    "engine": "仮の値：torque_curve は、回転数ごとの、トルクの割合（読み込むときに、最高出力が power_ps になる倍率を掛ける。過給がいっぱいのときの形）。torque_step_rpm は、トルクの表の刻み。engine_brake_k は、エンジンブレーキの係数（最大トルク÷回転数の上限 に掛ける）。rpm_smooth_s は、回転数の表示の値をならす時間。launch_rpm は、全開で発進するときの回転数。turbo は、過給。base は、過給が0のときに出るトルクの割合（1なら、ターボの無い車。ほかの4つは効かない）、lag_up_s と lag_down_s は、過給が上がる時間と下がる時間、spool_low_rpm と spool_high_rpm は、過給がかかり始める回転数と、いっぱいまでかかる回転数。合わせるのは、段4。",
+    "drivetrain": "仮の値：front_drive は、駆動力の、前軸の取り分（0＝FR、1＝FF、間は4WD）。shift_down_k と shift_down_first_k は、ATが下げる線（shift_up_rpm に掛ける。2速から1速へだけ、低い）。shift_ticks（tick。13で約0.22秒）の間は、駆動力が0。合わせるのは、段4。",
+    "lsd": "仮の値：lock は、ロック率（セッティングのトラクションの、標準の値）。coupling_n_s_per_m は、左右の車輪の速さの差（m/s）に対して移す力。preload_n と ramp は、移せる力の上限（プリロードと、駆動力かエンジンブレーキに比例する分）。セッティングの対応は、段1の「セッティングの対応」の区切りで作り直す。",
+    "pace": "仮の値：目標速度と、理想のラップの計算（cp_core/ideal_line.py）に使う、車の限界（重力加速度の倍数）。車の動きには効かない。lateral_g は、車の値を直した後に測り直した、半径30 m の円での最大横加速度（小数3桁に丸めた。tests/test_vehicle.py が、±0.02 の内にあることを見る）。brake_g は、限界の制動。traction_g は、駆動の限界（舗装の上の目安。後輪駆動は0.5前後、4輪駆動は大きい）。この2つは、設計時の試作（spikes/assist/sim.py）の値。車の値を変えたら、測り直して置き直す。合わせるのは、段4。",
+    "tires": "仮の値：peak_slip_rad は、タイヤが最大グリップを出す滑り角（7.5度）。curve_c、ellipse_k、spin_k、slide_force、slide_full_inv、load_k は、タイヤの式の値（意味は cp_core/vehicle.py の CarSpec の注）。grip_front と grip_rear は、前後のグリップの倍率。low_speed_reg_m_s は、低速の正則化。合わせるのは、段4。",
+    "suspension": "仮の値：load_transfer_s は、荷重移動をならす時間（セッティングのサスペンションの、標準の値）。roll_front は、左右の荷重移動のうち、前軸の取り分。bump_loss は、荒れ（bump）が1の路面で、グリップが下がる割合。合わせるのは、段4。",
     "brakes": "仮の値：force_g は、ブレーキを踏み切ったときの制動の要求（車の重さに対する割合）。front_share は、前軸の取り分の、標準の値（前軸の重量配分＋重心の高さ÷ホイールベース＋0.02 を、試作と同じ値になるように、丸めずに置いた）。セッティングのブレーキバランスは、段1の「セッティングの対応」の区切りで足す。",
     "aero": "仮の値：drag_area_m2 と lift_area_m2 は、空気抵抗とダウンフォースの係数（Cd×面積、Cl×面積）。front_share は、ダウンフォースの、前軸の取り分。セッティングのウイングは、段1の「セッティングの対応」の区切りで足す。",
-    "rest": "仮の値：静止への吸い付き。アクセルを離していて、速さと、ヨーレートの大きさが、この値未満なら、ちょうど0にする。試作の値。合わせるのは、段1の「車両モデル」の区切り。",
+    "rest": "仮の値：静止への吸い付き。アクセルを離していて、速さと、ヨーレートの大きさが、この値未満なら、ちょうど0にする。試作の値。傾き約6%までの坂で、止まっていられる。合わせるのは、段4。",
     "outputs": "仮の値：操作補正とアシストへ出す量（滑り角、ヨーレートの目標、限界を超えたか）を計算するときの、速さの下限。試作の値。使う側を作る段1の「操作補正とアシスト」の区切りで合わせる。",
-    "shape": "仮の値：車の仮の形（車体の箱、屋根の箱、車輪の箱）の寸法。描画用で、走りには効かない。height_m は全高、body_top_m は車体の箱の上面の高さ、roof_front_m と roof_rear_m は屋根の箱の前後の端（模型の座標の X。鼻先が正）、roof_inset_m は屋根の横の絞り（半幅から引く）、ground_clearance_m は最低地上高、tire_width_m はタイヤの幅。描画の試作（spikes/render/common.py）の箱形クーペの断面の表から、箱に丸めた値。前後と左右の大きさは body、タイヤの半径は drivetrain の値を使う（cp_core/car_shape.py）。断面の表から作る車のモデルに置き換える、段1の「走行画面」の区切りで消す。"
+    "shape": "仮の値：車の仮の形（車体の箱、屋根の箱、車輪の箱）の寸法。描画用で、走りには効かない。height_m は全高、body_top_m は車体の箱の上面の高さ、roof_front_m と roof_rear_m は屋根の箱の前後の端（模型の座標の X。鼻先が正）、roof_inset_m は屋根の横の絞り（半幅から引く）、ground_clearance_m は最低地上高、tire_width_m はタイヤの幅。描画の試作（spikes/render/common.py）の箱形クーペの断面の表から、箱に丸めた値。カザネのほかの3台は、カザネを元に、height_m と roof_front_m だけを変えた（車ごとの根拠は、まだ無い）。前後と左右の大きさは body、タイヤの半径は drivetrain の値を使う（cp_core/car_shape.py）。断面の表から作る車のモデルに置き換える、段1の「走行画面」の区切りで消す。"
   },
   "cars": [
     {
@@ -49,7 +49,8 @@
           {"rpm": 5500.0, "ratio": 0.98},
           {"rpm": 6500.0, "ratio": 0.9},
           {"rpm": 7200.0, "ratio": 0.78}
-        ]
+        ],
+        "turbo": {"base": 1.0, "lag_up_s": 0.5, "lag_down_s": 0.3, "spool_low_rpm": 2000.0, "spool_high_rpm": 4000.0}
       },
       "drivetrain": {
         "front_drive": 0.0,
@@ -61,7 +62,7 @@
         "shift_up_rpm": 7000.0,
         "shift_down_k": 0.75,
         "shift_down_first_k": 0.55,
-        "shift_time_s": 0.2
+        "shift_ticks": 13
       },
       "lsd": {
         "lock": 0.4,
@@ -70,17 +71,17 @@
         "ramp": 0.25
       },
       "pace": {
-        "lateral_g": 0.91,
+        "lateral_g": 0.907,
         "brake_g": 0.92,
         "traction_g": 0.5
       },
       "tires": {
         "mu": 1.0,
         "grip_front": 1.0,
-        "grip_rear": 1.0,
+        "grip_rear": 1.05,
         "peak_slip_rad": 0.1308996938995747,
         "curve_c": 1.4,
-        "ellipse_k": 0.94,
+        "ellipse_k": 0.85,
         "spin_k": 4.0,
         "slide_force": 0.85,
         "slide_full_inv": 2.0,
@@ -90,7 +91,8 @@
       },
       "suspension": {
         "load_transfer_s": 0.14,
-        "roll_front": 0.53
+        "roll_front": 0.53,
+        "bump_loss": 0.2
       },
       "brakes": {
         "force_g": 1.25,
@@ -99,7 +101,7 @@
       "aero": {
         "drag_area_m2": 0.62,
         "lift_area_m2": 0.3,
-        "front_share": 0.42
+        "front_share": 0.3
       },
       "rest": {
         "speed_m_s": 0.01,
@@ -115,6 +117,325 @@
         "height_m": 1.24,
         "body_top_m": 0.78,
         "roof_front_m": 0.42,
+        "roof_rear_m": -1.0,
+        "roof_inset_m": 0.29,
+        "ground_clearance_m": 0.17,
+        "tire_width_m": 0.22
+      }
+    },
+    {
+      "id": "tsubame",
+      "name": "TSUBAME",
+      "data_version": 1,
+      "body": {
+        "mass_kg": 1040.0,
+        "wheelbase_m": 2.57,
+        "track_m": 1.47,
+        "front_weight": 0.62,
+        "cg_height_m": 0.5,
+        "yaw_inertia_k": 1.0,
+        "half_length_m": 2.1,
+        "half_width_m": 0.85
+      },
+      "steering": {
+        "max_steer_rad": 0.55
+      },
+      "engine": {
+        "power_ps": 165.0,
+        "idle_rpm": 900.0,
+        "redline_rpm": 8200.0,
+        "launch_rpm": 5000.0,
+        "torque_step_rpm": 25.0,
+        "engine_brake_k": 0.18,
+        "rpm_smooth_s": 0.06,
+        "torque_curve": [
+          {"rpm": 1000.0, "ratio": 0.7},
+          {"rpm": 3000.0, "ratio": 0.82},
+          {"rpm": 5000.0, "ratio": 0.9},
+          {"rpm": 5800.0, "ratio": 0.98},
+          {"rpm": 7000.0, "ratio": 1.0},
+          {"rpm": 7600.0, "ratio": 0.97},
+          {"rpm": 8200.0, "ratio": 0.88}
+        ],
+        "turbo": {"base": 1.0, "lag_up_s": 0.5, "lag_down_s": 0.3, "spool_low_rpm": 2000.0, "spool_high_rpm": 4000.0}
+      },
+      "drivetrain": {
+        "front_drive": 1.0,
+        "gears": [3.23, 2.105, 1.458, 1.107, 0.93],
+        "reverse_gear": 3.0,
+        "final_gear": 4.4,
+        "efficiency": 0.9,
+        "wheel_radius_m": 0.298,
+        "shift_up_rpm": 8000.0,
+        "shift_down_k": 0.75,
+        "shift_down_first_k": 0.55,
+        "shift_ticks": 13
+      },
+      "lsd": {
+        "lock": 0.4,
+        "coupling_n_s_per_m": 4000.0,
+        "preload_n": 300.0,
+        "ramp": 0.25
+      },
+      "pace": {
+        "lateral_g": 0.892,
+        "brake_g": 0.92,
+        "traction_g": 0.45
+      },
+      "tires": {
+        "mu": 1.0,
+        "grip_front": 1.0,
+        "grip_rear": 1.03,
+        "peak_slip_rad": 0.1308996938995747,
+        "curve_c": 1.4,
+        "ellipse_k": 0.94,
+        "spin_k": 4.0,
+        "slide_force": 0.85,
+        "slide_full_inv": 2.0,
+        "load_k": 0.15,
+        "rolling_resistance": 0.014,
+        "low_speed_reg_m_s": 0.5
+      },
+      "suspension": {
+        "load_transfer_s": 0.14,
+        "roll_front": 0.66,
+        "bump_loss": 0.2
+      },
+      "brakes": {
+        "force_g": 1.25,
+        "front_share": 0.8345525291828794
+      },
+      "aero": {
+        "drag_area_m2": 0.6,
+        "lift_area_m2": 0.3,
+        "front_share": 0.3
+      },
+      "rest": {
+        "speed_m_s": 0.01,
+        "yaw_rate_rad_s": 0.01
+      },
+      "outputs": {
+        "slip_min_speed_m_s": 0.3,
+        "slip_speed_floor_m_s": 1.0,
+        "limit_min_speed_m_s": 1.0,
+        "yaw_ref_min_speed_m_s": 3.0
+      },
+      "shape": {
+        "height_m": 1.3,
+        "body_top_m": 0.78,
+        "roof_front_m": 0.55,
+        "roof_rear_m": -1.0,
+        "roof_inset_m": 0.29,
+        "ground_clearance_m": 0.17,
+        "tire_width_m": 0.22
+      }
+    },
+    {
+      "id": "shirogane",
+      "name": "SHIROGANE",
+      "data_version": 1,
+      "body": {
+        "mass_kg": 1340.0,
+        "wheelbase_m": 2.67,
+        "track_m": 1.49,
+        "front_weight": 0.54,
+        "cg_height_m": 0.5,
+        "yaw_inertia_k": 1.0,
+        "half_length_m": 2.1,
+        "half_width_m": 0.85
+      },
+      "steering": {
+        "max_steer_rad": 0.55
+      },
+      "engine": {
+        "power_ps": 280.0,
+        "idle_rpm": 850.0,
+        "redline_rpm": 7200.0,
+        "launch_rpm": 4500.0,
+        "torque_step_rpm": 25.0,
+        "engine_brake_k": 0.18,
+        "rpm_smooth_s": 0.06,
+        "torque_curve": [
+          {"rpm": 1000.0, "ratio": 0.45},
+          {"rpm": 2000.0, "ratio": 0.7},
+          {"rpm": 3200.0, "ratio": 1.0},
+          {"rpm": 4800.0, "ratio": 1.0},
+          {"rpm": 6400.0, "ratio": 0.86},
+          {"rpm": 7200.0, "ratio": 0.72}
+        ],
+        "turbo": {"base": 0.55, "lag_up_s": 0.55, "lag_down_s": 0.3, "spool_low_rpm": 2200.0, "spool_high_rpm": 3800.0}
+      },
+      "drivetrain": {
+        "front_drive": 0.0,
+        "gears": [3.214, 1.925, 1.302, 1.0, 0.817],
+        "reverse_gear": 3.0,
+        "final_gear": 4.111,
+        "efficiency": 0.89,
+        "wheel_radius_m": 0.317,
+        "shift_up_rpm": 6900.0,
+        "shift_down_k": 0.75,
+        "shift_down_first_k": 0.55,
+        "shift_ticks": 13
+      },
+      "lsd": {
+        "lock": 0.4,
+        "coupling_n_s_per_m": 4000.0,
+        "preload_n": 300.0,
+        "ramp": 0.25
+      },
+      "pace": {
+        "lateral_g": 0.954,
+        "brake_g": 0.92,
+        "traction_g": 0.55
+      },
+      "tires": {
+        "mu": 1.05,
+        "grip_front": 1.0,
+        "grip_rear": 1.0506,
+        "peak_slip_rad": 0.1308996938995747,
+        "curve_c": 1.4,
+        "ellipse_k": 0.94,
+        "spin_k": 4.0,
+        "slide_force": 0.85,
+        "slide_full_inv": 2.0,
+        "load_k": 0.15,
+        "rolling_resistance": 0.014,
+        "low_speed_reg_m_s": 0.5
+      },
+      "suspension": {
+        "load_transfer_s": 0.14,
+        "roll_front": 0.57,
+        "bump_loss": 0.2
+      },
+      "brakes": {
+        "force_g": 1.3,
+        "front_share": 0.7472659176029963
+      },
+      "aero": {
+        "drag_area_m2": 0.68,
+        "lift_area_m2": 0.45,
+        "front_share": 0.3
+      },
+      "rest": {
+        "speed_m_s": 0.01,
+        "yaw_rate_rad_s": 0.01
+      },
+      "outputs": {
+        "slip_min_speed_m_s": 0.3,
+        "slip_speed_floor_m_s": 1.0,
+        "limit_min_speed_m_s": 1.0,
+        "yaw_ref_min_speed_m_s": 3.0
+      },
+      "shape": {
+        "height_m": 1.28,
+        "body_top_m": 0.78,
+        "roof_front_m": 0.35,
+        "roof_rear_m": -1.0,
+        "roof_inset_m": 0.29,
+        "ground_clearance_m": 0.17,
+        "tire_width_m": 0.22
+      }
+    },
+    {
+      "id": "arashi",
+      "name": "ARASHI",
+      "data_version": 1,
+      "body": {
+        "mass_kg": 1390.0,
+        "wheelbase_m": 2.51,
+        "track_m": 1.51,
+        "front_weight": 0.59,
+        "cg_height_m": 0.52,
+        "yaw_inertia_k": 1.0,
+        "half_length_m": 2.1,
+        "half_width_m": 0.85
+      },
+      "steering": {
+        "max_steer_rad": 0.55
+      },
+      "engine": {
+        "power_ps": 280.0,
+        "idle_rpm": 900.0,
+        "redline_rpm": 7200.0,
+        "launch_rpm": 5500.0,
+        "torque_step_rpm": 25.0,
+        "engine_brake_k": 0.18,
+        "rpm_smooth_s": 0.06,
+        "torque_curve": [
+          {"rpm": 1000.0, "ratio": 0.4},
+          {"rpm": 2000.0, "ratio": 0.62},
+          {"rpm": 3000.0, "ratio": 1.0},
+          {"rpm": 5000.0, "ratio": 0.97},
+          {"rpm": 6500.0, "ratio": 0.82},
+          {"rpm": 7200.0, "ratio": 0.68}
+        ],
+        "turbo": {"base": 0.5, "lag_up_s": 0.65, "lag_down_s": 0.3, "spool_low_rpm": 2500.0, "spool_high_rpm": 4000.0}
+      },
+      "drivetrain": {
+        "front_drive": 0.4,
+        "gears": [2.785, 1.95, 1.407, 1.031, 0.761],
+        "reverse_gear": 3.0,
+        "final_gear": 4.529,
+        "efficiency": 0.86,
+        "wheel_radius_m": 0.315,
+        "shift_up_rpm": 6900.0,
+        "shift_down_k": 0.75,
+        "shift_down_first_k": 0.55,
+        "shift_ticks": 13
+      },
+      "lsd": {
+        "lock": 0.4,
+        "coupling_n_s_per_m": 4000.0,
+        "preload_n": 300.0,
+        "ramp": 0.25
+      },
+      "pace": {
+        "lateral_g": 0.943,
+        "brake_g": 0.92,
+        "traction_g": 0.8
+      },
+      "tires": {
+        "mu": 1.05,
+        "grip_front": 1.0,
+        "grip_rear": 1.03,
+        "peak_slip_rad": 0.1308996938995747,
+        "curve_c": 1.4,
+        "ellipse_k": 0.94,
+        "spin_k": 4.0,
+        "slide_force": 0.85,
+        "slide_full_inv": 2.0,
+        "load_k": 0.15,
+        "rolling_resistance": 0.014,
+        "low_speed_reg_m_s": 0.5
+      },
+      "suspension": {
+        "load_transfer_s": 0.14,
+        "roll_front": 0.62,
+        "bump_loss": 0.2
+      },
+      "brakes": {
+        "force_g": 1.3,
+        "front_share": 0.8171713147410359
+      },
+      "aero": {
+        "drag_area_m2": 0.74,
+        "lift_area_m2": 0.45,
+        "front_share": 0.3
+      },
+      "rest": {
+        "speed_m_s": 0.01,
+        "yaw_rate_rad_s": 0.01
+      },
+      "outputs": {
+        "slip_min_speed_m_s": 0.3,
+        "slip_speed_floor_m_s": 1.0,
+        "limit_min_speed_m_s": 1.0,
+        "yaw_ref_min_speed_m_s": 3.0
+      },
+      "shape": {
+        "height_m": 1.36,
+        "body_top_m": 0.78,
+        "roof_front_m": 0.48,
         "roof_rear_m": -1.0,
         "roof_inset_m": 0.29,
         "ground_clearance_m": 0.17,

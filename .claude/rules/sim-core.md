@@ -16,7 +16,9 @@ paths:
 
 - `Sim.step(frame)` の1回が1 tick（1/60秒）。引数は、そのtickの入力フレーム（必須。`InputFrame` でなければ `TypeError`）。世界は tick だけを数え、fps、フレーム番号、実時間を読まない。
 - 世界は `Sim(種, 読み込んだ定義, 車の id, コースの id)` で作る。既定の値は置かない（決めるのは、アプリと道具）。定義は、作るときに1度だけ引く。無い id は、分かる文の `ValueError`。
-- 1 tickの順：入力の要約値 → 操作補正 → 車両モデル → 照会 → 壁の押し戻し → 走った距離と走行の数え → tick を進める → 周回判定（`race.md`）。路面の摩擦係数は、前のtickの照会の値。前回の区間は、世界が持つ。壁に押し戻したtickは、押し戻した後の位置で照会し直す。
+- 1 tickの順：入力の要約値 → 操作補正 → 車両モデル → 照会 → 壁の押し戻し → 走った距離と走行の数え → 次のtickの路面と傾き → tick を進める → 周回判定（`race.md`）。前回の区間は、世界が持つ。壁に押し戻したtickは、押し戻した後の位置で照会し直す。
+- 車両モデルへ渡す路面（輪ごとの摩擦係数と荒れ、4輪の平均の抵抗）と傾きは、前のtickの照会から出した値。操作補正には、摩擦係数の4輪の平均。出すのは `_take_ground()` の1か所で、`step()` の終わりと、車を置く `_settle()` の両方が呼ぶ（戻した直後のtickに、前の場所の値を渡さない）。
+- 輪の所の路面は、車の中心の、コースに沿った距離で引く（割り切り。輪ごとの照会と違う割合は、約0.5%まで。2%を超えたら見直す）。
 - 世界は、入力フレームの「押した瞬間」だけを見て動く。「押している」の立ち上がりを、自分では見ない（決まりは `.claude/rules/input.md`）。
 - `cp_core` は pyxel、js、`cp_app`、`cp_ui`、`random`、`time` をimportしない。使ってよい標準ライブラリは、許可した一覧にあるものだけ。
 - 実描画の判定（`RenderGate`）は「前回の実描画から2 tick以上、または1 tick以上かつ30 ms以上」。自分では時計を読まない（実時間は `cp_app` が引数で渡す）。見た目だけに使い、結果を世界の進行へ戻さない。
@@ -33,7 +35,8 @@ paths:
 - 刻みと間引きの定数：`cp_core/fixed_loop.py` の `TICK_HZ`、`RENDER_HZ`、`RENDER_DIVISOR`、`RENDER_MIN_INTERVAL_MS`
 - 世界の要約：`Sim.summary()`。比べ方は `summary_compare()`、折り返す項目の1周の長さは `Sim.summary_periods()`
 - 入力の要約値：`Sim.input_digest`。受け取った入力フレームを、毎tick量子化して畳み込んだ整数
-- 車、車の値、コースの表、直近の照会の値：`Sim.car`、`spec`、`track`、`s`、`lateral`、`surface`、`mu`、`on_wall`
+- 車、車の値、コースの表、直近の照会の値：`Sim.car`、`spec`、`track`、`s`、`lateral`、`surface`（車の中心の所）、`mu`（4輪の平均）、`on_wall`
+- 輪ごとの路面の種類（運転役と音が読む）：`Sim.wheel_surfaces`（並びは `vehicle.WHEELS`）。路面の高さと、傾きの角度（描画が読む。前が高い、左が高い、が正）：`Sim.height`、`pitch`、`roll`
 - 車を置き直す口（テストと道具用）：`Sim.place_car(x, z, 向き, 速さ)`。コース中央へ戻した回数：`Sim.recoveries`
 - 周回、門、ラップ：`Sim.laps`。直近のtickの出来事：`Sim.lap_events`
 - 乱数の用途の名：`rng.py` の `PURPOSES`。世界の種と、車とコースの id：`cp_app/app.py` の `WORLD_SEED`、`CAR_ID`、`TRACK_ID`
@@ -47,7 +50,7 @@ paths:
 ## テストと道具
 
 - テスト `tests/test_fixed_loop.py`：ふつうの進み方で毎秒30回。処理落ちから追い付く間も0回にならない。実時間の決まりは、既定の引数の `RenderGate()` で確かめる。
-- テスト `tests/test_sim.py`：1回の `step()` で1 tick。入力の要約値。要約の項目の表。路面の摩擦係数が1 tick遅れで変わる。壁。走った距離。周回の組み込み。コース中央へ戻す。無い id。
+- テスト `tests/test_sim.py`：1回の `step()` で1 tick。入力の要約値。要約の項目の表。輪ごとの路面と傾きが、1 tick遅れで車へ渡る。壁。走った距離。周回の組み込み。コース中央へ戻す。無い id。
 - テスト `tests/test_rng.py`：参照値、流れどうしが動かし合わない、登録の無い用途の名、状態の保存と戻し。
 - アプリが実時間を `RenderGate` へ渡していることは、守りのテスト（`tests/test_fixed_loop.py` が `app.py` のソースを読む）と、selftest-break の `web_gate_gets_no_real_time` で見る。実描画が重い場面ができた段で、見直す（走行の場面で、実描画のある周期が、1 tickの長さを超えるのは、600〜840 tickに0〜1回。結果の `perf` の `cycles_over_tick`）。
 

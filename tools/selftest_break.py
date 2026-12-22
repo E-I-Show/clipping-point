@@ -445,14 +445,16 @@ EXPORT_TOOL_PY = "tools/export.py"
 COMMON_PY = "tools/_common.py"
 CAR_NAME = '      "name": "KAZANE",\n'  # 実物の車の、表示名の行
 CAR_NAME_VALUE = '"name": "KAZANE"'
-CAR_VERSION = '"data_version": 1'  # 実物の車の、データの版
+CAR_VERSION = CAR_NAME + '      "data_version": 1,\n'  # 頭の車（カザネ）の、表示名とデータの版の行（版の行だけだと、4台に当たる）
+CAR_VERSION_ZERO, CAR_VERSION_TRUE = (CAR_VERSION.replace(": 1,", f": {value},") for value in ("0", "true"))
 CAR_TABLE_END = "    }\n  ]"  # 実物の車の表の、並びの終わり
 CAR_TABLE_HEAD = '  "cars": [\n'  # 実物の車の表の、並びの頭
+CAR_ENTRY_GAP = "\n    },\n"  # 実物の車の表の、項目と項目の間（項目の中の入れ子は、字下げが深い）
 NO_SUCH_TEXT = "\0 no such text \0"  # どのファイルにも無い文。壊し方を作れなかったときに、置けない壊し方にするために使う
 
 
 def second_car_with_the_same_id() -> list:
-    """実物の車の表に、実物の項目の複製（同じ id）を、2台目として足す。作れなければ、置けない壊し方。
+    """実物の車の表の末尾に、頭の車の項目の複製（同じ id）を、もう1台足す。作れなければ、置けない壊し方。
 
     3つの鍵だけの項目を足す形にしない（足りない鍵の問題も並んで、id の重複だけの確かめにならない）。
     """
@@ -460,9 +462,9 @@ def second_car_with_the_same_id() -> list:
         text = (ROOT / CARS_JSON).read_text(encoding="utf-8")
     except OSError:
         return [rep(CARS_JSON, NO_SUCH_TEXT, "")]
-    if text.count(CAR_TABLE_HEAD) != 1 or text.count(CAR_TABLE_END) != 1:
+    if text.count(CAR_TABLE_HEAD) != 1 or text.count(CAR_TABLE_END) != 1 or CAR_ENTRY_GAP not in text:
         return [rep(CARS_JSON, NO_SUCH_TEXT, "")]
-    entry = text[text.index(CAR_TABLE_HEAD) + len(CAR_TABLE_HEAD):text.index(CAR_TABLE_END)] + "    }"  # 実物の項目の、頭の { から、終わりの } まで
+    entry = text[text.index(CAR_TABLE_HEAD) + len(CAR_TABLE_HEAD):text.index(CAR_ENTRY_GAP)] + "\n    }"  # 頭の車の項目の、頭の { から、終わりの } まで
     return [rep(CARS_JSON, CAR_TABLE_END, "    },\n" + entry + "\n  ]")]
 
 
@@ -513,6 +515,14 @@ STEER_CLAMP = "        steer = max_steer if steer_cmd > max_steer else -max_stee
 # 車両モデルが、舵の速さも制限する（毎秒1 rad。試作の形）。
 STEER_RATE_LIMITED = STEER_CLAMP + "        steer = max(self.steer - DT, min(self.steer + DT, steer))\n"
 ENGINE_BRAKE_BRANCH = "            if torque >= 0.0:\n"  # 車両モデルが、正味のトルクの符号で、駆動とエンジンブレーキを分ける所
+WHEEL_SPEED_GAP = "            wheel_dv = r * half_track * 2.0"  # 車両モデルのデフが、左右の車輪の速さの差を作る所（移す力の向きは、これで決まる）
+COASTING_DIFF_FRONT = "            elif engine_front > 0.0:\n"  # エンジンブレーキの間も、デフの左右の移しを働かせる枝（前軸、後軸）
+COASTING_DIFF_REAR = "            elif engine_rear > 0.0:\n"
+SLOPE_LONG_PULL = "        gravity_x = GRAVITY * slope_long"  # 傾きの、重力の分（前後、左右）
+SLOPE_LAT_PULL = "        gravity_y = GRAVITY * slope_lat"
+REST_KEEPS_THE_PLACE = "            if self.wvx == 0.0 and self.wvz == 0.0 and self.yaw_rate == 0.0:"  # 止まっている間は、位置と向きも戻す所
+BOOST_LAG = "        boost += (target - boost) * DT * (spec.boost_up_inv if target > boost else spec.boost_down_inv)\n"  # 過給が、目標へ遅れて近づく所
+TOP_GEAR_CHECK = "        if not TOP_GEAR_MIN <= share <= TOP_GEAR_MAX:\n"  # 車の値の矛盾の検査が、最高段を見る所
 WALL_NO_CONTACT = "        if side == 0:\n            return x, z, wvx, wvz, False, 0.0\n"  # 壁の押し戻しが、当たっていないときに、そのまま返す所
 QUERY_FROM_HINT = "            found, i, t = self._locate(x, z, hint % n, QUERY_MAX_WALK)\n"  # 照会が、前回の区間から探す所
 QUERY_REQUERY = "        if not found:\n            start = self.nearest_index(x, z)\n"  # 照会が、届かなかったときに、全部を探して取り直す所
@@ -609,7 +619,10 @@ RUN_WALL = tool("run", "--script", WALL_SCRIPT_JSON, "--ticks", "780")
 RUN_PACK_DRIVE = tool("run", "--pack", "extreme", "--script", DRIVE_SCRIPT_JSON, "--ticks", "900")  # 試験用データを重ねて、走る台本を回す
 # 走る台本を、アクセルを踏まない台本（900 tick、何も押さない）に替える。車は、スタート位置から動かない。
 DRIVE_SCRIPT_DOES_NOT_DRIVE = [rm(DRIVE_SCRIPT_JSON), add(DRIVE_SCRIPT_JSON, '{\n  "segments": [\n    {"ticks": 900}\n  ]\n}\n')]
-SIM_SURFACE_MU = "        self.mu = course.surface(surface).mu  # 次のtickの、操作補正と車両モデルへ渡す\n"  # 世界が、路面の種類から、次のtickの摩擦係数を引く所
+SIM_SURFACE_MU = "        self._take_ground(query)  # 次のtickの、操作補正と車両モデルへ渡す、路面と傾き\n"  # 世界が、step の終わりに、次のtickの路面と傾きを置く所
+SIM_SETTLE_GROUND = "        self.on_wall = False\n        self._take_ground(query)\n"  # 世界が、車を置いた所の路面と傾きを置く所
+# 世界が、4輪の所の路面の種類を、輪ごとに引く所。
+SIM_WHEEL_SURFACES = "        names = (surface_at(s, front + side), surface_at(s, front - side), surface_at(s, rear + side), surface_at(s, rear - side))\n"
 SIM_FIELD_X = '    ("x_mm", MM, COMPARE_NEAR),  # 位置\n'  # 要約の項目の表の、位置の x の行
 SIM_QUANTIZE = "            summary[name] = round(values[name] * scale) if scale else values[name]\n"  # 世界が、要約の値を量子化する所
 SIM_COMPARE_RULES = "    kinds = {name: kind for name, _, kind in SUMMARY_FIELDS}\n"  # 世界が、項目ごとの比べ方の表を作る所
@@ -621,7 +634,7 @@ SIM_TICK = "        self.tick += 1\n"  # 世界が、tick を数える所（step
 SIM_READS_RANDOM = SIM_TICK + "        import random\n\n        self.requery_count += random.getrandbits(20)\n"
 APP_TRACK_ID = 'TRACK_ID = "test_loop"\n'  # アプリの、コースの id の定数
 CAR_MASS = '"mass_kg": 960.0'  # 実物の車の、質量（走りに効く値）
-DRIVE_FLOOR_ODOMETER = '("odometer_mm", ">=", 230_000)'  # 走る台本の筋書きの、走った距離の下限
+DRIVE_FLOOR_ODOMETER = '("odometer_mm", ">=", 235_000)'  # 走る台本の筋書きの、走った距離の下限
 CAR_VIEW_GEAR_CHECK = '        if _whole("gear", self.gear) == 0:\n'  # 仮の表示の車の値が、ギアを検査する所
 # ブラウザ版でだけ、台本の筋書きの、最後の更新で、世界を進めた直後に、世界の値を、外から動かす文の頭
 # （回すtick数は tools/budgets.json の web_script_ticks。最後の更新の中では、回した更新の数は、まだ、それより1つ少ない）。
@@ -1280,11 +1293,11 @@ CASES = [
     # 知らない鍵（鍵の名の打ち間違い）。試験用データ（extreme）は、同じ id の項目を差し替えるので、重ねた組では、この問題は出ない。
     ("check_data_unknown_key", [DATA_UNKNOWN_KEY], CHECK_DATA, {1}, "check: FAILED data=2 problems=1 failed=data"),
     ("check_data_missing_key", [rep(CARS_JSON, CAR_NAME, "")], CHECK_DATA, {1}, "check: FAILED data=2 problems=1 failed=data"),
-    ("check_data_value_out_of_range", [rep(CARS_JSON, CAR_VERSION, '"data_version": 0')], CHECK_DATA, {1}, "check: FAILED data=2 problems=1 failed=data"),
+    ("check_data_value_out_of_range", [rep(CARS_JSON, CAR_VERSION, CAR_VERSION_ZERO)], CHECK_DATA, {1}, "check: FAILED data=2 problems=1 failed=data"),
     ("check_data_name_not_ascii", [rep(CARS_JSON, CAR_NAME_VALUE, '"name": "カザネ"')], CHECK_DATA, {1}, "check: FAILED data=2 problems=1 failed=data"),
     ("check_data_name_of_15_characters", [rep(CARS_JSON, CAR_NAME_VALUE, '"name": "KAZANE RS TESTS"')], CHECK_DATA, {1}, "check: FAILED data=2 problems=1 failed=data"),
     ("check_data_duplicate_id", second_car_with_the_same_id(), CHECK_DATA, {1}, "check: FAILED data=2 problems=1 failed=data"),
-    ("check_data_bool_where_an_integer_belongs", [rep(CARS_JSON, CAR_VERSION, '"data_version": true')], CHECK_DATA, {1}, "check: FAILED data=2 problems=1 failed=data"),
+    ("check_data_bool_where_an_integer_belongs", [rep(CARS_JSON, CAR_VERSION, CAR_VERSION_TRUE)], CHECK_DATA, {1}, "check: FAILED data=2 problems=1 failed=data"),
     # JSONの文を読む所で見つかる問題。標準の読み方は、重複した鍵と NaN を、黙って通す。
     ("check_data_file_is_not_json", [first_char(CARS_JSON)], CHECK_DATA, {1}, "check: FAILED data=2 problems=1 failed=data"),
     ("check_data_duplicate_key", [rep(CARS_JSON, CAR_NAME, CAR_NAME + CAR_NAME)], CHECK_DATA, {1}, "check: FAILED data=2 problems=1 failed=data"),
@@ -1398,6 +1411,24 @@ CASES = [
     ),
     # 車両モデルが、舵の速さを制限する（試作の形）。舵の速さを決めるのは、操作補正の1か所だけ。
     ("test_vehicle_rate_limits_the_steer", [rep(VEHICLE_PY, STEER_CLAMP, STEER_RATE_LIMITED)], tool("test", "-k", "vehicle and never_rate_limited"), {1}, "reason=failed"),
+    # デフの左右の移しの向きを、逆にする（遅い輪から、速い輪へ渡す。旋回を強める）。
+    ("test_vehicle_differential_moves_the_wrong_way", [rep(VEHICLE_PY, WHEEL_SPEED_GAP, WHEEL_SPEED_GAP.replace("r * half", "-r * half"))], tool("test", "-k", "vehicle and slows_the_outer_driven"), {1}, "reason=failed"),
+    # エンジンブレーキの間の、デフの左右の移しを消す（段0の形。限界の近くでアクセルを離すと、後ろが出る）。軸ごとに、1つずつ。
+    ("test_vehicle_front_differential_is_off_while_coasting", [rep(VEHICLE_PY, COASTING_DIFF_FRONT, "            elif False:\n")], tool("test", "-k", "vehicle and slows_the_outer_driven"), {1}, "reason=failed"),
+    ("test_vehicle_rear_differential_is_off_while_coasting", [rep(VEHICLE_PY, COASTING_DIFF_REAR, "            elif False:\n")], tool("test", "-k", "vehicle and slows_the_outer_driven"), {1}, "reason=failed"),
+    # 同じ崩れを、挙動の場面（半径60 m・0.85 G から、アクセルを離す）でも拾うこと。
+    ("test_vehicle_handling_without_the_rear_differential", [rep(VEHICLE_PY, COASTING_DIFF_REAR, "            elif False:\n")], tool("test", "-k", "handling_b1"), {1}, "reason=failed"),
+    # カザネの後輪のグリップの倍率を、試作の値へ戻す。挙動の場面が、車の値の後戻りを拾うこと。
+    ("test_vehicle_handling_kazane_rear_grip_of_the_prototype", [rep(CARS_JSON, '"grip_rear": 1.05,', '"grip_rear": 1.0,')], tool("test", "-k", "handling_c_kazane"), {1}, "reason=failed"),
+    # 傾きの、重力の分の符号を、逆にする（坂を登るほうへ引かれる。左右も）。
+    ("test_vehicle_slope_pulls_uphill", [rep(VEHICLE_PY, SLOPE_LONG_PULL, SLOPE_LONG_PULL.replace("= G", "= -G"))], tool("test", "-k", "vehicle and slopes_pull"), {1}, "reason=failed"),
+    ("test_vehicle_bank_pulls_uphill", [rep(VEHICLE_PY, SLOPE_LAT_PULL, SLOPE_LAT_PULL.replace("= G", "= -G"))], tool("test", "-k", "vehicle and slopes_pull"), {1}, "reason=failed"),
+    # 傾きのある所に止まっている間、位置と向きを戻さない（速度だけが0に戻り、毎tick、わずかに滑り続ける）。
+    ("test_vehicle_creeps_down_a_slope_at_rest", [rep(VEHICLE_PY, REST_KEEPS_THE_PLACE, "            if False:")], tool("test", "-k", "vehicle and stays_exactly_where_it_is"), {1}, "reason=failed"),
+    # 過給の遅れを無くす（踏んだtickに、いっぱいまでかかる）。
+    ("test_vehicle_boost_has_no_lag", [rep(VEHICLE_PY, BOOST_LAG, "        boost = target\n")], tool("test", "-k", "vehicle and boost_follows"), {1}, "reason=failed"),
+    # 車の値の矛盾の検査が、最高段を見ない。
+    ("test_vehicle_top_gear_is_not_checked", [rep(VEHICLE_PY, TOP_GEAR_CHECK, "        if False:\n")], tool("test", "-k", "vehicle and misses_the_drag_limited"), {1}, "reason=failed"),
     # --- コース：test ---
     # 壁の押し戻しを外す（当たっていても、そのまま返す）。
     (
@@ -1481,6 +1512,11 @@ CASES = [
     # --- 車とコースと操作補正の定義データ：check --only data（出荷するデータを、1か所ずつ壊す。調べた組は2つのまま） ---
     # 車の値の矛盾。5速の変速比が、4速より大きい。
     ("check_data_car_gear_ratios_do_not_fall", [rep(CARS_JSON, CAR_GEARS, CAR_GEARS.replace("0.86", "1.2"))], CHECK_DATA, {1}, "check: FAILED data=2 problems=1 failed=data"),
+    # 最高段が、空気抵抗で決まる最高速から外れている。上げる回転数と、発進の回転数が、上限の回転数より低くない。過給がかかる回転数の幅が、空。
+    ("check_data_car_top_gear_misses_the_drag_limited_speed", [rep(CARS_JSON, CAR_GEARS, CAR_GEARS.replace("0.86", "0.7"))], CHECK_DATA, {1}, "check: FAILED data=2 problems=1 failed=data"),
+    ("check_data_car_shifts_up_at_the_rpm_limit", [rep(CARS_JSON, '"shift_up_rpm": 7000.0', '"shift_up_rpm": 7200.0')], CHECK_DATA, {1}, "check: FAILED data=2 problems=1 failed=data"),
+    ("check_data_car_launches_at_the_rpm_limit", [rep(CARS_JSON, '"launch_rpm": 5500.0', '"launch_rpm": 7200.0')], CHECK_DATA, {1}, "check: FAILED data=2 problems=1 failed=data"),
+    ("check_data_car_turbo_spools_up_nowhere", [rep(CARS_JSON, '"spool_high_rpm": 3800.0', '"spool_high_rpm": 2200.0')], CHECK_DATA, {1}, "check: FAILED data=2 problems=1 failed=data"),
     # コースの形の誤り。制御点が、頭の40点だけ（末尾から頭へ、閉じていない）。
     ("check_data_track_is_not_closed", loop_with_only_the_first_points(40), CHECK_DATA, {1}, "check: FAILED data=2 problems=1 failed=data"),
     # コースの形の誤り。直線の途中の制御点を、横へ8 m動かす。最小半径より小さく曲がり、内側の壁も折り返す（2件。理想ラインも古くなるが、
@@ -1540,6 +1576,10 @@ CASES = [
     # --- 世界への組み込み（段0 区切り9）：test（狙ったテストに絞る） ---
     # 世界が、路面の種類を、次のtickの摩擦係数へ渡さない（芝へ出ても、舗装の値のまま）。
     ("test_sim_surface_grip_is_not_passed_on", [rep(SIM_PY, SIM_SURFACE_MU, "        pass\n")], tool("test", "-k", "sim and surface_grip_follows"), {1}, "reason=failed"),
+    # 世界が、輪ごとの路面を、車の中心の所の1つで済ませる（縁石や芝に、片側だけ乗っても、4輪とも同じ）。
+    ("test_sim_wheels_all_get_the_surface_of_the_centre", [rep(SIM_PY, SIM_WHEEL_SURFACES, "        names = (query.surface,) * 4\n")], tool("test", "-k", "sim and two_sides_of_an_edge"), {1}, "reason=failed"),
+    # 世界が、車を置いた所の路面と傾きを、引き直さない（コース中央へ戻した直後のtickに、前の場所の値を渡す）。
+    ("test_sim_ground_of_the_old_place_after_a_return", [rep(SIM_PY, SIM_SETTLE_GROUND, "        self.on_wall = False\n")], tool("test", "-k", "sim and leaves_the_ground_of_the_old_place"), {1}, "reason=failed"),
     # 世界の要約から、車の項目を1つ落とす（位置の x）。指紋の写しとも、違う（筋書きごとに1件）。
     ("test_sim_summary_drops_a_car_item", [rep(SIM_PY, SIM_FIELD_X, "")], tool("test", "-k", "sim and field_table"), {1}, "reason=failed"),
     ("fingerprint_summary_drops_a_car_item", [rep(SIM_PY, SIM_FIELD_X, "")], FINGERPRINT, {1}, f"scenarios={SCENARIO_COUNT} fields=6 problems={SCENARIO_COUNT} failed=world env="),

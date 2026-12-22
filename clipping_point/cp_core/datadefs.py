@@ -200,11 +200,16 @@ CAR_FIELDS = {
         "power_ps": Num(10.0, 2000.0), "idle_rpm": Num(300.0, 3000.0), "redline_rpm": Num(2000.0, 20000.0), "launch_rpm": Num(300.0, 20000.0),
         "torque_step_rpm": Num(5.0, 200.0), "engine_brake_k": Num(0.0, 1.0), "rpm_smooth_s": Num(0.001, 1.0),
         "torque_curve": ListOf(Obj({"rpm": Num(0.0, 20000.0), "ratio": Num(0.01, 2.0)}), 2, 32),
+        # ターボ。必須（ターボの無い車は base を1にする）。遅れの下限は、1 tick（約0.017秒）より長い値（短いと、過給が行き過ぎる）。
+        "turbo": Obj({
+            "base": Num(0.1, 1.0), "lag_up_s": Num(0.05, 3.0), "lag_down_s": Num(0.05, 3.0),
+            "spool_low_rpm": Num(500.0, 20000.0), "spool_high_rpm": Num(500.0, 20000.0),
+        }),
     }),
     "drivetrain": Obj({
         "front_drive": Num(0.0, 1.0), "gears": ListOf(Num(0.2, 10.0), 1, 8), "reverse_gear": Num(0.2, 10.0), "final_gear": Num(0.5, 10.0),
         "efficiency": Num(0.1, 1.0), "wheel_radius_m": Num(0.1, 1.0), "shift_up_rpm": Num(500.0, 20000.0),
-        "shift_down_k": Num(0.1, 0.95), "shift_down_first_k": Num(0.1, 0.95), "shift_time_s": Num(0.0, 2.0),
+        "shift_down_k": Num(0.1, 0.95), "shift_down_first_k": Num(0.1, 0.95), "shift_ticks": Int(1, 60),
     }),
     "lsd": Obj({"lock": Num(0.0, 1.0), "coupling_n_s_per_m": Num(0.0, 100000.0), "preload_n": Num(0.0, 10000.0), "ramp": Num(0.0, 2.0)}),
     # 目標速度と理想のラップの計算（cp_core/ideal_line.py）に使う、車の限界（重力加速度の倍数）。車の動きには効かない。
@@ -214,7 +219,8 @@ CAR_FIELDS = {
         "curve_c": Num(1.05, 1.95), "ellipse_k": Num(0.0, 1.0), "spin_k": Num(0.0, 50.0), "slide_force": Num(0.1, 1.0),
         "slide_full_inv": Num(0.1, 100.0), "load_k": Num(0.0, 0.9), "rolling_resistance": Num(0.0, 0.2), "low_speed_reg_m_s": Num(0.05, 10.0),
     }),
-    "suspension": Obj({"load_transfer_s": Num(0.005, 2.0), "roll_front": Num(0.0, 1.0)}),
+    # bump_loss の上限を1にしない（荒れが1の路面で、グリップが0になり、車が動けなくなる）。
+    "suspension": Obj({"load_transfer_s": Num(0.005, 2.0), "roll_front": Num(0.0, 1.0), "bump_loss": Num(0.0, 0.9)}),
     "brakes": Obj({"force_g": Num(0.1, 5.0), "front_share": Num(0.3, 0.95)}),
     "aero": Obj({"drag_area_m2": Num(0.0, 5.0), "lift_area_m2": Num(0.0, 10.0), "front_share": Num(0.0, 1.0)}),
     "rest": Obj({"speed_m_s": Num(0.0, 1.0), "yaw_rate_rad_s": Num(0.0, 1.0)}),
@@ -387,8 +393,8 @@ def _parse_json(text: str) -> tuple:
     # 検査へ渡さない。並ぶのは、そのファイルの、JSONの文を読む所の問題の行だけで、同じファイルのほかの問題は、直して回し直すまで
     # 出ない（その表を参照する側には「無い id への参照」が並ぶ）。後勝ちの値で検査を続けると、誤った値を検査して、原因と違う行が
     # 並ぶので、続けない。問題の行は、ファイルと鍵の名までで、何番目の項目かは出ない（標準のJSONの読みは、場所を渡さない）。
-    # 表が大きくなって、問題の行だけでは直す所を見つけにくくなった時に見直す。段0 区切り9で、車の値とコースの形が入ったが、
-    # 車は1台、コースは1ファイルに1本なので、ファイルと鍵の名で足りている。4車種がそろう段1の「車両モデル」の区切りで、もう一度見る。
+    # 段1 区切り2で、車が4台になった時に見直した：どの車の鍵かは出ないが、同じ鍵が2つ並ぶのは、直したばかりの1か所なので、ファイルと鍵の名で
+    # 足りている（コースは1ファイルに1本）。次に見直すのは、車を足すとき（初期版の後）。
     found = []
 
     def pairs(items):

@@ -8,17 +8,23 @@
   横力     出せる力 × ky(u) × sin(C × atan(B × sy))。sy = 滑り角の tan ÷ 最大グリップの滑り角の tan（1で最大。超えると落ちる）
   止める力の頭打ち  各輪の横力と制動力を、その輪を1回の分割で止める力までにする（安定の決め手。外すと、極低速で静止しない）
   荷重移動 ならした車体加速度（axf、ayf）から、4輪の荷重を出す
+  デフ     速い輪から、遅い輪へ力を渡す（駆動の間も、エンジンブレーキの間も）。駆動が、出せる力を超えた輪は空転し、反対の輪と分け合う
+  過給     アクセルと回転数から決まる目標へ、遅れて近づく。トルクに掛かる（エンジンブレーキには掛からない）。ターボの無い車は、base を1にする
+  路面と傾き 輪ごとの摩擦係数と荒れ、4輪の平均の抵抗、前後と左右の傾きを、step() が受ける（渡さなければ、平らで、4輪とも同じ路面）
 車の値（CarSpec）は、定義データの車の項目（cars.json）から作る（spec_from_entry）。式の値も、全部、その項目から読む。
-ここに置く数は、物理の定数、単位の換算、1 tickの分け方（SUBSTEPS）、0で割らないための守り（MIN_TIRE_FORCE_N）だけ。
-試作から変えた所（設計の「車両モデル」の、段1での扱いの先取り。段0 区切り9）：
+ここに置く数は、物理の定数、単位の換算、1 tickの分け方（SUBSTEPS）、0で割らないための守り（MIN_TIRE_FORCE_N）、受ける傾きの上限（SLOPE_MAX）、
+最高段の検査の幅だけ。
+試作から変えた所（(a)〜(d) は段0 区切り9、(e) は段1 区切り2）：
   (a) 舵の速さを制限しない。受け取った舵角の指令を、車の最大舵角で切るだけ（切る速さは、操作補正の1か所で決める）
   (b) エンジンブレーキは、駆動輪の制動の要求に足す（車輪の進む向きに逆らう力になり、止める力の頭打ちが一緒に掛かる）。
-      試作の形（負の駆動力）では、前進ギアのまま後ろ向きに動くと、車が後ろ向きに加速した
-  (c) step() は、刻みの長さを受けない（いつも 1 tick）
+      試作の形（負の駆動力）では、前進ギアのまま後ろ向きに動くと、車が後ろ向きに加速した。
+      デフの左右の移しは、試作と同じく、エンジンブレーキの間も働かせる（移しが無いと、限界の近くでアクセルを離すと、後ろが大きく出る）
+  (c) step() は、刻みの長さを受けない（いつも 1 tick）。変速の長さは、残りの tick数で持つ
   (d) アクセルとブレーキが範囲の外なら ValueError（黙って丸めない）
-入れていないもの：ターボ、荒れた路面、輪ごとの路面、勾配、後輪ブレーキの倍率は、段1の「車両モデル」の区切り。セッティングの対応
-（標準の値だけを、車の値として持つ）は、段1の「セッティングの対応」の区切り。MTの画面からの操作（変速の口だけは、ここにある）は、
-段1の「仮の画面とタイムアタック、MT」の区切り。
+  (e) 輪ごとの路面、荒れ、路面の抵抗、傾き、後輪ブレーキの倍率、空気抵抗の倍率を受ける（試作は、平地で、4輪とも同じ路面だけ）
+入れていないもの：セッティングの対応（標準の値だけを、車の値として持つ）は、段1の「セッティングの対応」の区切り。MTの画面からの操作
+（変速の口だけは、ここにある）は、段1の「仮の画面とタイムアタック、MT」の区切り。後輪ブレーキの倍率を渡すアシストは、段1の「操作補正とアシスト」の区切り、
+空気抵抗の倍率（前走車の真後ろ）を渡すのは、段3の「車同士の接触」の区切り。
 出す量（段1の「操作補正とアシスト」の区切りで使う）：輪ごとの前後の使用率（wheel_util）、輪ごとの横の使用率（wheel_sy）、
 車体の滑り角（body_slip）、ヨーレートの差（yaw_err）。
 車の値の矛盾の検査（spec_problems）は、読み込み検査（cp_core/datadefs.py）が呼ぶ。ここからは datadefs を読み込まない。
@@ -39,6 +45,11 @@ DT = 1.0 / TICK_HZ  # 1 tick（秒）
 SUBSTEPS = 2
 SUBSTEP_S = DT / SUBSTEPS  # 分割1回の長さ（秒）
 MIN_TIRE_FORCE_N = 1.0  # 出せる力がこれ未満の輪は、力を出さない（浮いた輪。0で割らないための守り）
+SLOPE_MAX = 0.5  # 受ける傾きの大きさの上限（約27度）。小さい角の近似（重力 × 傾き）を、これより急な所で使わないための線。世界は、渡す前に、ここで切る
+# 最高段の検査（top_gear_share）の幅。設計の決め（標準の値で、空気抵抗で決まる最高速の、約97%で頭打ち。式の置き方の違いの分だけ、広げた幅）。
+TOP_GEAR_MIN, TOP_GEAR_MAX = 0.93, 1.0
+BALANCE_SPEED_MAX_M_S = 1000.0  # 釣り合いの速さを探す上限（m/s）。抵抗が0の値の車でも、計算が終わるための線
+BALANCE_STEPS = 60  # 二分法の回数。上限を2の60乗で割った幅まで狭まる（小数の桁の限界）
 REVERSE = -1  # 後退のギアの番号。前進は 1〜（変速比の数）
 WHEELS = ("front_left", "front_right", "rear_left", "rear_right")  # 輪ごとの量（wheel_load、wheel_util、wheel_sy）の並び
 
@@ -84,6 +95,7 @@ class CarSpec:
     slide_force: float  # 空転かロックした輪の、前後の力（出せる力に対する割合）
     slide_full_inv: float  # 要求が、出せる力をどれだけ超えたら、slide_force まで落ち切るかの逆数
     load_k: float  # 荷重が増えると、摩擦係数が下がる割合
+    bump_loss: float  # 荒れ（bump）が1の路面で、グリップが下がる割合
     brake_force: float  # ブレーキを踏み切ったときの、制動の要求の合計（N）
     brake_front: float  # 制動の、前軸の取り分（0〜1）
     front_drive: float  # 駆動力の、前軸の取り分（0＝後輪駆動、1＝前輪駆動）
@@ -98,9 +110,14 @@ class CarSpec:
     shift_up_rpm: float  # ATが上げる回転数
     shift_down_rpm: float  # ATが下げる線。1つ下のギアでの回転数が、これ未満なら下げる
     shift_down_first_rpm: float  # 2速から1速へ下げる線（低い。1速に入りたがると、全開でスピンする。試作の実測）
-    shift_time: float  # 変速にかかる時間（秒）。この間は、駆動力が0
-    torque_table: tuple  # トルクの表（N·m）。torque_step ごと
+    shift_ticks: int  # 変速にかかる長さ（tick）。この間は、駆動力が0
+    torque_table: tuple  # トルクの表（N·m）。torque_step ごと。過給がいっぱい（1）のときの値
     torque_step: float  # トルクの表の刻み（rpm）
+    boost_base: float  # 過給が0のときに出る、トルクの割合（0.1〜1）。1なら、ターボの無い車
+    boost_up_inv: float  # 過給が上がる時間（秒）の逆数
+    boost_down_inv: float  # 過給が下がる時間（秒）の逆数
+    spool_low_rpm: float  # 過給がかかり始める回転数
+    spool_inv: float  # 1 ÷（過給がいっぱいまでかかる回転数 − かかり始める回転数）
     engine_brake: float  # エンジンブレーキ（N·m ÷ rpm）
     rpm_blend: float  # 1 tickで、回転数の表示の値を、いまの値へ寄せる割合（0〜1）
     lsd_lock: float  # LSDのロック率（0〜1）
@@ -132,24 +149,64 @@ def _curve(points: tuple, rpm: float) -> float:
     return points[-1][1]
 
 
+def top_gear_share(entry: dict) -> float:
+    """最高段で上限の回転数に達する速さ ÷ 釣り合いの速さ。entry は、定義データの車の項目。
+
+    釣り合いの速さは、最高出力 × 駆動系の効率が、空気抵抗と転がり抵抗に使う出力と、同じになる速さ（二分法で解く）。
+    1に近いほど、最高段が、空気抵抗で決まる最高速に合っている。小さすぎると、最高速の前に回転数が頭打ちになり、大きすぎると、最高段が使えない。
+    """
+    drivetrain, mass = entry["drivetrain"], entry["body"]["mass_kg"]
+    power = entry["engine"]["power_ps"] * PS_TO_W * drivetrain["efficiency"]
+    drag_k = 0.5 * AIR_DENSITY * entry["aero"]["drag_area_m2"]
+    rolling = entry["tires"]["rolling_resistance"] * mass * GRAVITY
+    low, high = 0.0, BALANCE_SPEED_MAX_M_S
+    for _ in range(BALANCE_STEPS):
+        middle = 0.5 * (low + high)
+        if (drag_k * middle * middle + rolling) * middle < power:
+            low = middle
+        else:
+            high = middle
+    top = entry["engine"]["redline_rpm"] / RPM_PER_RAD_S * drivetrain["wheel_radius_m"] / (drivetrain["gears"][-1] * drivetrain["final_gear"])
+    return top / high
+
+
 def spec_problems(entry: dict) -> list:
     """車の値の矛盾の検査。読み込み検査が、鍵ごとの規則を全部通った項目にだけ呼ぶ。返すのは [(鍵の道, 問題の文)]。
 
     - 変速比が、1速から大きい順に並んでいる（同じ値も受けない）
+    - 最高段で上限の回転数に達する速さが、釣り合いの速さの TOP_GEAR_MIN〜TOP_GEAR_MAX 倍（変速比の並びに問題がある車では、見ない。
+      1つの誤りで、2件の問題を出さないため）
+    - 上げる回転数と、発進の回転数が、上限の回転数より低い（上限から上は、トルクが0。上げずに頭打ちになるか、全開で発進できない）
     - トルクの曲線の回転数が、昇順に並んでいる（同じ値も受けない。折れ線を引くときに、0で割る）
+    - 過給がいっぱいまでかかる回転数が、かかり始める回転数より高い（同じ値だと、0で割る）
     """
     problems = []
-    gears = entry["drivetrain"]["gears"]
+    engine, drivetrain = entry["engine"], entry["drivetrain"]
+    gears, redline = drivetrain["gears"], engine["redline_rpm"]
     for index in range(1, len(gears)):
         if not gears[index] < gears[index - 1]:
             problems.append((("drivetrain", "gears", index), f"gear ratio {gears[index]} is not below the gear before it ({gears[index - 1]})"))
-    curve = entry["engine"]["torque_curve"]
+    if not problems:
+        share = top_gear_share(entry)
+        if not TOP_GEAR_MIN <= share <= TOP_GEAR_MAX:
+            problems.append((
+                ("drivetrain", "gears", len(gears) - 1),
+                f"gear ratio {gears[-1]} reaches the rpm limit at {share:.3f} of the drag-limited speed (must be {TOP_GEAR_MIN}..{TOP_GEAR_MAX})",
+            ))
+    if not drivetrain["shift_up_rpm"] < redline:
+        problems.append((("drivetrain", "shift_up_rpm"), f"{drivetrain['shift_up_rpm']} is not below the rpm limit ({redline})"))
+    if not engine["launch_rpm"] < redline:
+        problems.append((("engine", "launch_rpm"), f"{engine['launch_rpm']} is not below the rpm limit ({redline})"))
+    curve = engine["torque_curve"]
     for index in range(1, len(curve)):
         if not curve[index]["rpm"] > curve[index - 1]["rpm"]:
             problems.append((
                 ("engine", "torque_curve", index, "rpm"),
                 f"rpm {curve[index]['rpm']} is not above the point before it ({curve[index - 1]['rpm']})",
             ))
+    turbo = engine["turbo"]
+    if not turbo["spool_high_rpm"] > turbo["spool_low_rpm"]:
+        problems.append((("engine", "turbo", "spool_high_rpm"), f"{turbo['spool_high_rpm']} is not above spool_low_rpm ({turbo['spool_low_rpm']})"))
     return problems
 
 
@@ -171,7 +228,7 @@ def spec_from_entry(entry: dict) -> CarSpec:
     torque_table = tuple(scale * value for value in shape)
     final, radius = drivetrain["final_gear"], drivetrain["wheel_radius_m"]
     gear_total = (0.0, *(gear * final for gear in drivetrain["gears"]), -drivetrain["reverse_gear"] * final)
-    load_transfer, rpm_smooth = suspension["load_transfer_s"], engine["rpm_smooth_s"]
+    load_transfer, rpm_smooth, turbo = suspension["load_transfer_s"], engine["rpm_smooth_s"], engine["turbo"]
     curve_c, ellipse_k, peak_slip = tires["curve_c"], tires["ellipse_k"], tires["peak_slip_rad"]
     return CarSpec(
         car_id=entry["id"],
@@ -211,6 +268,7 @@ def spec_from_entry(entry: dict) -> CarSpec:
         slide_force=tires["slide_force"],
         slide_full_inv=tires["slide_full_inv"],
         load_k=tires["load_k"],
+        bump_loss=suspension["bump_loss"],
         brake_force=brakes["force_g"] * mass * GRAVITY,
         brake_front=brakes["front_share"],
         front_drive=drivetrain["front_drive"],
@@ -225,9 +283,14 @@ def spec_from_entry(entry: dict) -> CarSpec:
         shift_up_rpm=drivetrain["shift_up_rpm"],
         shift_down_rpm=drivetrain["shift_up_rpm"] * drivetrain["shift_down_k"],
         shift_down_first_rpm=drivetrain["shift_up_rpm"] * drivetrain["shift_down_first_k"],
-        shift_time=drivetrain["shift_time_s"],
+        shift_ticks=drivetrain["shift_ticks"],
         torque_table=torque_table,
         torque_step=step,
+        boost_base=turbo["base"],
+        boost_up_inv=1.0 / turbo["lag_up_s"],
+        boost_down_inv=1.0 / turbo["lag_down_s"],
+        spool_low_rpm=turbo["spool_low_rpm"],
+        spool_inv=1.0 / (turbo["spool_high_rpm"] - turbo["spool_low_rpm"]),
         engine_brake=engine["engine_brake_k"] * max(torque_table) / redline,
         rpm_blend=DT / rpm_smooth if DT < rpm_smooth else 1.0,
         lsd_lock=lsd["lock"],
@@ -302,7 +365,7 @@ class Car:
     """車1台。状態を持つ。step() の1回が 1 tick。
 
     状態（次のtickを決めるもの）：位置（x、z）、向き（heading）、世界座標での速度（wvx、wvz）、ヨーレート（yaw_rate）、
-    実舵角（steer）、ならした車体加速度（axf、ayf）、ギア（gear）、回転数（rpm）、変速の残り時間（shift_t）。
+    実舵角（steer）、ならした車体加速度（axf、ayf）、ギア（gear）、回転数（rpm）、変速の残りのtick数（shift_left）、過給（boost）。
     車体座標での速度（vx、vy）は、tickの終わりに、世界座標での速度と向きから置く。次のtickの駆動系が vx を読むので、
     外から位置や速度を書くときは、relocate() を使う（属性を直に書くと、vx が1 tick古いままになる）。
     ほかの属性は、直近のtickの結果（出す量）。
@@ -310,7 +373,7 @@ class Car:
 
     __slots__ = (
         "spec", "auto", "_tire",
-        "x", "z", "heading", "wvx", "wvz", "yaw_rate", "steer", "axf", "ayf", "gear", "rpm", "shift_t",
+        "x", "z", "heading", "wvx", "wvz", "yaw_rate", "steer", "axf", "ayf", "gear", "rpm", "shift_left", "boost",
         "vx", "vy", "speed", "ax", "ay", "drive_force", "engine_brake_force",
         "body_slip", "slip_front", "slip_rear", "wheel_load", "wheel_util", "wheel_sy",
         "on_limit", "drive_util", "drive_util_axle", "brake_util", "yaw_ref", "yaw_err",
@@ -345,7 +408,8 @@ class Car:
         self.ayf = 0.0
         self.ax = 0.0
         self.ay = 0.0
-        self.shift_t = 0.0
+        self.shift_left = 0
+        self.boost = 0.0  # 過給（0〜1）。ターボの無い車でも動くが、トルクには効かない（boost_base が1）
         gear = 1
         if self.auto and speed > 0.0:
             while gear < spec.n_gears and speed * spec.rpm_per_m_s * spec.gear_total[gear] > (
@@ -369,15 +433,17 @@ class Car:
         self.yaw_ref = 0.0  # ヨーレートの目標（舵角と速度から。rad/s）
         self.yaw_err = 0.0  # ヨーレートの差（実際 − 目標）
 
-    def relocate(self, x: float, z: float, wvx: float, wvz: float) -> None:
+    def relocate(self, x: float, z: float, wvx: float, wvz: float, yaw_rate=None) -> None:
         """位置と、世界座標での速度を、外から置き直す（壁の押し戻し用）。車体座標での速度と、速さも、一緒に置き直す。
 
-        向き、ヨーレート、ギア、ならした車体加速度は、変えない。
+        yaw_rate（rad/s）を渡すと、ヨーレートも置き直す（渡さなければ、変えない）。向き、ギア、ならした車体加速度は、変えない。
         """
         self.x = x
         self.z = z
         self.wvx = wvx
         self.wvz = wvz
+        if yaw_rate is not None:
+            self.yaw_rate = yaw_rate
         c = cos(self.heading)
         s = sin(self.heading)
         self.vx = wvx * c + wvz * s
@@ -390,7 +456,7 @@ class Car:
         if not 1 <= self.gear < self.spec.n_gears:
             return False
         self.gear += 1
-        self.shift_t = self.spec.shift_time
+        self.shift_left = self.spec.shift_ticks
         return True
 
     def shift_down(self) -> bool:
@@ -398,32 +464,44 @@ class Car:
         if self.gear <= 1:
             return False
         self.gear -= 1
-        self.shift_t = self.spec.shift_time
+        self.shift_left = self.spec.shift_ticks
         return True
 
     def shift_to_reverse(self) -> bool:
         """後退へ入る。1速で、変速中でなければ受ける。止まっているかは、呼ぶ側（操作補正）が決める。"""
-        if self.gear != 1 or self.shift_t > 0.0:
+        if self.gear != 1 or self.shift_left > 0:
             return False
         self.gear = REVERSE
-        self.shift_t = self.spec.shift_time
+        self.shift_left = self.spec.shift_ticks
         return True
 
     def shift_to_forward(self) -> bool:
         """後退から、前進（1速）へ戻る。後退のギアで、変速中でなければ受ける。"""
-        if self.gear != REVERSE or self.shift_t > 0.0:
+        if self.gear != REVERSE or self.shift_left > 0:
             return False
         self.gear = 1
-        self.shift_t = self.spec.shift_time
+        self.shift_left = self.spec.shift_ticks
         return True
 
-    def step(self, steer_cmd: float, throttle: float, brake: float, mu: float) -> None:
+    def step(
+        self, steer_cmd: float, throttle: float, brake: float, mu: float, *, wheel_mu=None, wheel_bump=None,
+        roll_extra: float = 0.0, slope_long: float = 0.0, slope_lat: float = 0.0, rear_brake_scale: float = 1.0, drag_scale: float = 1.0,
+    ) -> None:
         """車を 1 tick 進める。
 
         steer_cmd は、舵角の指令（rad。左が正）。車の最大舵角で切る（速さは制限しない）。NaN は ValueError。
         throttle、brake は、アクセルとブレーキ（0〜1）。範囲の外と NaN は ValueError（黙って丸めない）。
-        mu は、路面の摩擦係数（0以上。4輪で共通）。負、NaN、無限大は ValueError。
-        後退のギアでは、throttle が後ろ向きの駆動になる（ペダルの読み替えは、操作補正がする）。
+        mu は、路面の摩擦係数（0以上）。wheel_mu を渡さなければ、4輪とも、この値。ヨーレートの目標には、いつも、この値を使う
+        （輪ごとに渡すときは、呼ぶ側が、4輪の平均を渡す）。負、NaN、無限大は ValueError。
+        後退のギアでは、throttle が後ろ向きの駆動になる（ペダルの読み替えは、操作補正がする）。ほかの引数の意味は、後退でも同じ。
+        名を付けて渡す引数（渡さなければ、平らで、荒れの無い、4輪とも同じ路面。範囲の外と NaN は、どれも ValueError）：
+          wheel_mu          輪ごとの、路面の摩擦係数（4つ。0以上。並びは WHEELS）
+          wheel_bump        輪ごとの、路面の荒れ（4つ。0〜1。並びは WHEELS）。グリップが、荒れ × 車の値 bump_loss の割合だけ下がる
+          roll_extra        路面の抵抗（0〜1。4輪の平均）。4輪の荷重の合計に掛けて、転がり抵抗に足す
+          slope_long        前後の傾き（±0.5。前が高いとき正）。重力の分を、車体の加速度に足す（荷重移動には入れない）
+          slope_lat         左右の傾き（±0.5。左が高いとき正）。同じ
+          rear_brake_scale  後輪ブレーキの倍率（0〜1）。ペダルの制動の、後ろの分だけに掛ける（エンジンブレーキには掛けない）
+          drag_scale        空気抵抗の倍率（0〜1）。ダウンフォースには掛けない
         """
         if not 0.0 <= throttle <= 1.0:
             raise ValueError(f"throttle={throttle!r} must be in 0..1")
@@ -433,6 +511,28 @@ class Car:
             raise ValueError("steer_cmd must not be NaN")
         if not (mu >= 0.0 and isfinite(mu)):
             raise ValueError(f"mu={mu!r} must be a finite number >= 0")
+        if wheel_mu is not None:
+            if len(wheel_mu) != 4:
+                raise ValueError(f"wheel_mu={wheel_mu!r} must have 4 values")
+            for value in wheel_mu:
+                if not (value >= 0.0 and isfinite(value)):
+                    raise ValueError(f"wheel_mu={wheel_mu!r} must be finite numbers >= 0")
+        if wheel_bump is not None:
+            if len(wheel_bump) != 4:
+                raise ValueError(f"wheel_bump={wheel_bump!r} must have 4 values")
+            for value in wheel_bump:
+                if not 0.0 <= value <= 1.0:
+                    raise ValueError(f"wheel_bump={wheel_bump!r} must be in 0..1")
+        if not 0.0 <= roll_extra <= 1.0:
+            raise ValueError(f"roll_extra={roll_extra!r} must be in 0..1")
+        if not -SLOPE_MAX <= slope_long <= SLOPE_MAX:
+            raise ValueError(f"slope_long={slope_long!r} must be in +-{SLOPE_MAX}")
+        if not -SLOPE_MAX <= slope_lat <= SLOPE_MAX:
+            raise ValueError(f"slope_lat={slope_lat!r} must be in +-{SLOPE_MAX}")
+        if not 0.0 <= rear_brake_scale <= 1.0:
+            raise ValueError(f"rear_brake_scale={rear_brake_scale!r} must be in 0..1")
+        if not 0.0 <= drag_scale <= 1.0:
+            raise ValueError(f"drag_scale={drag_scale!r} must be in 0..1")
         spec = self.spec
         tire = self._tire
 
@@ -450,19 +550,19 @@ class Car:
         avx = self.vx if self.vx >= 0.0 else -self.vx
         rpm_wheel = avx * spec.rpm_per_m_s * (ratio if ratio >= 0.0 else -ratio)
         engaged = True
-        if self.shift_t > 0.0:
-            self.shift_t -= DT  # 変速中は、駆動力が0
+        if self.shift_left > 0:
+            self.shift_left -= 1  # 変速中は、駆動力が0
             engaged = False
         elif self.auto and gear >= 1:
             if rpm_wheel > spec.shift_up_rpm and gear < spec.n_gears:
                 gear += 1
                 self.gear = gear
-                self.shift_t = spec.shift_time
+                self.shift_left = spec.shift_ticks
                 engaged = False
             elif gear > 1 and rpm_wheel * gear_total[gear - 1] / ratio < (spec.shift_down_rpm if gear > 2 else spec.shift_down_first_rpm):
                 gear -= 1
                 self.gear = gear
-                self.shift_t = spec.shift_time
+                self.shift_left = spec.shift_ticks
                 engaged = False
             if not engaged:
                 ratio = gear_total[gear]
@@ -475,6 +575,13 @@ class Car:
             rpm_engine = rpm_wheel
             slipping = False
         torque = spec.torque_table[int(rpm_engine / spec.torque_step)] if rpm_engine < spec.redline_rpm else 0.0
+        # 過給。目標（アクセル × 回転数の割合。変速中は0）へ、遅れて近づく。エンジンブレーキには掛からない。
+        spool = (rpm_engine - spec.spool_low_rpm) * spec.spool_inv
+        target = throttle * (0.0 if spool < 0.0 else 1.0 if spool > 1.0 else spool) if engaged else 0.0
+        boost = self.boost
+        boost += (target - boost) * DT * (spec.boost_up_inv if target > boost else spec.boost_down_inv)
+        self.boost = boost
+        torque *= spec.boost_base + (1.0 - spec.boost_base) * boost
         torque *= throttle
         if not slipping:
             torque -= (1.0 - throttle) * spec.engine_brake * rpm_engine  # エンジンブレーキ
@@ -485,9 +592,8 @@ class Car:
             if torque >= 0.0:
                 drive = force  # 駆動（後退のギアでは、負＝後ろ向き）。デフと空転の判定へ渡す
             else:
-                # 割り切り：駆動とエンジンブレーキを合わせた正味のトルクが負のときは、その大きさを、駆動輪の制動の要求に足す
-                # （車輪の進む向きに逆らい、止める力の頭打ちが一緒に掛かる）。デフを通らないので、アクセルを離した減速の間は、
-                # LSDの左右の移しが効かない（試作には有る）。見直すのは、段1の「車両モデル」の区切り。
+                # エンジンブレーキ。駆動輪の制動の要求に足す（車輪の進む向きに逆らい、止める力の頭打ちが一緒に掛かる）。
+                # デフの左右の移しは、この間も働く（下の「デフ」の、エンジンブレーキの枝）。
                 engine_brake = force if force >= 0.0 else -force
         self.drive_force = drive
         self.engine_brake_force = engine_brake
@@ -502,12 +608,26 @@ class Car:
         static_front = spec.static_front
         static_rear = spec.static_rear
         load_blend = spec.load_blend
-        mu_base = mu * spec.tire_mu
-        mu_front = mu_base * spec.grip_front
-        mu_rear = mu_base * spec.grip_rear
+        # 輪ごとのグリップ：路面の摩擦係数 ×（1 − 荒れ × bump_loss）× タイヤの摩擦係数 × 前後のグリップの倍率。
+        tire_mu = spec.tire_mu
+        if wheel_mu is None and wheel_bump is None:
+            mu0 = mu1 = mu * tire_mu * spec.grip_front
+            mu2 = mu3 = mu * tire_mu * spec.grip_rear
+        else:
+            g0, g1, g2, g3 = (mu, mu, mu, mu) if wheel_mu is None else wheel_mu
+            b0, b1, b2, b3 = (0.0, 0.0, 0.0, 0.0) if wheel_bump is None else wheel_bump
+            bump_loss, grip_front, grip_rear = spec.bump_loss, spec.grip_front, spec.grip_rear
+            mu0 = g0 * (1.0 - b0 * bump_loss) * tire_mu * grip_front
+            mu1 = g1 * (1.0 - b1 * bump_loss) * tire_mu * grip_front
+            mu2 = g2 * (1.0 - b2 * bump_loss) * tire_mu * grip_rear
+            mu3 = g3 * (1.0 - b3 * bump_loss) * tire_mu * grip_rear
+        gravity_x = GRAVITY * slope_long  # 傾きの、重力の分（m/s²）。前が高いと後ろへ、左が高いと右へ引かれる
+        gravity_y = GRAVITY * slope_lat
         front_drive = spec.front_drive
-        brake_front = brake * spec.brake_force * spec.brake_front * 0.5 + engine_brake * front_drive * 0.5  # 1輪あたり
-        brake_rear = brake * spec.brake_force * (1.0 - spec.brake_front) * 0.5 + engine_brake * (1.0 - front_drive) * 0.5
+        engine_front = engine_brake * front_drive  # エンジンブレーキ。軸あたり
+        engine_rear = engine_brake * (1.0 - front_drive)
+        brake_front = brake * spec.brake_force * spec.brake_front * 0.5 + engine_front * 0.5  # 1輪あたり
+        brake_rear = brake * spec.brake_force * (1.0 - spec.brake_front) * 0.5 * rear_brake_scale + engine_rear * 0.5
         drive_front = drive * front_drive  # 軸あたり
         drive_rear = drive - drive_front
         lock = spec.lsd_lock
@@ -518,7 +638,7 @@ class Car:
         stop_front = spec.stop_front
         stop_rear = spec.stop_rear
         stop_body = spec.stop_body
-        drag_k = spec.drag_k
+        drag_k = spec.drag_k * drag_scale
         lift_k = spec.lift_k
         aero_front = spec.aero_front
         load_long = spec.load_long
@@ -563,10 +683,10 @@ class Car:
             if f3 < 0.0:
                 f3 = 0.0
             # 出せる力。荷重が増えると、摩擦係数が下がる。
-            m0 = mu_front * (1.0 + load_k - load_k_front * f0) * f0
-            m1 = mu_front * (1.0 + load_k - load_k_front * f1) * f1
-            m2 = mu_rear * (1.0 + load_k - load_k_rear * f2) * f2
-            m3 = mu_rear * (1.0 + load_k - load_k_rear * f3) * f3
+            m0 = mu0 * (1.0 + load_k - load_k_front * f0) * f0
+            m1 = mu1 * (1.0 + load_k - load_k_front * f1) * f1
+            m2 = mu2 * (1.0 + load_k - load_k_rear * f2) * f2
+            m3 = mu3 * (1.0 + load_k - load_k_rear * f3) * f3
             # 接地点の速度（車体座標）。
             vy_front = vy + r * cg_to_front
             vy_rear = vy - r * cg_to_rear
@@ -593,6 +713,17 @@ class Car:
                 elif e1 > 0.0:
                     c1 = m1 + (1.0 - lock) * e1
                     c0 += lock_excess * e1
+            elif engine_front > 0.0:
+                # エンジンブレーキの間も、(1) は働く（速い輪を遅らせ、遅い輪を進める。旋回を抑える向き）。渡す力の上限は、
+                # 駆動の代わりに、その軸のエンジンブレーキの大きさから出す。(2) は、駆動の空転の扱いなので、働かせない。
+                move = lock * coupling * wheel_dv
+                lim = lock * (preload + ramp * engine_front)
+                if move > lim:
+                    move = lim
+                elif move < -lim:
+                    move = -lim
+                c0 = move
+                c1 = -move
             else:
                 c0 = c1 = 0.0
             if drive_rear != 0.0:
@@ -612,6 +743,15 @@ class Car:
                 elif e1 > 0.0:
                     c3 = m3 + (1.0 - lock) * e1
                     c2 += lock_excess * e1
+            elif engine_rear > 0.0:
+                move = lock * coupling * wheel_dv
+                lim = lock * (preload + ramp * engine_rear)
+                if move > lim:
+                    move = lim
+                elif move < -lim:
+                    move = -lim
+                c2 = move
+                c3 = -move
             else:
                 c2 = c3 = 0.0
             # --- タイヤ。前輪は、舵角の分だけ回した座標で ---
@@ -628,7 +768,7 @@ class Car:
             moment = cg_to_front * (by0 + by1) - cg_to_rear * (fy2 + fy3) + half_track * (bx1 - bx0 + fx3 - fx2)
             # --- 車体の抵抗。空気抵抗と転がり抵抗（転がり抵抗は、車を逆向きに動かさない） ---
             avx = vx if vx >= 0.0 else -vx
-            resist = rolling_force
+            resist = rolling_force + roll_extra * (f0 + f1 + f2 + f3)
             lim = stop_body * avx
             if resist > lim:
                 resist = lim
@@ -637,21 +777,29 @@ class Car:
                 force_x -= resist
             else:
                 force_x += resist
-            ax = force_x / mass  # 車体座標の加速度
+            ax = force_x / mass  # 車体座標の加速度（タイヤと空気の力の分。出す量も、荷重移動も、この値）
             ay = force_y / mass
             axf += (ax - axf) * load_blend
             ayf += (ay - ayf) * load_blend
-            # --- 世界座標で積分する（速度を先に進め、その速度で位置を進める） ---
-            wvx += (ax * c - ay * s) * h
-            wvz += (ax * s + ay * c) * h
+            # --- 世界座標で積分する（速度を先に進め、その速度で位置を進める）。傾きの、重力の分は、ここで足す ---
+            accel_x = ax - gravity_x
+            accel_y = ay - gravity_y
+            wvx += (accel_x * c - accel_y * s) * h
+            wvz += (accel_x * s + accel_y * c) * h
             r += moment / yaw_inertia * h
             heading += r * h
             x += wvx * h
             z += wvz * h
 
         # --- 静止への吸い付き。アクセルを離していて、ほぼ止まっていれば、ちょうど0にする ---
+        # 割り切り：傾きが約6%を超える所（1 tickの重力の分が、吸い付く速さを超える）では、ペダルを離すと、停止を保てずに転がり出す（ブレーキを踏んで
+        # いるか、抵抗の大きいグラベルの上なら、約12%まで止まっている）。見直す時：カスミ・ヒルズを足すとき。
         rest_yaw_rate = spec.rest_yaw_rate
         if throttle == 0.0 and wvx * wvx + wvz * wvz < spec.rest_speed_sq and -rest_yaw_rate < r < rest_yaw_rate:
+            if self.wvx == 0.0 and self.wvz == 0.0 and self.yaw_rate == 0.0:  # tickの始めも止まっていた。位置と向きも戻す（戻さないと、傾きのある所で、毎tick、わずかに滑り続ける）
+                x = self.x
+                z = self.z
+                heading = self.heading
             wvx = 0.0
             wvz = 0.0
             r = 0.0
@@ -745,5 +893,5 @@ class Car:
         """次のtickを決める値の組（テストと、同じ入力で同じ結果になることの確かめに使う）。"""
         return (
             self.x, self.z, self.heading, self.wvx, self.wvz, self.yaw_rate, self.steer, self.axf, self.ayf,
-            self.shift_t, self.gear, self.rpm, self.vx, self.vy,
+            self.shift_left, self.gear, self.rpm, self.boost, self.vx, self.vy,
         )

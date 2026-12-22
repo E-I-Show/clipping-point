@@ -1,8 +1,10 @@
 """車両モデル（cp_core.vehicle）のテスト。pyxel は読み込まない。
 
-車の値は、実物の定義データ（clipping_point/data/cars.json の kazane）を、アプリと同じ読み方で読んで作る。
+車の値は、実物の定義データ（clipping_point/data/cars.json の4台）を、アプリと同じ読み方で読んで作る。性質（静止、エネルギー、後退、AT、
+設計の表との近さ）は、4台で見る。式が変わっていないことは、車の項目の固定の写し（tests/reference_cars.py。試作のカザネと同じ値）を回した
+数字で見る（STRAIGHT、MIXED。実物の車の値を直しても、動かない）。挙動の場面と、グラベルからの脱出は tests/test_vehicle_handling.py。
 測り方（0-100 km/h、最高速、制動距離、最大横加速度）は、設計時の試作（spikes/vehicle/common.py）の測り方を、そのまま写した。
-試作のファイルは、読み込まない（spikes/ は、テストの外）。試作を、同じ値と同じ入力で回した値は、数字で写してある（STRAIGHT）。
+試作のファイルは、読み込まない（spikes/ は、テストの外）。試作を、同じ値と同じ入力で回した値は、数字で写してある（STRAIGHT、TURBO_STRAIGHT）。
 設計の表の値からの幅は、道具の値（tools/budgets.json の vehicle_ で始まる値）。
 """
 import functools
@@ -10,14 +12,18 @@ import math
 
 import pytest
 
+import reference_cars
 from _common import load_budgets
 from cp_app import data_files
 from cp_core import vehicle
-from cp_core.vehicle import DT, GRAVITY, REVERSE, Car, CarSpec
+from cp_core.vehicle import DT, GRAVITY, REVERSE, SLOPE_MAX, Car, CarSpec
 
 KMH = 3.6  # m/s を km/h にする
-# 設計の「車両モデル」の表の、カザネ RS の値。
-DESIGN_ACCEL_0_100_S, DESIGN_TOP_SPEED_KMH, DESIGN_BRAKE_100_0_M, DESIGN_LATERAL_G = 6.6, 213.0, 42.0, 0.91
+CAR_IDS = ("kazane", "tsubame", "shirogane", "arashi")  # 実物の車の id
+# 実装設計の「車両モデル」の表の値。{車の id: (0-100 km/h の秒数, 最高速 km/h, 100-0 km/h の制動距離 m, 最大横加速度 g)}
+DESIGN = {
+    "kazane": (6.5, 213.0, 42.0, 0.91), "tsubame": (6.9, 225.0, 43.0, 0.89), "shirogane": (5.5, 256.0, 39.0, 0.95), "arashi": (5.3, 248.0, 40.0, 0.94),
+}
 NEAR = {"rel": 1e-9, "abs": 1e-9}  # 参照値との比べ方（数学関数の、最下位の桁の違いは通す。式の違いは通さない）
 
 
@@ -26,19 +32,26 @@ def game_data():
     return data_files.load({}, None)
 
 
-def car_entry() -> dict:
+def car_entry(car_id: str = "kazane") -> dict:
     """実物の車の項目。引くたびに、新しい複製（テストの中で、書き換えてよい）。"""
-    return game_data().entry("cars", "kazane")
+    return game_data().entry("cars", car_id)
 
 
 @functools.cache
-def spec() -> CarSpec:
-    return vehicle.spec_from_entry(car_entry())
+def spec(car_id: str = "kazane") -> CarSpec:
+    return vehicle.spec_from_entry(car_entry(car_id))
 
 
-def new_car(speed: float = 0.0, heading: float = 0.0) -> Car:
-    car = Car(spec())
+def new_car(speed: float = 0.0, heading: float = 0.0, car_id: str = "kazane") -> Car:
+    car = Car(spec(car_id))
     car.reset(0.0, 0.0, heading, speed)
+    return car
+
+
+def reference_car(speed: float = 0.0) -> Car:
+    """固定の写し（試作のカザネと同じ値）の車。"""
+    car = Car(vehicle.spec_from_entry(reference_cars.KAZANE))
+    car.reset(0.0, 0.0, 0.0, speed)
     return car
 
 
@@ -70,7 +83,8 @@ def test_vehicle_spec_is_built_from_the_shipped_entry_and_cannot_be_changed():
     power = max(torque * index * made.torque_step * 2.0 * math.pi / 60.0 for index, torque in enumerate(made.torque_table))
     assert power / vehicle.PS_TO_W == pytest.approx(145.0) and made.power_w == pytest.approx(power)
     # 目標速度の計算（cp_core/ideal_line.py）だけが使う値。
-    assert (made.pace_lateral_g, made.pace_brake_g, made.pace_traction_g) == (0.91, 0.92, 0.5)
+    assert (made.pace_lateral_g, made.pace_brake_g, made.pace_traction_g) == (0.907, 0.92, 0.5)
+    assert made.shift_ticks == 13 and made.boost_base == 1.0 and made.bump_loss == 0.2
     with pytest.raises(AttributeError):
         made.mass = 1.0
     with pytest.raises(TypeError):
@@ -108,9 +122,9 @@ class IdealBrake:
         return min(want, self.cap)
 
 
-def accel_run(seconds: float = 60.0) -> tuple:
+def accel_run(car_id: str, seconds: float = 60.0) -> tuple:
     """止まった状態から、舵0で全開（駆動輪が空転しない運転）。返すのは (0-100 km/hの秒数, 最後の速さ km/h, 最後のギア)。"""
-    car, driver = new_car(), IdealThrottle()
+    car, driver = new_car(car_id=car_id), IdealThrottle()
     throttle, reached = 1.0, None
     for tick in range(int(seconds / DT)):
         car.step(0.0, throttle, 0.0, 1.0)
@@ -120,9 +134,9 @@ def accel_run(seconds: float = 60.0) -> tuple:
     return reached, car.speed * KMH, car.gear
 
 
-def brake_run(from_kmh: float = 100.0) -> float:
+def brake_run(car_id: str, from_kmh: float = 100.0) -> float:
     """決めた速さから、舵0で、ロックしない全制動。返すのは、止まるまでの距離（m）。"""
-    car, driver = new_car(from_kmh / KMH), IdealBrake()
+    car, driver = new_car(from_kmh / KMH, car_id=car_id), IdealBrake()
     for _ in range(30):
         car.step(0.0, 0.3, 0.0, 1.0)  # 荷重を落ち着かせる
     car.relocate(car.x, car.z, from_kmh / KMH, 0.0)
@@ -135,9 +149,9 @@ def brake_run(from_kmh: float = 100.0) -> float:
     return car.x - start
 
 
-def circle_ramp(radius: float, v0: float, v1: float, rate: float = 0.25) -> tuple:
+def circle_ramp(car_id: str, radius: float, v0: float, v1: float, rate: float = 0.25) -> tuple:
     """中心 (0, radius) の左回りの円に沿って走らせ、速さを少しずつ上げる。返すのは (保てた横加速度の最大 g, 外れた時の速さ m/s)。"""
-    car = new_car(v0)
+    car = new_car(v0, car_id=car_id)
     wheelbase = car.spec.wheelbase
     target, best, steer_trim, throttle_trim, window, limiter, lost = v0, 0.0, 0.0, 0.0, [], IdealThrottle(), None
     for tick in range(int((v1 - v0) / rate / DT) + 600):
@@ -164,22 +178,31 @@ def circle_ramp(radius: float, v0: float, v1: float, rate: float = 0.25) -> tupl
     return best, lost
 
 
-def test_vehicle_acceleration_and_top_speed_are_near_the_design_table():
+def test_vehicle_the_four_shipped_cars_are_the_ones_of_the_design_table():
+    assert game_data().ids("cars") == CAR_IDS == tuple(DESIGN)
+
+
+@pytest.mark.parametrize("car_id", CAR_IDS)
+def test_vehicle_acceleration_and_top_speed_are_near_the_design_table(car_id):
     budgets = load_budgets()
-    reached, top_kmh, gear = accel_run()
-    assert reached is not None and abs(reached - DESIGN_ACCEL_0_100_S) <= budgets["vehicle_accel_0_100_tolerance_s"], reached
-    assert abs(top_kmh - DESIGN_TOP_SPEED_KMH) <= budgets["vehicle_top_speed_tolerance_kmh"], top_kmh
+    reached, top_kmh, gear = accel_run(car_id)
+    assert reached is not None and abs(reached - DESIGN[car_id][0]) <= budgets["vehicle_accel_0_100_tolerance_s"], reached
+    assert abs(top_kmh - DESIGN[car_id][1]) <= budgets["vehicle_top_speed_tolerance_kmh"], top_kmh
     assert gear == 5  # 最高速は、いちばん上のギアで出る
 
 
-def test_vehicle_braking_distance_is_near_the_design_table():
-    distance = brake_run()
-    assert abs(distance - DESIGN_BRAKE_100_0_M) <= load_budgets()["vehicle_brake_100_0_tolerance_m"], distance
+@pytest.mark.parametrize("car_id", CAR_IDS)
+def test_vehicle_braking_distance_is_near_the_design_table(car_id):
+    distance = brake_run(car_id)
+    assert abs(distance - DESIGN[car_id][2]) <= load_budgets()["vehicle_brake_100_0_tolerance_m"], distance
 
 
-def test_vehicle_maximum_lateral_acceleration_is_near_the_design_table():
-    best, lost = circle_ramp(30.0, 8.0, 22.0)
-    assert abs(best - DESIGN_LATERAL_G) <= load_budgets()["vehicle_lateral_g_tolerance"], best
+@pytest.mark.parametrize("car_id", CAR_IDS)
+def test_vehicle_maximum_lateral_acceleration_is_near_the_design_table_and_the_pace_of_the_car(car_id):
+    best, lost = circle_ramp(car_id, 30.0, 8.0, 22.0)
+    tolerance = load_budgets()["vehicle_lateral_g_tolerance"]
+    assert abs(best - DESIGN[car_id][3]) <= tolerance, best
+    assert abs(best - spec(car_id).pace_lateral_g) <= tolerance, best  # 目標速度の計算が使う横の限界は、測った値を置いてある
     assert lost is not None and lost < 22.0  # 限界を超えた所で、円から外れる（限界が無いまま、最後まで回らない）
 
 
@@ -192,17 +215,30 @@ STRAIGHT = {
     600: (207.88414594993245, 35.725718165755744, 3, 6703.375557127502),
     900: (405.9870966474634, 43.35776697198185, 4, 6127.358210762815),
 }
-# 舵とペダルを変える走り。この実装を回した値（試作から変えた所が効く入力なので、試作とは比べない）。
+# ターボの車の、同じ直進。試作のシロガネ（spikes/vehicle/vehicle.py の "shirogane"）を回した値（段1 区切り2。1,800 tickまで、位置、速度、
+# 回転数、過給の差が0.0だった）。{tick: (x, 世界座標の速度のx成分, ギア, 回転数, 過給)}。試作の値にするために、実物のシロガネの、始めの値で
+# 動かした2つ（後輪のグリップの倍率、ダウンフォースの前軸の取り分）を、試作の値へ戻して回す（turbo_reference_car）。
+TURBO_STRAIGHT = {
+    60: (2.4821748089641877, 4.896062156360881, 1, 4499.999987906731, 0.8421799028011528),
+    300: (58.322413758193065, 22.85917278272175, 2, 5375.836365633418, 0.9298539658811537),
+    600: (218.117831679718, 39.67825656735141, 3, 6370.147184847848, 0.9991082987430125),
+    900: (442.1665780842133, 49.58645925317268, 4, 6127.103857370972, 0.9992394704687965),
+}
+# 舵とペダルを変える走り。この実装を、固定の写しの車で回した値（試作から変えた所が効く入力なので、試作とは比べない）。
 # 始まりは、向き0、毎秒25 m。(x, z, 向き, 速さ, ヨーレート, ギア, 回転数)
+# 段1 区切り2で、1度置き直した：アクセルを離している間も、デフの左右の移しを働かせる式に直したため（速い外側の輪を遅らせるので、曲がり込みが
+# 減る）。アクセルを踏んでいる1つ目の区間は、前と同じ値。2つ目と3つ目が動いた（前は、3つ目の終わりで、ヨーレートが0.715、滑り角が24度のスピンの途中だった）。
 MIXED = (
     ((0.03, 0.5, 0.0, 1.0), 120, (49.82685779193432, 11.351174038341627, 0.5025555253744877, 26.5441555970166, 0.26126841112666954, 3, 4989.044347950786)),
-    ((0.05, 0.0, 0.6, 1.0), 60, (69.03094861153504, 23.242890395934467, 0.7620125874105538, 18.656710457089307, 0.3832031402522817, 2, 4929.951108245466)),
-    ((-0.02, 0.0, 0.0, 0.55), 60, (81.54965389000658, 35.95354341781685, 1.3431887806407914, 16.87064233869821, 0.7153698043839741, 2, 4205.829854783366)),
+    ((0.05, 0.0, 0.6, 1.0), 60, (69.05829119509445, 23.183017413533015, 0.7204507016278193, 18.62842836884539, 0.3382792812532482, 2, 4934.250623421728)),
+    ((-0.02, 0.0, 0.0, 0.55), 60, (82.03954708521621, 35.786280073953485, 0.8730896377068919, 17.645000954931707, -0.08743769136746186, 2, 4729.082235538556)),
+    # 段1 区切り2で足した：舵を大きく切って全開。後輪が空転し、4輪とも横の限界を超える（前は、3つ目の区間のスピンが、限界を超えた所の式を通っていた）。
+    ((0.35, 1.0, 0.0, 1.0), 70, (92.1902213104646, 54.231957132583005, 1.667927821958298, 18.06037137807075, 0.9761024749213337, 2, 4556.415911510308)),
 )
 
 
 def test_vehicle_straight_line_at_full_throttle_matches_the_spike():
-    car = new_car()
+    car = reference_car()
     for tick in range(1, 901):
         car.step(0.0, 1.0, 0.0, 1.0)
         if tick in STRAIGHT:
@@ -211,8 +247,24 @@ def test_vehicle_straight_line_at_full_throttle_matches_the_spike():
             assert car.gear == gear and car.rpm == pytest.approx(rpm, **NEAR), tick
 
 
+def turbo_reference_car() -> Car:
+    """試作のシロガネと同じ値の車。"""
+    entry = car_entry("shirogane")
+    entry["tires"]["grip_rear"], entry["aero"]["front_share"] = 1.02, 0.42
+    return Car(vehicle.spec_from_entry(entry))
+
+
+def test_vehicle_straight_line_of_a_turbo_car_matches_the_spike():
+    car = turbo_reference_car()
+    for tick in range(1, 901):
+        car.step(0.0, 1.0, 0.0, 1.0)
+        if tick in TURBO_STRAIGHT:
+            x, wvx, gear, rpm, boost = TURBO_STRAIGHT[tick]
+            assert (car.x, car.wvx, car.rpm, car.boost) == pytest.approx((x, wvx, rpm, boost), **NEAR) and car.gear == gear, tick
+
+
 def test_vehicle_mixed_inputs_match_the_recorded_values():
-    car = new_car(25.0)
+    car = reference_car(25.0)
     assert car.gear == 3  # ATは、置いた速さに合うギアを選ぶ
     for inputs, ticks, want in MIXED:
         for _ in range(ticks):
@@ -221,7 +273,8 @@ def test_vehicle_mixed_inputs_match_the_recorded_values():
         assert got == pytest.approx(want, **NEAR), inputs
 
 
-# 出す量（段1の操作補正とアシストが使う）。MIXED の各区間の終わりの値。この実装を回した値（式は、試作と読み比べて同じ。段0 区切り9）。
+# 出す量（段1の操作補正とアシストが使う）。MIXED の各区間の終わりの値。この実装を回した値（式は、試作と読み比べて同じ。段0 区切り9。
+# 2つ目と3つ目は、MIXED と同じ理由で、段1 区切り2で置き直した）。
 # (車体の滑り角, 前軸の滑り, 後軸の滑り, ヨーレートの目標, ヨーレートの差, 限界か, 駆動の使用率（軸）, 制動の使用率,
 #  輪ごとの荷重, 輪ごとの前後の使用率, 輪ごとの横の使用率)。輪の並びは WHEELS（左前、右前、左後、右後）。
 MIXED_OUTPUTS = (
@@ -233,25 +286,32 @@ MIXED_OUTPUTS = (
         (-0.3558676452739465, -0.3540902098382885, -0.2987479710215624, -0.2945991793915783),
     ),
     (
-        -0.10183276854263627, -0.1290558521337279, -0.125426964254344, 0.40881188969560944, -0.02560874944332775, True,
-        0.0, 1.113801318799236,
-        (2309.8113142035263, 3989.8358820391695, 845.6074141071986, 2335.4405214331464),
-        (-1.113801318799236, -0.7199221543894755, -1.0196928954525843, -0.40503157345297464),
-        (-0.9860351402821879, -0.9685102784792965, -0.9622334991557644, -0.9345107639742101),
+        -0.06534384568059383, -0.09516448043832537, -0.0862901826818664, 0.40944212592009943, -0.07116284466685124, True,
+        0.0, 1.0944015975411256,
+        (2357.779894252117, 3968.6378231768726, 862.7923098669377, 2291.2889638190795),
+        (-1.0944015975411256, -0.722705248453899, -1.0004035536494396, -0.4116525115989031),
+        (-0.7245388416496006, -0.7157781249614297, -0.6589886153759514, -0.6422640766729203),
     ),
     (
-        -0.418080248286996, -0.35416420861834164, -0.462037329336102, -0.13583766396775307, 0.8512074683517272, True,
-        0.0, 0.25610939839753044,
-        (1667.8877281417508, 3289.506821222699, 1536.762910542845, 2974.8024836523646),
-        (0.0, 0.0, -0.25610939839753044, -0.14523434155970724),
-        (-2.874128401395914, -2.683549311429759, -3.8718194381943185, -3.6261415915213284),
+        -0.012048820189806547, 0.002440132095453099, -0.00631205915207018, -0.15545127904971434, 0.06801358768225248, False,
+        0.0, 0.39126065494370654,
+        (2162.6848384017408, 2817.8522613001755, 1956.075090643485, 2537.072616610021),
+        (0.0, 0.0, -0.39126065494370654, -0.06331591053174729),
+        (0.013546437355182473, 0.012594844342920531, -0.05542935460476859, -0.0558106390806201),
+    ),
+    (
+        -0.3822674132650383, -0.6752727495289648, -0.4389361895870178, 0.5431781990879484, 0.43292427583338533, True,
+        0.9333152335413446, 0.0,
+        (1189.3321774034816, 3420.4333133984524, 1444.0481561899282, 3422.5718050911287),
+        (0.0, 0.0, 1.4825625806256502, 0.43760198026450753),
+        (-6.18168719040726, -5.877246881713337, -3.668562641335073, -3.3790585202552768),
     ),
 )
 
 
 def test_vehicle_output_quantities_match_the_recorded_values():
     # 出す量は、世界の要約にも、状態の比べ（state()）にも入らない。式を取り違えても、ほかの確かめは通るので、ここで値を固定する。
-    car = new_car(25.0)
+    car = reference_car(25.0)
     assert len(MIXED_OUTPUTS) == len(MIXED)
     for (inputs, ticks, _), want in zip(MIXED, MIXED_OUTPUTS):
         for _ in range(ticks):
@@ -297,17 +357,19 @@ def test_vehicle_same_inputs_give_the_same_state():
     assert a.wheel_util == b.wheel_util and a.wheel_sy == b.wheel_sy and a.yaw_err == b.yaw_err
 
 
-# --- 止まること ---
-def test_vehicle_stays_exactly_at_rest_while_the_wheel_is_turned_and_the_brake_is_pumped():
-    car = Car(spec())
+# --- 止まること（4台） ---
+@pytest.mark.parametrize("car_id", CAR_IDS)
+def test_vehicle_stays_exactly_at_rest_while_the_wheel_is_turned_and_the_brake_is_pumped(car_id):
+    car = Car(spec(car_id))
     car.reset(3.0, -2.0, 0.7)
     for tick in range(300):
         car.step(0.5 * math.sin(tick * 0.2), 0.0, 1.0 if tick // 30 % 2 else 0.0, 1.0)
         assert (car.x, car.z, car.heading, car.speed, car.yaw_rate) == (3.0, -2.0, 0.7, 0.0, 0.0), tick
 
 
-def test_vehicle_full_braking_stops_without_rolling_back():
-    car = new_car(60.0 / KMH)
+@pytest.mark.parametrize("car_id", CAR_IDS)
+def test_vehicle_full_braking_stops_without_rolling_back(car_id):
+    car = new_car(60.0 / KMH, car_id=car_id)
     stopped_at, lowest = None, 0.0
     for tick in range(1, 601):
         car.step(0.2, 0.0, 1.0, 1.0)
@@ -327,9 +389,10 @@ def yaw_flip_ratio(rates: list) -> float:
     return sum(1 for a, b in zip(steps, steps[1:]) if a * b < 0.0) / (len(steps) - 1)
 
 
-def test_vehicle_coasting_with_full_lock_comes_to_rest_without_the_yaw_rate_flipping():
+@pytest.mark.parametrize("car_id", CAR_IDS)
+def test_vehicle_coasting_with_full_lock_comes_to_rest_without_the_yaw_rate_flipping(car_id):
     # 止める力の頭打ちの確かめ。外すと、極低速で、ヨーレートが毎tick反転して、静止しない（試作の実測）。
-    car = new_car(5.0)
+    car = new_car(5.0, car_id=car_id)
     rates, rest_tick = [], None
     for tick in range(1, 60 * 30 + 1):
         car.step(0.5, 0.0, 0.0, 1.0)
@@ -342,11 +405,13 @@ def test_vehicle_coasting_with_full_lock_comes_to_rest_without_the_yaw_rate_flip
     assert len(rates) > 100 and yaw_flip_ratio(rates) < 0.05
 
 
-def test_vehicle_spinning_with_full_throttle_then_letting_go_never_gains_energy_and_stops():
-    car = new_car()
+# 舵いっぱいで全開にした5秒後の、ヨーレートの下限（rad/s）。アラシ（4WD）だけは、回らずに大きく膨らみ、速く走る（毎秒17 m）ので、小さい。
+@pytest.mark.parametrize("car_id, turning", [("kazane", 0.5), ("tsubame", 0.5), ("shirogane", 0.5), ("arashi", 0.35)])
+def test_vehicle_spinning_with_full_throttle_then_letting_go_never_gains_energy_and_stops(car_id, turning):
+    car = new_car(car_id=car_id)
     for _ in range(300):
         car.step(0.5, 1.0, 0.0, 1.0)  # 舵いっぱいで全開を5秒
-    assert car.speed > 3.0 and abs(car.yaw_rate) > 0.5
+    assert car.speed > 3.0 and abs(car.yaw_rate) > turning
     before, rest_tick = energy(car), None
     for tick in range(1, 60 * 40 + 1):
         car.step(0.0, 0.0, 0.0, 1.0)
@@ -360,10 +425,10 @@ def test_vehicle_spinning_with_full_throttle_then_letting_go_never_gains_energy_
     assert math.isfinite(car.x + car.z + car.heading)
 
 
-# --- アクセルを離している間、平地で、運動エネルギーが増えない ---
-def place(start: str) -> Car:
+# --- アクセルを離している間、平地で、運動エネルギーが増えない（4台） ---
+def place(start: str, car_id: str) -> Car:
     """前向き、後ろ向き、横向きに動いている車（どれも、前進のギア）。"""
-    car = Car(spec())
+    car = Car(spec(car_id))
     if start == "forward":
         car.reset(0.0, 0.0, 0.3, 30.0)
     elif start == "backward":
@@ -374,12 +439,14 @@ def place(start: str) -> Car:
     return car
 
 
+@pytest.mark.parametrize("car_id", CAR_IDS)
 @pytest.mark.parametrize("start", ["forward", "backward", "sideways"])
 @pytest.mark.parametrize("with_brake", [False, True])
 @pytest.mark.parametrize("seed, hold", [(1, 1), (2, 7), (3, 20)])
-def test_vehicle_energy_never_rises_while_the_throttle_is_released(start, with_brake, seed, hold):
-    # 舵（とブレーキ）を、整数の線形合同法で作って、hold tickごとに変える。ブレーキを踏まない組は、エンジンブレーキと抵抗だけで減る。
-    car, numbers = place(start), lcg(seed)
+def test_vehicle_energy_never_rises_while_the_throttle_is_released(start, with_brake, seed, hold, car_id):
+    # 舵（とブレーキ）を、整数の線形合同法で作って、hold tickごとに変える。ブレーキを踏まない組は、エンジンブレーキ（デフの左右の移しも働く）と
+    # 抵抗だけで減る。
+    car, numbers = place(start, car_id), lcg(seed)
     assert car.gear >= 1
     began = before = energy(car)
     steer = brake = 0.0
@@ -394,10 +461,28 @@ def test_vehicle_energy_never_rises_while_the_throttle_is_released(start, with_b
     assert before < 0.5 * began  # 20秒で、半分より減っている（何も起きていない走りで、通らない）
 
 
-def test_vehicle_rolling_backwards_in_a_forward_gear_slows_down():
+@pytest.mark.parametrize("car_id", CAR_IDS)
+def test_vehicle_energy_never_rises_on_mixed_surfaces_either(car_id):
+    # 輪ごとに違う路面（左が芝とグラベル、右が舗装と縁石）で、路面の抵抗と荒れがあっても、平らなら、エネルギーは増えない。
+    ground = {"wheel_mu": (0.55, 1.0, 0.45, 0.92), "wheel_bump": (0.3, 0.0, 0.5, 0.5), "roll_extra": 0.05, "rear_brake_scale": 0.3}
+    car, numbers = place("forward", car_id), lcg(5)
+    before = energy(car)
+    steer = brake = 0.0
+    for tick in range(900):
+        if tick % 10 == 0:
+            steer, brake = (next(numbers) % 1101 - 550) / 1000.0, next(numbers) % 3 * 0.5
+        car.step(steer, 0.0, brake, 0.73, **ground)
+        now = energy(car)
+        assert now <= before + 1e-6, (tick, steer, brake)
+        before = now
+    assert car.speed == 0.0
+
+
+@pytest.mark.parametrize("car_id", CAR_IDS)
+def test_vehicle_rolling_backwards_in_a_forward_gear_slows_down(car_id):
     # 試作の形（エンジンブレーキが、負の駆動力）では、前進のギアのまま後ろ向きに動くと、車が後ろ向きに加速した
     # （毎秒8 mから、16秒で毎秒17〜20 m）。エンジンブレーキは、車輪の進む向きに逆らう。
-    car = new_car(-8.0)
+    car = new_car(-8.0, car_id=car_id)
     assert car.gear == 1 and car.vx == -8.0
     fastest = car.speed
     for _ in range(16 * 60):
@@ -419,6 +504,24 @@ def test_vehicle_engine_braking_goes_to_the_driven_wheels_as_a_braking_demand():
     assert car.drive_force > 0.0 and car.engine_brake_force == 0.0 and car.ax > coasting
 
 
+@pytest.mark.parametrize("car_id", CAR_IDS)
+def test_vehicle_differential_slows_the_outer_driven_wheel_while_engine_braking(car_id):
+    # アクセルを離して曲がっている間も、デフは、速い輪（外側）から、遅い輪（内側）へ力を渡す。エンジンブレーキだけなら、左右の輪への要求は同じで、
+    # 荷重の軽い内側の使用率のほうが、負に大きい。移しが働くと、逆になる（外側のほうが、強く引かれる）。旋回を抑える向き。
+    for turn, inner, outer in ((0.05, 0, 1), (-0.05, 1, 0)):  # 左へ曲がると、左が内側
+        car = new_car(20.0, car_id=car_id)
+        for _ in range(60):
+            car.step(turn, 0.0, 0.0, 1.0)
+        assert car.engine_brake_force > 100.0 and car.drive_force == 0.0 and car.yaw_rate * turn > 0.0
+        assert car.wheel_load[inner] < car.wheel_load[outer]
+        for first, driven in ((0, car.spec.front_drive > 0.0), (2, car.spec.front_drive < 1.0)):
+            inside, outside = car.wheel_util[first + inner], car.wheel_util[first + outer]
+            if driven:
+                assert outside < inside - 0.02 and outside < -0.05, (first, turn)
+            else:
+                assert inside == outside == 0.0, (first, turn)  # 駆動しない軸には、何も掛からない
+
+
 # --- 舵。最大舵角で切るだけで、速さを制限しない ---
 def test_vehicle_steer_command_is_only_clamped_to_the_lock_and_never_rate_limited():
     car = new_car(10.0)
@@ -428,26 +531,28 @@ def test_vehicle_steer_command_is_only_clamped_to_the_lock_and_never_rate_limite
         assert car.steer == want, command  # 1 tickで、指令のとおりになる
 
 
-# --- AT ---
-def test_vehicle_automatic_shifts_up_through_every_gear_and_cuts_the_drive_while_shifting():
-    car = new_car()
+# --- AT（4台） ---
+@pytest.mark.parametrize("car_id", CAR_IDS)
+def test_vehicle_automatic_shifts_up_through_every_gear_and_cuts_the_drive_while_shifting(car_id):
+    car = new_car(car_id=car_id)
     gears, shifting_ticks = [1], 0
     for _ in range(60 * 40):
         before = car.gear
         car.step(0.0, 1.0, 0.0, 1.0)
         if car.gear != before:
             gears.append(car.gear)
-        if car.shift_t > 0.0:
+        if car.shift_left > 0:
             shifting_ticks += 1
             assert car.drive_force == 0.0  # 変速中は、駆動力が0
     assert gears == [1, 2, 3, 4, 5]
-    # 変速1回が、約0.2秒。残り時間を小数で減らすので、12 tickちょうどにはならず、13 tick（試作と同じ。0.2 − 12/60 が、0より少し大きい）。
-    assert shifting_ticks == 4 * (round(car.spec.shift_time / DT) + 1)
+    # 変速1回が、13 tick（約0.22秒。試作の0.2秒を、残り時間を小数で減らす形で数えた長さと同じ）。
+    assert shifting_ticks == 4 * car.spec.shift_ticks == 4 * 13
     assert car.rpm < car.spec.redline_rpm
 
 
-def test_vehicle_automatic_shifts_down_while_braking_and_ends_in_first():
-    car = new_car(150.0 / KMH)
+@pytest.mark.parametrize("car_id, kmh", [("kazane", 150.0), ("tsubame", 170.0), ("shirogane", 180.0), ("arashi", 180.0)])
+def test_vehicle_automatic_shifts_down_while_braking_and_ends_in_first(car_id, kmh):
+    car = new_car(kmh / KMH, car_id=car_id)
     assert car.gear == 5
     gears = [5]
     for _ in range(60 * 12):
@@ -465,24 +570,98 @@ def test_vehicle_with_the_automatic_off_only_shifts_when_asked():
         car.step(0.0, 1.0, 0.0, 1.0)
     assert car.gear == 1 and car.rpm > car.spec.shift_up_rpm  # 自分では上げない
     assert car.shift_down() is False and car.gear == 1
-    assert car.shift_up() is True and car.gear == 2 and car.shift_t == car.spec.shift_time
+    assert car.shift_up() is True and car.gear == 2 and car.shift_left == car.spec.shift_ticks
     assert car.shift_up() is True and car.shift_up() is True and car.shift_up() is True and car.gear == 5
     assert car.shift_up() is False and car.gear == 5  # いちばん上
     assert car.shift_down() is True and car.gear == 4
+
+
+def test_vehicle_shift_length_is_counted_in_whole_ticks():
+    # 変速の長さは、定義データの shift_ticks ちょうど。1 tickでも60 tickでも、数がずれない（小数の引き算で決めない）。
+    for ticks in (1, 2, 13, 60):
+        entry = car_entry()
+        entry["drivetrain"]["shift_ticks"] = ticks
+        car = Car(vehicle.spec_from_entry(entry))
+        car.auto = False
+        car.shift_up()
+        cut = 0
+        for _ in range(80):
+            car.step(0.0, 1.0, 0.0, 1.0)
+            cut += car.drive_force == 0.0
+        assert cut == ticks and car.shift_left == 0, ticks
+
+
+# --- ターボ ---
+def test_vehicle_boost_follows_the_throttle_late_and_falls_when_it_is_released():
+    # シロガネ。過給がかかる回転数を保つ速さで、アクセルを踏むと、過給は、上がる時間（lag_up_s）で63%まで上がり、離すと、下がる時間で37%まで下がる。
+    car = new_car(80.0 / KMH, car_id="shirogane")
+    car.auto = False
+    assert car.boost == 0.0 and car.spec.boost_base == 0.55
+    up, down = round(0.55 / DT), round(0.30 / DT)
+    drives = []
+    for _ in range(up):
+        car.step(0.0, 1.0, 0.0, 1.0)
+        car.relocate(car.x, car.z, 80.0 / KMH, 0.0)  # 速さを保つ（回転数が変わらない）
+        drives.append(car.drive_force)
+    assert car.boost == pytest.approx(1.0 - math.exp(-1.0), abs=0.01)
+    assert all(later > earlier for earlier, later in zip(drives, drives[1:]))  # 駆動力は、遅れて立ち上がる
+    # 駆動力は、過給の分だけ増える。最初のtickの過給は、1 tickの分。
+    first, last = 0.55 + 0.45 * DT / 0.55, 0.55 + 0.45 * car.boost
+    assert drives[-1] / drives[0] == pytest.approx(last / first, rel=1e-6)
+    top = car.boost
+    for _ in range(down):
+        car.step(0.0, 0.0, 0.0, 1.0)
+        car.relocate(car.x, car.z, 80.0 / KMH, 0.0)
+    assert car.boost == pytest.approx(top * math.exp(-1.0), abs=0.01) and car.engine_brake_force > 0.0
+
+
+def test_vehicle_boost_needs_the_engine_speed_and_drops_while_shifting():
+    # 回転数が、かかり始める回転数より低ければ、踏んでも過給はかからない。変速中は、踏んでいても下がる。置き直すと、0に戻る。
+    car = new_car(20.0, car_id="arashi")
+    car.auto = False
+    for _ in range(4):
+        car.shift_up()
+    for _ in range(60):
+        car.step(0.0, 0.2, 0.0, 1.0)  # 5速、毎秒20 m。クラッチの滑りの回転数も、低い
+    assert car.gear == 5 and car.rpm < car.spec.spool_low_rpm and car.boost == 0.0
+    car = new_car(30.0, car_id="arashi")
+    for _ in range(90):
+        car.step(0.0, 1.0, 0.0, 1.0)
+        car.relocate(car.x, car.z, 30.0, 0.0)
+    boosted = car.boost
+    assert boosted > 0.5 and car.shift_down()
+    for _ in range(car.spec.shift_ticks):
+        car.step(0.0, 1.0, 0.0, 1.0)
+    assert car.shift_left == 0 and car.boost == pytest.approx(boosted * (1.0 - DT / 0.30) ** 13)
+    car.reset(0.0, 0.0, 0.0, 30.0)
+    assert car.boost == 0.0
+
+
+def test_vehicle_boost_does_nothing_in_a_car_without_a_turbo():
+    # base が1の車では、ほかの4つの値を何にしても、結果は1ビットも変わらない（過給の値そのものは、動いてよい）。
+    entry = car_entry("tsubame")
+    entry["engine"]["turbo"].update(lag_up_s=2.0, lag_down_s=0.05, spool_low_rpm=500.0, spool_high_rpm=9000.0)
+    plain, other = new_car(20.0, car_id="tsubame"), Car(vehicle.spec_from_entry(entry))
+    other.reset(0.0, 0.0, 0.0, 20.0)
+    for tick in range(300):
+        for car in (plain, other):
+            car.step(0.03, 1.0 if tick % 60 < 40 else 0.0, 0.0, 1.0)
+        assert (plain.x, plain.z, plain.heading, plain.rpm, plain.drive_force) == (other.x, other.z, other.heading, other.rpm, other.drive_force)
+    assert plain.boost != other.boost and plain.boost in plain.state()  # 過給は、次のtickを決める値の1つ
 
 
 # --- 後退 ---
 def test_vehicle_reverse_gear_is_taken_only_from_first_and_not_while_shifting():
     car = new_car()
     assert car.shift_to_forward() is False and car.gear == 1  # 後退でなければ、受けない
-    assert car.shift_to_reverse() is True and car.gear == REVERSE == -1 and car.shift_t == car.spec.shift_time
+    assert car.shift_to_reverse() is True and car.gear == REVERSE == -1 and car.shift_left == car.spec.shift_ticks
     before = car.state()
     assert car.shift_to_reverse() is False and car.shift_to_forward() is False  # 変速中は、どちらも受けない
     assert car.shift_up() is False and car.shift_down() is False  # 後退からは、上げ下げできない
     assert car.state() == before
-    for _ in range(round(car.spec.shift_time / DT) + 1):
+    for _ in range(car.spec.shift_ticks):
         car.step(0.0, 0.0, 0.0, 1.0)
-    assert car.shift_t <= 0.0 and car.shift_to_forward() is True and car.gear == 1
+    assert car.shift_left == 0 and car.shift_to_forward() is True and car.gear == 1
     # 2速からは、後退へ入れない。
     second = new_car()
     second.auto = False
@@ -490,11 +669,12 @@ def test_vehicle_reverse_gear_is_taken_only_from_first_and_not_while_shifting():
     for _ in range(20):
         second.step(0.0, 0.0, 0.0, 1.0)
     before = second.state()
-    assert second.gear == 2 and second.shift_t <= 0.0 and second.shift_to_reverse() is False and second.state() == before
+    assert second.gear == 2 and second.shift_left == 0 and second.shift_to_reverse() is False and second.state() == before
 
 
-def test_vehicle_in_reverse_the_throttle_drives_backwards_and_left_lock_turns_the_heading_right():
-    car = new_car()
+@pytest.mark.parametrize("car_id", CAR_IDS)
+def test_vehicle_in_reverse_the_throttle_drives_backwards_and_left_lock_turns_the_heading_right(car_id):
+    car = new_car(car_id=car_id)
     assert car.shift_to_reverse()
     for _ in range(180):
         car.step(0.2, 0.5, 0.0, 1.0)
@@ -526,6 +706,168 @@ def test_vehicle_relocate_also_resets_the_body_frame_velocity():
     assert car.rpm < before
 
 
+def test_vehicle_relocate_takes_a_yaw_rate_only_when_it_is_given():
+    # 壁に当たって回り込む動きの口。渡さなければ、ヨーレートは変えない（0 を渡したら、0になる）。
+    car = new_car(20.0)
+    for _ in range(30):
+        car.step(0.1, 0.3, 0.0, 1.0)
+    turning = car.yaw_rate
+    assert turning > 0.1
+    car.relocate(0.0, 0.0, 20.0, 0.0)
+    assert car.yaw_rate == turning
+    car.relocate(0.0, 0.0, 20.0, 0.0, -0.25)
+    assert car.yaw_rate == -0.25
+    car.relocate(0.0, 0.0, 20.0, 0.0, yaw_rate=0.0)
+    assert car.yaw_rate == 0.0
+
+
+# --- 路面と傾きと倍率の口 ---
+NEUTRAL_GROUND = {
+    "wheel_mu": (1.0,) * 4, "wheel_bump": (0.0,) * 4, "roll_extra": 0.0, "slope_long": 0.0, "slope_lat": 0.0, "rear_brake_scale": 1.0, "drag_scale": 1.0,
+}
+
+
+@pytest.mark.parametrize("car_id", CAR_IDS)
+def test_vehicle_arguments_with_no_effect_give_exactly_the_same_run_as_leaving_them_out(car_id):
+    plain, given = new_car(25.0, 0.4, car_id), new_car(25.0, 0.4, car_id)
+    numbers = lcg(11)
+    for _ in range(600):
+        steer, throttle, brake = (next(numbers) % 1101 - 550) / 1000.0, next(numbers) % 3 / 2.0, next(numbers) % 2 * 0.5
+        plain.step(steer, throttle, brake, 1.0)
+        given.step(steer, throttle, brake, 1.0, **NEUTRAL_GROUND)
+        assert plain.state() == given.state() and plain.wheel_util == given.wheel_util and plain.wheel_sy == given.wheel_sy
+
+
+def test_vehicle_wheel_grip_goes_to_the_wheel_of_its_place_in_the_order():
+    # 輪1つだけを、つるつるにする。その輪だけが、力を出さない（使用率が0）。並びは WHEELS（左前、右前、左後、右後）。
+    for wheel in range(4):
+        car = new_car(20.0, car_id="arashi")
+        for _ in range(30):
+            car.step(0.03, 0.0, 0.3, 1.0)
+        car.step(0.03, 0.0, 0.3, 1.0, wheel_mu=tuple(0.0 if index == wheel else 1.0 for index in range(4)))
+        assert [index for index in range(4) if car.wheel_sy[index] == 0.0 and car.wheel_util[index] == 0.0] == [wheel]
+
+
+@pytest.mark.parametrize("car_id", CAR_IDS)
+def test_vehicle_braking_with_the_left_wheels_on_grass_pulls_the_car_to_the_right(car_id):
+    # 左の輪が芝なら、右の輪のほうが強く止める。車の向きは、右（負）へ回る。左右を入れ替えると、逆。
+    left, right = new_car(30.0, car_id=car_id), new_car(30.0, car_id=car_id)
+    for _ in range(20):
+        left.step(0.0, 0.0, 0.8, 0.775, wheel_mu=(0.55, 1.0, 0.55, 1.0))
+        right.step(0.0, 0.0, 0.8, 0.775, wheel_mu=(1.0, 0.55, 1.0, 0.55))
+    assert left.yaw_rate < -0.05 and left.heading < 0.0
+    assert (right.yaw_rate, right.heading) == pytest.approx((-left.yaw_rate, -left.heading), **NEAR)
+
+
+def test_vehicle_bump_takes_the_bump_loss_of_the_car_off_the_grip():
+    # 荒れ1の舗装は、摩擦係数が（1 − bump_loss）倍の、荒れの無い路面と同じ。荒れを渡して、輪ごとの摩擦係数を省いたら、mu を使う。
+    rough, smooth, short = new_car(25.0), new_car(25.0), new_car(25.0)
+    assert rough.spec.bump_loss == 0.2
+    for _ in range(120):
+        rough.step(0.05, 0.6, 0.0, 1.0, wheel_mu=(1.0,) * 4, wheel_bump=(1.0, 0.5, 0.0, 1.0))
+        smooth.step(0.05, 0.6, 0.0, 1.0, wheel_mu=(0.8, 0.9, 1.0, 0.8))
+        short.step(0.05, 0.6, 0.0, 1.0, wheel_bump=(1.0, 0.5, 0.0, 1.0))
+    assert rough.state() == pytest.approx(smooth.state(), **NEAR) and short.state() == rough.state()
+    assert rough.state() != pytest.approx(new_car(25.0).state(), **NEAR)
+
+
+def test_vehicle_yaw_target_uses_the_common_grip_and_not_the_wheels():
+    car = new_car(30.0)
+    car.step(0.3, 0.0, 0.0, 0.7, wheel_mu=(1.0, 0.4, 1.0, 0.4))
+    assert car.yaw_ref == pytest.approx(0.7 * car.spec.tire_mu * GRAVITY / car.speed)
+
+
+@pytest.mark.parametrize("car_id", CAR_IDS)
+def test_vehicle_ground_resistance_is_added_in_proportion_to_the_wheel_loads(car_id):
+    plain, gravel = new_car(20.0, car_id=car_id), new_car(20.0, car_id=car_id)
+    plain.step(0.0, 0.0, 0.0, 1.0)
+    gravel.step(0.0, 0.0, 0.0, 1.0, roll_extra=0.1)
+    assert plain.ax - gravel.ax == pytest.approx(0.1 * sum(gravel.wheel_load) / gravel.spec.mass, rel=0.01)
+    # 抵抗は、車を逆向きに動かさない。抵抗だけで止めても、後ろへ行き過ぎず、ちょうど0になる。
+    car, lowest = new_car(3.0, car_id=car_id), 0.0
+    for _ in range(300):
+        car.step(0.0, 0.0, 0.0, 1.0, roll_extra=1.0)
+        lowest = min(lowest, car.vx)
+    assert lowest > -1e-3 and car.speed == 0.0
+
+
+@pytest.mark.parametrize("car_id", CAR_IDS)
+def test_vehicle_slopes_pull_the_car_downhill_and_stay_out_of_the_load_transfer(car_id):
+    # 1秒走らせて、平地と比べる。前が高いと遅くなり、左が高いと右（−z）へ寄る。差は、重力 × 傾き × 時間。符号を逆にすると、逆へ動く。
+    def rolled(**slope) -> Car:
+        car = new_car(20.0, car_id=car_id)
+        car.auto = False
+        for _ in range(60):
+            car.step(0.0, 0.0, 0.0, 1.0, **slope)
+        return car
+
+    flat, uphill, downhill = rolled(), rolled(slope_long=0.05), rolled(slope_long=-0.05)
+    assert flat.speed - uphill.speed == pytest.approx(GRAVITY * 0.05, rel=0.05) and downhill.speed - flat.speed == pytest.approx(GRAVITY * 0.05, rel=0.05)
+    left_high, right_high = rolled(slope_lat=0.05), rolled(slope_lat=-0.05)
+    # 横は、タイヤが踏ん張るので、わずかに寄るだけ（1秒で4 cmほど）。
+    assert -0.1 < left_high.z < -0.02 and right_high.z == pytest.approx(-left_high.z, rel=1e-6) and flat.z == 0.0
+    # 出す量の加速度（ax、ay）と、荷重移動のならした加速度には、重力の分を入れない（同じ状態から1 tickなら、平地と同じ値）。
+    plain, tilted = new_car(20.0, car_id=car_id), new_car(20.0, car_id=car_id)
+    for car, slope in ((plain, {}), (tilted, {"slope_long": 0.3})):
+        car.step(0.0, 0.0, 0.0, 1.0, **slope)
+    assert tilted.ax == pytest.approx(plain.ax, abs=0.02) and tilted.axf == pytest.approx(plain.axf, abs=0.002)
+    assert tilted.wvx - plain.wvx == pytest.approx(-GRAVITY * 0.3 * DT, rel=0.01)
+
+
+@pytest.mark.parametrize("car_id", CAR_IDS)
+@pytest.mark.parametrize("slope", [
+    {"slope_long": 0.05}, {"slope_long": -0.05}, {"slope_lat": 0.05}, {"slope_lat": -0.05}, {"slope_long": 0.035, "slope_lat": 0.035},
+])
+def test_vehicle_stays_exactly_where_it_is_on_a_slope_with_the_throttle_released(car_id, slope):
+    # 傾き0.05の坂に止めた車は、ペダルを離しても、ブレーキを踏んでも、舵を切っても、300 tick、位置も向きも動かない
+    # （速度だけを0に戻すと、毎秒 数 mm ずつ滑る）。
+    car = Car(spec(car_id))
+    car.reset(3.0, -2.0, 0.7)
+    for tick in range(300):
+        car.step(0.3 if tick > 150 else 0.0, 0.0, 1.0 if tick // 50 % 2 else 0.0, 1.0, **slope)
+        assert (car.x, car.z, car.heading, car.speed, car.yaw_rate) == (3.0, -2.0, 0.7, 0.0, 0.0), tick
+    # 急な坂（傾き0.2）では、離すと転がり出す（吸い付きが、坂の重力を隠さない）。
+    for _ in range(60):
+        car.step(0.0, 0.0, 0.0, 1.0, slope_long=0.2)
+    assert car.vx < -1.0
+
+
+def test_vehicle_a_car_that_stops_on_a_slope_stays_there():
+    car = new_car(8.0)
+    for _ in range(300):
+        car.step(0.0, 0.0, 1.0, 1.0, slope_long=0.04, slope_lat=0.02)
+    where = (car.x, car.z, car.heading)
+    assert car.speed == 0.0 and car.x > 1.0
+    for _ in range(300):
+        car.step(0.0, 0.0, 0.0, 1.0, slope_long=0.04, slope_lat=0.02)
+    assert (car.x, car.z, car.heading) == where
+
+
+@pytest.mark.parametrize("car_id", CAR_IDS)
+def test_vehicle_rear_brake_scale_takes_only_the_pedal_part_off_the_rear_wheels(car_id):
+    def braked(brake: float, scale: float) -> Car:
+        car = new_car(30.0, car_id=car_id)
+        car.step(0.0, 0.0, brake, 1.0, rear_brake_scale=scale)
+        return car
+
+    full, half, none, coasting = braked(0.4, 1.0), braked(0.4, 0.5), braked(0.4, 0.0), braked(0.0, 1.0)
+    assert full.wheel_util[0] == pytest.approx(none.wheel_util[0], rel=0.05)  # 前の制動は、変わらない
+    assert none.wheel_util[2] == pytest.approx(coasting.wheel_util[2], abs=0.005)  # 0なら、後ろに残るのは、エンジンブレーキの分だけ
+    if car_id != "tsubame":
+        assert none.engine_brake_force > 100.0 and none.wheel_util[2] < -0.01
+    assert full.wheel_util[2] < half.wheel_util[2] - 0.02 < none.wheel_util[2] - 0.04
+    assert half.wheel_util[2] == pytest.approx(0.5 * (full.wheel_util[2] + none.wheel_util[2]), abs=0.01)
+
+
+def test_vehicle_drag_scale_only_thins_the_air_resistance():
+    full, thin, none = new_car(50.0), new_car(50.0), new_car(50.0)
+    for car, scale in ((full, 1.0), (thin, 0.6), (none, 0.0)):
+        car.step(0.0, 0.5, 0.0, 1.0, drag_scale=scale)
+    drag = full.spec.drag_k * 50.0 ** 2 / full.spec.mass
+    assert none.ax - full.ax == pytest.approx(drag, rel=0.01) and thin.ax - full.ax == pytest.approx(0.4 * drag, rel=0.01)
+    assert sum(none.wheel_load) == pytest.approx(sum(full.wheel_load), rel=1e-3)  # ダウンフォースは、変わらない
+
+
 # --- 範囲の外の入力 ---
 @pytest.mark.parametrize(
     "inputs",
@@ -543,10 +885,38 @@ def test_vehicle_inputs_outside_the_range_are_value_errors_and_change_nothing(in
     assert car.state() == before
 
 
+NAN, INF = float("nan"), float("inf")
+
+
+@pytest.mark.parametrize(
+    "ground",
+    [
+        {"wheel_mu": (1.0, 1.0, 1.0)}, {"wheel_mu": (1.0,) * 5}, {"wheel_mu": ()}, {"wheel_mu": (1.0, -0.1, 1.0, 1.0)}, {"wheel_mu": (1.0, 1.0, 1.0, NAN)},
+        {"wheel_mu": (INF, 1.0, 1.0, 1.0)}, {"wheel_bump": (0.0, 0.0)}, {"wheel_bump": (0.0, 0.0, 1.01, 0.0)}, {"wheel_bump": (-0.01, 0.0, 0.0, 0.0)},
+        {"wheel_bump": (0.0, NAN, 0.0, 0.0)}, {"roll_extra": -0.01}, {"roll_extra": 1.01}, {"roll_extra": NAN},
+        {"slope_long": 0.51}, {"slope_long": -0.51}, {"slope_long": NAN}, {"slope_lat": 0.51}, {"slope_lat": -INF}, {"slope_lat": NAN},
+        {"rear_brake_scale": 1.01}, {"rear_brake_scale": -0.01}, {"rear_brake_scale": NAN}, {"drag_scale": 1.01}, {"drag_scale": -0.01}, {"drag_scale": NAN},
+    ],
+)
+def test_vehicle_ground_and_scales_outside_the_range_are_value_errors_and_change_nothing(ground):
+    car = new_car(10.0)
+    before = car.state()
+    with pytest.raises(ValueError, match=next(iter(ground))):  # 文は、引数の名を挙げる
+        car.step(0.0, 0.5, 0.0, 1.0, **ground)
+    assert car.state() == before
+
+
 def test_vehicle_edges_of_the_ranges_are_accepted():
     car = new_car(10.0)
     for inputs in ((0.0, 0.0, 0.0, 0.0), (0.0, 1.0, 1.0, 1.0), (0, 1, 0, 1), (-0.55, 0.0, 1.0, 0.55)):
         car.step(*inputs)
+    assert SLOPE_MAX == 0.5
+    for ground in (
+        {"wheel_mu": (0.0,) * 4, "wheel_bump": (1.0,) * 4, "roll_extra": 1.0}, {"wheel_mu": [1, 1, 1, 1], "wheel_bump": [0, 1, 0, 1]},
+        {"slope_long": SLOPE_MAX, "slope_lat": -SLOPE_MAX}, {"slope_long": -SLOPE_MAX, "slope_lat": SLOPE_MAX}, {"rear_brake_scale": 0.0, "drag_scale": 0.0},
+        {"rear_brake_scale": 1, "drag_scale": 1},
+    ):
+        car.step(0.0, 0.5, 0.5, 1.0, **ground)
     assert math.isfinite(car.x + car.z + car.heading + car.speed)
 
 
@@ -559,8 +929,54 @@ def test_vehicle_grass_gives_less_grip_than_asphalt():
 
 
 # --- 車の値の矛盾の検査 ---
-def test_vehicle_spec_problems_are_none_for_the_shipped_entry():
-    assert vehicle.spec_problems(car_entry()) == []
+def test_vehicle_spec_problems_are_none_for_the_shipped_entries():
+    assert [vehicle.spec_problems(car_entry(car_id)) for car_id in CAR_IDS] == [[]] * 4
+    assert vehicle.spec_problems(reference_cars.KAZANE) == []
+
+
+def test_vehicle_top_gear_reaches_the_rpm_limit_just_below_the_drag_limited_speed():
+    # 最高段で上限の回転数に達する速さ ÷ 釣り合いの速さ。4台とも、手計算（段1の頼みの文）の約0.95〜0.96。
+    shares = {car_id: vehicle.top_gear_share(car_entry(car_id)) for car_id in CAR_IDS}
+    assert shares == pytest.approx({"kazane": 0.9566, "tsubame": 0.9587, "shirogane": 0.9536, "arashi": 0.9615}, abs=5e-5)
+    # 釣り合いの速さで、最高出力 × 効率が、抵抗に使う出力と同じになっている（カザネ）。
+    made = spec()
+    speed = made.redline_rpm / (made.rpm_per_m_s * made.gear_total[5]) / shares["kazane"]
+    assert (made.drag_k * speed * speed + made.rolling_force) * speed == pytest.approx(made.power_w * made.efficiency, rel=1e-9)
+    # 抵抗が0の車でも、計算は終わる（釣り合う速さが無いので、比は、とても小さい）。
+    slippery = car_entry()
+    slippery["aero"]["drag_area_m2"] = slippery["tires"]["rolling_resistance"] = 0.0
+    assert 0.0 < vehicle.top_gear_share(slippery) < 0.1
+
+
+@pytest.mark.parametrize("top_gear, problems", [
+    (0.88, 0), (0.823, 0), (0.885, 1), (0.8, 1), (0.95, 1), (0.6, 1),
+])
+def test_vehicle_spec_problems_list_a_top_gear_that_misses_the_drag_limited_speed(top_gear, problems):
+    # カザネの5速（0.86）を変える。比は 0.9566 × 0.86 ÷ 変速比 なので、通るのは 0.823〜0.884（比が 0.93〜1.00）。
+    entry = car_entry()
+    entry["drivetrain"]["gears"][4] = top_gear
+    found = vehicle.spec_problems(entry)
+    assert [path for path, _ in found] == [("drivetrain", "gears", 4)] * problems
+    if problems:
+        assert found[0][1] == f"gear ratio {top_gear} reaches the rpm limit at {vehicle.top_gear_share(entry):.3f} of the drag-limited speed (must be 0.93..1.0)"
+
+
+@pytest.mark.parametrize("group, key, value, words", [
+    ("engine", "launch_rpm", 7200.0, "7200.0 is not below the rpm limit (7200.0)"),  # 上限ちょうどでは、トルクが0で、全開で発進できない
+    ("engine", "launch_rpm", 9000.0, "9000.0 is not below the rpm limit (7200.0)"),
+    ("drivetrain", "shift_up_rpm", 7200.0, "7200.0 is not below the rpm limit (7200.0)"),  # 上げる前に、回転数が頭打ちになる
+])
+def test_vehicle_spec_problems_list_rpm_values_at_or_above_the_limit(group, key, value, words):
+    entry = car_entry()
+    entry[group][key] = value
+    assert vehicle.spec_problems(entry) == [((group, key), words)]
+
+
+@pytest.mark.parametrize("high", [2000.0, 1500.0])
+def test_vehicle_spec_problems_list_a_spool_range_that_is_empty(high):
+    entry = car_entry()
+    entry["engine"]["turbo"]["spool_high_rpm"] = high
+    assert vehicle.spec_problems(entry) == [(("engine", "turbo", "spool_high_rpm"), f"{high} is not above spool_low_rpm (2000.0)")]
 
 
 def test_vehicle_spec_problems_list_gear_ratios_that_do_not_fall():

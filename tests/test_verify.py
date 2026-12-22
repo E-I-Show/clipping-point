@@ -209,15 +209,14 @@ def test_verify_focused_plan_for_the_input_area_follows_the_plan_table():
 def test_verify_vehicle_and_track_files_map_to_their_areas_and_follow_the_plan_table():
     # 計画の表の「車両」：テストの絞りは、車両、世界、指紋（セッティングの順は、まだ無い）。足す手順は run、drive。
     # 計画の表に無い run-drive と run-wall（走る台本の回と、壁の台本の回）を足してある。既定の run では、車が、ほとんど動かない。
-    for path in ("clipping_point/cp_core/vehicle.py", "tests/test_vehicle.py"):
+    for path in ("clipping_point/cp_core/vehicle.py", "tests/test_vehicle.py", "tests/test_vehicle_handling.py"):
         assert names_of(path) == [VEHICLE], path
+    assert names_of("tests/reference_cars.py") == [VEHICLE, TRACK]  # 車の項目の固定の写しは、参照値と、理想のラップの、両方のテストが使う
     plan, kind, not_yet = verify.plan_for([area(VEHICLE)], [], focused=True)
     assert kind == "focused" and step_names(plan) == ["check", "test", "run", "run-drive", "run-wall"] and not_yet == ["drive"]
     assert plan[1][1][-2:] == ["-k", VEHICLE_WORDS]
     # 計画の表の「コース」：テストの絞りは、コース、世界、指紋、データ。足す手順は run、tour、drive（と、run-drive、run-wall）。
-    for path in (
-        "clipping_point/cp_core/track.py", "tests/test_track.py", "clipping_point/cp_core/ideal_line.py", "tests/test_ideal_line.py", "tests/reference_cars.py",
-    ):
+    for path in ("clipping_point/cp_core/track.py", "tests/test_track.py", "clipping_point/cp_core/ideal_line.py", "tests/test_ideal_line.py"):
         assert names_of(path) == [TRACK], path
     plan, kind, not_yet = verify.plan_for([area(TRACK)], [], focused=True)
     assert kind == "focused" and step_names(plan) == ["check", "test", "run", "run-drive", "run-wall", "tour"] and not_yet == ["drive"]

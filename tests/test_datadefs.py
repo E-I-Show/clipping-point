@@ -44,6 +44,7 @@ from cp_core.datadefs import (
 
 DATA = ROOT / "clipping_point" / "data"
 CARS, LOOP, ASSISTS = "cars.json", "tracks/test_loop.json", "assists.json"  # 実物の定義データのファイル
+CAR_IDS = ("kazane", "tsubame", "shirogane", "arashi")  # 実物の車の id。頭は、kazane のまま（壊す件とテストが、頭の1台を kazane として読む）
 AKANE = "tracks/akane_short.json"  # 同じく、アカネ・ショート（どの並びも空でない、コースの項目の見本）
 CAMERAS, PALETTES = "cameras.json", "palettes.json"  # 同じく、カメラとパレット（段0 区切り10）
 
@@ -119,8 +120,8 @@ def test_datadefs_shipped_data_loads_with_no_warnings():
     data = load_game_data(real_sources())
     assert type(data) is GameData
     assert data.warnings == ()  # 出荷するデータは、警告0件
-    assert data.counts() == {"cars": 1, "tracks": 2, "assists": 1, "cameras": 1, "palettes": 1}
-    assert data.ids("cars") == ("kazane",) and data.ids("tracks") == ("akane_short", "test_loop") and data.ids("assists") == ("default",)
+    assert data.counts() == {"cars": 4, "tracks": 2, "assists": 1, "cameras": 1, "palettes": 1}
+    assert data.ids("cars") == CAR_IDS and data.ids("tracks") == ("akane_short", "test_loop") and data.ids("assists") == ("default",)
     assert data.ids("cameras") == ("chase",) and data.ids("palettes") == ("evening",)
     car, loop, assist = data.entry("cars", "kazane"), data.entry("tracks", "test_loop"), data.entry("assists", "default")
     chase, evening = data.entry("cameras", "chase"), data.entry("palettes", "evening")
@@ -152,18 +153,43 @@ def test_datadefs_shipped_data_loads_with_no_warnings():
     assert data.pack is None and data.save_namespace == "main" == storage.DEFAULT_NAMESPACE
 
 
+def key_tree(value):
+    """入れ子の項目の、鍵の並び（値は見ない）。並び（トルクの曲線など）は、中を見ない。"""
+    return [(key, key_tree(item)) for key, item in value.items()] if type(value) is dict else None
+
+
+def test_datadefs_the_four_cars_have_the_same_keys_in_the_same_order_and_the_values_of_their_own():
+    data = load_game_data(real_sources())
+    cars = {ident: data.entry("cars", ident) for ident in CAR_IDS}
+    assert all(key_tree(entry) == key_tree(cars["kazane"]) for entry in cars.values())
+    assert [entry["name"] for entry in cars.values()] == ["KAZANE", "TSUBAME", "SHIROGANE", "ARASHI"]
+    # 性格を分ける値（駆動方式、質量、出力、過給）を、数字でも固定する。
+    assert [entry["drivetrain"]["front_drive"] for entry in cars.values()] == [0.0, 1.0, 0.0, 0.4]
+    assert [(entry["body"]["mass_kg"], entry["engine"]["power_ps"]) for entry in cars.values()] == [(960.0, 145.0), (1040.0, 165.0), (1340.0, 280.0), (1390.0, 280.0)]
+    assert [entry["engine"]["turbo"]["base"] for entry in cars.values()] == [1.0, 1.0, 0.55, 0.5]
+    # 挙動の「始めの値」（段1の設計の「挙動の課題」）：後輪のグリップの倍率、ダウンフォースの前軸の取り分、カザネだけの摩擦楕円。
+    assert [entry["tires"]["grip_rear"] for entry in cars.values()] == pytest.approx([1.05, 1.03, 1.02 * 1.03, 1.03], abs=1e-12)
+    assert {entry["aero"]["front_share"] for entry in cars.values()} == {0.3} and [entry["tires"]["ellipse_k"] for entry in cars.values()] == [0.85, 0.94, 0.94, 0.94]
+    # 4台で同じにする値。前の制動配分は、どの車も、前軸の重量配分 ＋ 重心の高さ ÷ ホイールベース ＋ 0.02。
+    assert all(entry[group] == cars["kazane"][group] for entry in cars.values() for group in ("steering", "lsd", "rest", "outputs"))
+    assert {(entry["drivetrain"]["shift_ticks"], entry["suspension"]["bump_loss"], entry["data_version"]) for entry in cars.values()} == {(13, 0.2, 1)}
+    for entry in cars.values():
+        body = entry["body"]
+        assert entry["brakes"]["front_share"] == pytest.approx(body["front_weight"] + body["cg_height_m"] / body["wheelbase_m"] + 0.02, abs=1e-12)
+
+
 def test_datadefs_shipped_entries_build_the_car_the_track_and_the_controls():
     # 読み込んだ項目から、車の値、コースの表、操作補正の値が作れる（使う側が読む鍵が、表の定義と食い違っていない）。
     from cp_core import controls
 
     data = load_game_data(real_sources())
-    assert vehicle.spec_from_entry(data.entry("cars", "kazane")).car_id == "kazane"
+    assert [vehicle.spec_from_entry(data.entry("cars", ident)).car_id for ident in data.ids("cars")] == list(CAR_IDS)
     assert controls.params_from_entry(data.entry("assists", controls.DEFAULT_SET)).brake_hold_ticks == 30
     for ident in data.ids("tracks"):
         assert track.build_track(data.entry("tracks", ident)).track_id == ident
         assert list(data.entry("tracks", ident)["surfaces"]) == list(track.SURFACES)  # 路面の種類ごとに、値がある
     # 描画の側（車の仮の形、メッシュ用の数値、カメラの値、パレット）も、読み込んだ項目から作れる。使う項目の id は、使う側の定数。
-    assert car_shape.build_car_shape(data.entry("cars", "kazane")).triangle_count == 72
+    assert [car_shape.build_car_shape(data.entry("cars", ident)).triangle_count for ident in data.ids("cars")] == [72] * 4
     assert len(track.build_track(data.entry("tracks", "test_loop")).mesh_chunks()) == 12
     assert camera.spec_from_entry(data.entry("cameras", camera.CHASE)).camera_id == "chase"
     assert len(palette.palette_from_entry(data.entry("palettes", palette.EVENING)).colors) == palette.COLOR_COUNT == 32
@@ -255,6 +281,11 @@ def test_datadefs_values_that_would_divide_by_zero_cannot_be_zero():
     ):
         for key in keys:
             assert zero_is_outside(car[group].fields[key]), (group, key)
+    turbo = car["engine"].fields["turbo"].fields
+    assert zero_is_outside(turbo["base"]) and turbo["base"].high == 1.0
+    assert all(turbo[key].low > 1.0 / 60.0 for key in ("lag_up_s", "lag_down_s"))  # 1 tickより短い遅れだと、過給が行き過ぎる
+    assert (car["drivetrain"].fields["shift_ticks"].low, car["drivetrain"].fields["shift_ticks"].high) == (1, 60)
+    assert car["suspension"].fields["bump_loss"].high < 1.0  # 1だと、荒れた路面で、グリップが0になる
     assert car["body"].fields["front_weight"].high < 1.0  # 1でも、後軸の荷重が0になる
     assert zero_is_outside(car["drivetrain"].fields["gears"].item) and zero_is_outside(car["engine"].fields["torque_curve"].item.fields["ratio"])
     loop = TABLES["tracks"].fields
@@ -346,7 +377,7 @@ BROKEN = {
     "cars empty label": ("cars", "name", car(name=""), ["cars.json:cars[0].name: expected a non-empty text, got ''"]),
     "cars bad id": ("cars", "id", car(id="Kazane RS"), ["cars.json:cars[0].id: 'Kazane RS' is not an id (lowercase ASCII, digits, _)"]),
     "cars duplicate id": (
-        "cars", "id", edited(CARS, lambda doc: doc["cars"].append(dict(doc["cars"][0]))), ["cars.json:cars[1].id: duplicate id 'kazane'"],
+        "cars", "id", edited(CARS, lambda doc: doc["cars"].append(dict(doc["cars"][0]))), ["cars.json:cars[4].id: duplicate id 'kazane'"],
     ),
     "cars empty table": ("cars", None, edited(CARS, lambda doc: doc["cars"].clear()), ["cars.json:cars: no entries"]),
     "tracks unknown key": ("tracks", None, loop(lenght_m=1800), ["tracks/test_loop.json:lenght_m: unknown key"]),
@@ -396,7 +427,26 @@ BROKEN = {
         "cars", "drivetrain.gears", car_group("drivetrain", gears=[3.136, 1.888, "1.33", 1.0, 0.86]),
         ["cars.json:cars[0].drivetrain.gears[2]: expected a number, got str"],
     ),
+    # 整数の鍵（変速の長さ。tick）の、範囲と型。
+    "cars shift of no length": ("cars", "drivetrain.shift_ticks", car_group("drivetrain", shift_ticks=0), ["cars.json:cars[0].drivetrain.shift_ticks: 0 is outside 1..60"]),
+    "cars shift length that is not an integer": (
+        "cars", "drivetrain.shift_ticks", car_group("drivetrain", shift_ticks=0.2), ["cars.json:cars[0].drivetrain.shift_ticks: expected an integer, got float"],
+    ),
     # 項目をまたぐ検査（車の値の矛盾、コースの形の誤り）。問題の行は、ほかの問題と同じ形（ファイルと、鍵の道）。
+    "cars top gear that is too long for the car": (
+        "cars", "drivetrain.gears", car_group("drivetrain", gears=[3.136, 1.888, 1.33, 1.0, 0.7]),
+        ["cars.json:cars[0].drivetrain.gears[4]: gear ratio 0.7 reaches the rpm limit at 1.175 of the drag-limited speed (must be 0.93..1.0)"],
+    ),
+    "cars shift up above the rpm limit": (
+        "cars", "drivetrain.shift_up_rpm", car_group("drivetrain", shift_up_rpm=7300.0), ["cars.json:cars[0].drivetrain.shift_up_rpm: 7300.0 is not below the rpm limit (7200.0)"],
+    ),
+    "cars launch above the rpm limit": (
+        "cars", "engine.launch_rpm", car_group("engine", launch_rpm=7300.0), ["cars.json:cars[0].engine.launch_rpm: 7300.0 is not below the rpm limit (7200.0)"],
+    ),
+    "cars turbo that spools up nowhere": (
+        "cars", "engine.turbo.spool_high_rpm", edited(CARS, lambda doc: doc["cars"][2]["engine"]["turbo"].update(spool_high_rpm=2200.0)),
+        ["cars.json:cars[2].engine.turbo.spool_high_rpm: 2200.0 is not above spool_low_rpm (2200.0)"],
+    ),
     "cars gear ratios that do not fall": (
         "cars", "drivetrain.gears", car_group("drivetrain", gears=[3.136, 1.888, 1.888, 1.0, 0.86]),
         ["cars.json:cars[0].drivetrain.gears[2]: gear ratio 1.888 is not below the gear before it (1.888)"],
@@ -1161,15 +1211,15 @@ def test_datadefs_pack_replaces_the_same_id_and_appends_a_new_id():
     sources = real_sources()
     data = load_game_data(sources, ("extreme", {CARS: json.dumps(PACK_CARS)}))
     assert data.pack == "extreme" and data.warnings == ()
-    assert data.ids("cars") == ("kazane", "wide_test_car")  # 同じ id は、元の位置で差し替え。新しい id は、末尾
+    assert data.ids("cars") == (*CAR_IDS, "wide_test_car")  # 同じ id は、元の位置で差し替え。新しい id は、末尾
     replaced = data.entry("cars", "kazane")
     assert replaced == PACK_CARS["cars"][0] and (replaced["name"], replaced["data_version"]) == ("KAZANE RS TEST", 3)
     assert replaced["body"]["mass_kg"] == 1234.5  # 項目ごと差し替える（入れ子の中の値も、試験用データの値）
     assert data.entry("cars", "wide_test_car")["name"] == "W" * 14
-    assert data.counts() == {"cars": 2, "tracks": 2, "assists": 1, "cameras": 1, "palettes": 1}  # 重ねなかった表は、そのまま
+    assert data.counts() == {"cars": 5, "tracks": 2, "assists": 1, "cameras": 1, "palettes": 1}  # 重ねなかった表は、そのまま
     # 元のデータは変わらない。
     plain = load_game_data(sources)
-    assert plain.pack is None and plain.ids("cars") == ("kazane",) and plain.entry("cars", "kazane")["name"] == "KAZANE"
+    assert plain.pack is None and plain.ids("cars") == CAR_IDS and plain.entry("cars", "kazane")["name"] == "KAZANE"
     assert plain.entry("cars", "kazane")["body"]["mass_kg"] == 960.0
 
 
@@ -1199,7 +1249,7 @@ def test_datadefs_pack_of_one_entry_files_replaces_the_same_name_and_adds_a_new_
     data = load_game_data(real_sources(), ("extreme", pack))
     assert data.ids("tracks") == ("akane_short", "test_loop", "another_loop", "wide_test_loop")  # 元の順のあとに、新しい名（名を整列した順）
     assert data.entry("tracks", "test_loop") == replaced and data.entry("tracks", "test_loop")["wall"]["restitution"] == 0.5
-    assert data.counts() == {"cars": 1, "tracks": 4, "assists": 1, "cameras": 1, "palettes": 1}
+    assert data.counts() == {"cars": 4, "tracks": 4, "assists": 1, "cameras": 1, "palettes": 1}
     assert load_game_data(real_sources()).entry("tracks", "test_loop")["name"] == "TEST LOOP"
 
 
@@ -1229,7 +1279,7 @@ def test_datadefs_the_overlaid_result_goes_through_the_same_checks():
     assert problems_of(fake_sources(), ("p", turbo), FAKE_TABLES) == ["testpacks/p/cars.json:cars[0].sound: no sounds with id 'eng_turbo'"]
     # 出荷するデータの、差し替えられた項目の問題は、重ねた結果には無い。差し替えられなかった項目の問題は、残る。
     broken = edited(CARS, lambda doc: doc["cars"][0].update(nmae="X"))
-    assert load_game_data(broken, ("extreme", {CARS: json.dumps(PACK_CARS)})).ids("cars") == ("kazane", "wide_test_car")
+    assert load_game_data(broken, ("extreme", {CARS: json.dumps(PACK_CARS)})).ids("cars") == (*CAR_IDS, "wide_test_car")
     only_new = {CARS: json.dumps({"cars": [PACK_CARS["cars"][1]]})}
     assert problems_of(broken, ("extreme", only_new)) == ["cars.json:cars[0].nmae: unknown key"]
 
@@ -1410,9 +1460,9 @@ def test_datadefs_generated_broken_cases_are_built_from_the_key_paths_and_fixed_
             assert {name.rsplit(f" {path} ", 1)[1] for name in GENERATED if name.startswith(f"{table} {path} ")} == want, (table, path)
     # 実物の表の定義の、数の鍵の数（足したら、ここも変える。鍵が、規則ごと消えていないこと）。
     numbers = [path for table in TABLES.values() for path in key_paths(table.fields) if type(rules_along(table.fields, path)[-1][1]) is Num]
-    # 車の66（うち仮の形の7、目標速度の限界の3）、操作補正の11、カメラの7。コースの40は、表の刻み2、路面の種類12、壁2、ライン1、スタートの枠3、路肩の既定3と区間5、
+    # 車の71（うち仮の形の7、目標速度の限界の3、ターボの5。変速の長さは、整数）、操作補正の11、カメラの7。コースの40は、表の刻み2、路面の種類12、壁2、ライン1、スタートの枠3、路肩の既定3と区間5、
     # コーナー2、メッシュ4（路面を割る数は、整数）、理想ライン1、制御点5。
-    assert len(numbers) == 66 + 40 + 11 + 7
+    assert len(numbers) == 71 + 40 + 11 + 7
 
 
 # --- 項目をまたぐ検査の口（TableDef.check）。作り物の表の定義で、呼ばれる条件と、問題の行の形を見る ---
@@ -1606,7 +1656,9 @@ def test_datadefs_broken_case_guard_collects_the_key_paths_down_to_the_nested_ke
         "reverse", "reverse.stop_speed_m_s", "reverse.brake_hold_s", "reverse.pedal_press_min",
     ]
     car_paths = key_paths(TABLES["cars"].fields)
-    assert car_paths[:5] == ["id", "name", "data_version", "body", "body.mass_kg"] and len(car_paths) == 72 + 8 + 4  # 仮の形（shape）と、その7つの寸法。目標速度の限界（pace）と、その3つ
+    assert car_paths[:5] == ["id", "name", "data_version", "body", "body.mass_kg"] and len(car_paths) == 72 + 8 + 4 + 6 + 1  # 仮の形（shape）と、その7つの寸法。目標速度の限界（pace）と、その3つ。ターボと、その5つ。荒れで下がる割合
+    assert [path for path in car_paths if path.startswith("engine.turbo")] == ["engine.turbo", *(f"engine.turbo.{key}" for key in ("base", "lag_up_s", "lag_down_s", "spool_low_rpm", "spool_high_rpm"))]
+    assert "suspension.bump_loss" in car_paths and "drivetrain.shift_ticks" in car_paths
     assert [path for path in car_paths if path.startswith("pace")] == ["pace", "pace.lateral_g", "pace.brake_g", "pace.traction_g"]
     assert {"engine.torque_curve", "engine.torque_curve.rpm", "engine.torque_curve.ratio", "drivetrain.gears", "outputs.yaw_ref_min_speed_m_s"} <= set(car_paths)
     assert car_paths[-8:] == [

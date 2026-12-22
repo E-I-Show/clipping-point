@@ -1,16 +1,17 @@
 """世界の状態と1 tickの進行（純Python）。
 
-世界は、tick を数え、受け取った入力フレームを畳み込み、用途ごとの乱数の流れを持ち、車1台を、コースの上で走らせて、周回とラップを数える
-（ほかの3台は、段1の「車両モデル」の区切り）。
+世界は、tick を数え、受け取った入力フレームを畳み込み、用途ごとの乱数の流れを持ち、車1台（4車種のどれか）を、コースの上で走らせて、
+周回とラップを数える（ほかの車と一緒に走るのは、段3）。
 作るとき：種、読み込んだ定義（cp_core.datadefs の GameData）、車の id、コースの id を受ける（既定の値は、置かない。決めるのは、アプリと道具）。
   定義は、ここで1度だけ引く（車の項目、コースの項目、操作補正の項目）。毎tickは引かない。無い id は、分かる文の ValueError。
   車は、コースのスタート位置に、止まった状態で置く。
 1 tickの順（step）：
   入力の要約値 → 操作補正（cp_core.controls）→ 車両モデル（cp_core.vehicle）→ 照会（cp_core.track）→ 壁の押し戻し → 走った距離と走行の数え
-  → tick を1進める → 周回判定（cp_core.race）
-  車両モデルと操作補正へ渡す、路面の摩擦係数は、前のtickの照会の路面の種類から引く（車1台に1つ。始まりは、スタート位置の照会）。
+  → 次のtickの路面と傾き → tick を1進める → 周回判定（cp_core.race）
+  車両モデルへ渡す路面の値（輪ごとの摩擦係数と荒れ、4輪の平均の抵抗）と、傾き（前後、左右）は、前のtickの照会から出す（_take_ground。始まりは、
+  スタート位置の照会）。操作補正と、車両モデルのヨーレートの目標には、摩擦係数の4輪の平均を渡す。要約の路面の種類は、車の中心の所のもの。
   照会には、前回の区間の番号を渡す（世界が持つ）。壁に押し戻されたtickは、押し戻した後の位置で、もう1度、前回の区間つきで照会する
-  （要約と、次のtickの路面は、押し戻した後の位置の値）。
+  （要約と、次のtickの路面と傾きは、押し戻した後の位置の値）。
 走行の数え（どれも、要約に入る。走行が成り立っていることを、要約だけで判定するための値）：
   走った距離    コースに沿った距離の、前へ進んだ分だけを積み上げる（1周で折り返さない。後ろへ動いた分は、引かない）。
                 1 tickで ODOMETER_MAX_STEP_M を超えて変わった分は、足さない。周回の判定と順位には使わない
@@ -28,7 +29,7 @@
 （round(値 × 倍率)。入力フレームの量子化と同じ形）で入れる。小数を、そのまま入れない。
 要約の項目の名、倍率、デスクトップ版とブラウザ版の比べ方は、ここの表（SUMMARY_FIELDS）の1か所に持つ。道具とテストは、ここから引く。
 """
-from math import pi
+from math import atan, cos, pi, sin
 
 from cp_core import controls, race, track, vehicle
 from cp_core.datadefs import GameData
@@ -132,9 +133,20 @@ class Sim:
         self.segment = 0  # 前回の区間の番号（次の照会へ渡す）
         self.s = 0.0  # コースに沿った距離（m）
         self.lateral = 0.0  # 横のずれ（m。左が正）
-        self.surface = track.SURFACE_ASPHALT  # 路面の種類
-        self.mu = 0.0  # 路面の摩擦係数。次のtickの、操作補正と車両モデルへ渡す
+        self.surface = track.SURFACE_ASPHALT  # 路面の種類（車の中心の所）
         self.on_wall = False  # 直近のtickで、壁に当たっていたか
+        # --- 路面が車に渡す値。直近の照会から _take_ground() が置き、次のtickの、操作補正（mu）と車両モデル（全部）へ渡す ---
+        self.wheel_surfaces = (track.SURFACE_ASPHALT,) * 4  # 輪ごとの、路面の種類。並びは vehicle.WHEELS
+        self.wheel_mu = (0.0,) * 4  # 輪ごとの、路面の摩擦係数
+        self.wheel_bump = (0.0,) * 4  # 輪ごとの、路面の荒れ（0〜1）
+        self.mu = 0.0  # 路面の摩擦係数の、4輪の平均
+        self.roll_extra = 0.0  # 路面の抵抗の、4輪の平均
+        self.slope_long = 0.0  # 車の向きから見た、前後の傾き（前が高いとき正。±vehicle.SLOPE_MAX で切った値）
+        self.slope_lat = 0.0  # 同じく、左右の傾き（左が高いとき正）
+        # --- 描画と音が読む値（同じ照会から） ---
+        self.height = 0.0  # 車の中心の所の、路面の高さ（m）
+        self.pitch = 0.0  # 路面の、前後の傾きの角度（rad。前が高いとき正）
+        self.roll = 0.0  # 路面の、左右の傾きの角度（rad。左が高いとき正）
         x, z, heading = self.track.start_pose()
         self._settle(x, z, heading, 0.0)
         # --- 周回 ---
@@ -150,8 +162,38 @@ class Sim:
         self.s = query.s
         self.lateral = query.lateral
         self.surface = query.surface
-        self.mu = self.track.surface(query.surface).mu
         self.on_wall = False
+        self._take_ground(query)
+
+    def _take_ground(self, query) -> None:
+        """照会の結果から、路面が車に渡す値（次のtickに使う）と、路面の高さと傾きの角度を置く。車の位置と向きは、照会した所のもの。
+
+        step() の終わりと、車を置く所（_settle()）の、両方が呼ぶ（置き直した直後のtickに、前の場所の値を渡さない）。
+        割り切り：輪の所の路面は、車の中心の、コースに沿った距離で引く（輪ごとに照会しない。横のずれだけを、輪の位置で変える）。
+        4輪を別々に照会した答えと違う輪は、アカネ・ショートの、壁の内の全部で、0.3〜0.5%（4車種）。見直す時：違う割合が、2%を超えたとき。
+        """
+        course, spec = self.track, self.spec
+        turn = self.car.heading - query.heading  # 車の向き − コースの向き
+        along, across = sin(turn), cos(turn)
+        front = query.lateral + spec.cg_to_front * along  # 前軸の中央の、横のずれ
+        rear = query.lateral - spec.cg_to_rear * along
+        side = spec.track * 0.5 * across  # 軸の中央から、左の輪までの、横のずれ
+        s, surface_at = query.s, course.surface_at
+        names = (surface_at(s, front + side), surface_at(s, front - side), surface_at(s, rear + side), surface_at(s, rear - side))
+        a, b, c, d = (course.surface(name) for name in names)
+        self.wheel_surfaces = names
+        self.wheel_mu = (a.mu, b.mu, c.mu, d.mu)
+        self.wheel_bump = (a.bump, b.bump, c.bump, d.bump)
+        # 平均は、2つずつ足す（4輪とも同じ路面なら、平均が、その路面の値と、ちょうど同じになる）。
+        self.mu = ((a.mu + b.mu) + (c.mu + d.mu)) * 0.25
+        self.roll_extra = ((a.roll_extra + b.roll_extra) + (c.roll_extra + d.roll_extra)) * 0.25
+        slope_long, slope_lat = course.slopes(query, self.car.heading)
+        limit = vehicle.SLOPE_MAX
+        self.slope_long = max(-limit, min(limit, slope_long))
+        self.slope_lat = max(-limit, min(limit, slope_lat))
+        self.height = query.height
+        self.pitch = atan(slope_long)
+        self.roll = atan(slope_lat)
 
     def place_car(self, x: float, z: float, heading: float, speed: float = 0.0) -> None:
         """車を、決めた位置 (x, z)（m）と、向き heading（rad）と、速さ speed（m/s。負は後ろ向き）に置き直す。
@@ -182,7 +224,7 @@ class Sim:
         car = self.car
         spec = self.spec
         course = self.track
-        mu = self.mu  # 前のtickの照会の、路面の摩擦係数
+        mu = self.mu  # 前のtickの照会の、路面の摩擦係数（4輪の平均）
         gear_before = car.gear
         # --- 操作補正。入力フレームから、舵角の指令、アクセル、ブレーキ、変速の指示を作る ---
         command = controls.step(
@@ -193,8 +235,11 @@ class Sim:
                 self.reverse_count += 1
         elif command.shift == controls.SHIFT_TO_FORWARD:
             car.shift_to_forward()
-        # --- 車両モデル ---
-        car.step(command.steer, command.throttle, command.brake, mu)
+        # --- 車両モデル。路面と傾きは、前のtickの照会から出した値 ---
+        car.step(
+            command.steer, command.throttle, command.brake, mu, wheel_mu=self.wheel_mu, wheel_bump=self.wheel_bump,
+            roll_extra=self.roll_extra, slope_long=self.slope_long, slope_lat=self.slope_lat,
+        )
         if car.gear != gear_before:
             self.shifts += 1
         # --- 照会と、壁の押し戻し ---
@@ -223,11 +268,10 @@ class Sim:
             self.odometer += moved
         if car.speed > self.top_speed:
             self.top_speed = car.speed
-        surface = query.surface
         self.s = query.s
         self.lateral = query.lateral
-        self.surface = surface
-        self.mu = course.surface(surface).mu  # 次のtickの、操作補正と車両モデルへ渡す
+        self.surface = query.surface
+        self._take_ground(query)  # 次のtickの、操作補正と車両モデルへ渡す、路面と傾き
         self.tick += 1
         # --- 周回判定。このtickの終わりの、コースに沿った距離を渡す ---
         self.lap_events = self.laps.update(query.s, self.tick)

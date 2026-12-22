@@ -172,8 +172,8 @@ def test_fingerprint_floors_are_real_bounds_not_the_values_of_a_car_that_stands_
 @pytest.mark.parametrize(
     "change, name",
     [
-        ({"odometer_mm": 229_999}, "odometer_mm"),
-        ({"top_speed_mm_s": 23_999}, "top_speed_mm_s"),
+        ({"odometer_mm": 234_999}, "odometer_mm"),
+        ({"top_speed_mm_s": 24_499}, "top_speed_mm_s"),
         ({"shifts": 1}, "shifts"),
         ({"surface": "grass"}, "surface"),
         ({"wall_hits": 1}, "wall_hits"),
