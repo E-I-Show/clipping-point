@@ -134,9 +134,9 @@ def start_problem(result, want: StartSpec) -> str:
 
 
 # --- デスクトップ版とブラウザ版の突き合わせ ---
-def summary_periods(pack=None, start: StartSpec = tool_start()) -> dict:
-    """折り返して比べる項目の、1周の長さ（量子化した整数）。同じ車とコースの世界から引く（既定は、道具の既定）。"""
-    return make_sim(0, pack, start).summary_periods()
+def summary_periods(start: StartSpec = tool_start()) -> dict:
+    """折り返して比べる項目の、1周の長さ（量子化した整数）。コースで違うので、比べる回と同じ開始の指定の世界から引く（既定は、道具の既定）。"""
+    return make_sim(start=start).summary_periods()
 
 
 def unknown_summary_fields(*summaries) -> list:

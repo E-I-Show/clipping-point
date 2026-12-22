@@ -8,7 +8,6 @@
 ここが落ちたら：人の実機でのご意見「すぐスピンする」に戻ったか、逆へ切ると、かえってスピンする車になったか、走り出せない車になった。
 """
 import functools
-import math
 
 import pytest
 
@@ -16,6 +15,7 @@ import control_rig as rig
 from control_rig import CAR_IDS, OFF, ON, game_data
 
 FULL_STEER_KMH = (50, 60, 70, 80, 100, 120)  # 場面1〜3の、始めの速さ
+RIGHT_TURN = (70, -1)  # 右へ切る件（時速、向き）。左右の取り違えを見るだけなので、場面1〜3に、1つずつ足す（全部の速さは、左だけ）
 FR_CARS = ("kazane", "shirogane")
 OPERATIONS = pytest.mark.parametrize("by_key", [False, True], ids=["stick", "key"])
 
@@ -28,11 +28,12 @@ def test_scenes_surfaces_are_the_ones_of_the_shipped_course():
 # --- 1、2：舵いっぱい・全開（人の実機でのご意見の場面） ---
 @OPERATIONS
 def test_scenes_1_and_2_full_steer_and_full_throttle_do_not_spin_the_kazane_with_the_assist(by_key):
-    for kmh in FULL_STEER_KMH:
-        run = rig.slide("kazane", kmh, ON, by_key, keys_only=by_key)
-        assert run.peak <= 15.0, (kmh, run)  # 実測は、スティック 2.8〜4.2度、キー 2.5〜3.4度
-        assert run.steer > 1.5 and run.turned > 60.0, (kmh, run)  # 切れて、曲がっている
-        assert run.limited > 100 or kmh == 120, (kmh, run)  # 絞りが働いている（時速120 kmは、キーでは、絞らなくても滑らない）
+    for kmh, way in (*((kmh, 1) for kmh in FULL_STEER_KMH), RIGHT_TURN):
+        run = rig.slide("kazane", kmh, ON, by_key, keys_only=by_key, way=way)
+        assert run.peak <= 15.0, (kmh, way, run)  # 実測は、スティック 2.8〜4.2度、キー 2.5〜3.4度
+        assert run.steer > 1.5 and run.turned > 60.0, (kmh, way, run)  # 切れて、曲がっている
+        # 絞りが働いている。実測は、時速100 kmまでは 362 tick以上、時速120 kmのスティックは 100 tick（キーは、絞らなくても滑らないので、0）。
+        assert run.limited > (50 if kmh == 120 else 200) or (by_key and kmh == 120), (kmh, way, run)
 
 
 @OPERATIONS
@@ -44,12 +45,16 @@ def test_scenes_1_and_2_are_scenes_that_spin_without_the_assist(by_key):
 # --- 3：滑ってから、逆へ切る ---
 @pytest.mark.parametrize("car_id, line", [("kazane", 30.0), ("shirogane", 40.0)])
 def test_scenes_3_steering_into_the_slide_brings_the_car_back_without_the_assist(car_id, line):
-    runs = {kmh: rig.slide(car_id, kmh, OFF, react=0.25) for kmh in FULL_STEER_KMH}
+    runs = {(kmh, way): rig.slide(car_id, kmh, OFF, react=0.25, way=way) for kmh, way in (*((kmh, 1) for kmh in FULL_STEER_KMH), RIGHT_TURN)}
     assert not any(run.spun for run in runs.values()) and max(run.peak for run in runs.values()) <= line, runs  # 実測は、カザネ 20.7度、シロガネ 26.3度
     # カザネの時速120 kmは、滑り角が8度に届かず、逆へ切る操作が始まらない。
-    must_start = FULL_STEER_KMH[:-1] if car_id == "kazane" else FULL_STEER_KMH
-    for kmh in must_start:
-        assert runs[kmh].started and runs[kmh].peak > rig.SEEN_DEG and runs[kmh].widened > 5, (kmh, runs[kmh])
+    must_start = [key for key in runs if key != (120, 1) or car_id != "kazane"]
+    assert len(must_start) == (6 if car_id == "kazane" else 7)
+    for key in must_start:
+        run = runs[key]
+        assert run.started and run.peak > rig.SEEN_DEG and run.widened > 5, (key, run)
+        # 立て直した：逆へ切り始めてから2秒以内に戻り（場面4と同じ条件と線）、終わりまで、戻ったまま。実測は、カザネ 0.65〜0.83秒、シロガネ 0.78〜1.60秒。
+        assert run.recovered_s is not None and run.recovered_s <= 2.0 and run.end < 3.0, (key, run)
 
 
 # --- 4：円から、アクセルを踏みすぎる ---
@@ -163,6 +168,10 @@ def test_scenes_with_the_assist_the_car_still_turns_under_full_braking(car_id):
 
 @pytest.mark.parametrize("car_id", CAR_IDS)
 def test_scenes_with_the_assist_dropping_the_outside_wheels_on_the_grass_does_not_spin(car_id):
-    # 設計の線は無い（報告だけの場面）。スピンしないことだけを見る。実測は、ONで 1.0〜4.9度、OFFは、後輪駆動の2台がスピンする。
-    peak, _ = rig.outside_wheels_drop(car_id, ON)
-    assert math.isfinite(peak) and peak < rig.SPIN_DEG
+    # 設計の線は無い。線は、場面1、2、11と同じ15度に置いた。実測は、ONで 1.0〜4.9度。OFFは、後輪駆動の2台がスピンする（ツバメとアラシは、OFFでも回らない）。
+    peak, limited, gained = rig.outside_wheels_drop(car_id, ON)
+    assert peak <= 15.0 and gained > 5.0, (peak, gained)  # 全開のまま、速くなっている（実測は 時速8.8〜25.5 km）
+    # 絞りが働いている（実測は、120 tickのうち118）。アラシだけは、4輪で分けるので、この場面では、絞るほど空転しない（1 tick）。
+    assert limited > 60 or car_id == "arashi", limited
+    if car_id in FR_CARS:
+        assert rig.outside_wheels_drop(car_id, OFF)[0] > rig.SPIN_DEG  # アシストを切ると、スピンする場面

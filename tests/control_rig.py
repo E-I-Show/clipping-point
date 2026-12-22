@@ -152,10 +152,19 @@ class Slide(NamedTuple):
     turned: float  # 向きの変わった量の最大（度）
     limited: int  # アクセルを絞ったtickの数
     widened: int  # カウンターの緩和で、上限を広げたtickの数
+    recovered_s: object  # 逆へ切り始めてから、戻るまで（秒。recovered() の条件。戻らなければ None）
+    end: float  # 終わりの1秒の、最大の滑り角（度）
 
 
-def slide(car_id: str, kmh: float, options, by_key: bool = False, react=None, late: float = 0.15, start: str = "throttle", keys_only: bool = False) -> Slide:
-    """直進から、舵を左いっぱい、全開（start が brake なら、0.5秒の後にブレーキ0.35）。7秒。
+def recovered(car: Car) -> bool:
+    """滑りから、戻ったか：滑り角3度未満で、ヨーレートが毎秒0.6 rad未満。場面3と4で、同じ条件を使う。"""
+    return abs(slip_deg(car)) < 3.0 and abs(car.yaw_rate) < 0.6
+
+
+def slide(
+    car_id: str, kmh: float, options, by_key: bool = False, react=None, late: float = 0.15, start: str = "throttle", keys_only: bool = False, way: int = 1,
+) -> Slide:
+    """直進から、舵を左いっぱい（way が −1 なら、右いっぱい）、全開（start が brake なら、0.5秒の後にブレーキ0.35）。7秒。
 
     react（秒）を渡すと、滑り角が8度を超えた react 秒後に、アクセル0.2・逆へいっぱい。滑りが戻り始めて late 秒たったら、滑り角に比例した舵で
     合わせる（キーなら、大きさ0.5以上で押す）。渡さなければ、逆へ切らない。keys_only なら、アクセルもキー（踏みっぱなし）。
@@ -163,8 +172,9 @@ def slide(car_id: str, kmh: float, options, by_key: bool = False, react=None, la
     rig = Rig(car_id, options, kmh)
     car = rig.car
     peak = back = before = steer = turned = heading = 0.0
-    seen = returning = None
+    seen = returning = began = back_at = None
     sign, phase, limited, widened = 0, 0, 0, 0
+    last_second = []
     for tick in range(420):
         t, slip = tick * DT, slip_deg(car)
         peak = max(peak, abs(slip))
@@ -174,11 +184,12 @@ def slide(car_id: str, kmh: float, options, by_key: bool = False, react=None, la
             seen, sign = t, (1 if slip > 0 else -1)
         if seen is not None:
             back = max(back, -slip * sign)
-        share, throttle, brake = 1.0, 1.0, 0.0
+        share, throttle, brake = float(way), 1.0, 0.0
         if start == "brake":
             throttle, brake = (0.4, 0.0) if t < 0.5 else (0.0, 0.35)
         if react is not None and seen is not None and t - seen >= react:
             throttle, brake, phase = 0.2, 0.0, max(phase, 1)
+            began = t if began is None else began
             if phase == 1 and returning is None and ((abs(slip) - abs(before)) / DT < -8.0 or abs(slip) < 3.0):
                 returning = t
             if phase == 1 and returning is not None and t - returning >= late:
@@ -195,9 +206,12 @@ def slide(car_id: str, kmh: float, options, by_key: bool = False, react=None, la
         steer = max(steer, abs(math.degrees(car.steer)))
         heading += math.degrees(car.yaw_rate) * DT
         turned = max(turned, abs(heading))
+        if began is not None and back_at is None and recovered(car) and (tick + 1) * DT > began + 0.2:
+            back_at = (tick + 1) * DT - began
+        last_second = [*last_second[-59:], abs(slip_deg(car))]
         if car.speed < 2.0:
             break
-    return Slide(peak > SPIN_DEG, peak, back, phase > 0, steer, turned, limited, widened)
+    return Slide(peak > SPIN_DEG, peak, back, phase > 0, steer, turned, limited, widened, back_at, max(last_second))
 
 
 # --- 場面4：円から、アクセルを踏みすぎて、逆へ切る ---
@@ -205,7 +219,7 @@ class PowerSlide(NamedTuple):
     peak: float  # 流れた側の、最大の滑り角（度）
     back: float  # 逆側への振り返し（度）
     seen_s: object  # 逆へ切り始めた時刻（秒。始まらなければ None）
-    recovered_s: object  # 逆へ切り始めてから、滑り角3度未満・ヨーレート毎秒0.6 rad未満に戻るまで（秒。戻らなければ None）
+    recovered_s: object  # 逆へ切り始めてから、戻るまで（秒。recovered() の条件。戻らなければ None）
     counter: float  # 逆へ切った、最大の舵角（度）
 
 
@@ -221,7 +235,7 @@ def power_slide(car_id: str, options, by_key: bool) -> PowerSlide:
     steady = before = slip_deg(car)
     seen, phase = [], "wait"
     peak = back = counter = 0.0
-    began = recovered = None
+    began = back_at = None
     for tick in range(300):
         slip = slip_deg(car)
         seen.append((slip - steady, (slip - before) / DT))
@@ -246,11 +260,11 @@ def power_slide(car_id: str, options, by_key: bool) -> PowerSlide:
         peak, back = max(peak, -slip), max(back, slip)  # 左回りの円なので、流れる側は負
         if began is not None:
             counter = max(counter, -math.degrees(car.steer))
-            if recovered is None and abs(slip) < 3.0 and abs(car.yaw_rate) < 0.6 and (tick + 1) * DT > began + 0.2:
-                recovered = (tick + 1) * DT - began
+            if back_at is None and recovered(car) and (tick + 1) * DT > began + 0.2:
+                back_at = (tick + 1) * DT - began
         if peak > SPIN_DEG:
             break
-    return PowerSlide(peak, back, began, recovered, counter)
+    return PowerSlide(peak, back, began, back_at, counter)
 
 
 # --- 場面6：滑っていない切り返し ---
@@ -384,15 +398,19 @@ def steer_while_braking(car_id: str, options) -> tuple:
 
 # --- 線の無い場面：旋回の途中で、外側の2輪だけが、芝に落ちる ---
 def outside_wheels_drop(car_id: str, options) -> tuple:
-    """半径50 m・0.7 G の左回りの円から、外側（右）の2輪だけが芝に落ちて、舵はそのまま、全開で2秒。返すのは (最大の滑り角（度）, 絞ったtickの数)。"""
+    """半径50 m・0.7 G の左回りの円から、外側（右）の2輪だけが芝に落ちて、舵はそのまま、全開で2秒。
+
+    返すのは (最大の滑り角（度）, 絞ったtickの数, 速さの変わった km/h)。
+    """
     circle = on_the_circle(spec(car_id), 50.0, 0.7)
     rig = Rig(car_id, options, circle=circle)
+    began = rig.car.speed
     road = {"wheel_mu": (1.0, GRASS["mu"]) * 2, "wheel_bump": (0.0, GRASS["bump"]) * 2, "roll_extra": GRASS["roll_extra"] * 0.5}
     peak, limited = 0.0, 0
     for _ in range(120):
         limited += rig.step(InputFrame(steer_analog=rig.stick_for(circle.steer, sum(road["wheel_mu"]) / 4.0), throttle_analog=1.0), **road).tcs_active
         peak = max(peak, abs(slip_deg(rig.car)))
-    return peak, limited
+    return peak, limited, (rig.car.speed - began) * KMH
 
 
 # --- 駆動の絞りの比べ：コーナーの出口（設計の「アシスト」。LSDのロック率ごと） ---
@@ -438,6 +456,7 @@ def main() -> None:
     for car_id in ("kazane", "shirogane"):
         rows = [slide(car_id, kmh, OFF, False, 0.25) for kmh in (50, 60, 70, 80, 100, 120)]
         print(f"3 {car_id:9s} " + " ".join(f"{row.peak:5.1f}{'*' if row.started else ' '}" for row in rows) + "  （* は、逆へ切る操作が始まった）")
+        print(f"3 {car_id:9s} 戻るまでの秒数 " + " ".join("  -  " if row.recovered_s is None else f"{row.recovered_s:5.2f}" for row in rows) + "  終わりの1秒の滑り角 " + " ".join(f"{row.end:.1f}" for row in rows))
         for by_key in (False, True):
             print(f"4 {car_id:9s} {'キー' if by_key else 'スティック'} {power_slide(car_id, OFF, by_key)}")
     for car_id in CAR_IDS:

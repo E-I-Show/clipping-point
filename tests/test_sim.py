@@ -730,6 +730,21 @@ def test_sim_place_car_moves_the_car_and_looks_the_position_up_afresh():
     assert sim.requery_count == 0 and 0.0 < sim.odometer - odometer < 1.0  # 次のtickは、置いた所から、ふつうに進む
 
 
+@pytest.mark.parametrize("put_back", [lambda sim: sim.place_car(100.0, 0.0, 0.0, 12.0), lambda sim: sim.return_to_center()], ids=["place_car", "return_to_center"])
+def test_sim_putting_the_car_back_starts_the_controls_over(put_back):
+    # 前の場所の、絞った上限、緩和の強さ、踏んでいる量、キーの扱いなどを、置き直した先へ持ち込まない。項目は、全部見る（足した項目も、ここで見える）。
+    sim, fresh = make(), controls.ControlState()
+    run(sim, GAS, 30)
+    for name in controls.ControlState.__slots__:
+        start = getattr(fresh, name)
+        setattr(sim.control, name, True if type(start) is bool else start + type(start)(3))
+        assert getattr(sim.control, name) != start, name  # 0（上限は1）でない値を、入れた
+    sim.command = controls.IDLE._replace(steer=0.1, throttle=0.5, rear_brake=0.2, abs_active=True, tcs_active=True, counter=True)
+    put_back(sim)
+    assert {name: getattr(sim.control, name) for name in controls.ControlState.__slots__} == {name: getattr(fresh, name) for name in controls.ControlState.__slots__}
+    assert sim.command == controls.IDLE
+
+
 def test_sim_on_the_real_course_starts_in_the_first_grid_slot_and_takes_the_grip_of_every_surface():
     # アカネ・ショート。スタートの枠0（ラインの6 m手前の左）から走り出せる。4種類の路面の、摩擦係数を、輪ごとに受ける。
     sim = Sim(0, game_data(), CAR_ID, "akane_short", OPTIONS)

@@ -6,6 +6,7 @@
 """
 import argparse
 import base64
+import dataclasses
 import hashlib
 import http.client
 import io
@@ -1541,7 +1542,7 @@ def fake_drive_openings(monkeypatch, res, desktop) -> list:
 
 def run_drive_scenario() -> tuple:
     args = argparse.Namespace(timeout=30, ticks=TICKS)
-    context = {"drive_scenario": DRIVE, "drive_script_value": DRIVE_VALUE, "drive_script": DRIVE_SCRIPT, "periods": PERIODS}
+    context = {"drive_scenario": DRIVE, "drive_script_value": DRIVE_VALUE, "drive_script": DRIVE_SCRIPT, "drive_periods": PERIODS}
     return web_smoke.scenario_drive(args, BUDGETS, SHA, context)
 
 
@@ -1700,6 +1701,23 @@ def test_web_smoke_slow_environment_is_2_with_its_reason_and_the_values_in_the_l
     assert code == 0 and line == "web_smoke: OK scenarios=1 drive=ok drive_attempts=2 checks=1 problems=0"
     code, line = main_with_runner(monkeypatch, capsys, tmp_path, (None, [], "no_runner_result"))
     assert code == 2 and "reason=" not in line
+
+
+def test_web_smoke_drive_folds_the_distance_at_the_lap_length_of_its_own_course(monkeypatch, capsys, tmp_path):
+    # 走行の場面を、別のコースの筋書きに替える。折り返す長さは、道具の既定のコース（仮の周回路）でなく、筋書きのコースのもの。
+    akane = dataclasses.replace(DRIVE, track="akane_short")
+    seen = {}
+    monkeypatch.setattr(fingerprint, "SCENARIOS", (akane,))
+    monkeypatch.setattr(web_smoke, "SCENARIOS", ("probe", "drive"))
+    monkeypatch.setitem(web_smoke.RUNNERS, "probe", lambda args, budgets, html_sha256, context: (seen.update(context) or [("sim", True, "")], [], ""))
+    code, line = main_with_runner(monkeypatch, capsys, tmp_path, ([("sim", True, "")], [], ""), only=False)
+    assert code == 0, line
+    lap = round(input_reference.make_sim(start=akane.start).track.length * 1000)
+    assert seen["drive_periods"]["s_mm"] == lap and seen["periods"]["s_mm"] == LAP_MM != lap
+    # 渡さずに判定したときも、筋書きの長さで比べる（ラインをまたいだ1刻みの差を、大きな差と数えない）。
+    near, far = {**DRIVE_SIM, "s_mm": 1}, {**DRIVE_SIM, "s_mm": lap - 1}
+    checks = web_smoke.judge_drive(page(untilAt=20000), SHA, drive_result(sim=near), far, DRIVE_SCRIPT, akane, WARMUP, BUDGETS, want_palette=WANT_PALETTE)
+    assert dict((name, ok) for name, ok, _ in checks)["sim"] is True
 
 
 def test_web_smoke_a_real_problem_is_not_hidden_by_a_slow_environment(monkeypatch, capsys, tmp_path):

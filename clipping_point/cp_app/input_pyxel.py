@@ -83,7 +83,7 @@ class PyxelInput:
             Pyxel経由のトリガーは読まない（2値で届く。デジタル値へ入れると、アナログで踏んでいるのに、デジタル操作と見なされる）。
           ブラウザ版で、直読みができない：Pyxel経由のトリガーが0より大きければ、デジタル値を1にする。アナログ値は0のまま。
         r_stick と button は、デスクトップ版もブラウザ版も同じ。右スティックは、左スティックと同じく、Pyxelの軸で読む（ブラウザ版の実物で通すのは、
-        選ぶ画面を作る段1の「操作設定と保存」の区切り）。
+        選ぶ画面を作る段1の「操作設定」の区切り）。
         """
         if pedals not in PEDALS:
             raise ValueError(f"pedals must be one of {PEDALS}, got {pedals!r}")

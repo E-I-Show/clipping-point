@@ -9,6 +9,7 @@ paths:
   - "tests/test_run_tool.py"
   - "tests/test_check_tool.py"
   - "tests/test_data_reference.py"
+  - "tests/test_test_tool.py"
 ---
 
 # 検証の道具（tools/）の、共通の決まり
@@ -22,6 +23,7 @@ paths:
 - 出力先は `out/`、ビルドは `dist/`。パスは `_common` の絶対パスを使い、作業ディレクトリに頼らない。
 - Pyxelを通す確かめは別プロセスで回す。道具自身と pytest のプロセスに pyxel を読み込ませない。
 - 道具は1本ずつ回す。`out/` と `dist/` を取り合うため。
+- 道具 test は、テストのファイルを組に分け、組ごとの pytest を同時に回す（`--jobs N`）。テストは、`tmp_path` の外へ書かない（組どうしが取り合う）。1組でも、報告が無い、時間切れ、0件、数が合わないなら、合格にしない。
 - 層の分離は、ソースをASTで解析して許可した一覧と照らす。実行時のimportの見張りには頼らない。
 - 正本の要約値の写しを取り直す口は `tools/claude/canon_digest.py --update` だけ。check と見張りには付けない。
 
@@ -47,7 +49,7 @@ paths:
 - 守りのテスト `tests/test_arch_guard.py`、`tests/test_rules_guard.py`、`tests/test_canon_guard.py`：見張りが崩れを拾うことと、いまのリポジトリが見張りを通ること。
 - テスト `tests/test_export_inspect.py`：配布物の検査の関数（入ってはいけないもの、HTML内のデータの一致）。
 - テスト `tests/test_run_tool.py`：道具 run が、保存のファイルを自分で読む関数（往復の見本と同じ、違う値、違う形式バージョン、壊れた封筒、無い。名前空間 `main` のファイル）。
-- テスト `tests/test_check_tool.py`（check の data の節の関数。件数は、調べた組の数）、`tests/test_data_reference.py`（道具が数える所、結果の `data` の確かめ）。
+- テスト `tests/test_check_tool.py`（check の data の節の関数。件数は、調べた組の数）、`tests/test_data_reference.py`（道具が数える所、結果の `data` の確かめ）、`tests/test_test_tool.py`（道具 test の、組の分け方と、結果のまとめ方。重いファイルの並び `HEAVY` の名が、実在すること）。
 - テスト `tests/test_claude_tools.py`：作業の補助（`tools/claude/`）。控えの差し込み、レビューの集計の未評価、週の使用率の線、設定と型（`.claude/`）の見張り。使い方は `tools/claude/README.md`。
 
 ## 落とし穴

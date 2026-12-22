@@ -148,7 +148,7 @@ def read_run_config(env) -> RunConfig | None:
 def default_start(data, settings: profile.Settings) -> StartSpec:
     """開始の指定が渡されていないときの、アプリの既定。data は、読み込んだ定義。settings は、保存した設定。
 
-    割り切り：アシストのほかは、いつも同じ値。調整項目の段階とペダルの割り当ては、まだ保存する項目に無い（段1の「操作設定と保存」の区切りで見直す）。
+    割り切り：アシストのほかは、いつも同じ値。調整項目の段階とペダルの割り当ては、まだ保存する項目に無い（段1の「操作設定」の区切りで見直す）。
     """
     analog, digital = controls.preset_levels(data.entry("assists", controls.DEFAULT_SET))
     return StartSpec(CAR_ID, TRACK_ID, RunOptions(assist=settings.assist, analog_levels=analog, digital_levels=digital, pedals=PEDALS_TRIGGER))

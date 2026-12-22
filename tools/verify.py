@@ -249,7 +249,7 @@ AREAS = (
         # 読み込み検査の決まり（cp_core/datadefs.py と、そのテスト。計画の表の「データの検査」）は、「メインループと世界の状態」にも、ここにも並べる。
         # 道具 check の data の節の関数のテスト（tests/test_check_tool.py）と、道具が定義データを自分で数える所のテスト
         # （tests/test_data_reference.py）、3Dの絵の判定の関数のテスト（tests/test_scene_reference.py）、毎秒の回数の判定のテスト
-        # （tests/test_frame_rate.py）は、道具の側なので、ここに並べる。
+        # （tests/test_frame_rate.py）、道具 test の、組の分け方とまとめ方のテスト（tests/test_test_tool.py）は、道具の側なので、ここに並べる。
         # 実物の定義データと試験用データ（中身の値）は、ここには並べない（値を合わせるたびに selftest-break を回さない）。
         # selftest-break の壊す件は、実物の定義データの文字を壊す所に使う。id と表示名を変えたら、壊す件も確かめる（.claude/rules/data.md）。
         "検証の道具と検査の決まり",
@@ -258,7 +258,7 @@ AREAS = (
             "tests/test_rules_guard.py", "tests/test_canon_guard.py", "tests/test_export_inspect.py", "tests/test_verify.py",
             "tests/test_web_smoke.py", "tests/test_claude_tools.py", "tests/test_screen_tools.py", "tests/test_fingerprint.py",
             "tests/test_run_tool.py", "tests/test_check_tool.py", "tests/test_data_reference.py", "tests/test_selftest_tool.py",
-            "tests/test_scene_reference.py", "tests/test_frame_rate.py",
+            "tests/test_scene_reference.py", "tests/test_frame_rate.py", "tests/test_test_tool.py",
             "clipping_point/cp_ui/check.py", "clipping_point/cp_ui/fixtures.py", "tests/test_ui_check.py", "tests/test_fixtures.py",
             "clipping_point/cp_core/datadefs.py", "tests/test_datadefs.py",
             "pytest.ini", "requirements-dev.txt",

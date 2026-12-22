@@ -356,7 +356,7 @@ def _step_steer(params: ControlParams, state: ControlState, frame: InputFrame, c
     if strength > 0.0:
         # 切る速さは、入力の向きに関わらず上げる（中央へ戻すときも。戻しが遅いと、逆側へ振り返す）。
         faster = 1.0 + (fast - 1.0) * strength
-        if wanted * rear_side > 0.0:
+        if gain > 0.0 and wanted * rear_side > 0.0:  # OFF の扱いへ替わった直後は、強さだけが残っている（上限は広げず、印も点けない）
             # 上限を広げるのは、後軸の流れる向きへ切っている間だけ。前輪を、前軸の進む向きへ向ける舵角 ＋ 余裕 まで。
             front_side = car.vy + spec.cg_to_front * car.yaw_rate
             flow = atan2(front_side if front_side >= 0.0 else -front_side, along) if front_side * rear_side > 0.0 else 0.0

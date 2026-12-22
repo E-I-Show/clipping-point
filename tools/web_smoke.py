@@ -43,7 +43,7 @@
            慣らしを置いて開く。入力の跡は、取らない。見るもの：ブラウザ版であること、回したtick、入力の出どころが台本、
            世界の要約がデスクトップ版（同じ台本を渡して回した）と合い、参照とも合う（項目ごとの比べ方）、走行の下限（指紋の筋書き
            drive_900 の下限を、そのまま。tools/fingerprint.py）、アプリの間引きの判断、更新と実描画の毎秒の回数、更新1回と実描画1回の時間（95%点）、
-           3Dの絵の確かめ7つ（車が、コーナーの中まで走った所。向きは約2.37 rad、z は約78 m。向きの符号の誤りと、反転の付け忘れを拾う）。
+           3Dの絵の確かめ7つ（車が、コーナーの中まで走った所。向きは約2.44 rad、z は約80 m。向きの符号の誤りと、反転の付け忘れを拾う）。
            画面の絵は out/web_smoke/drive.png（目で見る）。
 script、gamepad、storage_blocked は、処理時間と回数の線を見ない（見るのは probe と drive）。慣らしは0。
 開始の指定（車、コース、走らせ方）：probe、script、gamepad、drive は、window.CP_PROBE の start で渡し、世界が実際に使った値（結果の start）が、
@@ -383,10 +383,10 @@ def judge_drive(
     """走行の場面の筋書きの確かめ。result は、アプリがコンソールへ出した結果。
 
     script は、検査済みの走る台本。scenario は、指紋の筋書き（tools/fingerprint.py の Scenario。回すtick数と、走行の下限を持つ）。
-    desktop_sim は、同じ台本を渡したデスクトップ版の世界の要約。periods は、折り返して比べる項目の、1周の長さ。
+    desktop_sim は、同じ台本を渡したデスクトップ版の世界の要約。periods は、折り返して比べる項目の、1周の長さ（筋書きのコースのもの）。
     want_palette は、道具が定義データのファイルを自分で読んだ32色（読めなかったら None。合格にしない）。
     """
-    periods = input_reference.summary_periods() if periods is None else periods
+    periods = input_reference.summary_periods(scenario.start) if periods is None else periods
     ticks, tolerance = scenario.ticks, budgets["web_summary_tolerance"]
     perf = result.get("perf") if isinstance(result.get("perf"), dict) else {}
     sim = result.get("sim")
@@ -872,7 +872,7 @@ def open_drive(page_name: str, args, budgets: dict, html_sha256: str, context: d
     if strange:
         print(f"  web_smoke: [drive] 世界の要約に、比べ方の表（cp_core/sim.py の SUMMARY_FIELDS）に無い項目がある：{strange}")
         return None, None, [], "summary_field_without_rule"
-    periods = context["periods"]
+    periods = context["drive_periods"]
     perf = result.get("perf") if isinstance(result.get("perf"), dict) else {}
     whole = perf.get("with_warmup") if isinstance(perf.get("with_warmup"), dict) else {}
     print(f"  web_smoke: [drive] ブラウザ版 {scene_reference.scene_words(result)} probes={scene_reference.probe_words(result)}")
@@ -921,8 +921,8 @@ def main() -> int:
         if missing_budgets:
             print(f"  web_smoke: 毎秒の回数の判定の値が、道具の値（tools/budgets.json）に無い：{missing_budgets}")
             return finish("web_smoke", INCOMPLETE, "scenarios=0 reason=no_rate_budgets")
-    if "probe" in names or "script" in names or "drive" in names:
-        # 世界の要約を、デスクトップ版と突き合わせる筋書き。折り返して比べる項目の、1周の長さを、道具の既定の世界から引く
+    if "probe" in names or "script" in names:
+        # 世界の要約を、デスクトップ版と突き合わせる筋書きのうち、道具の既定で回すもの。折り返して比べる項目の、1周の長さを、同じ世界から引く
         # （定義データを、アプリと同じ読み方で読む。読めなければ、回り切れない）。
         try:
             context["periods"] = input_reference.summary_periods()
@@ -944,6 +944,12 @@ def main() -> int:
         scenario = next((entry for entry in fingerprint.SCENARIOS if entry.name == DRIVE_SCENARIO), None)
         if scenario is None or scenario.script is None or not scenario.floors:
             return finish("web_smoke", INCOMPLETE, f"scenarios=0 reason=no_drive_scenario name={DRIVE_SCENARIO}")
+        # 1周の長さも、筋書きの開始の指定から引く（コースを替えると、長さが変わる。道具の既定のコースの長さで折り返さない）。
+        try:
+            context["drive_periods"] = input_reference.summary_periods(scenario.start)
+        except ValueError as exc:
+            print(f"  web_smoke: 参照の世界を作れない（定義データか、筋書きの開始の指定が使えない）：{exc}")
+            return finish("web_smoke", INCOMPLETE, "scenarios=0 reason=no_reference")
         try:
             context["drive_script_value"], context["drive_script"] = fingerprint.load_scenario_script(scenario)
         except ValueError as exc:

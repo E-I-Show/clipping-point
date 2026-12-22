@@ -368,6 +368,7 @@ TEST_FINGERPRINT = tool("test", "-k", "fingerprint")
 TEST_FRAME_RATE = tool("test", "-k", "frame_rate")  # 毎秒の回数の判定のテスト
 # この道具（tools/selftest_break.py）の、件の回し方のテストだけを回す。壊す所は、時間に頼る件の判定と、件の分け方。
 SELFTEST_PY = "tools/selftest_break.py"
+TEST_TOOL_PY = "tools/test.py"
 TEST_SELFTEST_TOOL = tool("test", "-k", "selftest_tool")
 PLANT_ONLY = tool("selftest_break", "--plant-only")  # 壊す所が当たるかだけを、全部の件について見る（複製の中で、もう1度複製する）
 SELFTEST_IS_TIMED = '    return "web_smoke.py" in words or "verify.py" in words or "--realtime" in words\n'
@@ -537,7 +538,14 @@ ASK_REVERSE = "        if state.brake_hold_ticks >= params.brake_hold_ticks:\n" 
 NEVER_ASK_REVERSE = "        if False:\n"  # 後退へ入る指示を、出さない
 REVERSE_PEDALS = "    throttle, brake = (state.brake, state.throttle) if backwards else (state.throttle, state.brake)\n"  # 操作補正が、後退中に、ペダルを読み替える所
 STEER_LIMIT_RESULT = "    return limit if limit < spec.max_steer else spec.max_steer\n"  # 操作補正が、車速に応じた最大舵角を返す所
-COUNTER_WAY = "        if wanted * rear_side > 0.0:\n"  # カウンターの緩和が、流れる向きへ切っているかを見る所
+STEER_CURVE_USED = "        wanted = curve(stick, params.analog_curve_k)\n"  # スティックを、応答カーブに通す所
+KEY_COUNTER_VALUES = "        gain, margin, fast = params.digital_counter_gain, params.digital_counter_margin, params.digital_counter_rate\n"  # キーの、カウンターの緩和の値を選ぶ所
+COUNTER_FRONT_FLOW = "atan2(front_side if front_side >= 0.0 else -front_side, along)"  # カウンターの緩和が、前軸の流れの角を出す所
+SETTLE_CONTROLS = "        self.car.reset(x, z, heading, speed)\n        self.control = controls.ControlState()\n"  # 世界が、車を置き直すときに、操作補正の状態を作り直す所
+FRONT_DRIVE_LOW = "(full - params.drive_target_low_front)"  # アシストが、前軸の、駆動の許容を下げる所
+BRAKE_MARK = "    brake_cut = brake > cap or (brake > 0.0 and rear < 1.0)\n"  # アシストが、ブレーキの作動の印を決める所
+DRIVE_PERIODS = '            context["drive_periods"] = input_reference.summary_periods(scenario.start)\n'  # 煙テストが、走行の場面の、1周の長さを引く所
+COUNTER_WAY = "        if gain > 0.0 and wanted * rear_side > 0.0:"  # カウンターの緩和が、流れる向きへ切っているかを見る所
 COUNTER_WIDEN = "            if wide > limit:\n"  # カウンターの緩和が、上限を広げる所
 COUNTER_FASTER = "        faster = 1.0 + (fast - 1.0) * strength\n"  # カウンターの緩和が、切る速さを上げる所
 STEER_RATE_LAST = "    if rate > params.steer_rate_max_rad_s:\n        rate = params.steer_rate_max_rad_s\n"  # 舵そのものの速さの上限を掛ける所
@@ -890,7 +898,22 @@ CASES = [
     ("test_k_one_word_is_a_typo", [], tool("test", "-k", "sim or canvsa"), {2}, "reason=k_word_matches_nothing"),
     ("test_k_word_spans_a_path", [], tool("test", "-k", "canvas or tests/test_sim.py"), {2}, "reason=k_word_matches_nothing"),
     ("test_pyxel_loaded_at_import_time", [app("clipping_point/cp_app/canvas_pyxel.py", "\nimport pyxel\n")], TEST, {1}, "reason=pyxel_loaded"),
-    ("test_stale_report_is_not_reused", [add("out/test/junit.xml", STALE_JUNIT), add("tests/test_zz_exit.py", EXIT_0_TEST)], TEST, {2}, "reason=no_report"),
+    # 前の回の報告は、組の番号の数だけ置く（消えるテストが、どの組に入っても、読まれうる）。
+    (
+        "test_stale_report_is_not_reused", [*(add(f"out/test/junit_{number}.xml", STALE_JUNIT) for number in range(1, 5)), add("tests/test_zz_exit.py", EXIT_0_TEST)],
+        TEST, {2}, "reason=no_report",
+    ),
+    # 組の結果のまとめ方：1組の結果を数え落とす（数が合わないので、道具が自分で落ちる）。合わない数を見ない。先頭の組のほかの、失敗を見ない。
+    (
+        "test_tool_drops_the_result_of_a_group", [rep(TEST_TOOL_PY, "judge(results, len(chosen))", "judge(results[:-1], len(chosen))")],
+        tool("test", "-k", "sim or canvas", "--jobs", "2"), {1}, "reason=count_mismatch want=",
+    ),
+    ("test_tool_ignores_a_count_that_does_not_add_up", [rep(TEST_TOOL_PY, "    if ran != selected:\n", "    if False:\n")], tool("test", "-k", "test_tool and counts_add_up"), {1}, "reason=failed"),
+    (
+        "test_tool_sees_the_failures_of_the_first_group_only", [rep(TEST_TOOL_PY, "failed = [group for group in groups if", "failed = [group for group in groups[:1] if")],
+        tool("test", "-k", "test_tool and one_bad_group"), {1}, "reason=failed",
+    ),
+    ("test_tool_takes_a_group_without_a_report_as_passed", [rep(TEST_TOOL_PY, "silent = [group for group in groups if group.counts is None]", "silent = []")], tool("test", "-k", "test_tool and one_bad_group"), {1}, "reason=failed"),
     ("test_gate_default_drops_the_time_rule", [rep(GATE_PY, "min_interval_ms: float | None = RENDER_MIN_INTERVAL_MS", "min_interval_ms: float | None = None")], TEST, {1}, "reason=failed"),
     ("test_export_payload_check_disabled", [rep("tools/export.py", "    return bool(payload) and base64.b64decode(payload.group(1)) == pyxapp_bytes\n", "    return True\n")], TEST, {1}, "reason=failed"),
     ("test_placeholder_text_not_ascii", [TEXT_NOT_ASCII], TEST, {1}, "reason=failed"),
@@ -1003,6 +1026,8 @@ CASES = [
     ("test_frame_rate_ignores_the_drift_of_a_heavy_app", [rep(FRAME_RATE_PY, "round(late_ms / FRAME_MS)", "0")], TEST_FRAME_RATE, {1}, "reason=failed"),
     # 本当の誤りと、環境の抜けが並んだとき、環境のせいにして終わる。
     ("test_web_smoke_slow_environment_hides_a_real_problem", [rep(WEB_SMOKE_PY, "FAIL if failed else max(states.values())", "max(states.values())")], tool("test", "-k", "web_smoke_a_real_problem"), {1}, "reason=failed"),
+    # 走行の場面の1周の長さを、筋書きのコースでなく、道具の既定のコースから引く（いまは、同じコースなので、web-smoke は通る）。
+    ("test_web_smoke_drive_folds_at_the_default_course", [rep(WEB_SMOKE_PY, DRIVE_PERIODS, DRIVE_PERIODS.replace("(scenario.start)", "()"))], tool("test", "-k", "web_smoke and lap_length"), {1}, "reason=failed"),
     # --- verify：1本落ちても最後まで回し、失敗にする。回らなかった手順も失敗に数える ---
     # 落とす手順と、その前後の、軽い手順だけの組で回す（verify --steps）。手順の落ち方の数え方は、全体の検証と同じ道を通る。
     (
@@ -1533,7 +1558,14 @@ CASES = [
     # 車速に応じた最大舵角を外す（いつも、車の最大舵角）。
     ("test_controls_steer_has_no_speed_limit", [rep(CONTROLS_PY, STEER_LIMIT_RESULT, "    return spec.max_steer\n")], tool("test", "-k", "controls and steer_limit"), {1}, "reason=failed"),
     # カウンターの緩和を、切り足す向きで効かせる。緩和（上限の広げ）を外す。切る速さを、逆へ切っている間しか上げない（中央へ戻すのが遅い）。
-    ("test_controls_counter_widens_when_steering_against_the_slide", [rep(CONTROLS_PY, COUNTER_WAY, COUNTER_WAY.replace("> 0.0", "< 0.0"))], tool("test", "-k", "controls and only_when_steering_into"), {1}, "reason=failed"),
+    ("test_controls_counter_widens_when_steering_against_the_slide", [rep(CONTROLS_PY, COUNTER_WAY, COUNTER_WAY.replace("rear_side > 0.0", "rear_side < 0.0"))], tool("test", "-k", "controls and only_when_steering_into"), {1}, "reason=failed"),
+    # OFF の扱いへ持ち替えた直後に、残った強さだけで、緩和の印を点ける。
+    ("test_controls_counter_mark_stays_on_after_changing_to_off", [rep(CONTROLS_PY, COUNTER_WAY, COUNTER_WAY.replace("gain > 0.0 and ", ""))], tool("test", "-k", "controls and whose_level_is_off"), {1}, "reason=failed"),
+    # キーの緩和に、アナログの組の段階を使う。前軸の流れの角を、左コーナーの符号でだけ出す（右コーナーで滑ると、逆へ切っても、上限が広がらない）。
+    ("test_controls_key_counter_uses_the_analog_level", [rep(CONTROLS_PY, KEY_COUNTER_VALUES, KEY_COUNTER_VALUES.replace("digital_", "analog_"))], tool("test", "-k", "controls and set_of_the_handling"), {1}, "reason=failed"),
+    ("test_controls_counter_works_in_left_corners_only", [rep(CONTROLS_PY, COUNTER_FRONT_FLOW, "atan2(-front_side, along)")], tool("test", "-k", "controls and only_when_steering_into"), {1}, "passed=1 failed=1 "),
+    # スティックを、応答カーブに通さない（道具の走らせ方は、カーブが直線なので、ほかのどの確かめも通る）。
+    ("test_controls_stick_skips_the_curve", [rep(CONTROLS_PY, STEER_CURVE_USED, "        wanted = stick\n")], tool("test", "-k", "controls and goes_through_the_curve"), {1}, "reason=failed"),
     ("test_control_scenes_counter_never_widens_the_limit", [rep(CONTROLS_PY, COUNTER_WIDEN, "            if False:\n")], tool("test", "-k", "control_scenes and scenes_3"), {1}, "reason=failed"),
     (
         "test_controls_counter_does_not_speed_up_the_return", [rep(CONTROLS_PY, COUNTER_FASTER, COUNTER_FASTER.replace(" * strength\n", " * strength if wanted * rear_side > 0.0 else 1.0\n"))],
@@ -1554,6 +1586,11 @@ CASES = [
     # 駆動の使用率の符号を、後退でそろえない。止まりかけでも、横の使用率で、駆動の許容を下げる（走り出せなくなる）。
     ("test_controls_assist_drive_sign_ignores_reverse", [rep(ASSIST_PY, DRIVE_WAY, "rear_high")], tool("test", "-k", "controls and reads_the_sign"), {1}, "reason=failed"),
     ("test_controls_assist_lowers_the_drive_share_near_a_stop", [rep(ASSIST_PY, DRIVE_MOVING, "    moving = 1.0\n")], tool("test", "-k", "controls and near_a_stop"), {1}, "reason=failed"),
+    # 前軸の許容の下端に、後軸の値を使う（ツバメとアラシが、曲がりながらの全開で、絞られすぎる）。踏んでいない間も、ブレーキの作動の印を点ける。
+    ("test_controls_assist_front_axle_uses_the_rear_share", [rep(ASSIST_PY, FRONT_DRIVE_LOW, FRONT_DRIVE_LOW.replace("low_front", "low_rear"))], tool("test", "-k", "controls and front_axle_too"), {1}, "reason=failed"),
+    ("test_controls_assist_brake_mark_stays_on_after_the_release", [rep(ASSIST_PY, BRAKE_MARK, "    brake_cut = brake > cap or rear < 1.0\n")], tool("test", "-k", "controls and off_the_rear_wheels"), {1}, "reason=failed"),
+    # 車を置き直すときに、操作補正の状態を作り直さない（前の場所の、絞った上限や、踏んでいる量が残る）。
+    ("test_sim_putting_the_car_back_keeps_the_old_controls", [rep(SIM_PY, SETTLE_CONTROLS, SETTLE_CONTROLS.split("\n")[0] + "\n")], tool("test", "-k", "test_sim and controls_over"), {1}, "passed=0 failed=2 "),
     # --- 項目をまたぐ検査（車の値の矛盾、コースの形）：test ---
     # 読み込み検査が、項目をまたぐ検査を呼ばない。
     ("test_data_cross_check_is_never_called", [rep(DATADEFS_PY, CROSS_CHECK_CALL, "    if False:\n")], tool("test", "-k", "datadefs and cross_check_lines"), {1}, "reason=failed"),
@@ -1936,12 +1973,12 @@ CASES = [
         [rep(RENDER_PY, MODEL_SHAPES, "(part.vertices, tuple((a, c, b) for a, b, c in part.triangles), palette.number(part.role))")],
         RUN, {1}, "problems=1 failed=mirror not_yet=",
     ),
-    # 車の向きの符号が、逆。既定の run（車は、スタート位置の近く。向きは、ほぼ0）は、通る。走る台本の回（終わりの向きは、約2.37 rad）と、
+    # 車の向きの符号が、逆。既定の run（車は、スタート位置の近く。向きは、ほぼ0）は、通る。走る台本の回（終わりの向きは、約2.44 rad）と、
     # 巡回（コーナーの途中と、壁の近く）が、模型の印の位置で拾う。
     ("control_run_passes_with_the_heading_sign_flipped", [HEADING_SIGN_FLIPPED], RUN, {0}, "run: OK driver=flip input=script"),
     ("run_drive_heading_sign_flipped", [HEADING_SIGN_FLIPPED], RUN_DRIVE, {1}, "problems=1 failed=mirror not_yet="),
     ("tour_heading_sign_flipped", [HEADING_SIGN_FLIPPED], TOUR, {1}, f"shots=2/2 commands={ALL_COMMANDS} scenes=3/3 problems=2 failed=mirror"),
-    # カメラの目と注視点だけ、z を反転しない。既定の run（z は、ほぼ0）は、通る。走る台本の回（z は、約78 m）は、カメラが、別の所を見る。
+    # カメラの目と注視点だけ、z を反転しない。既定の run（z は、ほぼ0）は、通る。走る台本の回（z は、約80 m）は、カメラが、別の所を見る。
     ("control_run_passes_when_the_camera_is_not_flipped", [CAMERA_NOT_FLIPPED], RUN, {0}, "run: OK driver=flip input=script"),
     ("run_drive_camera_is_not_flipped", [CAMERA_NOT_FLIPPED], RUN_DRIVE, {1}, "failed=scene3d,mirror not_yet="),
     # アプリの、ふだんの実描画が、3Dを描かない（裏画面を消すだけ）。判定用の絵は、別に描くので、3Dの確かめは通る。落ちるのは、
