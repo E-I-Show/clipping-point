@@ -47,7 +47,7 @@
 | 文書 | 区切り | 状態 |
 | --- | --- | --- |
 | [stage1-k0.md](stage1-k0.md) | 段1 準備 | 実装済み。区切りのレビューの結果は [stage1-k0.txt](../reviews/stage1-k0.txt) |
-| [stage1-k4.md](stage1-k4.md) | 段1 区切り4：運転役と drive | 書いた（3回に分ける）。主が、運転役を小さく試作した結果を入れてある。頼みの文のレビュー（結果は [stage1-k4-request.txt](../reviews/stage1-k4-request.txt)）を反映した |
+| [stage1-k4.md](stage1-k4.md) | 段1 区切り4：運転役と drive | 書いた（3回に分ける）。主が、運転役を小さく試作した結果を入れてある。頼みの文のレビュー（結果は [stage1-k4-request.txt](../reviews/stage1-k4-request.txt)）を反映した。実装済み（4回。4回目は、高速の制動の直しと、レビューの直し）。区切りのレビューの結果は [stage1-k4.txt](../reviews/stage1-k4.txt) |
 | [stage1-k3.md](stage1-k3.md) | 段1 区切り3：操作補正とアシスト | 書いた（前半と後半の2回に分ける）。頼みの文のレビュー（結果は [stage1-k3-request.txt](../reviews/stage1-k3-request.txt)）を反映した。実装済み（前半と後半の2回）。区切りのレビューの結果は [stage1-k3.txt](../reviews/stage1-k3.txt) |
 | [stage1-k2.md](stage1-k2.md) | 段1 区切り2：車両モデル | 書いた。区切り1の後のコードと照らして見直し、頼みの文のレビュー（結果は [stage1-k2-request.txt](../reviews/stage1-k2-request.txt)）を反映した。実装済み。区切りのレビューの結果は [stage1-k2.txt](../reviews/stage1-k2.txt) |
 | [stage1-k1.md](stage1-k1.md) | 段1 区切り1：コースデータと照会 | 実装済み（前半と後半の2回）。区切りのレビューの結果は [stage1-k1.txt](../reviews/stage1-k1.txt)。頼みの文のレビューの結果は [stage1-k1-request.txt](../reviews/stage1-k1-request.txt) |
