@@ -600,6 +600,21 @@ def test_vehicle_with_the_automatic_off_only_shifts_when_asked():
     assert car.shift_down() is True and car.gear == 4
 
 
+@pytest.mark.parametrize("car_id", CAR_IDS)
+def test_vehicle_reset_picks_the_gear_for_the_speed_with_the_automatic_off_too(car_id):
+    # MT の場面を、AT と同じ所から始める。止まっていれば（後ろ向きでも）、1速。前のギアは、残らない。
+    seen = set()
+    for speed in (0.0, -5.0, 5.0, 12.0, 20.0, 27.0, 30.0, 40.0, 55.0):
+        auto, manual = new_car(car_id=car_id), new_car(car_id=car_id)
+        manual.auto = False
+        manual.shift_up()
+        for car in (auto, manual):
+            car.reset(1.0, 2.0, 0.3, speed)
+        assert manual.state() == auto.state() and manual.auto is False and (manual.gear == 1 or speed > 0.0)
+        seen.add(manual.gear)
+    assert {1, 2, 3, 4} <= seen
+
+
 def test_vehicle_shift_length_is_counted_in_whole_ticks():
     # 変速の長さは、定義データの shift_ticks ちょうど。1 tickでも60 tickでも、数がずれない（小数の引き算で決めない）。
     for ticks in (1, 2, 13, 60):

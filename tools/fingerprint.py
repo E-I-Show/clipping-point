@@ -7,15 +7,16 @@
 取り直しは、単独のコミットで、理由を添える（cp_core や cp_ui の変更と、同じコミットにしない）。
   tests/snapshots/fingerprint.json     指紋の写し。筋書きごとの世界の要約と、環境の値（Pythonの版、数学関数の試し値）
   tests/snapshots/profile_schema.json  保存する項目の一覧の写し（cp_core/profile.py の schema()）
-筋書き（SCENARIOS）は、名と、台本を作る組（tools/scripted.py）と、走行の下限。台本、回すtick数、車、コース、走らせ方は、組から引く。いまは6本：
-  script_120、no_script_120   車は、スタート位置から、ほとんど動かない（入力の跡の確かめ用の台本と、何も押していない入力）
+筋書き（SCENARIOS）は、名と、台本を作る組（tools/scripted.py）と、走行の下限。台本、回すtick数、車、コース、走らせ方は、組から引く。いまは7本：
+  script_120、no_script_120   車は、スタート位置から、ほとんど動かない（世界用の台本と、何も押していない入力）
   drive_900                   運転役（デジタル操作）が、仮の周回路を走る。発進、加速、変速、最初のコーナー
   lap_2700                    同じ運転役が、1周を数え終わるまで
   akane_2400                  運転役が、シロガネ（ターボ）で、アカネ・ショートの、T4を抜けるまで
   wall_780                    壁の手順。壁に当たって、止まり、後退して、前進へ戻る
+  manual_650                  MTの手順。3速まで上げて、止まり、1速まで下がって後退に入り、前進へ戻る。MT は、この1本だけ（ほかは AT）
 名の数字は、設計で決めた名の一部で、回すtick数とは限らない（tick数は、組が持つ）。
-lap_2700 のほかは、全体の検証の run が回す形と同じ（run、run --realtime、run-drive、run-akane、run-wall。tools/run.py が、アプリの世界の要約を、
-指紋の写しと照らす）。
+lap_2700 と manual_650 のほかは、全体の検証の run が回す形と同じ（run、run --realtime、run-drive、run-akane、run-wall。tools/run.py が、アプリの
+世界の要約を、指紋の写しと照らす）。
 走行の下限（Scenario.floors）は、走行が成り立っていることの確かめ。止まったままの車では、何を変えても指紋が動かない。
 要約の値だけで判定する（floor_problems。道具 run とテストも、同じ関数で見る）。下限を満たさなければ、写しと同じでも1。
 運転役の台本は、世界を走らせて作るので、世界の式や値を変えると、台本も変わる（要約の input_digest も動く）。
@@ -24,7 +25,7 @@ lap_2700 のほかは、全体の検証の run が回す形と同じ（run、run
 終了コード：0＝ふるまいの写しと同じ、1＝違う（どの筋書きの、どの項目が、何から何へ変わったか。保存する項目の一覧なら、どの項目が変わったか）・
 走行の下限を満たさない、2＝ふるまいの写しが無い・読めない、筋書きが0本、台本が作れない・読めない、定義データが読めない。無いときに、黙って作らない。
 回せない筋書きがあっても、残りの筋書きと、保存する項目の一覧は照らして、違いを出す（終了コードは2のまま。最後の1行の unmade= に、回せない筋書きの
-名、reason= に、壁の手順が終わらない steps_not_finished か、読めない script_unreadable）。--update は、1本でも回せなければ、何も書かない。
+名、reason= に、手順（壁、MT）が終わらない steps_not_finished か、読めない script_unreadable）。--update は、1本でも回せなければ、何も書かない。
 合否は、世界の要約と、保存する項目の一覧だけで決める。環境の値は、合否を変えず、最後の1行に env=same か env=changed で出す。
 要約が違い、環境の値も違えば、「環境が変わった」と先に出す（退行ではなく、Pythonか数学関数が変わったのかもしれない）。
 数学関数の試し値は、sin、cos、tan、atan2、exp、sqrt、hypot を、決まった入力の列で回した結果の要約値（関数ごと）。
@@ -68,14 +69,14 @@ class Scenario:
     """筋書き。"""
 
     name: str
-    recipe: object  # 台本を作る組（tools/scripted.py の FileRecipe、DriveRecipe、WallRecipe）。下の3つは、ここから引く
+    recipe: object  # 台本を作る組（tools/scripted.py の FileRecipe、DriveRecipe、WallRecipe、ManualRecipe）。下の2つは、ここから引く
     # 走行の下限。(要約の項目の名, 比べ方（FLOOR_OPS の名）, 値) の並び。要約の値だけで判定する。無ければ、空
     floors: tuple = ()
     seed: int = scripted.WORLD_SEED  # 世界の種
 
     @property
     def ticks(self) -> int:
-        """回すtick数。壁の手順の組は、台本を作って測る（作れなければ ValueError）。"""
+        """回すtick数。手順（壁、MT）の組は、台本を作って測る（作れなければ ValueError）。"""
         return self.recipe.ticks
 
     @property
@@ -124,14 +125,22 @@ WALL_FLOORS = (  # いまの値：壁1回、後退1回、3.8 m（壁へ向いた
     ("gear", ">=", 1),  # 最後に、前進へ戻っている
     ("odometer_mm", ">=", 3_400),  # 走った距離（スタートから、左へ曲がりながら進んだ分）
 )
+MANUAL_FLOORS = (  # いまの値：変速6回、後退1回、71.0 m
+    ("shifts", "==", 6),  # 上げる2回、止まってから、世界が下げる2回（3速 → 1速）、後退へ1回、前進へ1回
+    ("reverse_count", "==", 1),
+    ("gear", ">=", 1),  # 最後に、前進へ戻っている
+    ("odometer_mm", ">=", 63_800),
+    *NO_ACCIDENT,
+)
 # 筋書きの一覧。足すときは、末尾に足して、指紋の写しを取り直す。
 SCENARIOS = (
-    Scenario("script_120", scripted.SMOKE),  # run の既定（道具の台本を渡す）と同じ
+    Scenario("script_120", scripted.WORLD),  # run の既定（世界用の台本を渡す）と同じ
     Scenario("no_script_120", scripted.NO_SCRIPT),  # run --realtime の既定（台本を渡さない）と同じ
     Scenario("drive_900", scripted.DRIVE, DRIVE_FLOORS),  # 全体の検証の run-drive と同じ
     Scenario("wall_780", scripted.WALL, WALL_FLOORS),  # 全体の検証の run-wall と同じ
     Scenario("lap_2700", scripted.LAP, LAP_FLOORS),  # ここだけで回す
     Scenario("akane_2400", scripted.AKANE, AKANE_FLOORS),  # 全体の検証の run-akane と同じ
+    Scenario("manual_650", scripted.MANUAL, MANUAL_FLOORS),  # ここだけで回す（手で run --scenario に渡せば、アプリにも通る）
 )
 
 
@@ -172,7 +181,7 @@ def floor_lines(current: dict, scenarios=SCENARIOS) -> list:
 def scenario_for(script_value, ticks: int, start: StartSpec, scenarios=SCENARIOS):
     """台本（辞書。台本なしなら None）と、回すtick数と、開始の指定（車、コース、走らせ方）が同じ筋書き。無ければ None。台本は、中身で比べる。
 
-    台本を作れない筋書きは、飛ばす（壁の手順が終わらない退行のときに、関係の無い回まで、止めない）。
+    台本を作れない筋書きは、飛ばす（手順が終わらない退行のときに、関係の無い回まで、止めない）。
     """
     for scenario in scenarios:
         try:

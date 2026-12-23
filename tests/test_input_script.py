@@ -1,6 +1,6 @@
 """台本（cp_core.input_script）のテスト。入力フレームへの直し方、押した瞬間の導き方、形の検査。
 
-道具の台本（tools/input_script_smoke.json）の中身と、道具の参照（tools/input_reference.py）も、ここで見る。Pyxelは使わない。
+道具の台本（tools/input_script_smoke.json、input_script_world.json）の中身と、道具の参照（tools/input_reference.py）も、ここで見る。Pyxelは使わない。
 """
 import json
 
@@ -8,7 +8,9 @@ import pytest
 
 import input_reference
 from cp_core import input_script
+from cp_core.flow import Flow
 from cp_core.input_frame import BUTTONS, DIGEST_START, NEUTRAL, QUANTIZED_FIELDS, InputFrame, fold, quantize
+from cp_core.profile import Settings
 
 ANALOG_KEYS = ("steer_analog", "throttle_analog", "brake_analog")
 SMOKE_MAX_TICKS = 100  # 道具の台本の合計の上限
@@ -165,47 +167,70 @@ def test_input_script_parse_does_not_keep_the_given_dictionary():
     assert parsed.total_ticks == 2 and parsed.frame_at(0).held == {"up"}
 
 
-# --- 道具の台本（tools/input_script_smoke.json） ---
+# --- 道具の台本（tools/input_script_smoke.json と input_script_world.json） ---
+SHIFT_BUTTONS = {"shift_up", "shift_down"}
+# (台本のファイル, 押すボタンの集まり)。世界用の台本は、変速の2つだけ（画面を進めるボタンと、視点のボタンを、含めない）。
+FILES = pytest.mark.parametrize(
+    "path, buttons", [(input_reference.SMOKE_SCRIPT, set(BUTTONS)), (input_reference.WORLD_SCRIPT, SHIFT_BUTTONS)], ids=["smoke", "world"],
+)
+
+
 def smoke() -> tuple:
     return input_reference.load_script(input_reference.SMOKE_SCRIPT)
 
 
-def test_input_script_smoke_file_is_a_valid_script_within_100_ticks():
-    value, parsed = smoke()
+@FILES
+def test_input_script_tool_file_is_a_valid_script_within_100_ticks(path, buttons):
+    value, parsed = input_reference.load_script(path)
     assert 1 <= parsed.total_ticks <= SMOKE_MAX_TICKS
     assert parsed.total_ticks == sum(segment["ticks"] for segment in value["segments"])
 
 
-def test_input_script_smoke_file_moves_every_value_and_every_button():
-    _, parsed = smoke()
+@FILES
+def test_input_script_tool_file_moves_every_value_and_its_buttons_only(path, buttons):
+    _, parsed = input_reference.load_script(path)
     rows = [quantize(frame) for frame in frames(parsed)]
     for index, name in enumerate(QUANTIZED_FIELDS):
         assert any(row[index] != 0 for row in rows), f"{name} が1度も0でない値にならない"
     held = set().union(*(frame.held for frame in frames(parsed)))
-    assert held == set(BUTTONS)
+    assert held == buttons
     # 舵は、左右の両方へ動く（符号の取り違えを拾うため）。
     assert {row[0] > 0 for row in rows if row[0]} == {True, False}
     assert {row[1] for row in rows} == {-1, 0, 1}
 
 
-def test_input_script_smoke_file_has_one_whole_positive_and_one_whole_negative_analog_value():
+@FILES
+def test_input_script_tool_file_has_one_whole_positive_and_one_whole_negative_analog_value(path, buttons):
     # 1.0 と -1.0 は、ブラウザへ渡すと整数で届く。その道を、台本の筋書きで通す。
-    value, _ = smoke()
+    value, _ = input_reference.load_script(path)
     analog = [segment[key] for segment in value["segments"] for key in ANALOG_KEYS if key in segment]
     assert analog.count(1.0) == 1 and analog.count(-1.0) == 1
     assert all(type(number) is float for number in analog)  # ファイルには小数で書いてある
 
 
-def test_input_script_smoke_file_presses_one_button_twice_with_a_gap():
-    _, parsed = smoke()
-    presses = {name: [tick for tick, frame in enumerate(frames(parsed)) if name in frame.pressed] for name in BUTTONS}
-    assert all(presses[name] for name in BUTTONS), "どのボタンも、1度は押した瞬間が立つ"
+@FILES
+def test_input_script_tool_file_presses_one_button_twice_with_a_gap(path, buttons):
+    _, parsed = input_reference.load_script(path)
+    presses = {name: [tick for tick, frame in enumerate(frames(parsed)) if name in frame.pressed] for name in buttons}
+    assert all(presses[name] for name in buttons), "どのボタンも、1度は押した瞬間が立つ"
     assert any(len(ticks) >= 2 for ticks in presses.values()), "同じボタンを、間を空けて2度押す区間が要る"
 
 
-def test_input_script_smoke_file_reads_the_same_after_the_trip_through_javascript():
+def test_input_script_world_file_changes_nothing_but_the_world():
+    # 世界用の台本は、画面の操作を1つも含まない。画面の状態を通しても、世界は、毎tick進む（開始の指定で始めた走行のまま、視点も変わらない）。
+    _, parsed = input_reference.load_script(input_reference.WORLD_SCRIPT)
+    start = input_reference.tool_start()
+    flow = Flow(input_reference.load_data(), Settings(), "", start)
+    for tick in range(120):
+        flow.step(parsed.frame_at(tick))
+    assert (flow.screen, flow.viewpoint, flow.held_ticks, flow.session.tick) == ("race", "chase", 0, 120)
+    assert flow.session.summary() == input_reference.sim_summary(parsed, 120, start=start)
+
+
+@FILES
+def test_input_script_tool_file_reads_the_same_after_the_trip_through_javascript(path, buttons):
     # JavaScriptを通ると、端数の無い小数は整数になる。同じ台本として読めること。
-    value, parsed = smoke()
+    value, parsed = input_reference.load_script(path)
 
     def through_javascript(item):
         if isinstance(item, dict):
@@ -277,7 +302,8 @@ def test_input_reference_start_problem_compares_what_the_world_used_with_the_exp
     for bad in (
         {**value, "track": "wide_test_loop"}, {**value, "car": "wide_test_car"}, {**value, "options": {**options, "assist": False}},
         {**value, "options": {**options, "analog": options["digital"], "digital": options["analog"]}},  # 組の取り違え
-        {**value, "options": {**options, "pedals": "button"}},
+        {**value, "options": {**options, "pedals": "button"}}, {**value, "options": {**options, "transmission": "MT"}},
+        {**value, "options": {key: item for key, item in options.items() if key != "transmission"}},
         {**value, "options": {**options, "assist": 1}}, {**value, "options": {**options, "analog": [float(level) for level in options["analog"]]}},  # 型の違い
         input_reference.app_start().as_value(),  # 渡した走らせ方を捨てて、アプリの既定で回った
     ):

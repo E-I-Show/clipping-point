@@ -171,17 +171,22 @@ AREAS = (
         ("run", "tour", "web-smoke"),
     ),
     Area(
-        # 計画の表の「カメラと画面の状態」。画面の状態（cp_core/flow.py）の最小の形と、カメラ（cp_core/camera.py。段0 区切り10）。
+        # 計画の表の「カメラと画面の状態」。画面の状態（cp_core/flow.py）と、画面ごとの表示用の値（cp_core/views.py。段1 区切り7）と、カメラ
+        # （cp_core/camera.py。段0 区切り10）。
         "カメラと画面の状態",
-        ("clipping_point/cp_core/camera.py", "clipping_point/cp_core/flow.py", "tests/test_camera.py", "tests/test_flow.py"),
+        (
+            "clipping_point/cp_core/camera.py", "clipping_point/cp_core/flow.py", "clipping_point/cp_core/views.py",
+            "tests/test_camera.py", "tests/test_flow.py", "tests/test_views.py",
+        ),
         # 計画の表のテストの絞りは「カメラ、画面の状態、指紋」。指紋（fingerprint）は、段0 区切り7で、カメラ（camera）は、段0 区切り10で足した。
+        # アプリの既定の開始の指定（flow.py の default_start()）は、test_options が見るので、options を足した（段1 区切り7）。
         # 計画の表に無い fixtures と screens を足した。突き合わせのテスト（ロジックが持つ画面の名、画面の登録、見本データが
         # 同じ集まりであること。tests/test_fixtures.py と tests/test_screens.py）は、名に flow を含まない。flow だけでは、
         # flow.py にだけ画面の名を足して、登録と見本データへ足し忘れても、絞った検証が通ってしまう（screen-check は、
         # 画面の登録から予定を作る）。この式が、画面の名を見るテストに当たることは、tests/test_verify.py が見る。
-        "camera or flow or fixtures or screens or fingerprint",
-        # 計画の表のとおり。
-        ("run", "screen-check"),
+        "camera or flow or views or options or fixtures or screens or fingerprint",
+        # 計画の表のとおり。run-default は、アプリの既定の開始の指定を通す、ただ1つの回（段1 区切り7で、既定を flow.py へ移したので足した）。
+        ("run", "run-default", "screen-check"),
     ),
     Area(
         "画面（2D）",

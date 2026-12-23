@@ -8,7 +8,7 @@ import dataclasses
 import pytest
 
 from cp_core import storage, track
-from cp_core.flow import SCREEN_NAMES, CarView, Flow, PerfView, PlaceholderView
+from cp_core.flow import SCREEN_NAMES, START_SCREEN, CarView, PerfView, PlaceholderView
 from cp_core.input_frame import BUTTONS, quantize
 from cp_core.vehicle import REVERSE
 from cp_ui import fixtures, screens
@@ -136,5 +136,5 @@ def test_fixtures_every_logic_screen_builds_in_every_variant():
             assert find_violations(canvas) == [], f"{screen}/{variant}"
 
 
-def test_fixtures_the_current_screen_of_the_logic_is_registered():
-    assert Flow().screen in SCREENS
+def test_fixtures_the_screen_the_app_draws_now_is_registered():
+    assert START_SCREEN in SCREENS and START_SCREEN in SCREEN_NAMES

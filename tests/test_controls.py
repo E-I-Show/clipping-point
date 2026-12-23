@@ -16,8 +16,8 @@ import pytest
 import input_reference
 from cp_app import data_files
 from cp_core import assist, controls, vehicle
-from cp_core.controls import IDLE, ITEMS, SHIFT_NONE, SHIFT_TO_FORWARD, SHIFT_TO_REVERSE, Command, ControlParams, ControlState
-from cp_core.input_frame import NEUTRAL, InputFrame
+from cp_core.controls import IDLE, ITEMS, SHIFT_DOWN, SHIFT_NONE, SHIFT_TO_FORWARD, SHIFT_TO_REVERSE, SHIFT_UP, Command, ControlParams, ControlState
+from cp_core.input_frame import BUTTONS, NEUTRAL, InputFrame
 from cp_core.options import LEVEL_COUNT, PEDALS
 from cp_core.vehicle import DT, GRAVITY, REVERSE, Car
 
@@ -254,7 +254,7 @@ def test_controls_result_is_a_command_of_eight_and_the_state_starts_empty():
     command = run(state, NEUTRAL)
     assert type(command) is Command and command == IDLE == (0.0, 0.0, 0.0, 1.0, SHIFT_NONE, False, False, False)
     assert Command._fields == ("steer", "throttle", "brake", "rear_brake", "shift", "abs_active", "tcs_active", "counter")
-    assert len({SHIFT_NONE, SHIFT_TO_REVERSE, SHIFT_TO_FORWARD}) == 3
+    assert len({SHIFT_NONE, SHIFT_TO_REVERSE, SHIFT_TO_FORWARD, SHIFT_UP, SHIFT_DOWN}) == 5 and {controls.BUTTON_UP, controls.BUTTON_DOWN} < set(BUTTONS)
     with pytest.raises(AttributeError):
         state.reversing = True  # 後退中かは、持たない（車のギアから引く）
 
@@ -918,16 +918,92 @@ def test_controls_in_reverse_the_throttle_at_a_stop_asks_for_forward():
     assert run(state, BRAKE, 0.0, REVERSE).shift == SHIFT_NONE and run(state, NEUTRAL, 0.0, REVERSE).shift == SHIFT_NONE
 
 
+# --- MT の、上げ下げ ---
+def pressing(*names: str, **values) -> InputFrame:
+    """ボタンを押した瞬間の入力フレーム。"""
+    return InputFrame(held=frozenset(names), pressed=frozenset(names), **values)
+
+
+UP, DOWN = pressing("shift_up"), pressing("shift_down")
+
+
+def asked(frame: InputFrame, speed: float = 0.0, gear: int = 1, auto: bool = False, shift_left: int = 0, car_id: str = "kazane") -> str:
+    """作りたての状態の操作補正が、1 tickで出す、変速の指示。"""
+    return run(ControlState(), frame, speed, gear, car_id=car_id, auto=auto, shift_left=shift_left).shift
+
+
+def test_controls_manual_shifts_come_from_the_moment_a_button_goes_down():
+    assert (asked(UP, 5.0), asked(DOWN, 5.0, 2)) == (SHIFT_UP, SHIFT_DOWN)
+    # 押し続けている間は、出さない（見るのは、押した瞬間だけ）。ほかのボタンは、何も出さない。
+    assert asked(InputFrame(held=frozenset({"shift_up"})), 5.0) == asked(InputFrame(held=frozenset({"shift_down"})), 5.0, 2) == SHIFT_NONE
+    others = [name for name in BUTTONS if name not in ("shift_up", "shift_down")]
+    assert asked(pressing(*others), 5.0, 2) == SHIFT_NONE
+    # 同じtickに両方なら、何もしない。
+    assert asked(pressing("shift_up", "shift_down"), 5.0, 2) == SHIFT_NONE
+
+
+@pytest.mark.parametrize("speed, gear", [(0.0, 1), (5.0, 1), (15.0, 2), (30.0, 4), (0.0, REVERSE)])
+def test_controls_automatic_never_takes_a_manual_shift(speed, gear):
+    for frame in (UP, DOWN, pressing("shift_up", "shift_down")):
+        assert asked(frame, speed, gear, auto=True) == SHIFT_NONE
+
+
+@pytest.mark.parametrize("car_id", ["kazane", "tsubame", "shirogane", "arashi"])
+def test_controls_manual_shifts_stop_at_the_ends_and_are_refused_while_shifting_and_in_reverse(car_id):
+    top = spec(car_id).n_gears
+    assert [asked(UP, 5.0, gear, car_id=car_id) for gear in range(1, top + 1)] == [SHIFT_UP] * (top - 1) + [SHIFT_NONE]
+    assert [asked(DOWN, 0.0, gear, car_id=car_id) for gear in range(1, top + 1)] == [SHIFT_NONE] + [SHIFT_DOWN] * (top - 1)
+    for left in (1, spec(car_id).shift_ticks):  # 変速中は、受けない（断った押しは、覚えない）
+        assert asked(UP, 5.0, 2, shift_left=left, car_id=car_id) == asked(DOWN, 5.0, 2, shift_left=left, car_id=car_id) == SHIFT_NONE
+    assert asked(UP, 5.0, REVERSE, car_id=car_id) == asked(DOWN, 5.0, REVERSE, car_id=car_id) == SHIFT_NONE
+
+
+@pytest.mark.parametrize("car_id", ["kazane", "tsubame", "shirogane", "arashi"])
+def test_controls_manual_downshift_is_refused_when_the_lower_gear_would_go_past_the_rpm_limit(car_id):
+    # 下げた後の回転数（前後の速度の大きさ × 下のギアの総減速比）が、上限を超えるなら、断る。上限ちょうどまでは、受ける。後ろ向きに滑っていても、同じ。
+    made = spec(car_id)
+    for gear in range(2, made.n_gears + 1):
+        limit = made.redline_rpm / (made.rpm_per_m_s * made.gear_total[gear - 1])  # 下のギアで、上限の回転数になる速さ
+        for way in (1.0, -1.0):
+            assert asked(DOWN, way * limit * 0.999, gear, car_id=car_id) == SHIFT_DOWN, (gear, way)
+            assert asked(DOWN, way * limit * 1.001, gear, car_id=car_id) == SHIFT_NONE, (gear, way)
+        assert asked(UP, limit * 1.5, gear, car_id=car_id) == (SHIFT_UP if gear < made.n_gears else SHIFT_NONE)  # 上げるほうは、回転数を見ない
+
+
+def test_controls_the_way_into_and_out_of_reverse_comes_before_a_manual_shift():
+    state = ControlState()
+    frames = [pressing("shift_up", brake_digital=1)] * HOLD_TICKS
+    shifts = [run(state, frame, 0.0, 1, auto=False).shift for frame in frames]
+    assert shifts == [SHIFT_UP] * (HOLD_TICKS - 1) + [SHIFT_TO_REVERSE]  # 後退へ入る指示の出るtickは、そちらが先
+    assert run(ControlState(), pressing("shift_up", throttle_digital=1), 0.0, REVERSE, auto=False).shift == SHIFT_TO_FORWARD
+
+
+def test_controls_apply_shift_hands_each_order_to_the_car_once():
+    car = Car(spec())
+    car.auto = False
+    controls.apply_shift(car, SHIFT_NONE)
+    assert (car.gear, car.shift_left) == (1, 0)
+    controls.apply_shift(car, SHIFT_UP)
+    assert (car.gear, car.shift_left) == (2, car.spec.shift_ticks)
+    controls.apply_shift(car, SHIFT_DOWN)
+    assert car.gear == 1
+    controls.apply_shift(car, SHIFT_TO_REVERSE)
+    assert car.gear == 1  # 変速中は、車が受けない
+    car.reset(0.0, 0.0, 0.0)
+    controls.apply_shift(car, SHIFT_TO_REVERSE)
+    assert car.gear == REVERSE
+    car.shift_left = 0
+    controls.apply_shift(car, SHIFT_TO_FORWARD)
+    assert car.gear == 1
+
+
 # --- 操作補正と車両モデルをつなぐ（世界がする形）。指示を、車の変速の口へ渡す ---
 def drive(car: Car, state: ControlState, frame: InputFrame, ticks: int, surface_mu: float = 1.0) -> list:
     """入力フレームを ticks 回流す。返すのは、tickごとの (ギア, 車体座標の前後の速度, 出た指示)。"""
     values, rows = params(), []
     for _ in range(ticks):
         command = controls.step(values, state, frame, car, car.spec, surface_mu)
-        if command.shift == SHIFT_TO_REVERSE:
-            car.shift_to_reverse()
-        elif command.shift == SHIFT_TO_FORWARD:
-            car.shift_to_forward()
+        controls.apply_shift(car, command.shift)
         car.step(command.steer, command.throttle, command.brake, surface_mu, rear_brake_scale=command.rear_brake)
         rows.append((car.gear, car.vx, command.shift))
     return rows
@@ -988,6 +1064,23 @@ def test_controls_with_the_car_reverse_waits_until_the_car_is_in_first_and_not_s
     gears = [gear for gear, _, _ in rows]
     entered = gears.index(REVERSE)
     assert entered > HOLD_TICKS - 1 and gears[HOLD_TICKS - 1] != REVERSE and set(gears[entered:]) == {REVERSE}
-    asked = [shift for _, _, shift in rows].count(SHIFT_TO_REVERSE)
-    assert asked == entered - (HOLD_TICKS - 1) + 1  # 受けられるまで、毎tick出て、受けたら止まる
+    orders = [shift for _, _, shift in rows].count(SHIFT_TO_REVERSE)
+    assert orders == entered - (HOLD_TICKS - 1) + 1  # 受けられるまで、毎tick出て、受けたら止まる
     assert car.vx < 0.0
+
+
+@pytest.mark.parametrize("gear", [2, 3, 4, 5])
+def test_controls_with_the_manual_car_a_held_brake_steps_down_to_first_and_then_into_reverse(gear):
+    # 詰みの確かめ。MT で、2速以上のまま止まった。ブレーキを押し続けると、変速が1つ終わるたびに1段ずつ下がり、1速になってから、後退へ入る。
+    car, state = Car(spec()), ControlState()
+    car.auto = False
+    while car.gear < gear:
+        car.shift_up()
+    rows = drive(car, state, NEUTRAL, 60)
+    assert {row[0] for row in rows} == {gear}  # 何も押さなければ、止まっていても、そのまま
+    rows = drive(car, state, BRAKE, 180)
+    gears = [row[0] for row in rows]
+    changes = [(tick, now) for tick, (before, now) in enumerate(zip([gear, *gears], gears)) if now != before]
+    steps = car.spec.shift_ticks
+    want = [(HOLD_TICKS - 1 + steps * index, now) for index, now in enumerate([*range(gear - 1, 0, -1), REVERSE])]
+    assert changes == want and car.vx < -1.0  # 0.5秒で下がり始め、13 tickごとに1段。後退へ入って、後ろへ進む

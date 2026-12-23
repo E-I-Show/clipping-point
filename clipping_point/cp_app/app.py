@@ -7,7 +7,8 @@
 Pyxelの描画関数を呼ぶ所は、3つに分ける。背景と3Dは cp_app/render.py（Scene.draw）、2Dの描画命令の実行は cp_app/canvas_pyxel.py、
 裏画面を画面へ写すのは、ここ（draw()）。ここでは、ほかの描画関数を直に呼ばない。
 2Dの絵は必ず cp_ui の描画命令（Canvas）を通し、画面の組み立ては cp_ui.screens に置く。
-描く画面は、画面の状態（cp_core.flow）のいまの画面の名で、画面の登録（cp_ui.screens の SCREENS）を引いて決める。
+描く画面は、いまは、仮の表示だけ（cp_core.flow の START_SCREEN で、画面の登録（cp_ui.screens の SCREENS）を引く）。画面の状態（cp_core.flow の Flow。
+タイトルから、選択、走行、リザルトまで）は、まだ使わない（つなぐのは、段1の「仮の画面とタイムアタック、MT」の区切りの、2回目）。
 ファイルを読むときは、必ず Path(__file__) を基準にする（pyxel.init が作業ディレクトリを変える）。
 
 3Dの場面（cp_app/render.py の Scene）は、main() が作って、アプリと、巡回の口へ渡す。Pyxelの物は、Pyxelを始めた後に、Scene.build() で組む
@@ -66,8 +67,9 @@ trace_max が1以上のときだけ、入力の跡を取り（cp_app/input_trace
 重ねている間、設定を読む保存の口の名前空間は pack_<名>（main の代わり）。保存の往復の名前空間（selfcheck）は、そのまま。
 結果の data に {tables, warnings, pack, namespace} を入れる。namespace は、設定を読んだ保存の口（SaveStore.namespace）から取る。
 
-開始の指定（車、コース、走らせ方。cp_core/options.py の StartSpec）。検証の口から渡されていれば、それ。無ければ、アプリの既定（default_start()）：
-車とコースは、ここの定数（CAR_ID、TRACK_ID）、アシストは保存した設定、調整項目の段階は定義データの既定、ペダルの割り当ては TRIGGER。
+開始の指定（車、コース、走らせ方。cp_core/options.py の StartSpec）。検証の口から渡されていれば、それ。無ければ、アプリの既定（cp_core/flow.py の
+default_start()）：車とコースは、そこの定数（CAR_ID、TRACK_ID）、アシストと変速の方式は保存した設定、調整項目の段階は定義データの既定、ペダルの
+割り当ては TRIGGER。
 main() が1度だけ決めて、世界と3Dの場面を、同じ1つの値から作る。結果の start には、世界が実際に使った値を入れる（start_report()）。
 世界（Sim）は、読み込んだ定義と、開始の指定から作る。Pyxelを始める前に作る（無い id は、分かる文の例外で、ここで止まる）。仮の表示には、車の値（速度、ギア、回転数、位置、路面の種類）を2行で出す。
 車の値は、世界の状態から、cp_core.flow の car_view() が作る（ここでは、小数を丸めない）。
@@ -80,11 +82,11 @@ from dataclasses import dataclass
 
 import pyxel
 
-from cp_core import camera, car_shape, controls, input_script, profile
+from cp_core import camera, car_shape, input_script, profile
 from cp_core.fixed_loop import TICK_HZ, RenderGate
-from cp_core.flow import Flow, PlaceholderView, car_view
+from cp_core.flow import START_SCREEN, WORLD_SEED, PlaceholderView, car_view, default_start
 from cp_core.input_frame import NEUTRAL, InputFrame, quantize
-from cp_core.options import PEDALS_TRIGGER, RunOptions, StartSpec, start_from_value
+from cp_core.options import PEDALS_TRIGGER, StartSpec, start_from_value
 from cp_core.sim import Sim
 from cp_core.storage import SaveStore
 from cp_ui.canvas import SCREEN_H, SCREEN_W, Canvas
@@ -100,14 +102,6 @@ from .perf import RENDER_RING, UPDATE_RING, PerfMeter, PerfRing, view_of
 DRIVERS = ("flip", "run")
 # 速い経路だけ、Pyxelの周期を上げて実時間の待ちを縮める。世界は fps を読まないので、結果は変わらない。
 FAST_FPS = 1000
-# 割り切り：世界の種は、いつも0。乱数を引く所が、まだ無い（AIのばらつきは段3）。
-# レースを作る段3で、レースの通し番号と設定から決める形に見直す。
-WORLD_SEED = 0
-# 割り切り：既定の車とコースは、いつも、この id（カザネと、アカネ・ショート）。選ぶ画面が、まだ無い。
-# 仮の選択の画面を作る段1の「仮の画面とタイムアタック、MT」の区切りで、選んだ id を渡す形に見直す。道具の側の期待する値（tools/input_reference.py の
-# APP_CAR_ID、APP_TRACK_ID）と、同じ値にする。
-CAR_ID = "kazane"
-TRACK_ID = "akane_short"
 
 
 @dataclass(frozen=True)
@@ -146,15 +140,6 @@ def read_run_config(env) -> RunConfig | None:
     return RunConfig(result_path, ticks, driver, script, start)
 
 
-def default_start(data, settings: profile.Settings) -> StartSpec:
-    """開始の指定が渡されていないときの、アプリの既定。data は、読み込んだ定義。settings は、保存した設定。
-
-    割り切り：アシストのほかは、いつも同じ値。調整項目の段階とペダルの割り当ては、まだ保存する項目に無い（段1の「操作設定」の区切りで見直す）。
-    """
-    analog, digital = controls.preset_levels(data.entry("assists", controls.DEFAULT_SET))
-    return StartSpec(CAR_ID, TRACK_ID, RunOptions(assist=settings.assist, analog_levels=analog, digital_levels=digital, pedals=PEDALS_TRIGGER))
-
-
 class App:
     def __init__(
         self, selected: storage_select.Selected, data, scene: render.Scene, start: StartSpec, store: SaveStore, loaded: profile.Loaded,
@@ -182,7 +167,7 @@ class App:
         # 保存。設定は、main() が読み込んである（loaded）。壊れた値の退避と、既定値での書き直しは、読み込みの中で済んでいる。
         self.storage_name = selected.name  # 保存先の名。結果に入れる
         self.store = store  # 設定を読んだ保存の口
-        self.settings = loaded.settings  # 設定。使う所は、いまは、アシストだけ（default_start()）。視点、変速、音は、作る区切りで足す
+        self.settings = loaded.settings  # 設定。使う所は、いまは、アシストと変速の方式だけ（default_start()）。視点と音は、作る区切りで足す
         # 知らせの1行。一度に出すのは、多くて1つ。保存先の切り替えを先にする。仮の表示に出す。
         self.notice = selected.notice or loaded.notice
         # 保存の往復は、検証の口のときだけ回す（名前空間 selfcheck。ふつうの鍵には触れない）。返るのは (通ったか, 失敗の理由)。
@@ -213,7 +198,6 @@ class App:
         pyxel.integer_scale(True)  # 拡大は整数倍にする
         self.adapter = PyxelInput(pyxel)  # 入力アダプタ。割り当ての表の名前を、ここ（起動時）で全部引く
         self.triggers = TriggerReader(js)  # 直読み。デスクトップ版では、いつも None を返す
-        self.flow = Flow()  # 画面の状態。いまの画面の名を持つ
         self.gate = RenderGate()
         # 3Dの場面を組む（パレットを当てる、色見本の絵、背景、コースと車のノード）。Pyxelを始めた後に。
         # 判定用の柱と印は、検証の口があるときにだけ作る。時計は、ここから渡す（組むのにかかった時間を、結果に出すため）。
@@ -340,7 +324,7 @@ class App:
         # 表示用の値。実描画の回数と、処理時間の値は、表示にだけ使う（世界へは渡さない）。車の値は、世界の状態から作る。
         view = PlaceholderView(self.sim.tick, self.renders, self.frame, self.notice, car_view(self.sim), view_of(self.update_ring, self.render_ring, self.boot_s, self.page_s))
         self.view = view
-        SCREENS[self.flow.screen](canvas, view)
+        SCREENS[START_SCREEN](canvas, view)
         # 背景と3D。世界の車の姿勢（位置、路面の高さ、向き、傾き）と、見た目（舵、回転、ランプ、揺れ）を、後方追従の視点で描く。
         # 世界は、読むだけ（何も戻さない）。
         self.scene.draw(self.back, camera.CHASE, camera.car_pose_of(self.sim), self.car_look())

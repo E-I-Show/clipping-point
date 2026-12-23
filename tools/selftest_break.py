@@ -71,7 +71,8 @@ PYXEL_INPUT_PY = "clipping_point/cp_app/input_pyxel.py"
 WEB_INPUT_PY = "clipping_point/cp_app/input_web.py"
 TRACE_PY = "clipping_point/cp_app/input_trace.py"
 BUDGETS_JSON = "tools/budgets.json"
-SMOKE_SCRIPT_JSON = "tools/input_script_smoke.json"
+SMOKE_SCRIPT_JSON = "tools/input_script_smoke.json"  # 10個のボタンの台本（web-smoke の筋書き script）
+WORLD_SCRIPT_JSON = "tools/input_script_world.json"  # 世界用の台本（run の既定と、指紋の筋書き script_120）
 SCREENS_PY = "clipping_point/cp_ui/screens.py"
 FIXTURES_PY = "clipping_point/cp_ui/fixtures.py"
 FLOW_PY = "clipping_point/cp_core/flow.py"
@@ -112,7 +113,7 @@ STALE_BUMPER_SCENE = {**STALE_SCENE, "view": "bumper", "car": 0, "probes": {**ST
 # いまの結果の形に合わせる（入力の出どころ、入力アダプタと直読みを呼んだ回数、種と乱数の流れの状態つきの世界の要約、3Dの絵の判定の値、
 # 保存の往復、定義データ）。読まれたら合格になる形。保存の往復が残したファイル（STALE_SAVE）も、一緒に置く。
 STALE_FIELDS = {
-    "ticks": 120, "renders": 60, "sim": input_reference.sim_summary(input_reference.load_script(input_reference.SMOKE_SCRIPT)[1], 120),
+    "ticks": 120, "renders": 60, "sim": input_reference.sim_summary(input_reference.load_script(input_reference.WORLD_SCRIPT)[1], 120),
     "scene": STALE_SCENE, "screen_diff": 0, "driver": "flip", "start": input_reference.tool_start().as_value(),
     "input_source": "script", "adapter_reads": 0, "direct_reads": 0,
     "storage": {"backend": "file", "ok": True, "notice": "", "detail": ""},
@@ -310,7 +311,7 @@ FROM_ADAPTER = "        return self.adapter.read(self.js is not None, direct, pe
 DIRECT_READ = "self.triggers.read()\n"  # 直読みを、余分に1度呼ぶ文
 # 道具が、台本を相対パスで渡す。パスは、アプリの作業ディレクトリ（out/run）から見て実在する形にする。
 # 実在しないパスだと、アプリの絶対パスの検査が無くても、ファイルが見つからずに同じ落ち方になり、検査の有無を見分けられない。
-RELATIVE_SCRIPT = rep("tools/run.py", '        env["CP_SMOKE_SCRIPT"] = str(script_path)\n', f'        env["CP_SMOKE_SCRIPT"] = "../../{SMOKE_SCRIPT_JSON}"\n')
+RELATIVE_SCRIPT = rep("tools/run.py", '        env["CP_SMOKE_SCRIPT"] = str(script_path)\n', f'        env["CP_SMOKE_SCRIPT"] = "../../{WORLD_SCRIPT_JSON}"\n')
 ABS_SCRIPT_CHECK = "        if not os.path.isabs(script_path):\n"  # アプリの、台本の絶対パスの検査
 # 仮の表示の、表示用の値へ、入力フレームと、知らせと、車の値と、処理時間の値を入れる所。
 DRAW_FRAME = (
@@ -706,14 +707,38 @@ SIM_QUERY_AFTER_PUSH = "            query = course.query(x, z, query.index)\n"  
 SIM_TICK = "        self.tick += 1\n"  # 世界が、tick を数える所（step の終わり）
 # 世界が、標準の乱数を読む（毎tick、乱数を、照会を取り直した回数に足す）。同じ入力でも、回すたびに、要約が変わる。
 SIM_READS_RANDOM = SIM_TICK + "        import random\n\n        self.requery_count += random.getrandbits(20)\n"
-APP_TRACK_ID = 'TRACK_ID = "akane_short"\n'  # アプリの、既定のコースの id の定数（道具の既定の test_loop と違う）
+APP_TRACK_ID = 'TRACK_ID = "akane_short"\n'  # アプリの、既定のコースの id の定数（cp_core/flow.py。道具の既定の test_loop と違う）
+APP_CAR, APP_TRACK = '"kazane"', '"akane_short"'  # アプリの既定の、車とコースの id（渡された id の代わりに、壊した所へ直に書く）
 # --- 開始の指定（車、コース、走らせ方）、ペダルの割り当て、操作補正の段階、大きい速度の表示（段1 区切り3の前半） ---
 DIGITS_PY = "clipping_point/cp_ui/digits.py"
 READ_START = "    start = start_from_value(json.loads(start_text)) if start_text else None  # 同じく、起動時に例外\n"  # デスクトップ版が、開始の指定を読む所
 BRIDGE_START = "    return Probe(ticks, warmup_ticks, parsed, trace_max, parsed_start)\n"  # ブラウザ版が、開始の指定を渡す所
 CHOOSE_START = "    start = given if given is not None else default_start(data, loaded.settings)\n"  # 渡された開始の指定か、既定かを決める所
 GIVEN_OPTIONS_DROPPED = "    start = StartSpec(start.car, start.track, default_start(data, loaded.settings).options)\n"  # 渡された走らせ方を、既定で上書きする
-DEFAULT_LEVELS = '    analog, digital = controls.preset_levels(data.entry("assists", controls.DEFAULT_SET))\n'  # アプリの既定の、段階の組
+DEFAULT_LEVELS = '    analog, digital = controls.preset_levels(data.entry("assists", controls.DEFAULT_SET))\n'  # アプリの既定の、段階の組（cp_core/flow.py の default_start()）
+# --- MT の変速と、画面の状態（段1 区切り7の1回目） ---
+OPTIONS_PY = "clipping_point/cp_core/options.py"
+VIEWS_PY = "clipping_point/cp_core/views.py"
+MANUAL_ONLY = "    if shift == SHIFT_NONE and not car.auto and not backwards:\n"  # 操作補正が、上げ下げの指示を見るかを決める所
+MANUAL_REFUSED = "    if up == down or car.shift_left > 0:"  # 上げ下げを、両方押したときと、変速中に、断る所
+MANUAL_DOWN = "    return SHIFT_DOWN if rpm_after <= spec.redline_rpm else SHIFT_NONE\n"  # 上限の回転数を超える下げを、断る所
+MANUAL_TO_FIRST = "        if not car.shift_to_reverse() and not car.auto and car.shift_left == 0:\n            car.shift_down()\n"  # 後退へ入る前に、1段ずつ下げる所
+SIM_TRANSMISSION = "        self.car.auto = options.transmission == TRANSMISSION_AT  # AT か。MT なら、車は、自分では変速しない\n"  # 世界が、変速の方式を、車へ渡す所
+RESET_GEAR = "        if speed > 0.0:\n"  # 車を置き直すときに、速さに合うギアを選ぶ所
+SCRIPT_HELD = '**({"held": sorted(frame.held)} if frame.held else {})'  # 台本の区間に、押しているボタンを書く所
+FLOW_WAIT = "        self._waiting = PEDAL_KEYS\n"  # 画面の操作で走行へ入ったときに、離すまで0を掛ける所
+FLOW_GIVEN = "            self._open(SCREEN_RACE)  # 画面の操作で入ったのではないので、離すまで0は、掛けない\n"  # 開始の指定で、走行から始める所
+FLOW_STILL_DOWN = "        self._waiting = tuple(name for name in self._waiting if getattr(frame, name))\n"  # 離したペダルを、離すまで0から外す所
+FLOW_ZERO = "dict.fromkeys(self._waiting, 0)"  # デジタル値だけを、0に直す所
+FLOW_MENU_STEP = "            self._step_menu(menu_action(frame.pressed, with_pause=self.screen == SCREEN_PAUSE))\n"  # メニューの画面を進める所
+FLOW_RESTART = "                self._make_world(self._start)  # 同じ開始の指定で、新しい世界\n"  # やり直しで、世界を作る所
+FLOW_AGAIN = "                self._make_world(self._start)\n                self._go_race()\n"  # もう一度で、世界を作る所
+FLOW_OPEN = "        self._stack = stack\n        self._cursor = 0\n"  # 画面を替えて、カーソルを始めへ戻す所
+FLOW_MOVED = "    return max(0, min(count - 1, index + step))\n"  # カーソルと値が、端で止まる所
+FLOW_NO_EVENTS = "        self.events = ()\n        if self.screen == SCREEN_RACE and"  # 出来事を、毎tick、空に戻す所
+FLOW_CHOSEN_CAR = "car=self._cars[self._car][0], "  # 選んだ車を、開始の指定に入れる所
+FLOW_CHOSEN_OPTIONS = "            options = replace(self._default.options, assist=self._assist, transmission=self._transmission)\n"  # 選んだアシストと変速を、入れる所
+VIEWS_FIRST_LAP = "    first = laps.laps - len(laps.history) + 1  # 残っている周のうち、いちばん古いものの番号\n"  # リザルトの、周の番号の始まり
 MAKE_WORLD = "        self.sim = Sim(WORLD_SEED, data, start.car, start.track, start.options)\n"  # アプリが、世界を作る所
 REPORT_START = "        return StartSpec(self.sim.car_id, self.sim.track_id, self.sim.options).as_value()\n"  # 結果の start を作る所
 MAKE_SCENE = "    scene = render.Scene(pyxel, data, start.car, start.track)\n"  # アプリが、3Dの場面を作る所
@@ -889,8 +914,10 @@ CAR_NEVER_SHOWN = rep(RENDER_PY, SHOW_CAR, "            node.visible = False\n")
 # --- 件数 ---
 # 期待の語の中の件数。数字を、件の行に直に書かない（件数が変わるたびに、数十か所を直すことになる）。道具の側から数えられるものは、数える。
 SCENARIO_COUNT = len(fingerprint.SCENARIOS)  # 指紋の筋書きの数
-# 壁の手順だけが終わらないときの、fingerprint の最後の1行（残りの筋書きと、保存する項目は、照らしてあって、違いが無い）。
+# 壁の手順だけ、MTの手順だけ、その両方が終わらないときの、fingerprint の最後の1行（残りの筋書きと、保存する項目は、照らしてあって、違いが無い）。
 WALL_NOT_FINISHED = f"scenarios={SCENARIO_COUNT - 1} fields=6 problems=0 unmade=wall_780 reason=steps_not_finished env="
+MANUAL_NOT_FINISHED = f"scenarios={SCENARIO_COUNT - 1} fields=6 problems=0 unmade=manual_650 reason=steps_not_finished env="
+REVERSE_NOT_REACHED = f"scenarios={SCENARIO_COUNT - 2} fields=6 problems=0 unmade=wall_780,manual_650 reason=steps_not_finished env="
 WEB_SCENARIO_WORDS = f"scenarios={len(web_smoke.SCENARIOS)} " + " ".join(f"{name}=ok" for name in web_smoke.SCENARIOS)
 # 画面の描画命令の数。変種ごと（ふつうの値、極端な値）と、合わせた数。
 COMMANDS = {
@@ -935,7 +962,7 @@ CASES = [
     ("control_run_realtime", [], RUN_RT, {0}, "run: OK driver=run input=adapter"),
     # 台本の有無は、どちらの経路でも入れ替えられる。
     ("control_run_without_script", [], tool("run", "--no-script"), {0}, "run: OK driver=flip input=adapter"),
-    ("control_run_realtime_with_script", [], tool("run", "--realtime", "--script", SMOKE_SCRIPT_JSON), {0}, "run: OK driver=run input=script"),
+    ("control_run_realtime_with_script", [], tool("run", "--realtime", "--script", WORLD_SCRIPT_JSON), {0}, "run: OK driver=run input=script"),
     ("control_export", [], EXPORT, {0}, "export: OK"),
     ("control_export_leaves_out_caches", [add("clipping_point/cp_core/__pycache__/sim.cpython-313.pyc", "x")], EXPORT, {0}, "export: OK"),
     ("control_fetch_runtime_check", [], FETCH_CHECK, {0}, "fetch_runtime: OK"),
@@ -1294,8 +1321,8 @@ CASES = [
     # --- 画面の登録と配線：test（突き合わせのテストと、アプリから画面への配線の守りのテスト） ---
     ("test_screen_registered_without_fixtures", [SCREEN_WITHOUT_FIXTURES], TEST, {1}, "reason=failed"),
     ("test_logic_screen_without_registration", [rep(FLOW_PY, 'SCREEN_NAMES = ("placeholder",)', 'SCREEN_NAMES = ("placeholder", "title")')], TEST, {1}, "reason=failed"),
-    # アプリが、画面の状態のいまの画面の名を見ずに、決まった画面を描く。いまは画面が1つなので、道具は全部通る。守りのテストで拾う。
-    ("test_app_ignores_the_screen_of_the_flow", [rep(APP_PY, "SCREENS[self.flow.screen](canvas, view)", 'SCREENS["placeholder"](canvas, view)')], TEST, {1}, "reason=failed"),
+    # アプリが、いま描く画面の名（cp_core/flow.py の START_SCREEN）を見ずに、画面の名を直に書く。いまは画面が1つなので、道具は全部通る。守りのテストで拾う。
+    ("test_app_ignores_the_screen_of_the_flow", [rep(APP_PY, "SCREENS[START_SCREEN](canvas, view)", 'SCREENS["placeholder"](canvas, view)')], TEST, {1}, "reason=failed"),
     # はみ出しの検査が、囲みの外を数えない。
     ("test_overflow_check_ignores_the_boxes", [rep("clipping_point/cp_ui/check.py", "    if parent != SCREEN_BOX:\n", "    if False:\n")], TEST, {1}, "reason=failed"),
     # はみ出しの検査が、開かれなかった囲みを数えない。
@@ -1303,7 +1330,7 @@ CASES = [
     # 分野「カメラと画面の状態」のテストの絞りが、突き合わせのテストに当たらない（絞りを、カメラと flow だけに戻す）。
     (
         "test_flow_area_does_not_select_the_registry_tests",
-        [rep("tools/verify.py", '"camera or flow or fixtures or screens or fingerprint"', '"camera or flow"')], TEST, {1}, "reason=failed",
+        [rep("tools/verify.py", '"camera or flow or views or options or fixtures or screens or fingerprint"', '"camera or flow"')], TEST, {1}, "reason=failed",
     ),
     # --- 巡回の口：test（保存する絵の中身。道具 tour は、画像の大きさまでしか見ない） ---
     # 全体の絵を、描く前に消さない。前の件の絵が残る。命令の数も、画面が空でないことも変わらないので、道具は通る。
@@ -1431,13 +1458,13 @@ CASES = [
     # 指紋の写しが、JSONとして読めない。
     ("fingerprint_snapshot_is_not_json", [first_char(FINGERPRINT_JSON)], FINGERPRINT, {2}, "reason=no_snapshot missing=fingerprint.json"),
     # 筋書きの台本が読めない。何も照らしていないので、合格にしない。
-    ("fingerprint_script_file_is_not_a_script", [rep(SMOKE_SCRIPT_JSON, '"segments"', '"parts"')], FINGERPRINT, {2}, "reason=script_unreadable"),
+    ("fingerprint_script_file_is_not_a_script", [rep(WORLD_SCRIPT_JSON, '"segments"', '"parts"')], FINGERPRINT, {2}, "unmade=script_120 reason=script_unreadable"),
     # 世界の要約が、文字列の集合を回した順に頼る（入力の量子化が、押しているボタンを、名の集合を回した順の番号の列で返す）。
     # 回すのは、ハッシュの種を変えた別プロセスどうしを比べるテストだけ。層の分離の検査（check）は、これを拾えない。
     ("test_summary_depends_on_the_order_of_a_set", [rep(FRAME_PY, HELD_BITS, HELD_IN_SET_ORDER)], TEST_HASH_SEED, {1}, "reason=failed"),
     ("control_check_passes_when_the_summary_depends_on_the_order_of_a_set", [rep(FRAME_PY, HELD_BITS, HELD_IN_SET_ORDER)], CHECK, {0}, "check: OK"),
     # アプリの世界の種が、筋書きの種（0）と違う。種と、流れの状態が、要約に入っている。
-    ("run_world_seed_differs", [rep(APP_PY, "WORLD_SEED = 0\n", "WORLD_SEED = 1\n")], RUN, {1}, "failed=sim,fingerprint not_yet="),
+    ("run_world_seed_differs", [rep(FLOW_PY, "WORLD_SEED = 0\n", "WORLD_SEED = 1\n")], RUN, {1}, "failed=sim,fingerprint not_yet="),
     # --- 保存：run（保存のファイルの置き場を渡して回す。道具が、書かれたファイルを自分で読む） ---
     ("run_file_backend_drops_the_last_byte", [FILE_DROPS_LAST_BYTE], RUN, {1}, "failed=save,save_file not_yet="),
     # 保存の往復を、名前空間 main で回す。アプリの申告（往復が通った）は合っているので、道具が自分で見たファイルで落とす。
@@ -1860,7 +1887,7 @@ CASES = [
     # 仮の表示へ、進めている世界の車でない車の値を渡す（作ったばかりの世界の、止まった車）。道具は全部通る。守りのテストで拾う。
     (
         "test_app_draws_a_car_that_is_not_the_one_in_the_world",
-        [rep(APP_PY, DRAW_FRAME, DRAW_FRAME.replace("car_view(self.sim)", "car_view(Sim(WORLD_SEED, self.data, CAR_ID, TRACK_ID, self.sim.options))"))],
+        [rep(APP_PY, DRAW_FRAME, DRAW_FRAME.replace("car_view(self.sim)", f"car_view(Sim(WORLD_SEED, self.data, {APP_CAR}, {APP_TRACK}, self.sim.options))"))],
         tool("test", "-k", "screens and app_shows_the_car"), {1}, "reason=failed",
     ),
     # 世界が、周回判定を進めない。コース中央へ戻した周を、無効にしない。
@@ -1878,8 +1905,8 @@ CASES = [
         "fingerprint_wall_does_not_push_out", [rep(TRACK_PY, WALL_NO_CONTACT, WALL_NO_CONTACT.replace("if side == 0:", "if True:"))],
         FINGERPRINT, {2}, WALL_NOT_FINISHED,
     ),
-    # 後退に入らない（test の側は test_controls_never_asks_for_reverse）。壁の手順が、後退に入るのを待ったまま、終わらない。
-    ("fingerprint_controls_never_asks_for_reverse", [rep(CONTROLS_PY, ASK_REVERSE, NEVER_ASK_REVERSE)], FINGERPRINT, {2}, WALL_NOT_FINISHED),
+    # 後退に入らない（test の側は test_controls_never_asks_for_reverse）。壁の手順も、MTの手順も、後退に入るのを待ったまま、終わらない。
+    ("fingerprint_controls_never_asks_for_reverse", [rep(CONTROLS_PY, ASK_REVERSE, NEVER_ASK_REVERSE)], FINGERPRINT, {2}, REVERSE_NOT_REACHED),
     # 回せない筋書きがあるのに、残りだけで合格にする（道具の側を壊す）。後退に入らない車で、写しを取り直そうとしても、書かない。
     (
         "test_fingerprint_scenario_that_cannot_run_is_passed_over", [rep("tools/fingerprint.py", "INCOMPLETE if unmade else FAIL if problems", "FAIL if problems")],
@@ -1887,9 +1914,9 @@ CASES = [
     ),
     (
         "fingerprint_update_refuses_a_scenario_that_cannot_run", [rep(CONTROLS_PY, ASK_REVERSE, NEVER_ASK_REVERSE)],
-        tool("fingerprint", "--update"), {2}, "updated=0 unmade=wall_780 reason=steps_not_finished",
+        tool("fingerprint", "--update"), {2}, "updated=0 unmade=wall_780,manual_650 reason=steps_not_finished",
     ),
-    # 同じ壊し方で、壁の筋書きと関係の無い回は、止まらずに回る（写しと照らさない長さ）。
+    # 同じ壊し方で、2つの手順の筋書きと関係の無い回は、止まらずに回る（写しと照らさない長さ）。
     ("control_run_goes_on_without_the_wall_scenario", [rep(CONTROLS_PY, ASK_REVERSE, NEVER_ASK_REVERSE)], tool("run", "--ticks", "300"), {0}, "fingerprint=skipped"),
     # 照会が、前回の区間を使わずに、いつも区間0から探す（test の側は test_track_query_ignores_the_previous_segment）。位置の答えは同じで、
     # 毎tick、全部を探して取り直す。走る筋書きの下限（照会を取り直した回数が0）を、満たさない。
@@ -1975,13 +2002,13 @@ CASES = [
     # アプリの既定のコースの id を、試験用データ（extreme）にだけあるコースに変える。開始の指定を渡さない回だけが、アプリの既定で始まる。
     # 重ねた回は、起動して回る（コースの形は、同じ）。世界が使ったコースが、道具の側に書いたアプリの既定と違う。
     (
-        "run_pack_app_track_id_differs_from_the_tools", [rep(APP_PY, APP_TRACK_ID, 'TRACK_ID = "wide_test_loop"\n')],
+        "run_pack_app_track_id_differs_from_the_tools", [rep(FLOW_PY, APP_TRACK_ID, 'TRACK_ID = "wide_test_loop"\n')],
         RUN_PACK_DEFAULT, {1}, f"checks={CHECKS_PACK} problems=2 failed=sim,sim_ids fingerprint=skipped",
     ),
     # 上の件の対。同じ id のまま、重ねずに回すと、その id のコースが無い。起動時に、例外で止まる（分かる文は tests/test_sim.py が見る）。
-    ("run_app_track_id_is_not_in_the_data", [rep(APP_PY, APP_TRACK_ID, 'TRACK_ID = "wide_test_loop"\n')], RUN_DEFAULT, {1}, "reason=app_exit_code"),
+    ("run_app_track_id_is_not_in_the_data", [rep(FLOW_PY, APP_TRACK_ID, 'TRACK_ID = "wide_test_loop"\n')], RUN_DEFAULT, {1}, "reason=app_exit_code"),
     # 開始の指定を渡す回（既定の run）は、アプリの定数を使わないので、通る（渡さない手順 run-default が要る理由）。
-    ("control_run_does_not_use_the_track_id_of_the_app", [rep(APP_PY, APP_TRACK_ID, 'TRACK_ID = "wide_test_loop"\n')], RUN, {0}, "run: OK driver=flip input=script"),
+    ("control_run_does_not_use_the_track_id_of_the_app", [rep(FLOW_PY, APP_TRACK_ID, 'TRACK_ID = "wide_test_loop"\n')], RUN, {0}, "run: OK driver=flip input=script"),
     # --- 開始の指定（車、コース、走らせ方）：run、test、web-smoke ---
     ("control_run_default", [], RUN_DEFAULT, {0}, f"start=app_default:kazane/akane_short pack=none namespace=main save=file checks={CHECKS_PACK} problems=0 fingerprint=skipped"),
     ("control_run_pack_with_its_own_car_and_track", [], RUN_PACK_WIDE, {0}, f"start=given:wide_test_car/wide_test_loop pack=extreme namespace=pack_extreme save=file checks={CHECKS_PACK} problems=0 fingerprint=skipped"),
@@ -1992,15 +2019,79 @@ CASES = [
     ("run_given_options_are_dropped", [rep(APP_PY, CHOOSE_START, CHOOSE_START + GIVEN_OPTIONS_DROPPED)], RUN, {1}, f"checks={CHECKS_RUN} problems=3 failed=sim,sim_ids,fingerprint not_yet="),
     # 渡された車の id、コースの id を捨てて、アプリの定数で走る。道具の既定の車の id は、アプリの定数と同じ値なので、車を捨てても、既定の run は
     # 通る。コースは違う値なので、既定の run でも落ちる。
-    ("run_pack_given_car_is_dropped", [rep(APP_PY, MAKE_WORLD, MAKE_WORLD.replace("start.car", "CAR_ID"))], RUN_PACK_WIDE, {1}, f"checks={CHECKS_PACK} problems=2 failed=sim,sim_ids fingerprint=skipped"),
-    ("run_pack_given_track_is_dropped", [rep(APP_PY, MAKE_WORLD, MAKE_WORLD.replace("start.track", "TRACK_ID"))], RUN_PACK_WIDE, {1}, f"checks={CHECKS_PACK} problems=2 failed=sim,sim_ids fingerprint=skipped"),
-    ("control_run_passes_when_the_given_car_is_dropped", [rep(APP_PY, MAKE_WORLD, MAKE_WORLD.replace("start.car", "CAR_ID"))], RUN, {0}, "run: OK driver=flip input=script"),
-    ("run_given_track_is_dropped", [rep(APP_PY, MAKE_WORLD, MAKE_WORLD.replace("start.track", "TRACK_ID"))], RUN, {1}, f"checks={CHECKS_RUN} problems=3 failed=sim,sim_ids,fingerprint not_yet="),
+    ("run_pack_given_car_is_dropped", [rep(APP_PY, MAKE_WORLD, MAKE_WORLD.replace("start.car", APP_CAR))], RUN_PACK_WIDE, {1}, f"checks={CHECKS_PACK} problems=2 failed=sim,sim_ids fingerprint=skipped"),
+    ("run_pack_given_track_is_dropped", [rep(APP_PY, MAKE_WORLD, MAKE_WORLD.replace("start.track", APP_TRACK))], RUN_PACK_WIDE, {1}, f"checks={CHECKS_PACK} problems=2 failed=sim,sim_ids fingerprint=skipped"),
+    ("control_run_passes_when_the_given_car_is_dropped", [rep(APP_PY, MAKE_WORLD, MAKE_WORLD.replace("start.car", APP_CAR))], RUN, {0}, "run: OK driver=flip input=script"),
+    ("run_given_track_is_dropped", [rep(APP_PY, MAKE_WORLD, MAKE_WORLD.replace("start.track", APP_TRACK))], RUN, {1}, f"checks={CHECKS_RUN} problems=3 failed=sim,sim_ids,fingerprint not_yet="),
     # アプリの既定の、アナログの組とデジタルの組を、入れ替える。test の側は、default_start() を動かすテスト。
-    ("run_default_level_sets_are_swapped", [rep(APP_PY, DEFAULT_LEVELS, DEFAULT_LEVELS.replace("analog, digital", "digital, analog"))], RUN_DEFAULT, {1}, f"checks={CHECKS_PACK} problems=1 failed=sim_ids fingerprint=skipped"),
-    ("test_options_default_level_sets_are_swapped", [rep(APP_PY, DEFAULT_LEVELS, DEFAULT_LEVELS.replace("analog, digital", "digital, analog"))], tool("test", "-k", "options and default_start"), {1}, "reason=failed"),
-    # アシストのONとOFFを、保存した設定から取らない（いつもON）。設定が保存されていない回では、道具は通る。
-    ("test_options_default_assist_ignores_the_settings", [rep(APP_PY, "RunOptions(assist=settings.assist, ", "RunOptions(assist=True, ")], tool("test", "-k", "options and default_start"), {1}, "reason=failed"),
+    ("run_default_level_sets_are_swapped", [rep(FLOW_PY, DEFAULT_LEVELS, DEFAULT_LEVELS.replace("analog, digital", "digital, analog"))], RUN_DEFAULT, {1}, f"checks={CHECKS_PACK} problems=1 failed=sim_ids fingerprint=skipped"),
+    ("test_options_default_level_sets_are_swapped", [rep(FLOW_PY, DEFAULT_LEVELS, DEFAULT_LEVELS.replace("analog, digital", "digital, analog"))], tool("test", "-k", "options and default_start"), {1}, "reason=failed"),
+    # アシストのONとOFF、変速の方式を、保存した設定から取らない（いつもON、いつも AT）。設定が保存されていない回では、道具は通る。
+    ("test_options_default_assist_ignores_the_settings", [rep(FLOW_PY, "assist=settings.assist, ", "assist=True, ")], tool("test", "-k", "options and default_start"), {1}, "passed=3 failed=2 "),
+    (
+        "test_options_default_transmission_ignores_the_settings", [rep(FLOW_PY, "transmission=settings.transmission", 'transmission="AT"')],
+        tool("test", "-k", "options and default_start"), {1}, "passed=3 failed=2 ",
+    ),
+    # 変速の方式の無い開始の指定を、黙って AT で埋める（道具とアプリの食い違いに、気づけない）。
+    (
+        "test_options_missing_transmission_becomes_at",
+        [rep(OPTIONS_PY, '_fields_of("start.options", options, OPTION_KEYS)', '_fields_of("start.options", {"transmission": "AT", **options}, OPTION_KEYS)')],
+        tool("test", "-k", "options and another_shape"), {1}, "reason=failed",
+    ),
+    # --- MT の変速：test、fingerprint ---
+    # 上げ下げを、AT でも受ける。変速中も受ける。上限の回転数を超える下げを、断らない。同じtickに両方なら、上げる。
+    ("test_controls_shift_buttons_work_in_the_automatic", [rep(CONTROLS_PY, MANUAL_ONLY, MANUAL_ONLY.replace(" and not car.auto", ""))], tool("test", "-k", "controls and automatic_never_takes"), {1}, "passed=1 failed=4 "),  # 後退のギアの組は、AT でなくても断るので、通る
+    ("test_sim_shift_buttons_work_in_the_automatic", [rep(CONTROLS_PY, MANUAL_ONLY, MANUAL_ONLY.replace(" and not car.auto", ""))], tool("test", "-k", "test_sim and buttons_change_nothing"), {1}, "reason=failed"),
+    ("test_controls_manual_shifts_while_shifting", [rep(CONTROLS_PY, MANUAL_REFUSED, MANUAL_REFUSED.replace(" or car.shift_left > 0", ""))], tool("test", "-k", "controls and refused_while_shifting"), {1}, "passed=0 failed=4 "),
+    ("test_controls_manual_downshift_past_the_limit", [rep(CONTROLS_PY, MANUAL_DOWN, "    return SHIFT_DOWN\n")], tool("test", "-k", "controls and past_the_rpm_limit"), {1}, "passed=0 failed=4 "),
+    ("test_control_scenes_manual_downshift_past_the_limit", [rep(CONTROLS_PY, MANUAL_DOWN, "    return SHIFT_DOWN\n")], tool("test", "-k", "control_scenes and going_down_the_gears"), {1}, "passed=0 failed=20 "),
+    ("test_controls_manual_both_buttons_shift_up", [rep(CONTROLS_PY, MANUAL_REFUSED, "    if not (up or down) or car.shift_left > 0:")], tool("test", "-k", "controls and moment_a_button"), {1}, "reason=failed"),
+    # MT で、2速以上のまま止まると、後退へ入れない（詰み）。指紋では、MTの手順が、後退に入るのを待ったまま、終わらない。
+    ("test_controls_manual_car_never_steps_down_for_reverse", [rep(CONTROLS_PY, MANUAL_TO_FIRST, "        car.shift_to_reverse()\n")], tool("test", "-k", "controls and steps_down_to_first"), {1}, "passed=0 failed=4 "),
+    ("test_handling_manual_car_is_stuck_in_a_high_gear", [rep(CONTROLS_PY, MANUAL_TO_FIRST, "        car.shift_to_reverse()\n")], tool("test", "-k", "handling and from_any_gear"), {1}, "passed=0 failed=8 "),
+    ("fingerprint_manual_car_never_steps_down_for_reverse", [rep(CONTROLS_PY, MANUAL_TO_FIRST, "        car.shift_to_reverse()\n")], FINGERPRINT, {2}, MANUAL_NOT_FINISHED),
+    # 1 tickに、1速まで下げる（変速の長さが、1段ぶんしか掛からない）。
+    (
+        "test_controls_manual_car_steps_down_without_waiting", [rep(CONTROLS_PY, MANUAL_TO_FIRST, MANUAL_TO_FIRST.replace(" and car.shift_left == 0", ""))],
+        tool("test", "-k", "controls and steps_down_to_first"), {1}, "passed=1 failed=3 ",
+    ),
+    # 世界が、走らせ方の変速の方式を、車へ渡さない（いつも AT）。MT の筋書きだけが、拾う。
+    ("test_sim_transmission_is_not_given_to_the_car", [rep(SIM_PY, SIM_TRANSMISSION, "")], tool("test", "-k", "test_sim and transmission_decides"), {1}, "reason=failed"),
+    ("fingerprint_transmission_is_not_given_to_the_car", [rep(SIM_PY, SIM_TRANSMISSION, "")], FINGERPRINT, {1}, "failed=world"),
+    # 置き直した MT の車を、いつも1速にする（高速の場面が、上限の回転数を超えて始まる）。
+    ("test_vehicle_reset_ignores_the_speed_in_the_manual", [rep(VEHICLE_PY, RESET_GEAR, "        if self.auto and speed > 0.0:\n")], tool("test", "-k", "vehicle and reset_picks"), {1}, "passed=0 failed=4 "),
+    # 台本に、押しているボタンを書かない。書き出した台本を読み直して回すと、MTの手順が、上がらない。
+    ("test_scripted_held_buttons_are_lost", [rep(SCRIPTED_PY, SCRIPT_HELD, SCRIPT_HELD.replace("if frame.held", "if False"))], tool("test", "-k", "scripted and read_back"), {1}, "passed=4 failed=1 "),
+    # --- 画面の状態（cp_core/flow.py の Flow）：test ---
+    # 離すまで0が、効かない。開始の指定で始めた回の、始まりにも掛ける（指紋が動く）。アナログ値にも掛ける（戻りの悪いトリガーで、走れない）。
+    ("test_flow_held_pedal_goes_through", [rep(FLOW_PY, FLOW_WAIT, "        self._waiting = ()\n")], tool("test", "-k", "flow and held_over_from_the_menu"), {1}, "passed=0 failed=14 "),
+    ("test_flow_given_start_waits_for_the_pedals", [rep(FLOW_PY, FLOW_GIVEN, "            self._go_race()\n")], tool("test", "-k", "flow and start_of_a_given_start"), {1}, "reason=failed"),
+    ("test_flow_given_start_differs_from_the_world", [rep(FLOW_PY, FLOW_GIVEN, "            self._go_race()\n")], tool("test", "-k", "flow and same_as_the_world"), {1}, "passed=1 failed=2 "),  # 世界用の台本は、頭の6 tickに何も押さないので、通る
+    (
+        "test_flow_analog_pedals_are_held_back_too", [rep(FLOW_PY, FLOW_ZERO, "{**dict.fromkeys(self._waiting, 0), 'throttle_analog': 0.0, 'brake_analog': 0.0}")],
+        tool("test", "-k", "flow and analog_pedal_is_never"), {1}, "passed=0 failed=7 ",
+    ),
+    ("test_flow_both_pedals_wait_for_each_other", [rep(FLOW_PY, FLOW_STILL_DOWN, FLOW_STILL_DOWN.replace("if getattr(frame, name))", "if frame.throttle_digital or frame.brake_digital)"))], tool("test", "-k", "flow and let_go_on_its_own"), {1}, "passed=0 failed=7 "),
+    # 画面が替わったtickに、世界を進める。ポーズ中に、世界を進める。
+    ("test_flow_world_moves_on_the_tick_of_the_change", [rep(FLOW_PY, FLOW_MENU_STEP, FLOW_MENU_STEP + "            if self.screen == SCREEN_RACE:\n                self._step_world(frame)\n")], tool("test", "-k", "flow and does_not_move_the_world"), {1}, "reason=failed"),
+    ("test_flow_world_moves_while_paused", [rep(FLOW_PY, FLOW_MENU_STEP, "            if self.screen == SCREEN_PAUSE:\n                self._step_world(frame)\n" + FLOW_MENU_STEP)], tool("test", "-k", "flow and stands_still"), {1}, "reason=failed"),
+    # 決定とポーズが、両方効く（Enter の1押しで、走行へ入って、すぐポーズが開く）。メニューの押した瞬間を、走行でも見る（決定でポーズが開く）。
+    ("test_flow_confirm_and_pause_both_work", [rep(FLOW_PY, FLOW_MENU_STEP, FLOW_MENU_STEP + '            if "pause" in frame.pressed:\n                self.request_pause()\n')], tool("test", "-k", "flow and shared_key"), {1}, "passed=2 failed=2 "),
+    # やり直しが、前の世界のまま。もう一度が、既定の開始の指定で始まる。前の画面の、カーソルを残す。端で、折り返す。
+    ("test_flow_restart_keeps_the_old_world", [rep(FLOW_PY, FLOW_RESTART, "                pass\n")], tool("test", "-k", "flow and same_start_in_a_new_world"), {1}, "reason=failed"),
+    ("test_flow_again_uses_the_default_start", [rep(FLOW_PY, FLOW_AGAIN, FLOW_AGAIN.replace("self._start", "self._default"))], tool("test", "-k", "flow and same_start_in_a_new_world"), {1}, "reason=failed"),
+    ("test_flow_cursor_is_kept_when_a_screen_opens", [rep(FLOW_PY, FLOW_OPEN, "        self._stack = stack\n        self._cursor = min(self._cursor, len(MENU_ITEMS.get(stack[-1], SELECT_ROWS)) - 1)\n")], tool("test", "-k", "flow and opened_again_starts"), {1}, "reason=failed"),
+    ("test_flow_cursor_wraps_around", [rep(FLOW_PY, FLOW_MOVED, "    return (index + step) % count\n")], tool("test", "-k", "flow and stops_at_both_ends"), {1}, "passed=1 failed=3 "),
+    # ポーズ中に、直前の出来事を渡し続ける（同じ音が、鳴り続ける）。視点を、走行を始めるたびに、設定の値へ戻す。
+    ("test_flow_events_are_repeated_while_paused", [rep(FLOW_PY, FLOW_NO_EVENTS, FLOW_NO_EVENTS.split("\n")[1])], tool("test", "-k", "flow and events_are_empty"), {1}, "reason=failed"),
+    ("test_flow_view_goes_back_with_a_new_race", [rep(FLOW_PY, FLOW_WAIT, FLOW_WAIT + "        self.viewpoint = VIEWS[0]\n")], tool("test", "-k", "flow and changes_the_viewpoint"), {1}, "reason=failed"),
+    # 選んだ車、変速、アシストを、世界へ渡さない。
+    ("test_flow_selected_car_is_not_used", [rep(FLOW_PY, FLOW_CHOSEN_CAR, "")], tool("test", "-k", "flow and every_selected_car"), {1}, "passed=3 failed=9 "),
+    ("test_flow_selected_options_are_not_used", [rep(FLOW_PY, FLOW_CHOSEN_OPTIONS, "            options = self._default.options\n")], tool("test", "-k", "flow and same_start_in_a_new_world"), {1}, "reason=failed"),
+    # 表示する時刻を、頭打ちにしない。無効の周を、有効として渡す。リザルトの周の番号が、いつも1から始まる。
+    ("test_views_time_is_not_capped", [rep(VIEWS_PY, "min(value, TIME_MAX_MS)", "value")], tool("test", "-k", "views and widest_values"), {1}, "reason=failed"),
+    ("test_views_void_lap_looks_valid", [rep(VIEWS_PY, "time_ms=_shown_time(time_ms), valid=valid)", "time_ms=_shown_time(time_ms), valid=True)")], tool("test", "-k", "views and marks_the_void"), {1}, "reason=failed"),
+    ("test_views_result_laps_are_numbered_from_one", [rep(VIEWS_PY, VIEWS_FIRST_LAP, "    first = 1\n")], tool("test", "-k", "views and marks_the_void"), {1}, "reason=failed"),
     # 結果の start を、世界からでなく、渡された値から写す。正しく走っている間は、道具では見えない。守りのテスト（ソースを読む）で拾う。
     (
         "test_options_result_start_is_copied_from_the_given_value",
@@ -2010,11 +2101,11 @@ CASES = [
     # 3Dの場面だけを、アプリの定数の車とコースで作る（渡された開始の指定を使わない）。スタート位置の近くの絵は、どちらのコースも直線なので、
     # 既定の run は通る。仮の周回路を走る筋書きの回（車が、アカネ・ショートのメッシュの外へ出る）と、守りのテストで拾う。
     (
-        "run_drive_scene_is_built_on_the_course_of_the_app", [rep(APP_PY, MAKE_SCENE, MAKE_SCENE.replace("start.car, start.track", "CAR_ID, TRACK_ID"))],
+        "run_drive_scene_is_built_on_the_course_of_the_app", [rep(APP_PY, MAKE_SCENE, MAKE_SCENE.replace("start.car, start.track", f"{APP_CAR}, {APP_TRACK}"))],
         RUN_DRIVE, {1}, "problems=1 failed=scene3d not_yet=",
     ),
     (
-        "test_render_scene_ignores_the_given_start", [rep(APP_PY, MAKE_SCENE, MAKE_SCENE.replace("start.car, start.track", "CAR_ID, TRACK_ID"))],
+        "test_render_scene_ignores_the_given_start", [rep(APP_PY, MAKE_SCENE, MAKE_SCENE.replace("start.car, start.track", f"{APP_CAR}, {APP_TRACK}"))],
         tool("test", "-k", "render and makes_one_scene"), {1}, "reason=failed",
     ),
     # ブラウザ版の、外から渡す値の start を読まない（既定で始まる）。デスクトップ版の道具（run）は通る。
@@ -2022,7 +2113,7 @@ CASES = [
     # ブラウザ版でだけ、アプリの既定のデジタルの組を、アナログの組にする。開始の指定を渡さない筋書き（storage_blocked）が拾う。
     (
         "web_blocked_default_levels_differ_only_in_browser",
-        [rep(APP_PY, DEFAULT_LEVELS, DEFAULT_LEVELS + "    if sys.platform == 'emscripten':\n        digital = analog\n")],
+        [rep(FLOW_PY, DEFAULT_LEVELS, DEFAULT_LEVELS + "    import sys\n\n    if sys.platform == 'emscripten':\n        digital = analog\n")],
         WEB_BLOCKED, {1}, "failed=storage_blocked.sim_ids",
     ),
     # --- 操作補正の定義データ：段階、既定の段階、固定の値（読み込み検査） ---
@@ -2347,9 +2438,9 @@ CASES = [
     # 周期の中の実描画（draw() が呼ぶ render()）を、呼ばない。結果を書く直前の描き直しが、裏画面を描くので、3Dと2Dの確かめは、通る。
     # 落ちるのは、描き直す前の裏画面を見る確かめだけ（裏画面が、黒のまま）。
     ("run_scene_cycle_never_renders", [rep(APP_PY, DRAW_RENDER, "            pass\n")], RUN, {1}, "problems=1 failed=back_live not_yet="),
-    # 周期の中の実描画を、最初の1回だけにする。既定の run（車が、ほとんど動かない）は、絵がほとんど変わらないので、通る。
+    # 周期の中の実描画を、最初の1回だけにする。台本を渡さない回（車が動かない）は、絵がほとんど変わらないので、通る。
     # 走る筋書きの回と、壁の筋書きの回で、落ちる（スタート位置の絵が、残っている）。
-    ("control_run_passes_when_the_cycle_renders_only_once", [RENDERS_ONLY_ONCE], RUN, {0}, "run: OK driver=flip input=script"),
+    ("control_run_passes_when_the_cycle_renders_only_once", [RENDERS_ONLY_ONCE], tool("run", "--no-script"), {0}, "run: OK driver=flip input=adapter"),
     ("run_drive_cycle_renders_only_once", [RENDERS_ONLY_ONCE], RUN_DRIVE, {1}, "problems=1 failed=back_live not_yet="),
     ("run_scene_wall_cycle_renders_only_once", [RENDERS_ONLY_ONCE], RUN_WALL, {1}, "problems=1 failed=back_live not_yet="),
     # 周期の中の実描画を、検証の口があるときにだけ、呼ぶ。道具（run。検証の口つき）は、通る。守りのテストで拾う。
@@ -2511,7 +2602,7 @@ CASES = [
     ),
     # アプリの既定のコースを、仮の周回路に戻す。撮った見本が、道具の期待するコースのものでない。
     (
-        "tour_scene_shoots_another_course", [rep(APP_PY, APP_TRACK_ID, 'TRACK_ID = "test_loop"\n')],
+        "tour_scene_shoots_another_course", [rep(FLOW_PY, APP_TRACK_ID, 'TRACK_ID = "test_loop"\n')],
         TOUR, {2}, f"shots=2/2 commands={ALL_COMMANDS} scenes=0/{SCENE_COUNT} problems=0 incomplete=missing_shot",
     ),
     ("tour_scene_picture_is_not_saved", [rep(TOUR_APP_PY, TOUR_SCENE_SAVE, "    pass\n")], TOUR, {2}, f"scenes=0/{SCENE_COUNT} problems=0 incomplete=no_image"),

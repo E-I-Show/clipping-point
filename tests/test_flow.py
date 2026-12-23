@@ -1,5 +1,10 @@
-"""画面の状態（cp_core.flow）のテスト。いまは最小の形：画面の名の一覧、いまの画面の名、表示用の値の型、世界から車の値を作る所、
-測った値を、表示の桁に収める所。"""
+"""画面の状態（cp_core.flow）のテスト。Pyxelは使わない。
+
+Flow：タイトルから、選択、走行、ポーズ、リザルトまで、入力フレームだけで回す。画面の移り変わりの全部、1押しで2つ起きないこと、離すまで0、
+端で止まるカーソル、世界を進めるtickと進めないtick、出来事、視点、開始の指定。
+仮の表示：画面の名の一覧、表示用の値の型、世界から車の値を作る所、測った値を、表示の桁に収める所。ほかの画面の、表示用の値は tests/test_views.py。
+既定の開始の指定（default_start）は tests/test_options.py。
+"""
 import dataclasses
 import functools
 
@@ -7,34 +12,624 @@ import pytest
 
 import input_reference
 import scripted
-from cp_core import flow
-from cp_core.flow import PERF_FIELDS, PERF_NOT_MEASURED, SCREEN_NAMES, START_SCREEN, CarView, Flow, PerfView, PlaceholderView, car_view
-from cp_core.input_frame import NEUTRAL, InputFrame
+from cp_app.input_pyxel import BRAKE_KEYS, BUTTON_KEYS, THROTTLE_KEYS
+from cp_core import camera, flow, race
+from cp_core.flow import PERF_FIELDS, PERF_NOT_MEASURED, SCREEN_NAMES, START_SCREEN, CarView, Flow, GearEvent, PerfView, PlaceholderView, car_view
+from cp_core.input_frame import BUTTONS, NEUTRAL, InputFrame
+from cp_core.profile import VIEWS, Settings
+from cp_core.storage import NOTICES
 from cp_core.vehicle import REVERSE
+from cp_core.views import PauseView, RaceView, ResultView, SelectView, TitleView
 
 CAR = CarView(speed_kmh=87, gear=3, rpm=5200, x_dm=1234, z_dm=-56, surface="asphalt", abs_active=False, tcs_active=True, counter=False)
 # 処理時間の値。更新1回が平均0.3 ms、最大1.2 ms。実描画1回が平均2.4 ms、最大4.1 ms。毎秒60回と30回。起動に1.2秒。PAGE は、測れていない。
 PERF = PerfView(3, 12, 24, 41, 600, 300, 12, None)
+GAS, BRAKE = InputFrame(throttle_digital=1), InputFrame(brake_digital=1)
+DATA = input_reference.load_data()
 
 
-def test_flow_logic_holds_one_screen_for_now():
-    assert SCREEN_NAMES == ("placeholder",)
+# --- Flow を動かす道具 ---
+def make(settings: Settings = Settings(), notice: str = "", start=None) -> Flow:
+    return Flow(DATA, settings, notice, start)
 
 
-def test_flow_screen_names_are_distinct_strings():
-    assert all(type(name) is str and name for name in SCREEN_NAMES)
-    assert len(set(SCREEN_NAMES)) == len(SCREEN_NAMES)
+def pressing(*names: str, **values) -> InputFrame:
+    """ボタンを押した瞬間の入力フレーム。"""
+    return InputFrame(held=frozenset(names), pressed=frozenset(names), **values)
 
 
-def test_flow_starts_on_a_known_screen():
-    assert START_SCREEN in SCREEN_NAMES
-    assert Flow().screen == START_SCREEN == "placeholder"
+def tap(made: Flow, *names: str) -> Flow:
+    """ボタンを、1つずつ、順に押して離す。"""
+    for name in names:
+        made.step(pressing(name))
+        made.step(NEUTRAL)
+    return made
 
 
-def test_flow_two_flows_do_not_share_their_screen():
-    a, b = Flow(), Flow()
-    a.screen = "somewhere_else"
-    assert b.screen == START_SCREEN
+def hold(made: Flow, frame: InputFrame, ticks: int) -> Flow:
+    for _ in range(ticks):
+        made.step(frame)
+    return made
+
+
+def key_frame(key: str) -> InputFrame:
+    """キー（かコントローラーのボタン）1つの、押した瞬間の入力フレーム。割り当ては、入力アダプタの表（cp_app/input_pyxel.py）から引く。"""
+    names = [name for name, keys in BUTTON_KEYS.items() if key in keys]
+    return pressing(*names, throttle_digital=int(key in THROTTLE_KEYS), brake_digital=int(key in BRAKE_KEYS))
+
+
+def at(screen: str) -> Flow:
+    """その画面まで進めた Flow。走行は、選択から始めて、10 tick進めた所。"""
+    made = make()
+    route = {"title": (), "select": ("confirm",), "race": ("confirm", "confirm"), "pause": ("confirm", "confirm", "pause")}
+    if screen == "result":
+        return tap(at("pause"), "down", "down", "down", "confirm")
+    tap(made, *route[screen][:2])
+    if screen in ("race", "pause"):
+        hold(made, NEUTRAL, 10)
+    tap(made, *route[screen][2:])
+    assert made.screen == screen
+    return made
+
+
+def cursor(made: Flow) -> str:
+    """いちばん上の画面の、カーソル。"""
+    name, view = made.view()[-1]
+    assert name == made.screen
+    return view.cursor
+
+
+# --- 作り方と、始まり ---
+def test_flow_starts_on_the_title_with_no_world():
+    made = make()
+    assert (made.screen, made.session, made.events, made.held_ticks, made.pedals) == ("title", None, (), 0, "trigger")
+    assert made.view() == (("title", TitleView(cursor="time_attack", notice="")),)
+    assert flow.FLOW_SCREENS == ("title", "select", "race", "pause", "result") and not set(flow.FLOW_SCREENS) & set(SCREEN_NAMES)
+
+
+def test_flow_needs_the_settings_and_the_notice():
+    for args in ((DATA,), (DATA, Settings())):  # 知らせは、省けない（渡し忘れて、黙って出さない、を作らない）
+        with pytest.raises(TypeError):
+            Flow(*args)
+    for settings, notice in ((None, ""), ({}, ""), (Settings(), None), (Settings(), 0)):
+        with pytest.raises(TypeError):
+            Flow(DATA, settings, notice)
+    with pytest.raises(TypeError):
+        make().step(None)
+    with pytest.raises(TypeError):
+        make().step({"pressed": ["confirm"]})
+
+
+def test_flow_the_notice_goes_to_the_title_the_selection_and_the_result():
+    made = make(notice=NOTICES[0])
+    seen = {}
+    for name in ("confirm", "confirm", "pause", "down", "down", "down", "confirm"):
+        seen.update(made.view())
+        tap(made, name)
+    seen.update(made.view())
+    assert set(seen) == set(flow.FLOW_SCREENS)
+    assert {name for name, view in seen.items() if getattr(view, "notice", "") == NOTICES[0]} == {"title", "select", "result"}
+
+
+def test_flow_two_flows_do_not_share_their_state():
+    a, b = at("race"), make()
+    assert a.session is not None and b.session is None and b.screen == "title"
+
+
+# --- 画面の移り変わり ---
+def test_flow_goes_from_the_title_to_the_result_and_back():
+    # 1周ぶんの道：タイトル → 選択 → 走行 → ポーズ → リザルト → もう一度 → ポーズ → タイトル。
+    made = make()
+    names = [made.screen]
+    for name in ("confirm", "confirm", "pause", "down", "down", "down", "confirm", "confirm", "pause", "down", "down", "down", "down", "confirm"):
+        tap(made, name)
+        if made.screen != names[-1]:
+            names.append(made.screen)
+    assert names == ["title", "select", "race", "pause", "result", "race", "pause", "title"]
+
+
+# 画面ごとの、操作1つと、行き先。書いてない操作は、画面を替えない（下のテストが、10個のボタンの全部で見る）。
+MOVES = {
+    ("title", "confirm"): "select",
+    ("select", "confirm"): "race", ("select", "back"): "title",
+    ("race", "pause"): "pause",
+    ("pause", "confirm"): "race", ("pause", "back"): "race", ("pause", "pause"): "race",
+    ("result", "confirm"): "race", ("result", "back"): "select",
+}
+
+
+@pytest.mark.parametrize("screen", flow.FLOW_SCREENS)
+@pytest.mark.parametrize("button", BUTTONS)
+def test_flow_each_button_on_each_screen_goes_where_the_table_says(screen, button):
+    made = at(screen)
+    made.step(pressing(button))
+    assert made.screen == MOVES.get((screen, button), screen)
+    assert (made.session is not None) is (made.screen in ("race", "pause"))
+    # 押し続けている間は、何も起きない（見るのは、押した瞬間だけ）。
+    after = made.view() if made.screen != "race" else made.screen
+    hold(made, InputFrame(held=frozenset({button})), 30)
+    assert (made.view() if made.screen != "race" else made.screen) == after
+
+
+@pytest.mark.parametrize("downs, item, screen, same_world", [
+    (0, "resume", "race", True), (1, "return_to_track", "race", True), (2, "restart", "race", False), (3, "finish", "result", None), (4, "title", "title", None),
+])
+def test_flow_each_item_of_the_pause_goes_where_it_says(downs, item, screen, same_world):
+    made = at("race")
+    hold(made, GAS, 200)
+    session, summary = made.session, made.session.summary()
+    tap(made, "pause", *["down"] * downs)
+    assert cursor(made) == item
+    made.step(pressing("confirm"))
+    assert made.screen == screen
+    if same_world is None:
+        assert made.session is None  # 世界は、手放す
+        return
+    assert (made.session is session) is same_world and made.session.options == session.options and made.session.car_id == session.car_id
+    if item == "resume":
+        assert made.session.summary() == summary and session.recoveries == 0
+    elif item == "return_to_track":
+        assert session.recoveries == 1 and session.car.speed == 0.0 and session.tick == summary["tick"] and session.lateral == pytest.approx(0.0, abs=1e-6)
+    else:  # 新しい世界。周、ベスト、戻した回数も、始めから
+        assert made.session.tick == 0 and made.session.recoveries == 0 and made.session.summary() == flow_world(made).summary()
+    made.step(NEUTRAL)  # 離すまで0が、解ける
+    hold(made, GAS, 60)
+    assert made.session.car.speed > 1.0  # どれも、すぐ走れる
+
+
+def flow_world(made: Flow):
+    """いまの走行と同じ開始の指定の、作りたての世界。"""
+    now = made.session
+    return input_reference.make_sim(0, None, flow.StartSpec(now.car_id, now.track_id, now.options))
+
+
+def test_flow_the_result_offers_again_and_the_title():
+    made = at("result")
+    assert cursor(made) == "again"
+    tap(made, "down")
+    assert cursor(made) == "title"
+    tap(made, "confirm")
+    assert made.screen == "title" and made.session is None
+
+
+def test_flow_the_first_item_of_every_screen_leads_to_the_race():
+    # 十字キーが届かないコントローラーでも、決定だけで、走行へ進める（詰みの確かめ）。
+    for screen in ("title", "select", "pause", "result"):
+        made = at(screen)
+        for _ in range(2):
+            if made.screen != "race":
+                tap(made, "confirm")
+        assert made.screen == "race" and made.session is not None, screen
+
+
+# --- 1押しで、2つのことが起きない ---
+@pytest.mark.parametrize("key, route", [
+    # Enter と START は、ポーズと決定。決定が先。走行では、ポーズだけを見る。
+    ("KEY_RETURN", ["title", "select", "race", "pause", "race", "pause", "race"]),
+    ("GAMEPAD1_BUTTON_START", ["title", "select", "race", "pause", "race", "pause", "race"]),
+    # Z と A は、決定（とアクセル）。走行では、画面を替えない。
+    ("KEY_Z", ["title", "select", "race", "race"]),
+    ("GAMEPAD1_BUTTON_A", ["title", "select", "race", "race"]),
+])
+def test_flow_one_press_of_a_shared_key_does_one_thing(key, route):
+    made, frame = make(), key_frame(key)
+    assert frame.pressed and "confirm" in frame.pressed
+    seen = [made.screen]
+    for _ in route[1:]:
+        made.step(frame)
+        seen.append(made.screen)
+        hold(made, dataclasses.replace(frame, pressed=frozenset()), 5)  # 押したまま
+        assert made.screen == seen[-1]
+        hold(made, NEUTRAL, 2)
+    assert seen == route
+
+
+@pytest.mark.parametrize("screen, after", [("title", "title"), ("select", "title"), ("race", "pause"), ("pause", "race"), ("result", "select")])
+def test_flow_escape_goes_back_or_opens_the_pause_but_never_both(screen, after):
+    frame = key_frame("KEY_ESCAPE")
+    assert frame.pressed == {"pause", "back"}
+    made = at(screen)
+    made.step(frame)
+    assert made.screen == after
+
+
+def test_flow_does_one_thing_per_tick_in_a_fixed_order():
+    order = ("confirm", "back", "pause", "up", "left")
+    for index, name in enumerate(order):
+        assert flow.menu_action(frozenset(order[index:]), True) == name
+    assert flow.menu_action(frozenset({"pause", "down"}), False) == "down"  # ポーズのほかのメニューは、ポーズのボタンを見ない
+    # 逆向きの2つが同時なら、その2つは無かったことにする。もう片方の向きは、効く。
+    assert flow.menu_action(frozenset({"up", "down"}), True) is flow.menu_action(frozenset({"left", "right"}), True) is None
+    assert flow.menu_action(frozenset({"up", "down", "right"}), True) == "right" and flow.menu_action(frozenset({"left", "right", "down"}), True) == "down"
+    assert flow.menu_action(frozenset(), True) is None and flow.menu_action(frozenset({"shift_up", "shift_down", "view"}), True) is None
+    # 決定と同じtickの、下は捨てる：RESUME のまま決まる。
+    made = at("pause")
+    made.step(pressing("confirm", "down"))
+    assert made.screen == "race" and made.session.recoveries == 0
+    # ポーズと同じtickの、視点は捨てる。
+    made.step(pressing("pause", "view"))
+    assert made.screen == "pause" and made.viewpoint == "chase"
+
+
+def test_flow_opposite_directions_in_one_tick_move_nothing():
+    made = tap(at("select"), "right", "down")
+    before = made.view()
+    for names in (("up", "down"), ("left", "right"), ("up", "down", "left", "right")):
+        made.step(pressing(*names))
+        assert made.view() == before
+
+
+# --- カーソル ---
+@pytest.mark.parametrize("screen, items", [
+    ("title", ["time_attack"]), ("select", ["car", "transmission", "assist"]), ("pause", ["resume", "return_to_track", "restart", "finish", "title"]), ("result", ["again", "title"]),
+])
+def test_flow_the_cursor_stops_at_both_ends(screen, items):
+    made = at(screen)
+    seen = [cursor(made)]
+    for _ in items:  # 1つ余分に押す
+        tap(made, "down")
+        seen.append(cursor(made))
+    assert seen == [*items, items[-1]]  # 折り返さない
+    for _ in items:
+        tap(made, "up")
+    assert cursor(made) == items[0]
+
+
+@pytest.mark.parametrize("screen, leave", [("pause", ("back", "pause")), ("select", ("back", "confirm")), ("result", ("back", "confirm", "pause", "down", "down", "down", "confirm"))])
+def test_flow_a_screen_opened_again_starts_from_its_first_item(screen, leave):
+    # 残すと、前に TITLE で止めた人が、次のポーズで、うっかり走行を消す。
+    made = at(screen)
+    first = cursor(made)
+    tap(made, "down")
+    assert cursor(made) != first
+    tap(made, *leave)
+    assert made.screen == screen and cursor(made) == first
+
+
+# --- 仮の選択 ---
+def selected(made: Flow) -> tuple:
+    view = made.view()[0][1]
+    return view.car_name, view.car_number, view.transmission, view.assist
+
+
+def test_flow_the_selection_starts_from_the_default_car_and_the_saved_settings():
+    assert at("select").view() == (
+        ("select", SelectView(cursor="car", car_name="KAZANE", car_number=1, car_count=4, transmission="AT", assist=True, notice="")),
+    )
+    made = tap(make(Settings(transmission="MT", assist=False, view="bumper")), "confirm")
+    assert selected(made) == ("KAZANE", 1, "MT", False) and made.viewpoint == "bumper"
+    tap(made, "confirm")
+    assert made.session.options.transmission == "MT" and made.session.options.assist is False and made.session.car.auto is False
+
+
+def test_flow_the_selection_moves_its_values_left_and_right_and_stops_at_the_ends():
+    made = at("select")
+    names = []
+    for _ in range(5):
+        names.append(selected(made)[:2])
+        tap(made, "right")
+    assert names == [("KAZANE", 1), ("TSUBAME", 2), ("SHIROGANE", 3), ("ARASHI", 4), ("ARASHI", 4)]
+    tap(made, "left", "left", "left", "left")
+    assert selected(made) == ("KAZANE", 1, "AT", True)
+    tap(made, "down", "left")
+    assert selected(made)[2] == "AT"
+    tap(made, "right", "right")
+    assert selected(made)[2] == "MT"
+    tap(made, "left")
+    assert selected(made)[2] == "AT"
+    tap(made, "down", "left")
+    assert selected(made)[3] is True
+    tap(made, "right", "right")
+    assert selected(made)[3] is False and selected(made)[:3] == ("KAZANE", 1, "AT")  # ほかの行は、動かない
+    tap(made, "left")
+    assert selected(made)[3] is True
+
+
+@pytest.mark.parametrize("rights, car_id", [(0, "kazane"), (1, "tsubame"), (2, "shirogane"), (3, "arashi")])
+@pytest.mark.parametrize("row", [0, 1, 2])
+def test_flow_every_selected_car_becomes_the_car_of_the_world_from_any_row(rights, car_id, row):
+    made = tap(at("select"), *["right"] * rights, *["down"] * row, "confirm")
+    assert (made.screen, made.session.car_id, made.session.track_id, made.session.seed) == ("race", car_id, "akane_short", 0)
+    # 選ばない値（段階、ペダルの割り当て）は、アプリの既定のまま。
+    assert made.session.options == input_reference.app_start().options and made.pedals == "trigger"
+    hold(made, GAS, 120)
+    assert made.session.car.speed > 3.0
+
+
+def test_flow_the_first_race_from_the_title_uses_the_default_start_of_the_app():
+    made = tap(make(), "confirm", "confirm")
+    now = made.session
+    assert flow.StartSpec(now.car_id, now.track_id, now.options) == input_reference.app_start()
+
+
+def test_flow_the_selection_keeps_its_values_when_it_is_opened_again():
+    made = tap(at("select"), "right", "right", "down", "right", "down", "right")
+    chosen = selected(made)
+    assert chosen == ("SHIROGANE", 3, "MT", False)
+    for route in (("back", "confirm"), ("confirm", "pause", "down", "down", "down", "down", "confirm", "confirm"), ("confirm", "pause", "down", "down", "down", "confirm", "back")):
+        tap(made, *route)
+        assert made.screen == "select" and selected(made) == chosen
+
+
+# --- 離すまで0 ---
+ENTRIES = {  # 走行へ入る操作：(入る前の画面, 決定の前に押すもの, 入る操作)
+    "select": ("select", (), "confirm"), "again": ("result", (), "confirm"), "restart": ("pause", ("down", "down"), "confirm"),
+    "resume": ("pause", (), "confirm"), "resume_by_back": ("pause", (), "back"), "resume_by_pause": ("pause", (), "pause"), "return_to_track": ("pause", ("down",), "confirm"),
+}
+EVERY_ENTRY = pytest.mark.parametrize("entry", ENTRIES)
+
+
+def entered(entry: str, frame: InputFrame) -> Flow:
+    """entry の操作で走行へ入る。その操作のtickから、frame のペダルを押している。"""
+    screen, before, button = ENTRIES[entry]
+    made = tap(at(screen), *before)
+    made.step(dataclasses.replace(frame, held=frozenset({button}), pressed=frozenset({button})))
+    assert made.screen == "race"
+    return made
+
+
+def sent(made: Flow, frame: InputFrame) -> InputFrame:
+    """走行の1 tickで、世界へ渡った入力フレーム。"""
+    given, step = [], made.session.step
+    made.session.step = lambda received: given.append(received) or step(received)
+    made.step(frame)
+    del made.session.step
+    assert len(given) == 1
+    return given[0]
+
+
+@EVERY_ENTRY
+@pytest.mark.parametrize("name", ["throttle_digital", "brake_digital"])
+def test_flow_a_pedal_held_over_from_the_menu_does_nothing_until_it_is_let_go(entry, name):
+    frame = InputFrame(**{name: 1})
+    made = entered(entry, frame)
+    x, z = made.session.car.x, made.session.car.z
+    for _ in range(90):  # 押し続けている間は、進まない（ブレーキなら、0.5秒たっても、後退に入らない）
+        assert sent(made, frame) == NEUTRAL
+    assert (made.session.car.x, made.session.car.z, made.session.car.gear) == (x, z, 1)
+    made.step(NEUTRAL)
+    for _ in range(90):  # 離して踏み直すと、効く
+        assert sent(made, frame) == frame
+    assert made.session.car.speed > 1.0 and (made.session.car.gear == REVERSE) is (name == "brake_digital")
+
+
+@EVERY_ENTRY
+def test_flow_each_pedal_is_let_go_on_its_own(entry):
+    both = InputFrame(throttle_digital=1, brake_digital=1)
+    made = entered(entry, both)
+    assert sent(made, both) == NEUTRAL
+    assert sent(made, GAS) == NEUTRAL  # ブレーキだけを離した。アクセルは、まだ
+    assert sent(made, both) == BRAKE  # ブレーキは、踏み直せば効く
+    assert sent(made, BRAKE) == BRAKE and sent(made, both) == both  # アクセルも、離した後は効く
+
+
+@EVERY_ENTRY
+def test_flow_an_analog_pedal_is_never_held_back(entry):
+    # アナログ値（トリガー、右スティック）には、掛けない。戻りが0.12で止まるトリガーでも、入ってすぐ効き、Z も、踏み直せば効く。
+    rest = InputFrame(throttle_analog=0.12)
+    made = entered(entry, InputFrame(throttle_analog=0.12, throttle_digital=1))
+    assert sent(made, InputFrame(throttle_analog=0.12, throttle_digital=1)) == rest
+    assert sent(made, InputFrame(throttle_analog=0.9, brake_analog=0.4, throttle_digital=1)) == InputFrame(throttle_analog=0.9, brake_analog=0.4)
+    assert sent(made, rest) == rest
+    pressed = InputFrame(throttle_analog=0.12, throttle_digital=1)
+    assert sent(made, pressed) is pressed  # 直す所が無ければ、受け取ったものを、そのまま渡す
+    hold(made, pressed, 60)
+    assert made.session.car.speed > 1.0
+
+
+def test_flow_holding_a_pedal_back_changes_nothing_else_and_never_the_frame_it_was_given():
+    frame = InputFrame(steer_analog=-0.4, steer_digital=1, throttle_analog=0.3, throttle_digital=1, brake_analog=0.2, brake_digital=1, held=frozenset({"confirm", "left"}))
+    copy = dataclasses.replace(frame)
+    made = entered("select", GAS)
+    got = sent(made, frame)
+    assert got == dataclasses.replace(frame, throttle_digital=0, brake_digital=0) and got is not frame and frame == copy
+
+
+def test_flow_a_pedal_is_not_held_back_at_the_start_of_a_given_start():
+    # 開始の指定で始めた回の、始まりには掛けない（運転役の走りと指紋を、動かさない）。ポーズから戻ったときは、掛ける。
+    made = make(start=input_reference.tool_start())
+    assert sent(made, GAS) is GAS
+    tap(made, "pause")
+    made.step(pressing("confirm", throttle_digital=1))
+    assert sent(made, GAS) == NEUTRAL
+
+
+# --- 世界を進めるtickと、進めないtick ---
+def test_flow_the_world_stands_still_while_the_pause_is_open():
+    made = at("race")
+    hold(made, GAS, 120)
+    before, held = made.session.summary(), made.held_ticks
+    made.step(pressing("pause", throttle_digital=1))
+    assert made.screen == "pause" and made.session.summary() == before  # ポーズを押したtickも、進めない
+    hold(made, GAS, 200)
+    tap(made, "down", "up")
+    assert made.session.summary() == before and made.held_ticks - held == 1 + 200 + 4
+    made.step(pressing("confirm"))
+    assert made.screen == "race" and made.session.summary() == before  # 閉じたtickも、進めない
+    made.step(NEUTRAL)
+    assert made.session.tick == before["tick"] + 1 and made.held_ticks - held == 1 + 200 + 4 + 1
+
+
+def test_flow_counts_every_update_as_a_world_tick_or_a_held_one():
+    made, updates, ticks, worlds = make(), 0, 0, []
+    for name in ("confirm", "confirm", "view", "pause", "confirm", "pause", "down", "down", "confirm", "pause", "down", "down", "down", "confirm", "confirm", "shift_up"):
+        for frame in (pressing(name), NEUTRAL, GAS):
+            session, tick = made.session, None if made.session is None else made.session.tick
+            made.step(frame)
+            updates += 1
+            ticks += made.session is session and session is not None and made.session.tick == tick + 1
+            worlds += [] if made.session is None or made.session in worlds else [made.session]
+    assert made.screen == "race" and len(worlds) == 3 and ticks > 10
+    assert updates == ticks + made.held_ticks and ticks == sum(world.tick for world in worlds)
+
+
+def test_flow_the_tick_that_enters_the_race_does_not_move_the_world():
+    for entry in ("select", "again", "restart"):
+        made = entered(entry, GAS)
+        assert made.session.tick == 0, entry
+
+
+def test_flow_the_view_button_changes_the_viewpoint_and_the_world_goes_on():
+    made = at("race")
+    tick = made.session.tick
+    assert VIEWS == camera.VIEWS == ("chase", "bumper") and made.viewpoint == "chase"
+    made.step(pressing("view"))
+    assert made.viewpoint == "bumper" and made.session.tick == tick + 1 and made.events == ()
+    made.step(pressing("view"))
+    assert made.viewpoint == "chase" and made.session.tick == tick + 2
+    # メニューでは、替わらない。走行を始め直しても、選び直しても、戻さない。
+    tap(made, "view", "pause", "view")
+    assert made.viewpoint == "bumper"
+    for route in (("down", "down", "confirm"), ("pause", "down", "down", "down", "confirm", "confirm"), ("pause", "down", "down", "down", "down", "confirm", "confirm", "confirm")):
+        tap(made, *route)
+        assert made.screen == "race" and made.viewpoint == "bumper", route
+
+
+def test_flow_request_pause_opens_the_pause_at_once_and_only_in_the_race():
+    for screen in flow.FLOW_SCREENS:
+        made = at(screen)
+        if screen == "pause":
+            tap(made, "down")
+        before, tick = made.view(), made.session.tick if made.session else None
+        made.request_pause()
+        if screen == "race":
+            assert made.screen == "pause" and cursor(made) == "resume" and made.session.tick == tick
+        else:
+            assert made.view() == before  # 開いているポーズの、カーソルも動かさない
+
+
+# --- 出来事 ---
+def test_flow_events_hand_over_the_lap_and_the_gear_changes_of_the_tick():
+    made = make(start=scripted.LAP.start)
+    script, seen = scripted.script_of(scripted.LAP)[1], []
+    for tick in range(scripted.LAP.ticks):
+        gear = made.session.car.gear
+        made.step(script.frame_at(tick))
+        assert made.events[:len(made.session.lap_events)] == made.session.lap_events
+        assert bool(made.events[len(made.session.lap_events):]) is (made.session.car.gear != gear)
+        seen += [(event.kind, event.gear if type(event) is GearEvent else None) for event in made.events]
+    assert [kind for kind, gear in seen if gear is None] == [race.EVENT_START, race.EVENT_GATE, race.EVENT_GATE, race.EVENT_GATE, race.EVENT_LAP]
+    gears = [(kind, gear) for kind, gear in seen if gear is not None]
+    assert len(gears) == made.session.shifts > 2 and set(gears) <= {("shift_up", 2), ("shift_up", 3), ("shift_down", 1), ("shift_down", 2)}
+
+
+def test_flow_events_name_the_way_into_and_out_of_reverse():
+    made = make(start=scripted.MANUAL.start)
+    script = scripted.script_of(scripted.MANUAL)[1]
+    seen = []
+    for tick in range(scripted.MANUAL.ticks):
+        made.step(script.frame_at(tick))
+        seen += [event for event in made.events if type(event) is GearEvent]
+    assert seen == [("shift_up", 2), ("shift_up", 3), ("shift_down", 2), ("shift_down", 1), ("reverse", REVERSE), ("forward", 1)]
+    kinds = {race.EVENT_START, race.EVENT_GATE, race.EVENT_LAP, race.EVENT_VOID_LAP, race.EVENT_RESYNC}
+    assert flow.GEAR_EVENTS == ("shift_up", "shift_down", "reverse", "forward") and not kinds & set(flow.GEAR_EVENTS)  # 名が、重ならない
+
+
+def test_flow_events_are_empty_on_every_tick_that_does_not_move_the_world():
+    # 出来事のあったtickの直後に、ポーズを開く。ポーズ中に、同じ出来事を、くり返し渡さない（同じ音が鳴り続けない）。
+    made = make(start=input_reference.tool_start(transmission="MT"))
+    hold(made, GAS, 60)
+    made.step(pressing("shift_up", throttle_digital=1))
+    assert made.events == (GearEvent("shift_up", 2),)
+    for frame in (pressing("pause"), NEUTRAL, GAS, pressing("down"), pressing("confirm")):  # RETURN TO TRACK まで。1速に戻るが、変速の出来事ではない
+        made.step(frame)
+        assert made.events == ()
+    assert made.screen == "race" and made.session.recoveries == 1 and made.session.car.gear == 1
+    made.step(NEUTRAL)
+    assert made.events == ()
+
+
+# --- やり直し ---
+def test_flow_again_and_restart_use_the_same_start_in_a_new_world():
+    made = tap(at("select"), "right", "right", "down", "right", "down", "right", "confirm")
+    want = made.session
+    for route in (("pause", "down", "down", "confirm"), ("pause", "down", "down", "down", "confirm", "confirm")):
+        hold(made, GAS, 150)
+        old = made.session
+        assert old.tick > 100
+        tap(made, *route)
+        assert made.screen == "race" and made.session is not old and made.session.tick <= 1
+        assert (made.session.car_id, made.session.track_id, made.session.options) == (want.car_id, want.track_id, want.options) == ("shirogane", "akane_short", want.options)
+        assert made.session.options.transmission == "MT" and made.session.options.assist is False and made.session.car.auto is False
+
+
+def test_flow_again_after_a_given_start_keeps_the_given_start():
+    start = input_reference.tool_start("arashi", transmission="MT")
+    made = tap(make(start=start), "pause", "down", "down", "down", "confirm")
+    assert made.screen == "result"
+    tap(made, "confirm")
+    assert flow.StartSpec(made.session.car_id, made.session.track_id, made.session.options) == start
+
+
+# --- リザルト ---
+def test_flow_the_result_shows_the_laps_of_the_race_that_was_finished():
+    made = make(start=scripted.LAP.start, notice=NOTICES[2])
+    script = scripted.script_of(scripted.LAP)[1]
+    for tick in range(scripted.LAP.ticks):
+        made.step(script.frame_at(tick))
+    laps = made.session.laps
+    assert laps.laps == 1
+    name, view = made.view()[0]
+    assert name == "race" and (view.lap, view.best_ms, view.lap_valid) == (2, laps.best_ms, True)
+    tap(made, "pause", "down", "confirm")  # コース中央へ戻す
+    assert made.view()[0][1].lap_valid is False
+    tap(made, "pause", "down", "down", "down", "confirm")
+    ((name, view),) = made.view()
+    assert name == "result" and type(view) is ResultView
+    assert [(row.number, row.time_ms, row.valid) for row in view.laps] == [(1, laps.last_ms, True)]
+    assert (view.cursor, view.best_ms, view.recoveries, view.notice) == ("again", laps.best_ms, 1, NOTICES[2])
+    tap(made, "down")
+    assert made.view()[0][1] == dataclasses.replace(view, cursor="title")  # カーソルを動かしても、値は同じ
+
+
+def test_flow_the_result_of_a_race_without_a_lap_is_empty():
+    view = at("result").view()[0][1]
+    assert (view.laps, view.best_ms, view.recoveries) == ((), None, 0)
+
+
+# --- 表示用の値の並び ---
+def test_flow_view_lists_the_screens_from_the_bottom_up():
+    kinds = {"title": [TitleView], "select": [SelectView], "race": [RaceView], "pause": [RaceView, PauseView], "result": [ResultView]}
+    for screen, types in kinds.items():
+        views = at(screen).view()
+        assert [type(view) for _, view in views] == types and views[-1][0] == screen
+    assert [name for name, _ in at("pause").view()] == ["race", "pause"]  # ポーズは、走行の上
+
+
+# --- 開始の指定 ---
+@pytest.mark.parametrize("recipe", [scripted.WORLD, scripted.WALL, scripted.MANUAL], ids=lambda recipe: recipe.name)
+def test_flow_a_race_from_a_given_start_is_the_same_as_the_world_stepped_directly(recipe):
+    made = make(Settings(assist=False, transmission="MT", view="bumper"), start=recipe.start)  # 保存した設定は、走らせ方に混ざらない（視点だけ、設定から）
+    assert (made.screen, made.viewpoint, made.session.tick) == ("race", "bumper", 0)
+    script = scripted.script_of(recipe)[1]
+    for tick in range(recipe.ticks):
+        made.step(script.frame_at(tick))
+    assert made.held_ticks == 0 and made.session.summary() == input_reference.sim_summary(script, recipe.ticks, start=recipe.start)
+
+
+def test_flow_the_pedals_of_the_adapter_follow_the_world():
+    start = input_reference.tool_start()
+    start = dataclasses.replace(start, options=dataclasses.replace(start.options, pedals="r_stick"))
+    made = make(start=start)
+    assert made.pedals == "r_stick"
+    tap(made, "pause")
+    assert made.pedals == "r_stick"
+    tap(made, "down", "down", "down", "confirm")
+    assert made.session is None and made.pedals == "trigger"
+
+
+def test_flow_works_with_the_longest_names_of_the_test_pack():
+    # 試験用データの、いちばん長い車名（14字）まで、選べる。
+    made = tap(Flow(input_reference.load_data("extreme"), Settings(), "", None), "confirm", *["right"] * 10)
+    view = made.view()[0][1]
+    assert view.car_number == view.car_count > 4 and view.car_name == "WWWWWWWWWWWWWW"
+    tap(made, "confirm")
+    assert made.session.car_id == "wide_test_car"
+
+
+# --- 仮の表示 ---
+def test_flow_the_placeholder_is_still_the_one_screen_the_app_draws():
+    assert SCREEN_NAMES == ("placeholder",) and START_SCREEN == "placeholder"
 
 
 def test_flow_placeholder_view_holds_tick_renders_the_input_frame_the_notice_the_car_and_the_measured_times():

@@ -30,7 +30,7 @@ FULL_STEPS = [
     "tour", "export", "web-smoke",
 ]
 UI_WORDS = "canvas or screens or ui_check or fixtures or tour or digits"
-FLOW_WORDS = "camera or flow or fixtures or screens or fingerprint"
+FLOW_WORDS = "camera or flow or views or options or fixtures or screens or fingerprint"
 RENDER_WORDS = "palette or mesh or car_shape or scenery or camera or render or canvas or screens or ui_check or fixtures or tour or digits"
 INPUT_WORDS = "input_frame or input_script or input_pyxel or input_trace or controls or control_scenes or options or profile"
 VEHICLE_WORDS = "vehicle or sim or fingerprint or control_scenes"
@@ -101,13 +101,14 @@ def test_verify_screen_files_map_to_the_ui_area_and_the_checks_also_to_the_tools
 def test_verify_flow_files_map_to_the_camera_and_screen_state_area():
     assert names_of("clipping_point/cp_core/flow.py") == [FLOW]
     assert names_of("tests/test_flow.py") == [FLOW]
+    assert names_of("clipping_point/cp_core/views.py") == names_of("tests/test_views.py") == [FLOW]
     # カメラ（位置と向きの計算。段0 区切り10）も、計画の表の「カメラと画面の状態」。
     assert names_of("clipping_point/cp_core/camera.py") == [FLOW] and names_of("tests/test_camera.py") == [FLOW]
-    # 計画の表の「カメラと画面の状態」：run、screen-check。
+    # 計画の表の「カメラと画面の状態」：run、screen-check。アプリの既定で回す回（run-default）を足してある（既定を作るのが flow.py のため）。
     plan, kind, not_yet = verify.plan_for([area(FLOW)], [], focused=True)
     assert kind == "focused"
-    assert step_names(plan) == ["check", "test", "screen-check", "run"]
-    # 計画の表に無い fixtures と screens を足してある（突き合わせのテストを選ぶため。理由は AREAS の行の注）。
+    assert step_names(plan) == ["check", "test", "screen-check", "run", "run-default"]
+    # 計画の表に無い fixtures と screens（突き合わせのテスト）、options（既定の開始の指定のテスト）を足してある（理由は AREAS の行の注）。
     assert plan[1][1][-2:] == ["-k", FLOW_WORDS]
     assert not_yet == []
 
@@ -193,7 +194,7 @@ def test_verify_input_files_map_to_the_input_area_and_the_direct_read_to_the_web
     assert names_of("clipping_point/cp_app/input_web.py") == [WEB]
     assert names_of("tests/test_input_web.py") == [WEB]
     # 道具の側（台本、参照、偽のコントローラー）は、道具の分野。
-    for path in ("tools/input_script_smoke.json", "tools/input_reference.py", "tools/web/fake_gamepad.js"):
+    for path in ("tools/input_script_smoke.json", "tools/input_script_world.json", "tools/input_reference.py", "tools/web/fake_gamepad.js"):
         assert names_of(path) == [TOOLS_AREA], path
 
 

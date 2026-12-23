@@ -7,6 +7,7 @@ paths:
   - "clipping_point/cp_app/input_trace.py"
   - "tools/input_reference.py"
   - "tools/input_script_smoke.json"
+  - "tools/input_script_world.json"
   - "tools/web/fake_gamepad.js"
   - "tests/test_input_frame.py"
   - "tests/test_input_script.py"
@@ -38,7 +39,7 @@ paths:
 ## 値を読む口
 
 - ボタンの名とビットの順、量子化の並び、畳み込み：`cp_core/input_frame.py` の `BUTTONS`、`QUANTIZED_FIELDS`、`quantize()`、`fold()`
-- 台本の形：`cp_core/input_script.py` の頭の注。道具の台本は `tools/input_script_smoke.json`
+- 台本の形：`cp_core/input_script.py` の頭の注。道具の台本は2本：`tools/input_script_world.json`（世界用。ボタンは、変速の2つだけ。道具 run の既定と、指紋）、`tools/input_script_smoke.json`（10個のボタンの全部。web-smoke の `script`）
 - キーの割り当て（Pyxelの定数の名前）：`cp_app/input_pyxel.py` の表。元は、正本の操作の表
 - 直読みの警告の印：`cp_app/input_web.py` の `WARN_MARK`
 - 入力の跡の形と戻し方：`cp_app/input_trace.py` の頭の注と `expand()`
@@ -48,7 +49,7 @@ paths:
 
 ## Xを足したらYも
 
-- ボタンを足したら、`BUTTONS` の末尾、`input_pyxel.py` の `BUTTON_KEYS`、道具の台本、`tests/test_input_pyxel.py` の `ONE_KEY` に足す。
+- ボタンを足したら、`BUTTONS` の末尾、`input_pyxel.py` の `BUTTON_KEYS`、道具の台本（`input_script_smoke.json`）、`tests/test_input_pyxel.py` の `ONE_KEY` に足す。
 - 入力フレームに値を足したら、`QUANTIZED_FIELDS`、`quantize()`、台本の `VALUE_KEYS`、仮の表示、道具の台本に足す。
 - キーの割り当てを変えたら、`ONE_KEY` を直す。正本の操作の表と違えるなら、改訂案を起こす。
 - ペダルの割り当てを足したら、`PEDALS`、`read()`、`tests/test_input_pyxel.py` の `AXES_READ`（読む軸の集まり）に足す。

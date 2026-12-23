@@ -19,8 +19,13 @@
   変速の指示    ほぼ止まった状態で、ブレーキを押し続けると、後退へ入る指示（アクセルを押している間は、数えない）。後退中に、アクセルを
                 押していて、ほぼ止まっていれば、前進へ戻る指示。「押している」は、合成した値（遊び、カーブ、踏む速さの前）が線
                 （pedal_press_min）以上で、遊びの中でないこと
+                MT（車の auto が False）では、後退の出入りの指示が無いtickに、上げる、下げるの押した瞬間から、上げ下げの指示も出す。両方が同じ
+                tickなら、何もしない。後退のギア、変速中、いちばん上のギアからの上げ、1速からの下げ、下げた後の回転数が上限を超える下げは、断る
+                （断った押しは、覚えておかない）。AT では、押しても、何も変わらない
 状態（ControlState）は、世界が、車1台に1つ持つ。車を置き直すと、作り直す。後退中かは、持たない（車のギアから引く）。後退へ入る指示を、
 車が受けなかったとき（1速でない、変速中）は、条件が続いていれば、次のtickに、また出る。
+指示を、車の変速の口へ渡すのは apply_shift()。世界が、step() の後、車両モデルの前に呼ぶ。MT で、2速以上のまま止まって、後退へ入る指示が
+出たら、1段ずつ下げて、1速になってから、後退へ入れる（下げないと、後退へ入れない＝詰み）。
 値（ControlParams）は、定義データの表 assists の項目（id は DEFAULT_SET）と、走らせ方（cp_core.options の RunOptions）から、resolve() が作る。
 項目は、次の4つを持つ。
   items     調整項目（ITEMS の8つ）ごとの、画面に出す名（label）、両端の言葉（low、high）、段階1〜5の値の並び
@@ -55,8 +60,10 @@ TARGET_PAIRS = (
     ("brake_target_turning", "brake_target"), ("rear_brake_target_low", "brake_target"),
     ("drive_target_low_rear", "drive_target"), ("drive_target_low_front", "drive_target"),
 )
-# 変速の指示。世界が、車の変速の口（Car.shift_to_reverse()、Car.shift_to_forward()）へ渡す。
+# 変速の指示。apply_shift() が、車の変速の口（Car.shift_to_reverse()、shift_to_forward()、shift_up()、shift_down()）へ渡す。
 SHIFT_NONE, SHIFT_TO_REVERSE, SHIFT_TO_FORWARD = "none", "to_reverse", "to_forward"
+SHIFT_UP, SHIFT_DOWN = "up", "down"  # 上げる、下げる。MT のときだけ出る
+BUTTON_UP, BUTTON_DOWN = "shift_up", "shift_down"  # 上げる、下げるのボタンの名（cp_core.input_frame の BUTTONS）
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -147,7 +154,7 @@ class Command(NamedTuple):
     throttle: float  # アクセル（0〜1）。後退中は、後ろ向きの駆動
     brake: float  # ブレーキ（0〜1）
     rear_brake: float  # 後輪ブレーキの倍率（0〜1）。車両モデルの rear_brake_scale へ渡す
-    shift: str  # 変速の指示（SHIFT_NONE、SHIFT_TO_REVERSE、SHIFT_TO_FORWARD）
+    shift: str  # 変速の指示（SHIFT_NONE、SHIFT_TO_REVERSE、SHIFT_TO_FORWARD、SHIFT_UP、SHIFT_DOWN）
     abs_active: bool  # アシストが、ブレーキ（後輪の倍率を含む）を絞っている
     tcs_active: bool  # アシストが、アクセルを絞っている。または、横滑り防止が効いている
     counter: bool  # カウンターの緩和で、舵の上限を広げている
@@ -466,4 +473,37 @@ def step(params: ControlParams, state: ControlState, frame: InputFrame, car: Car
             shift = SHIFT_TO_REVERSE
     else:
         state.brake_hold_ticks = 0
+    if shift == SHIFT_NONE and not car.auto and not backwards:
+        shift = _manual_shift(frame, car, spec)
     return Command(state.steer, throttle, brake, rear_brake, shift, abs_active, tcs_active, counter)
+
+
+def _manual_shift(frame: InputFrame, car: Car, spec: CarSpec) -> str:
+    """MT の、上げ下げの指示。見るのは、押した瞬間だけ。前進のギアのときに呼ぶ。断る条件は、頭の注の「変速の指示」。"""
+    up, down = BUTTON_UP in frame.pressed, BUTTON_DOWN in frame.pressed
+    if up == down or car.shift_left > 0:  # どちらも押していないか、両方。または、変速中
+        return SHIFT_NONE
+    if up:
+        return SHIFT_UP if car.gear < spec.n_gears else SHIFT_NONE
+    if car.gear <= 1:
+        return SHIFT_NONE
+    forward = car.vx if car.vx >= 0.0 else -car.vx
+    rpm_after = forward * spec.rpm_per_m_s * spec.gear_total[car.gear - 1]  # 下げた後の回転数
+    return SHIFT_DOWN if rpm_after <= spec.redline_rpm else SHIFT_NONE
+
+
+def apply_shift(car: Car, shift: str) -> None:
+    """変速の指示を、車の変速の口へ渡す。世界が、step() の後、車両モデルの直前に、毎tick呼ぶ。受けるかは、車が決める。
+
+    後退へ入る指示を、2速以上のまま受けたら：AT は、車が自分で1速まで下げるのを待つ。MT は、変速中でない1 tickに1段、ここで下げる
+    （指示は、条件が続く間、毎tick出るので、1速になって変速が終わったtickに、後退へ入る）。
+    """
+    if shift == SHIFT_TO_REVERSE:
+        if not car.shift_to_reverse() and not car.auto and car.shift_left == 0:
+            car.shift_down()
+    elif shift == SHIFT_TO_FORWARD:
+        car.shift_to_forward()
+    elif shift == SHIFT_UP:
+        car.shift_up()
+    elif shift == SHIFT_DOWN:
+        car.shift_down()

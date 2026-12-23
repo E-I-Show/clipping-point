@@ -18,7 +18,7 @@
                 1 tickで ODOMETER_MAX_STEP_M を超えて変わった分は、足さない。周回の判定と順位には使わない
                 （使うのは、後退で減る「進行距離」。周回判定（laps）が、別に持つ）
   最高速        tickの終わりの速さの、いちばん大きい値
-  変速の回数    tickの前後で、ギアが変わった回数（ATの上げ下げと、後退の出入り）
+  変速の回数    tickの前後で、ギアが変わった回数（上げ下げと、後退の出入り。ATもMTも）
   壁に当たった回数  当たり始めを1回と数える（押し付けられている間は、増やさない）
   後退に入った回数  車が、後退へ入る指示を受けた回数
   照会を取り直した回数  照会が、前回の区間の近くで探し当てられず、全部を探した回数（ふつうに走っていれば0。増えるのは、退行）
@@ -35,7 +35,7 @@ from math import atan, cos, pi, sin
 from cp_core import controls, race, track, vehicle
 from cp_core.datadefs import GameData
 from cp_core.input_frame import DIGEST_START, InputFrame, fold, quantize
-from cp_core.options import RunOptions
+from cp_core.options import TRANSMISSION_AT, RunOptions
 from cp_core.rng import PURPOSES, RngSet
 
 RNG_STATE_FORMAT = "016x"  # 乱数の流れの状態（64ビットの整数）を、要約に入れる形。16桁の16進の文字列
@@ -119,10 +119,11 @@ class Sim:
         self.spec = vehicle.spec_from_entry(_entry(data, "cars", car_id, "car"))  # 車の値
         self.track = track.build_track(_entry(data, "tracks", track_id, "track"))  # コースの表
         self.control_params = controls.resolve(_entry(data, "assists", controls.DEFAULT_SET, "assist set"), options)  # 操作補正の値
-        self.options = options  # 走らせ方（アシスト、調整項目の段階、ペダルの割り当て）。要約には入れない
+        self.options = options  # 走らせ方（アシスト、調整項目の段階、ペダルの割り当て、変速の方式）。要約には入れない
         self.car_id = self.spec.car_id  # 車の id（要約の car）
         self.track_id = self.track.track_id  # コースの id（要約の track）
         self.car = vehicle.Car(self.spec)  # 車（状態を持つ）
+        self.car.auto = options.transmission == TRANSMISSION_AT  # AT か。MT なら、車は、自分では変速しない
         self.control = controls.ControlState()  # 操作補正の状態（舵角の指令、踏んでいる量、アシストの上限など）
         self.command = controls.IDLE  # 直近のtickに、車両モデルへ渡した指令（表示と、テストが読む。要約には入れない）
         self.tick = 0  # 始まってから進めたtickの数（整数）
@@ -214,7 +215,7 @@ class Sim:
     def return_to_center(self) -> None:
         """コース中央へ戻す。いまのコースに沿った距離の、中心線の上へ、コースの向きで、止めて置く。tick は進めない。
 
-        壁や路肩で動けなくなった時の口。操作（ポーズメニュー）は、段1の「仮の画面とタイムアタック、MT」の区切りでつなぐ。
+        壁や路肩で動けなくなった時の口。ポーズの RETURN TO TRACK（cp_core.flow）が呼ぶ。
         コースに沿った距離は変わらないので、進行距離も、走った距離も、変わらない。いまの周は、無効になる（ライン待ちの間は、何も変わらない）。
         """
         x, z, heading = self.track.pose_at(self.s)
@@ -236,11 +237,9 @@ class Sim:
         # --- 操作補正。入力フレームから、舵角の指令、アクセル、ブレーキ、変速の指示を作る ---
         command = controls.step(self.control_params, self.control, frame, car, spec, mu)
         self.command = command
-        if command.shift == controls.SHIFT_TO_REVERSE:
-            if car.shift_to_reverse():  # 車が受けたときだけ、後退に入った（1速でない、変速中は、受けない。指示は、次のtickにも出る）
-                self.reverse_count += 1
-        elif command.shift == controls.SHIFT_TO_FORWARD:
-            car.shift_to_forward()
+        controls.apply_shift(car, command.shift)
+        if car.gear == vehicle.REVERSE != gear_before:  # 車が受けたときだけ、後退に入った（1速でない、変速中は、受けない。指示は、次のtickにも出る）
+            self.reverse_count += 1
         # --- 車両モデル。路面と傾きは、前のtickの照会から出した値 ---
         car.step(
             command.steer, command.throttle, command.brake, mu, wheel_mu=self.wheel_mu, wheel_bump=self.wheel_bump,

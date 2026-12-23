@@ -10,10 +10,12 @@ pyxel を読み込まないモジュールだけを読む）。
   道具の走らせ方は、アナログ操作の組の、応答カーブ3つと遊びを段階1にする（台本と運転役の入力が、そのまま効くように）。ほかは、既定の段階。
 アプリの既定（開始の指定を渡さないときの、車、コース、走らせ方）も、ここに書く（app_start()）。アプリの側の値を読まない、道具の期待する値。
 アプリの世界が、期待する値で回っていることは、結果の start（世界が実際に使った値）と照らして見る（start_problem。道具 run と web-smoke）。
-道具が使う台本のファイル（運転役の台本と、壁の手順の台本は、ファイルを持たない。tools/scripted.py が、使うたびに作る）：
-  tools/input_script_smoke.json（SMOKE_SCRIPT）  入力の跡の確かめ用。合計は100 tick以内。舵、アクセル、ブレーキのアナログ値とデジタル値、
-      10個のボタンのどれも、1度は0でない値になる。アナログ値に 1.0 と -1.0 を1か所ずつ持つ（ブラウザへ渡すと整数で届く）。
-      同じボタンを、間を空けて2度押す区間を持つ。この中身は tests/test_input_script.py が見張る。
+道具が使う台本のファイル（運転役の台本と、壁とMTの手順の台本は、ファイルを持たない。tools/scripted.py が、使うたびに作る）。どちらも、合計は
+100 tick以内。舵、アクセル、ブレーキのアナログ値とデジタル値のどれも、1度は0でない値になる。アナログ値に 1.0 と -1.0 を1か所ずつ持つ
+（ブラウザへ渡すと整数で届く）。同じボタンを、間を空けて2度押す区間を持つ。この中身は tests/test_input_script.py が見張る。
+  tools/input_script_world.json（WORLD_SCRIPT）  世界用。道具 run の既定と、指紋の筋書き script_120。押すボタンは、変速の2つだけ（画面を進める
+      ボタンと、視点のボタンを含めない。世界の筋書きが、画面の操作に左右されないように）。2つを同時に押す区間が、合わせて20 tick以上ある。
+  tools/input_script_smoke.json（SMOKE_SCRIPT）  入力の跡の確かめ用。10個のボタンの全部を押す。web-smoke の筋書き script が使う。
 デスクトップ版とブラウザ版の突き合わせ（summary_differences）も、ここに置く。項目ごとの比べ方は、世界（cp_core/sim.py の
 summary_compare()）から引く。比べ方の表に無い項目が、要約にあれば ValueError（道具は、2にする。見ずに通さない）。
 """
@@ -31,10 +33,11 @@ from cp_app import data_files  # noqa: E402 - pyxel を読み込まないモジ�
 from cp_core import controls, input_script  # noqa: E402
 from cp_core import sim as world  # noqa: E402
 from cp_core.input_frame import DIGEST_START, NEUTRAL, fold, quantize  # noqa: E402
-from cp_core.options import LEVEL_MIN, PEDALS_TRIGGER, RunOptions, StartSpec  # noqa: E402
+from cp_core.options import LEVEL_MIN, PEDALS_TRIGGER, TRANSMISSION_AT, RunOptions, StartSpec  # noqa: E402
 from cp_core.sim import Sim  # noqa: E402
 
-SMOKE_SCRIPT = TOOLS / "input_script_smoke.json"  # 道具が使う台本（入力の跡の確かめ用）
+SMOKE_SCRIPT = TOOLS / "input_script_smoke.json"  # 入力の跡の確かめ用の台本（10個のボタンの全部）
+WORLD_SCRIPT = TOOLS / "input_script_world.json"  # 世界用の台本（ボタンは、変速の2つだけ）
 # 道具の、車とコースの id の既定。道具が世界を作るときは、ここから引く。
 CAR_ID = "kazane"
 TRACK_ID = "test_loop"
@@ -50,20 +53,21 @@ PRESET_DIGITAL = (4, 3, 4, 3, 3, 3, 3, 3)
 STRAIGHT_ITEMS = ("steer_curve", "throttle_curve", "brake_curve", "dead_zone")
 
 
-def tool_options(assist: bool = True) -> RunOptions:
-    """道具（指紋、参照、煙テスト、テスト）が世界を回すときの、走らせ方。"""
+def tool_options(assist: bool = True, transmission: str = TRANSMISSION_AT) -> RunOptions:
+    """道具（指紋、参照、煙テスト、テスト）が世界を回すときの、走らせ方。変速は、既定では AT（MT は、MT の手順と、MT の場面のテストだけ）。"""
     analog = tuple(LEVEL_MIN if name in STRAIGHT_ITEMS else level for name, level in zip(controls.ITEMS, PRESET_ANALOG, strict=True))
-    return RunOptions(assist=assist, analog_levels=analog, digital_levels=PRESET_DIGITAL, pedals=PEDALS_TRIGGER)
+    return RunOptions(assist=assist, analog_levels=analog, digital_levels=PRESET_DIGITAL, pedals=PEDALS_TRIGGER, transmission=transmission)
 
 
-def tool_start(car_id: str = CAR_ID, track_id: str = TRACK_ID) -> StartSpec:
+def tool_start(car_id: str = CAR_ID, track_id: str = TRACK_ID, transmission: str = TRANSMISSION_AT) -> StartSpec:
     """道具が、検証の口からアプリへ渡す、開始の指定。"""
-    return StartSpec(car_id, track_id, tool_options())
+    return StartSpec(car_id, track_id, tool_options(transmission=transmission))
 
 
 def app_start() -> StartSpec:
-    """開始の指定を渡さないときに、アプリが使うはずの値（アプリの既定。設定が、まだ保存されていないので、アシストはON）。"""
-    return StartSpec(APP_CAR_ID, APP_TRACK_ID, RunOptions(assist=True, analog_levels=PRESET_ANALOG, digital_levels=PRESET_DIGITAL, pedals=PEDALS_TRIGGER))
+    """開始の指定を渡さないときに、アプリが使うはずの値（アプリの既定。設定が、まだ保存されていないので、アシストはON、変速は AT）。"""
+    options = RunOptions(assist=True, analog_levels=PRESET_ANALOG, digital_levels=PRESET_DIGITAL, pedals=PEDALS_TRIGGER, transmission=TRANSMISSION_AT)
+    return StartSpec(APP_CAR_ID, APP_TRACK_ID, options)
 
 
 def load_script(path) -> tuple:

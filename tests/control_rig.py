@@ -29,6 +29,7 @@ import input_reference  # noqa: E402
 from cp_app import data_files  # noqa: E402
 from cp_core import controls, vehicle  # noqa: E402
 from cp_core.input_frame import NEUTRAL, InputFrame  # noqa: E402
+from cp_core.options import TRANSMISSION_AT, TRANSMISSION_MT  # noqa: E402
 from cp_core.vehicle import DT, GRAVITY, REVERSE, Car  # noqa: E402
 
 CAR_IDS = ("kazane", "tsubame", "shirogane", "arashi")
@@ -38,6 +39,9 @@ SEEN_DEG = 8.0  # 滑り角が、これを超えたら、人が滑りに気づ�
 ON = input_reference.tool_options()  # 道具の走らせ方。アシストON
 OFF = input_reference.tool_options(assist=False)
 APP = input_reference.app_start().options  # アプリの既定の走らせ方（人が触る段階）。アシストON
+# 同じ走らせ方の、MT。場面1〜3は、始めのギア（その速さで AT が選ぶ段）のまま回す。場面13、14、16は、下げられるtickに、必ず下げる（hard()）。
+MANUAL_ON, MANUAL_OFF, MANUAL_APP = (dataclasses.replace(options, transmission=TRANSMISSION_MT) for options in (ON, OFF, APP))
+DOWN_BUTTON = frozenset({controls.BUTTON_DOWN})
 GRAVEL = {"mu": 0.45, "roll_extra": 0.1, "bump": 0.5}  # 路面の種類の値（実物のコースのファイルと同じ。tests/test_control_scenes.py が照らす）
 GRASS = {"mu": 0.55, "roll_extra": 0.03, "bump": 0.3}
 KERB = {"mu": 0.92, "roll_extra": 0.0, "bump": 0.5}
@@ -125,19 +129,17 @@ class Rig:
         self.straight = self.params.analog_curve_k == self.params.throttle_curve_k == self.params.brake_curve_k == 0.0  # 逆算は、曲線が直線の前提
         if circle is None:
             self.car = Car(self.spec)
-            self.car.reset(0.0, 0.0, 0.0, kmh / KMH)
+            self.car.reset(0.0, 0.0, 0.0, kmh / KMH)  # ギアは、MT でも、その速さで AT が選ぶ段
         else:  # 円に乗った車を引き継ぐ。操作補正の状態は、車の今の値から始める
             self.car = circle.car
             self.state.steer, self.state.throttle, self.state.throttle_sent = circle.steer, circle.throttle, circle.throttle
+        self.car.auto = options.transmission == TRANSMISSION_AT  # 世界と同じ
 
     def step(self, frame: InputFrame, wheel_mu=None, wheel_bump=None, mu: float = 1.0, roll_extra: float = 0.0) -> controls.Command:
         """1 tick 進める。wheel_mu を渡せば、操作補正と、ヨーレートの目標には、4輪の平均を渡す（世界と同じ）。"""
         car, mean = self.car, mu if wheel_mu is None else sum(wheel_mu) / 4.0
         command = controls.step(self.params, self.state, frame, car, self.spec, mean)
-        if command.shift == controls.SHIFT_TO_REVERSE:
-            car.shift_to_reverse()
-        elif command.shift == controls.SHIFT_TO_FORWARD:
-            car.shift_to_forward()
+        controls.apply_shift(car, command.shift)
         car.step(command.steer, command.throttle, command.brake, mean, wheel_mu=wheel_mu, wheel_bump=wheel_bump, roll_extra=roll_extra, rear_brake_scale=command.rear_brake)
         self.command = command
         return command
@@ -413,36 +415,48 @@ class Hard(NamedTuple):
     seconds: float  # 回した秒数
     turned: float  # 向きの変わった量の最大（度）
     helped: int  # アクセルを絞ったか、横滑り防止が効いたtickの数
+    downs: tuple  # 下げた変速の、下げた後の回転数（上限に対する割合）の並び
 
 
-def hard(car_id: str, kmh: float, plan, values=None, wheel_mu=None, down_to_kmh: float = 0.0, limit_s: float = 12.0) -> Hard:
-    """時速 kmh の直進から、入力 plan(秒) -> InputFrame で走らせる。止まるか（時速2 km未満）、down_to_kmh まで落ちるか、limit_s 秒まで。"""
-    rig = Rig(car_id, APP, kmh, values=values)
+def hard(
+    car_id: str, kmh: float, plan, values=None, wheel_mu=None, down_to_kmh: float = 0.0, limit_s: float = 12.0, options=APP,
+) -> Hard:
+    """時速 kmh の直進から、入力 plan(秒) -> InputFrame で走らせる。止まるか（時速2 km未満）、down_to_kmh まで落ちるか、limit_s 秒まで。
+
+    options が MT なら、毎tick、下げるの押した瞬間を足す（操作補正が、断らないtickに、必ず下がる。人が押せる、いちばん早い下げ方）。
+    """
+    rig = Rig(car_id, options, kmh, values=values)
+    manual, downs = options.transmission == TRANSMISSION_MT, []
     peak = turned = heading = 0.0
     helped = tick = 0
     for tick in range(round(limit_s / DT)):
-        helped += rig.step(plan(tick * DT), wheel_mu=wheel_mu).tcs_active
+        frame, gear, forward = plan(tick * DT), rig.car.gear, abs(rig.car.vx)
+        helped += rig.step(dataclasses.replace(frame, held=DOWN_BUTTON, pressed=DOWN_BUTTON) if manual else frame, wheel_mu=wheel_mu).tcs_active
+        if 0 < rig.car.gear < gear:
+            downs.append(forward * rig.spec.rpm_per_m_s * rig.spec.gear_total[rig.car.gear] / rig.spec.redline_rpm)
         if rig.car.speed * KMH <= max(down_to_kmh, 2.0):
             break
         heading += math.degrees(rig.car.yaw_rate) * DT
         peak, turned = max(peak, abs(slip_deg(rig.car))), max(turned, abs(heading))
         if peak > SPIN_DEG:
             break
-    return Hard(peak, rig.car.speed * KMH, (tick + 1) * DT, turned, helped)
+    return Hard(peak, rig.car.speed * KMH, (tick + 1) * DT, turned, helped, tuple(downs))
 
 
-def braking_and_steering(car_id: str, kmh: float, by_key: bool = False, way: int = 1, values=None) -> Hard:
+def braking_and_steering(car_id: str, kmh: float, by_key: bool = False, way: int = 1, values=None, options=APP) -> Hard:
     """場面13：全力ブレーキ。0.3秒後から、舵いっぱいを0.6秒、戻す。止まるまで。"""
     def plan(t: float) -> InputFrame:
         steer = way if 0.3 <= t < 0.9 else 0
         return InputFrame(steer_digital=steer, brake_digital=1) if by_key else InputFrame(steer_analog=float(steer), brake_analog=1.0)
 
-    return hard(car_id, kmh, plan, values)
+    return hard(car_id, kmh, plan, values, options=options)
 
 
-def light_braking_and_steering(car_id: str, kmh: float, way: int = 1, values=None) -> Hard:
+def light_braking_and_steering(car_id: str, kmh: float, way: int = 1, values=None, options=APP) -> Hard:
     """場面14：ブレーキ0.3のまま。0.3秒後から、舵いっぱい。時速25 kmより速い間だけ。"""
-    return hard(car_id, kmh, lambda t: InputFrame(steer_analog=float(way) if t >= 0.3 else 0.0, brake_analog=0.3), values, down_to_kmh=SLOW_KMH)
+    return hard(
+        car_id, kmh, lambda t: InputFrame(steer_analog=float(way) if t >= 0.3 else 0.0, brake_analog=0.3), values, down_to_kmh=SLOW_KMH, options=options,
+    )
 
 
 def one_rear_wheel_on_grass(car_id: str, kmh: float, braking: bool, values=None) -> Hard:
@@ -453,13 +467,13 @@ def one_rear_wheel_on_grass(car_id: str, kmh: float, braking: bool, values=None)
     return hard(car_id, kmh, plan, values, LEFT_REAR_ON_GRASS, limit_s=6.0)
 
 
-def letting_the_brake_go(car_id: str, kmh: float, by_key: bool = False, way: int = 1, values=None) -> Hard:
+def letting_the_brake_go(car_id: str, kmh: float, by_key: bool = False, way: int = 1, values=None, options=APP) -> Hard:
     """場面16：全力ブレーキを1秒で離す。舵は、0.3秒後から、いっぱいのまま。時速25 kmより速い間だけ、6秒まで。"""
     def plan(t: float) -> InputFrame:
         steer, brake = way if t >= 0.3 else 0, 1 if t < 1.0 else 0
         return InputFrame(steer_digital=steer, brake_digital=brake) if by_key else InputFrame(steer_analog=float(steer), brake_analog=float(brake))
 
-    return hard(car_id, kmh, plan, values, down_to_kmh=SLOW_KMH, limit_s=6.0)
+    return hard(car_id, kmh, plan, values, down_to_kmh=SLOW_KMH, limit_s=6.0, options=options)
 
 
 # --- 場面17：無作為の、雑な操作 ---
@@ -594,6 +608,24 @@ HARD_SCENES = (  # (場面の番号, 名, 走らせ方(車, 時速, 値) -> Hard
     (16, "ブレーキを1秒で離す、キー", lambda car_id, kmh, values: letting_the_brake_go(car_id, kmh, True, 1, values)),
 )
 HARD_KMH = (80, 110, 140, 170)
+MANUAL_SCENES = (  # MT でも回す場面。(場面の番号, 操作, 走らせ方(車, 時速, 向き, 走らせ方の指定) -> Hard)
+    (13, "stick", lambda car_id, kmh, way, options: braking_and_steering(car_id, kmh, False, way, options=options)),
+    (13, "key", lambda car_id, kmh, way, options: braking_and_steering(car_id, kmh, True, way, options=options)),
+    (14, "stick", lambda car_id, kmh, way, options: light_braking_and_steering(car_id, kmh, way, options=options)),
+    (16, "stick", lambda car_id, kmh, way, options: letting_the_brake_go(car_id, kmh, False, way, options=options)),
+    (16, "key", lambda car_id, kmh, way, options: letting_the_brake_go(car_id, kmh, True, way, options=options)),
+)
+
+
+def manual_table() -> None:
+    """場面13、14、16の、最大の滑り角。AT と、MT（下げられるtickに、必ず下げる）。"""
+    for number, name, play in MANUAL_SCENES:
+        for car_id in CAR_IDS:
+            peaks = [(play(car_id, kmh, 1, APP).peak, play(car_id, kmh, 1, MANUAL_APP)) for kmh in HARD_KMH]
+            print(
+                f"{number} {name:5s} {car_id:9s} 時速80、110、140、170（AT → MT。括弧は、下げた直後の回転数の最大。上限に対する割合）："
+                + "  ".join(f"{plain:4.1f} → {run.peak:4.1f}（{max(run.downs):.2f}）" for plain, run in peaks), flush=True,
+            )
 
 
 def hard_table() -> None:
@@ -651,6 +683,7 @@ def main() -> None:
         print(f"制動しながら舵 {car_id:9s} ON {steer_while_braking(car_id, ON)}  OFF {steer_while_braking(car_id, OFF)}")
         print(f"出口 {car_id:9s} LSD 0.10、0.40、0.80：" + "  ".join(f"{corner_exit_gain(car_id, lock)}" for lock in (0.10, 0.40, 0.80)))
     hard_table()
+    manual_table()
     counter_table()
 
 

@@ -500,7 +500,7 @@ def test_screens_app_shows_the_input_frame_it_gave_to_the_world():
     assert len(views) == 1
     frame_args = [*views[0].args[2:3], *(keyword.value for keyword in views[0].keywords if keyword.arg == "frame")]
     assert len(frame_args) == 1 and is_self_attribute(frame_args[0], "frame")
-    # (3) render() が、画面の登録を、画面の状態のいまの画面の名で引き、(2) の表示用の値を渡して描いていること。
+    # (3) render() が、画面の登録を、いま描く画面の名（cp_core.flow の START_SCREEN）で引き、(2) の表示用の値を渡して描いていること。
     draws = [
         call
         for call in ast.walk(render)
@@ -509,7 +509,7 @@ def test_screens_app_shows_the_input_frame_it_gave_to_the_world():
     ]
     assert len(draws) == 1 and len(draws[0].args) == 2 and not draws[0].keywords
     name = draws[0].func.slice
-    assert isinstance(name, ast.Attribute) and name.attr == "screen" and is_self_attribute(name.value, "flow")
+    assert isinstance(name, ast.Name) and name.id == "START_SCREEN"
     view_arg = draws[0].args[1]
     assert isinstance(view_arg, ast.Name)
     bound = assigned_once(render, view_arg.id)

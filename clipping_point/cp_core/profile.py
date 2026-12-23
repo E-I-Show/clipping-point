@@ -28,6 +28,7 @@
 import json
 from dataclasses import dataclass, fields
 
+from cp_core.options import TRANSMISSIONS  # 変速の、選べる値（走らせ方と、同じ組）
 from cp_core.storage import (
     NOTICE_BACKEND_UNREADABLE,
     NOTICE_NEWER_VERSION,
@@ -48,7 +49,6 @@ SELFCHECK_NAMESPACE = "selfcheck"  # 検証の口で、保存の往復を回す�
 # 仮の値：設定の項目、範囲、既定値は、設計の「保存するもの」の表から置いた（音量は0〜10の11段階で、既定は真ん中）。
 # 音量の既定は段1の「走行音」の区切り、ほかは設定の画面を作る「操作設定」の区切りで合わせる。既定値を定義データへ移すかも、その区切りで決める。
 VOLUME_MIN, VOLUME_MAX = 0, 10
-TRANSMISSIONS = ("AT", "MT")
 VIEWS = ("chase", "bumper")  # 視点。後方追従と、バンパー
 
 

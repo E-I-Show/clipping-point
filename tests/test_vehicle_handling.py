@@ -8,7 +8,7 @@
   (b2) (b1) と同じに離し、同時に、一定の踏み量でブレーキ。後輪ブレーキの倍率は0。踏み量は、前の2輪の制動の使用率が、どのtickでも1を超えない、いちばん大きい値
   (c)  半径30 m・0.75 G の円から、舵はその円の舵角のまま、アクセルを踏んで、2.5秒。スピンは、滑り角が25度を超えること
 グラベルからの脱出は、世界（cp_core.sim）で、アシストONとOFFの両方で回す（ONは、アクセルを絞るので、出られなくなることがある）。アカネ・ショートの、T1の外側の
-グラベルの中央（手前の平らな所と、円弧の中）と、T4の手前の、バンクが変わる帯と、壁ぎわ。
+グラベルの中央（手前の平らな所と、円弧の中）と、T4の手前の、バンクが変わる帯と、壁ぎわ。壁ぎわは、MT で、2〜5速のまま止まった所からも。
 円に乗せる運転は、tests/control_rig.py（操作補正の場面のテストと、同じもの）。
 ここが落ちたら：車の値を変えて、限界で後ろが先に逃げる車になった（人の実機でのご意見「すぐスピンする」に戻る）か、抵抗が駆動に勝つ車になった（詰み）。
 """
@@ -198,20 +198,24 @@ def out_of_the_gravel_with_the_keys(sim: Sim, pose: tuple, limit_s: float = 15.0
 WALL_POSES = ((290.0, "L", (90, 270, 315)), (1175.0, "R", (90, 270, 135)), (646.0, "R", (90, 270, 225)), (655.0, "L", (90, 270)))  # (s, 側, コースの向きから回す度)
 
 
+def pose_at_the_wall(sim: Sim, s: float, side: str, turn: int) -> tuple:
+    """壁に、ちょうど触れない位置の (x, z, 向き)。コースの向きから、turn 度だけ回す。"""
+    course, made, angle = sim.track, sim.spec, math.radians(turn)
+    room = made.half_length * abs(math.sin(angle)) + made.half_width * abs(math.cos(angle)) + 0.15
+    x, z, heading = course.pose_at(s, (course.side_at(s, side)[2] - room) * (1.0 if side == "L" else -1.0))
+    return x, z, heading + angle
+
+
 def escapes_from_the_wall(car_id: str, options) -> tuple:
     """壁ぎわの、WALL_POSES の全部から、キーの踏みっぱなしで抜ける。返すのは ({(s, 側, 回す度): 秒数}, グラベルの上から始まった数)。"""
     sim = Sim(0, game_data(), car_id, "akane_short", options)
-    course, made = sim.track, sim.spec
     times, on_gravel = {}, 0
     for s, side, turns in WALL_POSES:
         for turn in turns:
-            angle = math.radians(turn)
-            room = made.half_length * abs(math.sin(angle)) + made.half_width * abs(math.cos(angle)) + 0.15  # 壁に、ちょうど触れない位置
-            lateral = (course.side_at(s, side)[2] - room) * (1.0 if side == "L" else -1.0)
-            x, z, heading = course.pose_at(s, lateral)
-            sim.place_car(x, z, heading + angle)
+            pose = pose_at_the_wall(sim, s, side, turn)
+            sim.place_car(*pose)
             on_gravel += sim.surface == "gravel"
-            times[(s, side, turn)] = out_of_the_gravel_with_the_keys(sim, (x, z, heading + angle))
+            times[(s, side, turn)] = out_of_the_gravel_with_the_keys(sim, pose)
     return times, on_gravel
 
 
@@ -224,3 +228,51 @@ def test_handling_every_car_leaves_the_gravel_with_the_keys_even_when_it_faces_t
     times, on_gravel = escapes_from_the_wall(car_id, options)
     assert len(times) == 11 and max(times.values()) <= 15.0, times
     assert on_gravel == 8  # T4の出口の右のほかは、グラベルの上から始まっている
+
+
+# --- MT：高いギアのまま止まった所からの脱出（詰みの確かめ） ---
+# WALL_POSES を、出る道で分ける。尾を壁へ向けた所は、下げて、前へ。鼻先を壁へ向けた所（と、斜めに尾が空いた所）は、後退で。
+TAIL_TO_THE_WALL = ((290.0, "L", 270), (290.0, "L", 315), (1175.0, "R", 90), (1175.0, "R", 135), (646.0, "R", 90), (655.0, "L", 270))
+NOSE_TO_THE_WALL = ((290.0, "L", 90), (1175.0, "R", 270), (646.0, "R", 270), (646.0, "R", 225), (655.0, "L", 90))
+UP, DOWN = frozenset({controls.BUTTON_UP}), frozenset({controls.BUTTON_DOWN})
+
+
+def escape_with_the_manual(sim: Sim, pose: tuple, gear: int, forward: bool, limit_s: float = 15.0) -> tuple:
+    """MT の車を置いて、gear 速まで上げてから、キーだけで抜ける。返すのは (秒数（抜けられなければ、無限大）, 通ったギアの並び)。
+
+    前へは、下げるを押し続けながら（受けられるtickに、必ず下がる）、アクセル。後ろへは、ブレーキだけ（後退へ入るまでの、約0.5秒と、世界が下げる間も含む）。
+    舵は、始めの向きから3度ずれたら、戻すほうへ押す（切ったままだと、アシストOFFの後輪駆動が、その場で回り続けることがある）。
+    """
+    sim.place_car(*pose)
+    while sim.car.gear < gear or sim.car.shift_left > 0:
+        sim.step(InputFrame(held=UP, pressed=UP) if sim.car.gear < gear else InputFrame())
+    x, z, gears = sim.car.x, sim.car.z, [sim.car.gear]
+    for tick in range(round(limit_s / DT)):
+        off = math.degrees(math.remainder(pose[2] - sim.car.heading, 2.0 * math.pi)) * (-1.0 if sim.car.gear == REVERSE else 1.0)
+        steer = 0 if abs(off) < 3.0 else 1 if off > 0.0 else -1
+        sim.step(InputFrame(steer_digital=steer, throttle_digital=1, held=DOWN, pressed=DOWN) if forward else InputFrame(steer_digital=steer, brake_digital=1))
+        if sim.car.gear != gears[-1]:
+            gears.append(sim.car.gear)
+        if math.hypot(sim.car.x - x, sim.car.z - z) >= 10.0 or sim.surface in ("asphalt", "kerb"):
+            return (tick + 1) * DT, gears
+    return math.inf, gears
+
+
+@pytest.mark.parametrize("options", [control_rig.MANUAL_ON, control_rig.MANUAL_OFF], ids=["assist_on", "assist_off"])
+@pytest.mark.parametrize("car_id", CAR_IDS)
+def test_handling_every_car_leaves_the_gravel_from_any_gear_with_the_manual(options, car_id):
+    # 2〜5速のまま、グラベルの壁ぎわで止まった車。下げれば前へ、ブレーキを踏み続ければ後ろへ、抜けられる。実測は、前へ 5.9秒まで、後ろへ 6.4秒まで。
+    sim = Sim(0, game_data(), car_id, "akane_short", options)
+    assert sorted(TAIL_TO_THE_WALL + NOSE_TO_THE_WALL) == sorted((s, side, turn) for s, side, turns in WALL_POSES for turn in turns)
+    for gear in (2, 3, 4, 5):
+        down_to_first = list(range(gear, 0, -1))
+        for place in TAIL_TO_THE_WALL:
+            seconds, gears = escape_with_the_manual(sim, pose_at_the_wall(sim, *place), gear, True)
+            assert seconds <= 15.0 and gears[:gear] == down_to_first, (place, gear, seconds, gears)
+        for place in NOSE_TO_THE_WALL:
+            seconds, gears = escape_with_the_manual(sim, pose_at_the_wall(sim, *place), gear, False)
+            assert seconds <= 15.0 and gears == [*down_to_first, REVERSE], (place, gear, seconds, gears)
+        # T4の手前の、前へは登れないことがある所（割り切り。上の、バンクが変わる所のテスト）。後退だけを見る。
+        _, grass, wall = sim.track.side_at(584.0, "L")
+        seconds, gears = escape_with_the_manual(sim, sim.track.pose_at(584.0, 0.5 * (grass + wall)), gear, False)
+        assert seconds <= 15.0 and gears == [*down_to_first, REVERSE], (gear, seconds, gears)

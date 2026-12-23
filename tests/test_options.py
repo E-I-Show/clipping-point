@@ -1,7 +1,6 @@
 """走らせ方と、開始の指定（cp_core.options）のテスト。道具の走らせ方と、アプリの既定も、ここで見る。pyxel は読み込まない。
 
-アプリの既定（cp_app/app.py の default_start()）は、app.py が pyxel を読み込むので、そのまま import しない。ソースから、その関数と、関数が使う
-定数と、cp_core の import の行だけを取り出して、実物のコードのまま動かす（app_functions）。
+アプリの既定は、cp_core/flow.py の default_start()。
 開始の指定が、検証の口から世界まで届くことは、道具 run（確かめ sim_ids）と web-smoke が見る。ここでは、道具では見えない配線を、ソースで見る。
 """
 import ast
@@ -11,20 +10,24 @@ import json
 import pytest
 
 import input_reference
-from cp_core import controls, options
-from cp_core.options import PEDALS, RunOptions, StartSpec, start_from_value
+from cp_core import controls, options, profile
+from cp_core.flow import CAR_ID, TRACK_ID, WORLD_SEED, default_start
+from cp_core.options import PEDALS, TRANSMISSIONS, RunOptions, StartSpec, start_from_value
 from cp_core.profile import Settings
 from test_screens import APP_PY, app_method, assigned_once
 
 ANALOG, DIGITAL = (1, 2, 3, 4, 5, 1, 2, 3), (5, 4, 3, 2, 1, 5, 4, 3)
-OPTIONS = RunOptions(assist=False, analog_levels=ANALOG, digital_levels=DIGITAL, pedals="r_stick")
+OPTIONS = RunOptions(assist=False, analog_levels=ANALOG, digital_levels=DIGITAL, pedals="r_stick", transmission="MT")
 START = StartSpec("shirogane", "akane_short", OPTIONS)
-VALUE = {"car": "shirogane", "track": "akane_short", "options": {"assist": False, "analog": list(ANALOG), "digital": list(DIGITAL), "pedals": "r_stick"}}
+VALUE = {
+    "car": "shirogane", "track": "akane_short",
+    "options": {"assist": False, "analog": list(ANALOG), "digital": list(DIGITAL), "pedals": "r_stick", "transmission": "MT"},
+}
 
 
 # --- 走らせ方 ---
 def test_options_have_no_defaults_and_cannot_be_changed():
-    assert [field.name for field in dataclasses.fields(RunOptions)] == ["assist", "analog_levels", "digital_levels", "pedals"]
+    assert [field.name for field in dataclasses.fields(RunOptions)] == ["assist", "analog_levels", "digital_levels", "pedals", "transmission"]
     assert all(field.default is field.default_factory is dataclasses.MISSING for field in (*dataclasses.fields(RunOptions), *dataclasses.fields(StartSpec)))
     with pytest.raises(TypeError):
         RunOptions()  # 黙って、既定で走らない
@@ -34,6 +37,8 @@ def test_options_have_no_defaults_and_cannot_be_changed():
         OPTIONS.assist = True
     assert PEDALS == ("trigger", "button", "r_stick") == (options.PEDALS_TRIGGER, options.PEDALS_BUTTON, options.PEDALS_R_STICK)
     assert (options.LEVEL_MIN, options.LEVEL_MAX, options.LEVEL_COUNT) == (1, 5, len(controls.ITEMS))
+    # 変速の方式の名の組は、設定（保存する項目）と同じ1つ。
+    assert TRANSMISSIONS == ("AT", "MT") == (options.TRANSMISSION_AT, options.TRANSMISSION_MT) and profile.TRANSMISSIONS is TRANSMISSIONS
 
 
 @pytest.mark.parametrize("changes, word", [
@@ -43,6 +48,7 @@ def test_options_have_no_defaults_and_cannot_be_changed():
     ({"analog_levels": (0, *ANALOG[1:])}, "analog_levels"), ({"digital_levels": (*DIGITAL[:7], 6)}, "digital_levels"),
     ({"analog_levels": (True, *ANALOG[1:])}, "analog_levels"), ({"digital_levels": (3.0, *DIGITAL[1:])}, "digital_levels"), ({"digital_levels": ("3", *DIGITAL[1:])}, "digital_levels"),
     ({"pedals": "TRIGGER"}, "pedals"), ({"pedals": ""}, "pedals"), ({"pedals": None}, "pedals"), ({"pedals": ["trigger"]}, "pedals"),
+    ({"transmission": "mt"}, "transmission"), ({"transmission": ""}, "transmission"), ({"transmission": None}, "transmission"), ({"transmission": True}, "transmission"),
 ])
 def test_options_wrong_values_are_value_errors_that_name_the_field(changes, word):
     with pytest.raises(ValueError, match=word):
@@ -64,7 +70,10 @@ def test_options_start_goes_to_a_json_value_and_back():
     ({**VALUE, "seed": 0}, "seed"), ({key: VALUE[key] for key in ("car", "track")}, "options"), ({key: VALUE[key] for key in ("car", "options")}, "track"),
     ({**VALUE, "car": None}, "car"), ({**VALUE, "car": ""}, "car"), ({**VALUE, "track": 3}, "track"),
     ({**VALUE, "options": None}, "options"), ({**VALUE, "options": [1]}, "options"),
-    ({**VALUE, "options": {**VALUE["options"], "transmission": "AT"}}, "transmission"),  # 知らない鍵
+    ({**VALUE, "options": {**VALUE["options"], "setup": [3]}}, "setup"),  # 知らない鍵
+    ({**VALUE, "screen": "title"}, "screen"), ({**VALUE, "options": {**VALUE["options"], "view": "chase"}}, "view"),  # 画面の名と視点は、入れない
+    ({**VALUE, "options": {key: value for key, value in VALUE["options"].items() if key != "transmission"}}, "transmission"),
+    ({**VALUE, "options": {**VALUE["options"], "transmission": "CVT"}}, "transmission"),
     ({**VALUE, "options": {key: value for key, value in VALUE["options"].items() if key != "assist"}}, "assist"),
     ({**VALUE, "options": {key: value for key, value in VALUE["options"].items() if key != "digital"}}, "digital"),
     ({**VALUE, "options": {**VALUE["options"], "analog": [3] * 7}}, "analog"),
@@ -100,36 +109,37 @@ def test_options_of_the_tools_are_the_presets_with_the_curves_and_the_dead_zone_
     straight = {"steer_curve", "throttle_curve", "brake_curve", "dead_zone"}
     assert dict(zip(controls.ITEMS, made.analog_levels)) == {name: 1 if name in straight else level for name, level in zip(controls.ITEMS, analog)}
     assert made.digital_levels == digital  # デジタルの STEER CURVE は、押し始めの速さなので、段階1にしない
-    assert (made.assist, made.pedals) == (True, "trigger") and input_reference.tool_options(assist=False) == dataclasses.replace(made, assist=False)
+    assert (made.assist, made.pedals, made.transmission) == (True, "trigger", "AT")
+    assert input_reference.tool_options(assist=False) == dataclasses.replace(made, assist=False)
     assert input_reference.tool_start() == StartSpec("kazane", "test_loop", made)
+    manual = dataclasses.replace(made, transmission="MT")  # MT は、頼んだときだけ
+    assert input_reference.tool_options(transmission="MT") == manual and input_reference.tool_start(transmission="MT") == StartSpec("kazane", "test_loop", manual)
     # アプリの既定と、違う走らせ方（渡した走らせ方を捨てて、既定で走ると、道具 run の sim_ids が落ちる）。
     assert made != input_reference.app_start().options
 
 
-# --- アプリの既定と、配線（app.py のソースを読む） ---
-def app_functions(*names) -> dict:
-    """app.py の、名を挙げた関数を、実物のコードのまま、取り出して返す。一緒に取り出すのは、頭の定数と、cp_core の import の行だけ。"""
-    tree = ast.parse(APP_PY.read_text(encoding="utf-8"))
-    kept = [
-        node for node in tree.body
-        if (isinstance(node, ast.ImportFrom) and (node.module or "").startswith("cp_core"))
-        or (isinstance(node, ast.Assign) and isinstance(node.value, ast.Constant))
-        or (isinstance(node, ast.FunctionDef) and node.name in names)
-    ]
-    space = {}
-    exec(compile(ast.Module(kept, []), str(APP_PY), "exec"), space)  # noqa: S102 - 自分のリポジトリの、アプリのソース
-    return space
-
-
+# --- アプリの既定（cp_core/flow.py）と、配線（app.py のソースを読む） ---
+@pytest.mark.parametrize("transmission", ["AT", "MT"])
 @pytest.mark.parametrize("assist", [True, False])
-def test_options_app_default_start_comes_from_the_constants_the_saved_assist_and_the_presets(assist):
-    made = app_functions("default_start")["default_start"](input_reference.load_data(), Settings(assist=assist))
-    assert (made.car, made.track) == ("kazane", "akane_short") and made.options.assist is assist  # コースは、道具の既定（test_loop）と違う
+def test_options_app_default_start_comes_from_the_constants_the_saved_settings_and_the_presets(assist, transmission):
+    made = default_start(input_reference.load_data(), Settings(assist=assist, transmission=transmission))
+    assert (made.car, made.track) == ("kazane", "akane_short") == (CAR_ID, TRACK_ID)  # コースは、道具の既定（test_loop）と違う
+    assert made.options.assist is assist and made.options.transmission == transmission
     # アナログの組と、デジタルの組を、取り違えない。
     assert (made.options.analog_levels, made.options.digital_levels) == shipped_presets() == ((3, 3, 3, 3, 2, 2, 3, 3), (4, 3, 4, 3, 3, 3, 3, 3))
-    assert made.options.pedals == "trigger"
-    # 道具の側に書いた、アプリの既定（設定が保存されていないので、アシストはON）と同じ。
-    assert made == dataclasses.replace(input_reference.app_start(), options=dataclasses.replace(input_reference.app_start().options, assist=assist))
+    assert made.options.pedals == "trigger" and WORLD_SEED == 0
+    # 道具の側に書いた、アプリの既定（設定が保存されていないので、アシストはON、変速は AT）と同じ。
+    want = dataclasses.replace(input_reference.app_start().options, assist=assist, transmission=transmission)
+    assert made == dataclasses.replace(input_reference.app_start(), options=want) and default_start(input_reference.load_data(), Settings()) == input_reference.app_start()
+
+
+def test_options_app_takes_the_default_start_and_the_seed_from_the_flow():
+    # 守りのテスト。既定の車、コース、世界の種を、app.py に、別に書かない（画面の状態が作る世界と、食い違う）。
+    tree = ast.parse(APP_PY.read_text(encoding="utf-8"))
+    imported = {alias.name for node in tree.body if isinstance(node, ast.ImportFrom) and node.module == "cp_core.flow" for alias in node.names}
+    assert {"default_start", "WORLD_SEED"} <= imported
+    named = {target.id for node in ast.walk(tree) if isinstance(node, ast.Assign) for target in node.targets if isinstance(target, ast.Name)}
+    assert not {"WORLD_SEED", "CAR_ID", "TRACK_ID"} & named and "default_start" not in {node.name for node in ast.walk(tree) if isinstance(node, ast.FunctionDef)}
 
 
 def main_of_the_app() -> ast.FunctionDef:

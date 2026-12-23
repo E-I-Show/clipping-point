@@ -20,7 +20,7 @@ paths:
 
 - 2Dの描画は必ず `cp_ui.canvas.Canvas` の描画命令を通す。Pyxelの描画関数を直に呼ばない。
 - 画面は `(canvas, 表示用の値)` を受ける関数。`cp_ui/screens.py` に置き、`SCREENS` に登録する。`cp_app` は、画面の状態（`cp_core/flow.py`）の名で引いて呼ぶだけ。
-- 表示用の値は、画面ごとの、書き換えられない dataclass。型は `cp_core/flow.py` に置く。
+- 表示用の値は、画面ごとの、書き換えられない dataclass。型は、仮の表示が `cp_core/flow.py`、ほかは `cp_core/views.py`。
 - `Canvas` は描画命令を呼ばれた順にためるだけ。命令は色を含めて持つ。描くのは `cp_app.canvas_pyxel.execute()`。
 - パネル、一覧の行、HUDのまとまりは、囲み（`with canvas.box(名, x, y, w, h):`）にする。囲みは何も描かず、入れ子にできる。
 - `cp_ui` は pyxel、js、`cp_app`、`random`、`time` をimportしない。`cp_core` は呼んでよい。

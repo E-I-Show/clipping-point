@@ -37,7 +37,7 @@ paths:
 - 台本は、コミットしない。組（recipe）から、毎回、世界を回して作る。読むのは `script_of(組) -> (値, InputScript)` の1つの口だけ。同じ組なら、覚えておいて同じ物を返す（ファイルの組だけは、毎回読む）。
 - 組が、台本、開始の指定、tick数を持つ。同じ値を、ほかの所に書かない。世界の種は0（`WORLD_SEED`）。
 - 指紋の運転役は、デジタル操作だけ（入力が0と±1だけなので、数学関数の差で台本が変わりにくい）。
-- 壁の手順は、状態で切り替える（`WALL_PHASES`）。tick数を固定した並びにしない。1,500 tickで終わらなければ `StepsNotFinished`（`ValueError` の1つ。道具の理由の語は `reason_of()`）。
+- 壁の手順とMTの手順は、状態で切り替える（`WALL_PHASES`、`MANUAL_PHASES`）。tick数を固定した並びにしない。ボタンの「押した瞬間」は、`phase_frames()` が、台本と同じ導き方で足す。1,500 tickで終わらなければ `StepsNotFinished`（`ValueError` の1つ。道具の理由の語は `reason_of()`）。
 - 作った台本を読み直して回すと、作ったときと同じ要約になる（`tests/test_scripted.py`）。
 - アプリへ渡すファイルは、道具が、置き場を作り直した後に書く（`out/run/script.json`、`out/web_smoke/drive_script.json`）。
 
@@ -56,7 +56,7 @@ paths:
 
 - テスト `tests/test_driver.py`：同じ設定なら同じ入力、世界を書き換えない、遅れ、出す値、離す場面、後退。`tests/test_drive_tool.py`：数え方と周の数え（作り物の世界で）、合否、引数。
 - 道具 `python3 tools/drive.py`：短い回（全体の検証の手順 `drive`。約6秒）。`--long`：段1の通過条件の1つ目と2つ目（約35秒。機械が混んでいると約1分）。長い回は、走りか周回か、コースのファイル（`data/tracks/`）に触れた区切りの最後と、段の仕上げで回す。
-- テスト `tests/test_scripted.py`：区間のまとめ方、読み直して同じ要約、壁の手順の順と、終わらない場合。
+- テスト `tests/test_scripted.py`：区間のまとめ方、読み直して同じ要約、壁とMTの手順の順と、終わらない場合。
 - 壊す件は `drive_`、`control_drive`、`test_drive_tool_`、`test_driver_`、`test_scripted_`。
 
 ## 落とし穴

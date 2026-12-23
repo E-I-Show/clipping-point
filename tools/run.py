@@ -5,7 +5,7 @@
 
   --scenario 名  指紋の筋書き（tools/fingerprint.py の SCENARIOS）を、速い経路で、アプリに通す。台本、回すtick数、車、コース、走らせ方、走行の下限を、
               筋書きから引く（手で渡す値と、ずれない）。--ticks、--script、--no-script、--car、--track、--app-default、--realtime とは、一緒に使えない
-  既定        速い経路。アプリ自前のループ（pyxel.flip）で回す。入力は、道具の台本（tools/input_script_smoke.json）
+  既定        速い経路。アプリ自前のループ（pyxel.flip）で回す。入力は、世界用の台本（tools/input_script_world.json）
   --realtime  本番と同じ経路。pyxel.run で実時間（毎秒60回）で回す。台本を渡さず、入力アダプタを実物のPyxelで毎tick呼ぶ
   --script FILE  この台本（JSON）を渡す。どちらの経路でも使える
   --no-script    台本を渡さない（入力アダプタから読む）。どちらの経路でも使える
@@ -42,7 +42,7 @@ tool_options()）。参照の世界も、同じ車、コース、走らせ方で
 「名前空間 main のファイルができていない」は、保存の往復が main に触れないことの確かめ。試験用データを重ねたときの、
 名前空間の切り替えは、結果の data の namespace で見る（段0の起動は、設定を書かないので、ファイルでは分からない）。
 指紋の筋書きに無い回し方（--ticks N、--script FILE、--car ID、--app-default、--pack 名 など）では、指紋の確かめを外して、最後の1行に
-fingerprint=skipped と出す。運転役の台本と、壁の手順の台本（tools/scripted.py）は、道具が作って out/run/script.json に書き、アプリへ渡す。
+fingerprint=skipped と出す。運転役の台本と、壁とMTの手順の台本（tools/scripted.py）は、道具が作って out/run/script.json に書き、アプリへ渡す。
 最後の1行の scenario= は、名指しした筋書き（無ければ none）。start= は、開始の指定を渡したか（given）、渡さなかったか（app_default）と、期待した車とコース。
 3Dの絵の判定（結果の scene。アプリが、結果を書く直前に、判定用の実描画で数えた値。判定の関数と、値の形は tools/scene_reference.py）：
   view        描いた視点が、後方追従（アプリの視点。ほかの確かめの期待も、後方追従のもので見る）
@@ -126,7 +126,7 @@ def main() -> int:
     ap.add_argument("--ticks", type=int, default=None, help=f"回すtick数。既定は {DEFAULT_TICKS}")
     ap.add_argument("--realtime", action="store_true", help="pyxel.run で実時間で回す（本番と同じ経路）")
     choice = ap.add_mutually_exclusive_group()
-    choice.add_argument("--script", default=None, metavar="FILE", help="渡す台本（JSON）。既定は、速い経路だけ tools/input_script_smoke.json")
+    choice.add_argument("--script", default=None, metavar="FILE", help="渡す台本（JSON）。既定は、速い経路だけ tools/input_script_world.json")
     choice.add_argument("--no-script", action="store_true", help="台本を渡さない（入力アダプタから読む）")
     ap.add_argument("--car", default=None, metavar="ID", help="回す車の id。既定は、道具の既定")
     ap.add_argument("--track", default=None, metavar="ID", help="回すコースの id。既定は、道具の既定")
@@ -174,7 +174,7 @@ def main() -> int:
     elif args.script is not None:
         script_path = Path(args.script).resolve()  # アプリには絶対パスで渡す（pyxel.init が作業ディレクトリを変える）
     else:
-        script_path = None if args.realtime else input_reference.SMOKE_SCRIPT
+        script_path = None if args.realtime else input_reference.WORLD_SCRIPT
     want_source = "adapter" if script_path is None else "script"
     head = f"driver={driver} input={want_source} ticks_wanted={args.ticks}"
     if args.pack is not None:

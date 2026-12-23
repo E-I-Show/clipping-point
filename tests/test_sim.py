@@ -28,6 +28,7 @@ BRAKE = InputFrame(brake_digital=1)
 RNG_AI_OF_SEED_0 = "0ad0a11cea5bd376"  # 種0の世界の、用途 ai の流れの、始まりの状態（16桁の16進）
 CAR_ID, TRACK_ID = "kazane", "test_loop"
 OPTIONS = input_reference.tool_options()  # 走らせ方。道具の走らせ方（指紋の筋書きと同じ）
+MANUAL = input_reference.tool_options(transmission="MT")  # 同じ走らせ方の、MT
 # 始まりの要約。車は、スタート位置（1本目の直線の、頭から60 m。中心線の上）に、+x を向いて、止まっている。
 START = {
     "tick": 0, "input_digest": DIGEST_START, "seed": 0, "car": CAR_ID, "track": TRACK_ID,
@@ -59,6 +60,15 @@ def game_data():
 
 def make(seed: int = 0) -> Sim:
     return Sim(seed, game_data(), CAR_ID, TRACK_ID, OPTIONS)
+
+
+def make_manual() -> Sim:
+    return Sim(0, game_data(), CAR_ID, TRACK_ID, MANUAL)
+
+
+def pressing(*names: str, **values) -> InputFrame:
+    """ボタンを押した瞬間の入力フレーム。"""
+    return InputFrame(held=frozenset(names), pressed=frozenset(names), **values)
 
 
 def run(sim: Sim, frame: InputFrame, ticks: int) -> Sim:
@@ -112,6 +122,54 @@ def test_sim_options_decide_the_control_values_and_are_not_in_the_summary():
         assert sim.control_params == controls.resolve(entry, options) and sim.options is options
         assert sim.summary() == START
     assert controls.resolve(entry, wide) != controls.resolve(entry, OPTIONS)
+
+
+# --- 変速の方式（AT と MT） ---
+def test_sim_transmission_decides_whether_the_car_shifts_by_itself():
+    auto, manual = make(), make_manual()
+    assert auto.car.auto is True and manual.car.auto is False and manual.summary() == auto.summary() == START  # 要約に、変速の方式は入らない
+    for sim in (auto, manual):
+        run(sim, GAS, 300)
+    assert (auto.car.gear, auto.shifts) == (2, 1) and (manual.car.gear, manual.shifts) == (1, 0)
+    manual.step(pressing("shift_up"))
+    assert (manual.car.gear, manual.shifts, manual.command.shift) == (2, 1, controls.SHIFT_UP)
+    run(manual, GAS, 20)
+    manual.step(pressing("shift_down"))  # 1速の上限の速さなので、断る
+    assert (manual.car.gear, manual.shifts, manual.command.shift) == (2, 1, controls.SHIFT_NONE)
+    run(manual, BRAKE, 40)
+    assert manual.car.speed > 3.0
+    manual.step(pressing("shift_down"))
+    assert (manual.car.gear, manual.shifts, manual.command.shift) == (1, 2, controls.SHIFT_DOWN)
+    # 置き直しても、コース中央へ戻しても、変速の方式は変わらない。ギアは、速さに合うもの（止まっていれば1速）。
+    for sim in (auto, manual):
+        place(sim, 100.0, 0.0, speed=30.0)
+    assert manual.car.auto is False and manual.car.gear == auto.car.gear > 2
+    manual.return_to_center()
+    assert manual.car.auto is False and manual.car.gear == 1
+
+
+def test_sim_with_the_automatic_the_shift_buttons_change_nothing_but_the_input_digest():
+    # AT では、上げる、下げるを押しても、走りは1つも変わらない。
+    plain, pressed = make(), make()
+    for tick in range(600):
+        gas, brake = int(tick < 420), int(tick >= 420)
+        plain.step(InputFrame(throttle_digital=gas, brake_digital=brake))
+        name = "shift_up" if tick % 14 < 7 else "shift_down"
+        pressed.step(pressing(*([name] if tick % 7 == 0 else []), throttle_digital=gas, brake_digital=brake))
+    first, second = plain.summary(), pressed.summary()
+    assert first.pop("input_digest") != second.pop("input_digest") and first == second and first["shifts"] >= 2
+
+
+def test_sim_with_the_manual_a_car_stopped_in_a_high_gear_is_brought_into_reverse():
+    sim = make_manual()
+    for _ in range(3):
+        sim.step(pressing("shift_up"))
+        run(sim, NEUTRAL, 20)
+    assert sim.car.gear == 4 and (sim.shifts, sim.reverse_count) == (3, 0)
+    run(sim, BRAKE, 150)
+    assert sim.car.gear == vehicle.REVERSE and (sim.shifts, sim.reverse_count) == (7, 1) and sim.car.vx < -1.0  # 4 → 3 → 2 → 1 → R
+    run(sim, GAS, 240)
+    assert sim.car.gear == 1 and (sim.shifts, sim.reverse_count) == (8, 1) and sim.car.vx > 1.0
 
 
 @pytest.mark.parametrize("options", [None, {}, {"assist": True}, (True,), "trigger"])
@@ -862,18 +920,22 @@ def test_sim_return_to_center_right_after_the_start_leaves_the_first_lap_valid()
     assert sim.laps.gate == 1 and sim.laps.lap_valid is True and "recoveries" not in sim.summary()
 
 
+@pytest.mark.parametrize("options", [OPTIONS, MANUAL], ids=["at", "mt"])
 @pytest.mark.parametrize("track_id", ["test_loop", "akane_short"])
-def test_sim_the_car_can_drive_away_from_the_centre_wherever_it_was_put_back(track_id):
+def test_sim_the_car_can_drive_away_from_the_centre_wherever_it_was_put_back(track_id, options):
     # 詰みの確かめ。1周の20 mごとに、壁際へ、壁へ向けて置いて、コース中央へ戻す。そこから全開で、10 m進める。
-    sim = Sim(0, game_data(), CAR_ID, track_id, OPTIONS)
+    # MT では、5速に上げてから戻す（1速に戻らなければ、走り出せない）。
+    sim = Sim(0, game_data(), CAR_ID, track_id, options)
     places = [20.0 * index for index in range(int(sim.track.length // 20.0) + 1)]
     for index, s in enumerate(places):
         side = "L" if index % 2 else "R"
         sign = 1.0 if side == "L" else -1.0
         place(sim, s, sign * (sim.track.side_at(s, side)[2] - 0.5), turn=sign * 1.2)
         run(sim, GAS, 5)
+        while not sim.car.auto and sim.car.gear < 5:
+            run(sim, pressing("shift_up"), 1)
         sim.return_to_center()
-        assert sim.recoveries == index + 1 and abs(sim.lateral) < 1e-6 and sim.car.speed == 0.0
+        assert sim.recoveries == index + 1 and abs(sim.lateral) < 1e-6 and sim.car.speed == 0.0 and sim.car.gear == 1
         before = sim.odometer
         run(sim, GAS, 180)
         assert sim.odometer - before > 10.0, (track_id, s)
@@ -881,5 +943,5 @@ def test_sim_the_car_can_drive_away_from_the_centre_wherever_it_was_put_back(tra
 
 
 def test_sim_ordinary_driving_never_looks_the_whole_track_up_again():
-    for recipe in (scripted.SMOKE, scripted.DRIVE, scripted.LAP, scripted.AKANE, scripted.WALL):
+    for recipe in (scripted.WORLD, scripted.DRIVE, scripted.LAP, scripted.AKANE, scripted.WALL, scripted.MANUAL):
         assert played(recipe, recipe.ticks).requery_count == 0, recipe.name

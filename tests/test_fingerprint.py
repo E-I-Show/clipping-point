@@ -28,6 +28,7 @@ DRIVE_SCENARIO = fingerprint.scenario_named("drive_900")  # 運転役が、最�
 LAP_SCENARIO = fingerprint.scenario_named("lap_2700")  # 運転役が、1周を数え終わるまで走る筋書き
 AKANE_SCENARIO = fingerprint.scenario_named("akane_2400")  # 運転役が、アカネ・ショートのT4を抜けるまで走る筋書き
 WALL_SCENARIO = fingerprint.scenario_named("wall_780")  # 壁の手順の筋書き
+MANUAL_SCENARIO = fingerprint.scenario_named("manual_650")  # MTの手順の筋書き
 DRIVEN = (DRIVE_SCENARIO, LAP_SCENARIO, AKANE_SCENARIO)  # 運転役が走る筋書き
 HASH_SEEDS = ("0", "1", "12345")
 # 別プロセスで回すコード。筋書きの要約と、文字列の集合（ボタンの名の集合）を回した順と、受け取ったハッシュの種を返す。
@@ -112,12 +113,12 @@ def test_fingerprint_environment_differences_do_not_fail_the_world_comparison():
 # --- 筋書き ---
 def test_fingerprint_scenarios_are_the_two_runs_of_the_full_verification():
     script, no_script = SCRIPT_SCENARIO, NO_SCRIPT_SCENARIO
-    assert (script.recipe, script.ticks, script.seed) == (scripted.SMOKE, 120, 0) and script.recipe.path == input_reference.SMOKE_SCRIPT
+    assert (script.recipe, script.ticks, script.seed) == (scripted.WORLD, 120, 0) and script.recipe.path == input_reference.WORLD_SCRIPT
     assert (no_script.recipe, no_script.ticks, no_script.seed) == (scripted.NO_SCRIPT, 120, 0) and no_script.recipe.path is None
     recorded = fingerprint.current_scenarios((script, no_script))
-    assert recorded["script_120"]["script"] == "tools/input_script_smoke.json" and recorded["no_script_120"]["script"] is None
-    # run の既定（道具の台本、120 tick）と、run --realtime の既定（台本なし、120 tick）が、どちらも筋書きに当たる。
-    script_value, _ = input_reference.load_script(input_reference.SMOKE_SCRIPT)
+    assert recorded["script_120"]["script"] == "tools/input_script_world.json" and recorded["no_script_120"]["script"] is None
+    # run の既定（世界用の台本、120 tick）と、run --realtime の既定（台本なし、120 tick）が、どちらも筋書きに当たる。
+    script_value, _ = input_reference.load_script(input_reference.WORLD_SCRIPT)
     start = input_reference.tool_start()
     assert fingerprint.scenario_for(script_value, 120, start) is script
     assert fingerprint.scenario_for(None, 120, start) is no_script
@@ -127,7 +128,7 @@ def test_fingerprint_scenarios_are_the_two_runs_of_the_full_verification():
     # 台本とtick数が同じでも、車、コース、走らせ方のどれかが違えば、別の回（指紋と照らさない）。アプリの既定で回す回も、走らせ方が違う。
     for other in (
         input_reference.tool_start("tsubame"), input_reference.tool_start(track_id="akane_short"), input_reference.app_start(),
-        dataclasses.replace(start, options=input_reference.tool_options(assist=False)),
+        dataclasses.replace(start, options=input_reference.tool_options(assist=False)), input_reference.tool_start(transmission="MT"),
     ):
         assert fingerprint.scenario_for(script_value, 120, other) is None and fingerprint.scenario_for(None, 120, other) is None
     assert script.floors == () and no_script.floors == ()  # 車が、ほとんど動かない筋書き。走行の下限は、持たない
@@ -136,23 +137,27 @@ def test_fingerprint_scenarios_are_the_two_runs_of_the_full_verification():
 def test_fingerprint_driven_and_wall_scenarios_are_run_through_the_app_by_the_full_verification():
     import verify
 
-    assert [scenario.name for scenario in fingerprint.SCENARIOS] == ["script_120", "no_script_120", "drive_900", "wall_780", "lap_2700", "akane_2400"]
-    assert [scenario.recipe for scenario in (DRIVE_SCENARIO, WALL_SCENARIO, LAP_SCENARIO, AKANE_SCENARIO)] == [scripted.DRIVE, scripted.WALL, scripted.LAP, scripted.AKANE]
+    assert [scenario.name for scenario in fingerprint.SCENARIOS] == ["script_120", "no_script_120", "drive_900", "wall_780", "lap_2700", "akane_2400", "manual_650"]
+    assert [scenario.recipe for scenario in (DRIVE_SCENARIO, WALL_SCENARIO, LAP_SCENARIO, AKANE_SCENARIO, MANUAL_SCENARIO)] == [
+        scripted.DRIVE, scripted.WALL, scripted.LAP, scripted.AKANE, scripted.MANUAL,
+    ]
     assert {scenario.seed for scenario in fingerprint.SCENARIOS} == {0} and fingerprint.scenario_named("drive") is None
     # 写しの script の欄は、組の名。
     assert {name: entry["script"] for name, entry in current().items()} == {scenario.name: scenario.recipe.name for scenario in fingerprint.SCENARIOS}
-    for scenario in (*DRIVEN, WALL_SCENARIO):
+    for scenario in (*DRIVEN, WALL_SCENARIO, MANUAL_SCENARIO):
         value, script = fingerprint.script_of(scenario)
         assert script.total_ticks <= scenario.ticks  # 台本の終わりまで、回す
         assert fingerprint.scenario_for(value, scenario.ticks, scenario.start) is scenario
-    # 全体の検証の手順が、筋書きを名で渡して、アプリに通す（台本とtick数と開始の指定は、道具 run が、筋書きから引く）。1周の筋書きは、ここだけで回す。
+    # 全体の検証の手順が、筋書きを名で渡して、アプリに通す（台本とtick数と開始の指定は、道具 run が、筋書きから引く）。1周の筋書きと、MTの手順は、ここだけで回す。
     steps = {step: words[2:] for step, words in verify.STEPS.items() if "--scenario" in words}
     assert steps == {"run-drive": ["--scenario", "drive_900"], "run-akane": ["--scenario", "akane_2400"], "run-wall": ["--scenario", "wall_780"]}
 
 
 def test_fingerprint_every_scenario_runs_with_the_start_of_its_recipe():
     tool = input_reference.tool_start()
-    assert {scenario.name for scenario in fingerprint.SCENARIOS if scenario.start != tool} == {"akane_2400"}  # ほかは、道具の1か所の、車とコース
+    assert {scenario.name for scenario in fingerprint.SCENARIOS if scenario.start != tool} == {"akane_2400", "manual_650"}  # ほかは、道具の1か所の、車とコース
+    assert MANUAL_SCENARIO.start == input_reference.tool_start(transmission="MT")
+    assert [scenario.name for scenario in fingerprint.SCENARIOS if scenario.start.options.transmission != "AT"] == ["manual_650"]
     assert (AKANE_SCENARIO.start.car, AKANE_SCENARIO.start.track, AKANE_SCENARIO.start.options) == ("shirogane", "akane_short", input_reference.tool_options())
     for scenario in fingerprint.SCENARIOS:
         summary = current()[scenario.name]["summary"]
@@ -164,13 +169,14 @@ def test_fingerprint_every_scenario_runs_with_the_start_of_its_recipe():
 
 # --- 走行の下限 ---
 def test_fingerprint_driven_and_wall_scenarios_meet_their_floors():
-    assert fingerprint.floor_lines(current()) == [] and all(scenario.floors for scenario in (*DRIVEN, WALL_SCENARIO))
+    assert fingerprint.floor_lines(current()) == [] and all(scenario.floors for scenario in (*DRIVEN, WALL_SCENARIO, MANUAL_SCENARIO))
     # 値に関わらず、残す線：1周以上、T4の終わりより先、壁に当たって後退して最後が前進のギア、壁に当たらない、照会を取り直さない、最後に舗装の上。
     for scenario in DRIVEN:
         assert {("requery_count", "==", 0), ("wall_hits", "==", 0)} < set(scenario.floors), scenario.name
         assert {"odometer_mm", "top_speed_mm_s", "shifts"} < {name for name, _, _ in scenario.floors}, scenario.name
     assert ("surface", "==", "asphalt") in DRIVE_SCENARIO.floors and ("laps", ">=", 1) in LAP_SCENARIO.floors
     assert {("wall_hits", ">=", 1), ("reverse_count", ">=", 1), ("gear", ">=", 1)} < set(WALL_SCENARIO.floors)
+    assert {("shifts", "==", 6), ("reverse_count", "==", 1), ("gear", ">=", 1), ("wall_hits", "==", 0)} < set(MANUAL_SCENARIO.floors)
     t4_end = next(row["to_s_m"] for row in input_reference.load_data().entry("tracks", "akane_short")["corners"] if row["name"] == "T4")
     assert ("progress_mm", ">=", round(t4_end * 1000)) in AKANE_SCENARIO.floors
     # 下限は、要約の項目の名で書いてある。
@@ -186,6 +192,7 @@ def test_fingerprint_floors_are_real_bounds_not_the_values_of_a_car_that_stands_
     assert [line.split("：")[1].split(" ")[0] for line in drive_lines] == ["odometer_mm", "top_speed_mm_s", "shifts"]
     assert len(fingerprint.floor_problems(LAP_SCENARIO, still)) == 4  # 1周していない
     assert len(fingerprint.floor_problems(WALL_SCENARIO, still)) == 3  # 壁に当たっていない、後退に入っていない、進んでいない
+    assert len(fingerprint.floor_problems(MANUAL_SCENARIO, still)) == 3  # 変速していない、後退に入っていない、進んでいない
     # 走る筋書きの要約は、壁の筋書きの下限を満たさない（逆も）。
     drive, wall = (current()[scenario.name]["summary"] for scenario in (DRIVE_SCENARIO, WALL_SCENARIO))
     assert fingerprint.floor_problems(WALL_SCENARIO, drive) and fingerprint.floor_problems(DRIVE_SCENARIO, wall)
@@ -270,7 +277,7 @@ def test_fingerprint_another_seed_changes_the_stream_states():
 def test_fingerprint_the_scenarios_have_different_summaries():
     summaries = {name: entry["summary"] for name, entry in current().items()}
     no_script, drive, wall, lap, akane = (summaries[name] for name in ("no_script_120", "drive_900", "wall_780", "lap_2700", "akane_2400"))
-    assert len({summary["input_digest"] for summary in summaries.values()}) == len(fingerprint.SCENARIOS) == 6
+    assert len({summary["input_digest"] for summary in summaries.values()}) == len(fingerprint.SCENARIOS) == 7
     assert no_script == input_reference.sim_summary(None, 120)
     neutral = input_reference.make_sim()
     for _ in range(120):
@@ -485,7 +492,7 @@ def test_fingerprint_check_fails_on_an_unmet_floor_even_when_the_snapshot_is_the
     assert fingerprint.check(tmp_path, with_an_unmet_floor()) == 1  # 写しと同じでも、走行が成り立っていなければ、落とす
     out = capsys.readouterr().out
     assert "筋書き no_script_120 の走行の下限：odometer_mm が 0（>= 1 のはず）" in out
-    assert "scenarios=6 fields=6 problems=1 failed=floor env=same" in out.strip().splitlines()[-1]
+    assert "scenarios=7 fields=6 problems=1 failed=floor env=same" in out.strip().splitlines()[-1]
 
 
 def test_fingerprint_update_writes_nothing_when_a_floor_is_not_met(tmp_path, capsys):
@@ -579,7 +586,7 @@ def test_fingerprint_does_not_depend_on_the_hash_seed():
 def test_fingerprint_of_another_process_matches_the_snapshot():
     # 別プロセスで回した要約が、指紋の写しとも、このプロセスで回した要約とも同じ。筋書きは、全部。
     summaries = run_child(HASH_SEEDS[0])["summaries"]
-    assert len(summaries) == len(fingerprint.SCENARIOS) == 6
+    assert len(summaries) == len(fingerprint.SCENARIOS) == 7
     for scenario in fingerprint.SCENARIOS:
         assert summaries[scenario.name] == fingerprint.recorded_summary(snapshot(), scenario), scenario.name
         assert summaries[scenario.name] == fingerprint.summary_of(scenario), scenario.name

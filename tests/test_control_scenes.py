@@ -1,5 +1,6 @@
 """操作補正とアシストの、挙動の場面のテスト。段1の設計（docs/design/stage1.md）の「合格の線（区切り3）」の17場面。pyxel は読み込まない。
 
+MT でも回すのは、1〜3（ギアは、その速さで AT が選ぶ段のまま）と、13、14、16（下げられるtickに、必ず下げる）。線は、AT と同じ。
 終わりに、設計の線が無い場面を2つ足してある（制動しながら曲がれること、旋回の途中で外側の2輪だけが芝に落ちること）。
 場面を回す部品は tests/control_rig.py（`python3 tests/control_rig.py` で、測った値の表が出る）。ここには、線だけを置く。式が、決めた量を出すこと
 は tests/test_controls.py。場面10の、アカネ・ショートの壁ぎわは tests/test_vehicle_handling.py（アシストONとOFF）。
@@ -28,10 +29,12 @@ def test_scenes_surfaces_are_the_ones_of_the_shipped_course():
 
 
 # --- 1、2：舵いっぱい・全開（人の実機でのご意見の場面） ---
+@pytest.mark.parametrize("options", [ON, rig.MANUAL_ON], ids=["at", "mt"])
 @OPERATIONS
-def test_scenes_1_and_2_full_steer_and_full_throttle_do_not_spin_the_kazane_with_the_assist(by_key):
+def test_scenes_1_and_2_full_steer_and_full_throttle_do_not_spin_the_kazane_with_the_assist(by_key, options):
+    # MT は、その速さで AT が選ぶギアのまま、変速しない（線は同じ。実測も、ほぼ同じ）。
     for kmh, way in (*((kmh, 1) for kmh in FULL_STEER_KMH), RIGHT_TURN):
-        run = rig.slide("kazane", kmh, ON, by_key, keys_only=by_key, way=way)
+        run = rig.slide("kazane", kmh, options, by_key, keys_only=by_key, way=way)
         assert run.peak <= 15.0, (kmh, way, run)  # 実測は、スティック 2.8〜4.2度、キー 2.5〜3.4度
         # 横滑り防止が効き始める滑り角（7度）に、届かない：駆動の絞りだけで、抑えている（絞りを外すと、時速100 kmまでは 8〜10度。15度の線には収まる）。
         assert run.peak < math.degrees(rig.params(ON).slide_from_rad), (kmh, way, run)
@@ -47,9 +50,10 @@ def test_scenes_1_and_2_are_scenes_that_spin_without_the_assist(by_key):
 
 
 # --- 3：滑ってから、逆へ切る ---
+@pytest.mark.parametrize("options", [OFF, rig.MANUAL_OFF], ids=["at", "mt"])
 @pytest.mark.parametrize("car_id, line", [("kazane", 30.0), ("shirogane", 40.0)])
-def test_scenes_3_steering_into_the_slide_brings_the_car_back_without_the_assist(car_id, line):
-    runs = {(kmh, way): rig.slide(car_id, kmh, OFF, react=0.25, way=way) for kmh, way in (*((kmh, 1) for kmh in FULL_STEER_KMH), RIGHT_TURN)}
+def test_scenes_3_steering_into_the_slide_brings_the_car_back_without_the_assist(car_id, line, options):
+    runs = {(kmh, way): rig.slide(car_id, kmh, options, react=0.25, way=way) for kmh, way in (*((kmh, 1) for kmh in FULL_STEER_KMH), RIGHT_TURN)}
     assert not any(run.spun for run in runs.values()) and max(run.peak for run in runs.values()) <= line, runs  # 実測は、カザネ 20.7度、シロガネ 26.3度
     # カザネの時速120 kmは、滑り角が8度に届かず、逆へ切る操作が始まらない。
     must_start = [key for key in runs if key != (120, 1) or car_id != "kazane"]
@@ -211,6 +215,20 @@ def test_scenes_16_letting_the_brake_go_with_the_wheel_held_does_not_spin_the_ca
     # この場面は、切った値でも、スピンまでは行かない（実測は、時速170 kmのスティックで 26.5〜48.4度）。線の15度を、大きく超えることを見る。
     if not by_key:
         assert rig.letting_the_brake_go(car_id, 170, values=PLAIN).peak > 22.0
+
+
+# --- 13、14、16を、MT で：下げられるtickに、必ず下げる（上限の近くまで下げた直後の、強いエンジンブレーキで、後ろが流れないこと） ---
+@pytest.mark.parametrize("number, name, play", rig.MANUAL_SCENES, ids=[f"{number}-{name}" for number, name, _ in rig.MANUAL_SCENES])
+@pytest.mark.parametrize("car_id", CAR_IDS)
+def test_scenes_13_14_and_16_going_down_the_gears_as_early_as_possible_does_not_spin_the_car(car_id, number, name, play):
+    # 線は、AT の場面13、14、16と同じ。実測は、13が 1.3〜8.4度、14が 7.9〜12.8度、16が 5.2〜13.9度（AT との差は、−3.4〜＋2.0度）。
+    # 時速50〜200 kmを5 km刻みで回しても、最大は 14.3度（場面16、キー、カザネ、時速200 km）。
+    for kmh, way in (*((kmh, 1) for kmh in SCENE_KMH), (140, -1)):
+        run = play(car_id, kmh, way, rig.MANUAL_APP)
+        assert run.peak <= 15.0, (kmh, way, run)
+        assert run.turned > (5.0 if number == 13 else 45.0), (kmh, way, run)
+        # 下げる運転になっている：2回以上下げて、下げた直後の回転数は、上限のすぐ下まで上がり、上限を超えない（AT は、上限の73%から下でしか下げない）。
+        assert len(run.downs) >= 2 and 0.98 < max(run.downs) <= 1.0, (kmh, way, run)
 
 
 # --- 17：無作為の、雑な操作（決めた場面では見えない穴を探す） ---

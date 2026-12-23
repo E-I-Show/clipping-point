@@ -22,8 +22,8 @@
   (c) step() は、刻みの長さを受けない（いつも 1 tick）。変速の長さは、残りの tick数で持つ
   (d) アクセルとブレーキが範囲の外なら ValueError（黙って丸めない）
   (e) 輪ごとの路面、荒れ、路面の抵抗、傾き、後輪ブレーキの倍率、空気抵抗の倍率を受ける（試作は、平地で、4輪とも同じ路面だけ）
-入れていないもの：セッティングの対応（標準の値だけを、車の値として持つ）は、段1の「セッティングの対応」の区切り。MTの画面からの操作
-（変速の口だけは、ここにある）は、段1の「仮の画面とタイムアタック、MT」の区切り。空気抵抗の倍率（前走車の真後ろ）を渡すのは、段3の「車同士の接触」の区切り。
+入れていないもの：セッティングの対応（標準の値だけを、車の値として持つ）は、段1の「セッティングの対応」の区切り。MTの上げ下げを
+受けるか断るか（変速の口だけは、ここにある）は、操作補正（cp_core/controls.py）が決める。空気抵抗の倍率（前走車の真後ろ）を渡すのは、段3の「車同士の接触」の区切り。
 後輪ブレーキの倍率は、アシスト（cp_core/assist.py）が決め、世界が渡す。
 出す量（操作補正の、カウンターの緩和と、アシストが読む）：輪ごとの前後の使用率（wheel_util）、輪ごとの横の使用率（wheel_sy）、
 車体の滑り角（body_slip）、ヨーレートの差（yaw_err）。
@@ -383,7 +383,7 @@ class Car:
         if not isinstance(spec, CarSpec):
             raise TypeError(f"Car takes a CarSpec, got {type(spec).__name__}")
         self.spec = spec
-        # ATか。False にすると、自分では変速しない（shift_up()、shift_down() で変える）。MTの操作は、段1の「仮の画面とタイムアタック、MT」の区切りで作る。
+        # ATか。False（MT）にすると、自分では変速しない（shift_up()、shift_down() で変える）。世界（cp_core.sim）が、走らせ方から置く。
         self.auto = True
         self._tire = _make_tire(spec)
         self.reset(0.0, 0.0, 0.0)
@@ -391,7 +391,8 @@ class Car:
     def reset(self, x: float, z: float, heading: float, speed: float = 0.0) -> None:
         """車を置き直す。向き heading（rad）へ、速さ speed（m/s。負なら後ろ向き）で進んでいる状態にする。ほかの状態は、始まりの値。
 
-        ATなら、ギアは、速さに合うものを選ぶ。世界がスタート位置に置くときと、テストと道具が、決めた位置と速度に置くときに使う。
+        ギアは、ATの変速点で、速さに合うものを選ぶ（MTでも、同じ。速さ0なら1速）。世界がスタート位置に置くときと、コース中央へ戻すときと、
+        テストと道具が、決めた位置と速度に置くときに使う。
         """
         spec = self.spec
         self.x = float(x)
@@ -411,7 +412,7 @@ class Car:
         self.shift_left = 0
         self.boost = 0.0  # 過給（0〜1）。ターボの無い車でも動くが、トルクには効かない（boost_base が1）
         gear = 1
-        if self.auto and speed > 0.0:
+        if speed > 0.0:
             while gear < spec.n_gears and speed * spec.rpm_per_m_s * spec.gear_total[gear] > (
                 spec.shift_down_rpm if gear > 1 else spec.shift_down_first_rpm
             ):

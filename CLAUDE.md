@@ -181,7 +181,7 @@ Pyxel 3.0の3D機能（Pyxel Cube）で作る、初代PS時代風ローポリゴ
 | `.claude/rules/sim-core.md` | 固定刻みの間引き（`cp_core/fixed_loop.py`）、世界（`cp_core/sim.py`）、乱数（`cp_core/rng.py`）、そのテスト |
 | `.claude/rules/fingerprint.md` | 指紋の照合と、筋書き、走行の下限（`tools/fingerprint.py`）、そのテスト |
 | `.claude/rules/ui.md` | `cp_ui/`（描画命令、画面、大きい数字、はみ出しの検査、見本データ）、描画命令の実行（`cp_app/canvas_pyxel.py`）、道具 screen-check、そのテスト |
-| `.claude/rules/flow.md` | 画面の状態（`cp_core/flow.py`）、巡回の口（`cp_app/tour.py`）、道具 tour、そのテスト |
+| `.claude/rules/flow.md` | 画面の状態（`cp_core/flow.py`）、画面ごとの表示用の値（`cp_core/views.py`）、巡回の口（`cp_app/tour.py`）、道具 tour、そのテスト |
 | `.claude/rules/web.md` | ブラウザ連携（`cp_app/web_bridge.py`）、ブラウザの実行役とランタイムの写し（`tools/web/`）、そのテスト |
 | `.claude/rules/web-smoke.md` | ブラウザ版の煙テストの筋書きと線（`tools/web_smoke.py`）、毎秒の回数の判定（`tools/frame_rate.py`）、そのテスト |
 | `.claude/rules/input.md` | 入力フレームと台本（`cp_core/input_frame.py`、`input_script.py`）、入力アダプタ、直読み、入力の跡（`cp_app/input_pyxel.py`、`input_web.py`、`input_trace.py`）、台本からの参照（`tools/input_reference.py`）、偽のコントローラー、そのテスト |

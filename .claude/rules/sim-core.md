@@ -25,7 +25,7 @@ paths:
 - `Sim.summary()`（世界の要約＝指紋）は、整数と文字列だけの、入れ子の無い新しい辞書（JSONにそのまま書ける形）。車の状態は `round(値 × 倍率)` の整数で入れる。小数を、そのまま入れない。
 - 要約の項目の名、倍率、デスクトップ版とブラウザ版の比べ方（完全一致、許容差つき、折り返した差）は、`sim.py` の `SUMMARY_FIELDS` の1か所。道具とテストは、そこから引く。
 - 走行の数え（走った距離、最高速、変速、壁、後退、照会の取り直し）は、要約に入れる。走った距離は減らさない（後退で減る進行距離 `Sim.laps.progress` とは別）。壁は、当たり始めだけ数える。
-- コース中央へ戻す `Sim.return_to_center()`：いまの所の中心線の上へ、コースの向きで、止めて置く。tick は進めない。いまの周は無効になる。操作（ポーズメニュー）は、段1の「仮の画面とタイムアタック、MT」の区切りでつなぐ。
+- コース中央へ戻す `Sim.return_to_center()`：いまの所の中心線の上へ、コースの向きで、止めて置く。tick は進めない。いまの周は無効になる。呼ぶのは、画面の状態（`flow.md`）のポーズ。
 - 乱数は `cp_core/rng.py` だけ。用途ごとの乱数の流れ（`RngSet`）と、ハッシュの抽選（`hash_u64`、`hash_unit`）。組み込みの `hash()` は使わない。
 - 新しい仕組みの抽選は、ハッシュの抽選を使い、いまある流れを引かない（後ろの値がずれて、指紋が動く）。1回1〜3マイクロ秒（ブラウザ版は3〜9）かかるので、毎tick、毎輪の内側では呼ばない。
 - 集合を回した順に頼らない。文字列の集合は、起動のたびに順が変わる。
@@ -40,12 +40,12 @@ paths:
 - 車を置き直す口（テストと道具用）：`Sim.place_car(x, z, 向き, 速さ)`。コース中央へ戻した回数：`Sim.recoveries`
 - 周回、門、ラップ：`Sim.laps`。直近のtickの出来事：`Sim.lap_events`
 - 走らせ方：`Sim.options`（要約には入れない。結果の `start` が、ここから取る）。操作補正の値：`Sim.control_params`。直近のtickの指令（車へ渡した量と、作動の印。要約には入れない）：`Sim.command`
-- 乱数の用途の名：`rng.py` の `PURPOSES`。世界の種と、既定の車とコースの id：`cp_app/app.py` の `WORLD_SEED`、`CAR_ID`、`TRACK_ID`
+- 乱数の用途の名：`rng.py` の `PURPOSES`。世界の種と、既定の車とコースの id：`cp_core/flow.py` の `WORLD_SEED`、`CAR_ID`、`TRACK_ID`
 
 ## Xを足したらYも
 
 - 世界の状態に項目を足したら、`SUMMARY_FIELDS` の末尾、`Sim.summary()`、`tests/test_sim.py` に足す。
-- `Sim` の作り方や `step()` の引数を変えたら、`cp_app/app.py` の呼び出し、`tools/input_reference.py`、`python3 tools/run.py` を確かめる。
+- `Sim` の作り方や `step()` の引数を変えたら、`cp_app/app.py` と `cp_core/flow.py` の呼び出し、`tools/input_reference.py`、`python3 tools/run.py` を確かめる。
 - 要約の項目、乱数の用途（`PURPOSES` の末尾）、筋書き（`SCENARIOS` の末尾）を足すか、世界の式を変えたら、指紋の写しを取り直す。
 
 ## テストと道具
