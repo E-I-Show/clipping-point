@@ -70,6 +70,7 @@ import data_reference
 import fingerprint
 import input_reference
 import scene_reference
+import scripted
 from _common import APP, FAIL, INCOMPLETE, OK, OUT, ROOT, child_env, finish, load_budgets, run, show_tail
 
 from cp_app import data_files, storage_file, storage_select  # noqa: E402 - cp_app への道は、input_reference が足す。pyxel を読み込まないモジュールだけ
@@ -153,7 +154,7 @@ def main() -> int:
             args.ticks = named.ticks
         except ValueError as exc:
             print(f"  run: 筋書き {named.name} の台本が作れない：{exc}")
-            return finish("run", INCOMPLETE, f"scenario_wanted={named.name} reason=script_unreadable")
+            return finish("run", INCOMPLETE, f"scenario_wanted={named.name} reason={scripted.reason_of(exc)}")
     elif args.ticks is None:
         args.ticks = DEFAULT_TICKS
     # 期待する、車、コース、走らせ方。--app-default の回のほかは、これを、開始の指定としてアプリへ渡す。
@@ -214,13 +215,9 @@ def main() -> int:
             # 名指しした筋書きが、写しに無い。指紋の確かめを、黙って外さない。
             print(f"  run: 筋書き {named.name} が、指紋の写し（{fingerprint.FINGERPRINT_SNAPSHOT}）に無い")
             return finish("run", INCOMPLETE, f"{head} reason=scenario_not_in_snapshot")
-    try:
-        # 名指しした筋書きか、同じ筋書き（台本の有無と中身、回すtick数、車、コース、走らせ方が同じもの）。無ければ、指紋の確かめを外す。
-        # 試験用データを重ねた回は、指紋を照らさないが、筋書きの走行の下限は見る。
-        scenario = named if named is not None else fingerprint.scenario_for(script_value, args.ticks, start)
-    except ValueError as exc:
-        print(f"  run: 指紋の筋書きの台本が作れない：{exc}")
-        return finish("run", INCOMPLETE, f"{head} reason=script_unreadable")
+    # 名指しした筋書きか、同じ筋書き（台本の有無と中身、回すtick数、車、コース、走らせ方が同じもの）。無ければ、指紋の確かめを外す
+    # （台本を作れない筋書きは、同じ筋書きに数えない）。試験用データを重ねた回は、指紋を照らさないが、筋書きの走行の下限は見る。
+    scenario = named if named is not None else fingerprint.scenario_for(script_value, args.ticks, start)
     compare_fingerprint = scenario is not None and snapshot is not None
     # 実時間で回す分（tick数÷60秒）の3倍に、起動の分を足す。
     timeout = args.timeout if args.timeout is not None else 30 + args.ticks / 20

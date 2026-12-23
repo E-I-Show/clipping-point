@@ -1,13 +1,15 @@
-"""操作補正とアシストの、挙動の場面のテスト。段1の設計（docs/design/stage1.md）の「合格の線（区切り3）」の12場面。pyxel は読み込まない。
+"""操作補正とアシストの、挙動の場面のテスト。段1の設計（docs/design/stage1.md）の「合格の線（区切り3）」の17場面。pyxel は読み込まない。
 
 終わりに、設計の線が無い場面を2つ足してある（制動しながら曲がれること、旋回の途中で外側の2輪だけが芝に落ちること）。
 場面を回す部品は tests/control_rig.py（`python3 tests/control_rig.py` で、測った値の表が出る）。ここには、線だけを置く。式が、決めた量を出すこと
 は tests/test_controls.py。場面10の、アカネ・ショートの壁ぎわは tests/test_vehicle_handling.py（アシストONとOFF）。
 どの場面も、線と一緒に、場面が成り立っていること（切れた、滑った、逆へ切る操作が始まった、減速した、絞りが働いた）を見る。何も起きずに通さない。
 場面1、2、10は、必ず満たす線。値（data/assists.json の fixed と items）を変えて、ここが落ちたら、線を緩めずに、値を直す。
+場面13〜17は、アシストONで、アプリの既定の段階。同じ操作を、「前輪の制動を抜かない」と「横滑り防止」を切った値でも回して、滑ることを見る。
 ここが落ちたら：人の実機でのご意見「すぐスピンする」に戻ったか、逆へ切ると、かえってスピンする車になったか、走り出せない車になった。
 """
 import functools
+import math
 
 import pytest
 
@@ -22,7 +24,7 @@ OPERATIONS = pytest.mark.parametrize("by_key", [False, True], ids=["stick", "key
 
 def test_scenes_surfaces_are_the_ones_of_the_shipped_course():
     surfaces = game_data().entry("tracks", "akane_short")["surfaces"]
-    assert surfaces["gravel"] == rig.GRAVEL and surfaces["grass"] == rig.GRASS
+    assert surfaces["gravel"] == rig.GRAVEL and surfaces["grass"] == rig.GRASS and surfaces["kerb"] == rig.KERB
 
 
 # --- 1、2：舵いっぱい・全開（人の実機でのご意見の場面） ---
@@ -31,6 +33,8 @@ def test_scenes_1_and_2_full_steer_and_full_throttle_do_not_spin_the_kazane_with
     for kmh, way in (*((kmh, 1) for kmh in FULL_STEER_KMH), RIGHT_TURN):
         run = rig.slide("kazane", kmh, ON, by_key, keys_only=by_key, way=way)
         assert run.peak <= 15.0, (kmh, way, run)  # 実測は、スティック 2.8〜4.2度、キー 2.5〜3.4度
+        # 横滑り防止が効き始める滑り角（7度）に、届かない：駆動の絞りだけで、抑えている（絞りを外すと、時速100 kmまでは 8〜10度。15度の線には収まる）。
+        assert run.peak < math.degrees(rig.params(ON).slide_from_rad), (kmh, way, run)
         assert run.steer > 1.5 and run.turned > 60.0, (kmh, way, run)  # 切れて、曲がっている
         # 絞りが働いている。実測は、時速100 kmまでは 362 tick以上、時速120 kmのスティックは 100 tick（キーは、絞らなくても滑らないので、0）。
         assert run.limited > (50 if kmh == 120 else 200) or (by_key and kmh == 120), (kmh, way, run)
@@ -107,8 +111,8 @@ def test_scenes_6_a_slalom_without_a_slide_never_counts_as_a_counter(car_id, kmh
 @pytest.mark.parametrize("car_id", CAR_IDS)
 def test_scenes_7_full_braking_in_a_turn_keeps_the_rear_in_line_and_still_slows_the_car(car_id):
     (peak, fell, limited), (_, fell_off, _) = rig.brake_in_a_turn(car_id, ON), rig.brake_in_a_turn(car_id, OFF)
-    assert peak <= 5.0  # 実測は 2.2〜4.6度
-    assert fell >= 0.5 * fell_off and fell >= 32.0 and limited > 60, (fell, fell_off)  # 実測は 時速41〜47 km（OFFの64〜71%）
+    assert peak <= 5.0  # 実測は 2.2〜4.4度
+    assert fell >= 0.5 * fell_off and fell >= 32.0 and limited > 60, (fell, fell_off)  # 実測は 時速43〜47 km（OFFの67〜71%）
 
 
 @pytest.mark.parametrize("car_id", CAR_IDS)
@@ -157,11 +161,85 @@ def test_scenes_12_reverse_keeps_going_on_the_brake_and_stops_on_the_throttle(ca
     assert result["speed"] >= 10.0 and result["drive_use"] > 1.0 and result["drive_s"] <= 3.0, result
 
 
+# --- 13〜16：高速の制動と、舵（アシストONで、人が必ず行う操作。時速100 kmまでの場面1〜12では、見えなかった） ---
+SCENE_KMH = (80, 110, 140, 170)
+PLAIN = rig.without_slide_help(rig.APP)  # 2つの働きを切った値
+
+
+@OPERATIONS
+@pytest.mark.parametrize("car_id", CAR_IDS)
+def test_scenes_13_turning_the_wheel_and_back_under_full_braking_does_not_spin_the_car(car_id, by_key):
+    for kmh, way in (*((kmh, 1) for kmh in SCENE_KMH), (140, -1)):
+        run = rig.braking_and_steering(car_id, kmh, by_key, way)
+        assert run.peak <= 15.0, (kmh, way, run)  # 実測は、スティック 2.3〜8.3度、キー 1.4〜7.9度
+        assert run.end_kmh <= 2.0 and run.turned > 5.0, (kmh, way, run)  # 止まるまで見ていて、向きが変わっている（実測は 10.6度から）
+
+
+@pytest.mark.parametrize("car_id", CAR_IDS)
+def test_scenes_13_is_a_scene_that_slides_without_the_slide_help(car_id):
+    # スティック、時速170 km。シロガネだけは、スピンまでは行かない（実測は 25.4度。線は超える）。
+    peak = rig.braking_and_steering(car_id, 170, values=PLAIN).peak
+    assert peak > (20.0 if car_id == "shirogane" else rig.SPIN_DEG), peak
+
+
+@pytest.mark.parametrize("car_id", CAR_IDS)
+def test_scenes_14_full_steer_on_a_light_brake_does_not_spin_the_car(car_id):
+    for kmh, way in (*((kmh, 1) for kmh in SCENE_KMH), (140, -1)):
+        run = rig.light_braking_and_steering(car_id, kmh, way)
+        assert run.peak <= 15.0, (kmh, way, run)  # 実測は 8.8〜12.5度
+        assert run.end_kmh <= rig.SLOW_KMH and run.turned > 45.0 and run.helped > 30, (kmh, way, run)  # 時速25 kmまで見ていて、曲がっていて、働いている
+    assert rig.light_braking_and_steering(car_id, 170, values=PLAIN).peak > rig.SPIN_DEG
+
+
+@pytest.mark.parametrize("braking", [False, True], ids=["coasting", "braking"])
+@pytest.mark.parametrize("car_id", CAR_IDS)
+def test_scenes_15_one_rear_wheel_on_the_grass_does_not_spin_the_car(car_id, braking):
+    for kmh in SCENE_KMH:
+        run = rig.one_rear_wheel_on_grass(car_id, kmh, braking)
+        assert run.peak <= 20.0, (kmh, run)  # 実測は、離して 11.8〜16.5度、ブレーキ0.3で 14.9〜18.9度
+        assert run.turned > 45.0 and run.helped > 30, (kmh, run)
+        assert rig.one_rear_wheel_on_grass(car_id, kmh, braking, PLAIN).peak > rig.SPIN_DEG, kmh
+
+
+@OPERATIONS
+@pytest.mark.parametrize("car_id", CAR_IDS)
+def test_scenes_16_letting_the_brake_go_with_the_wheel_held_does_not_spin_the_car(car_id, by_key):
+    for kmh, way in (*((kmh, 1) for kmh in SCENE_KMH), (140, -1)):
+        run = rig.letting_the_brake_go(car_id, kmh, by_key, way)
+        assert run.peak <= 15.0, (kmh, way, run)  # 実測は、スティック 6.7〜13.5度、キー 5.6〜13.7度
+        assert run.turned > 45.0, (kmh, way, run)
+    # この場面は、切った値でも、スピンまでは行かない（実測は、時速170 kmのスティックで 26.5〜48.4度）。線の15度を、大きく超えることを見る。
+    if not by_key:
+        assert rig.letting_the_brake_go(car_id, 170, values=PLAIN).peak > 22.0
+
+
+# --- 17：無作為の、雑な操作（決めた場面では見えない穴を探す） ---
+WILD_COUNT = 300  # 組の数。番号0から（1組が約18 ms。数を増やして回すのは、python3 tests/control_rig.py --random 組の数）
+WILD_SPINS_WITHOUT_HELP = (0, 24, 52, 71, 103, 118, 123)  # 2つの働きを切ると、スピンする組の番号（初めの7つ）
+
+
+@pytest.mark.parametrize("car_id", CAR_IDS)
+def test_scenes_17_careless_random_driving_never_spins_the_car_with_the_assist(car_id):
+    # スピン（滑り角60度超）が、1組も無い。実測は、300組で、20度超が8組、12度超が49組、最大 24.1度。
+    # 番号0〜1,499で、スピン0、20度超が24組、最大 38.7度（2つの働きを切ると、スピンが60組）。番号100,000〜105,999でも、スピン0。
+    runs = [rig.wild(number) for number in range(CAR_IDS.index(car_id), WILD_COUNT, len(CAR_IDS))]
+    assert {run.car_id for run in runs} == {car_id} and len(runs) == WILD_COUNT // len(CAR_IDS)
+    assert [run for run in runs if run.peak > rig.SPIN_DEG] == []
+    # 雑な操作になっている：キーとスティック、滑る路面のある組と無い組が、どちらもあり、滑った組がある。
+    assert {run.by_key for run in runs} == {run.patch is not None for run in runs} == {True, False}
+    assert min(run.ticks for run in runs) > 120 and sum(run.peak > rig.SEEN_DEG for run in runs) > 5
+
+
+def test_scenes_17_the_same_random_driving_spins_the_car_without_the_slide_help():
+    runs = [rig.wild_without_help(number) for number in WILD_SPINS_WITHOUT_HELP]
+    assert [run.number for run in runs if run.peak <= rig.SPIN_DEG] == [] and len(runs) == 7
+
+
 # --- 設計の線が無い場面 ---
 @pytest.mark.parametrize("car_id", CAR_IDS)
 def test_scenes_with_the_assist_the_car_still_turns_under_full_braking(car_id):
-    # ロック防止の役目。上の12場面は、ロック防止を丸ごと外しても通る（前輪がロックした車は、滑り角が出ず、止まる距離もほとんど同じ）ので、ここで見る。
-    # 1.5秒で横へ動く量の実測は、ONで 4.1〜5.1 m、OFFで 0.2 m 前後（ロックして、まっすぐ進む）。
+    # ロック防止の役目。場面1〜12は、ロック防止を丸ごと外しても通る（前輪がロックした車は、滑り角が出ず、止まる距離もほとんど同じ）ので、ここで見る。
+    # 1.5秒で横へ動く量の実測は、ONで 3.9〜4.8 m、OFFで 0.2 m 前後（ロックして、まっすぐ進む）。
     moved, peak = rig.steer_while_braking(car_id, ON)
     assert moved > 2.0 and rig.steer_while_braking(car_id, OFF)[0] < 1.0 and peak < rig.SPIN_DEG
 

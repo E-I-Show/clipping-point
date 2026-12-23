@@ -1550,9 +1550,9 @@ def test_datadefs_generated_broken_cases_are_built_from_the_key_paths_and_fixed_
             assert {name.rsplit(f" {path} ", 1)[1] for name in GENERATED if name.startswith(f"{table} {path} ")} == want, (table, path)
     # 実物の表の定義の、数の鍵の数（足したら、ここも変える。鍵が、規則ごと消えていないこと）。
     numbers = [path for table in TABLES.values() for path in key_paths(table.fields) if type(rules_along(table.fields, path)[-1][1]) is Num]
-    # 車の71（うち仮の形の7、目標速度の限界の3、ターボの5。変速の長さは、整数）、操作補正の35（固定の値の32と、後退の条件の3）、カメラの7。コースの46は、表の刻み2と壁の寄り方1、路面の種類12、壁2、ライン1、スタートの枠3、路肩の既定3と区間5、
+    # 車の71（うち仮の形の7、目標速度の限界の3、ターボの5。変速の長さは、整数）、操作補正の42（固定の値の39と、後退の条件の3）、カメラの7。コースの46は、表の刻み2と壁の寄り方1、路面の種類12、壁2、ライン1、スタートの枠3、路肩の既定3と区間5、
     # コーナー2、メッシュ9（路面を割る数は、整数）、理想ライン1、制御点5。
-    assert len(numbers) == 71 + 46 + 35 + 7
+    assert len(numbers) == 71 + 46 + 42 + 7
     # 段階の値の並び（調整項目の17）は、並びとして壊す（中の値の件は、上の BROKEN に、手で書いてある）。
     assert len([path for path in key_paths(TABLES["assists"].fields) if type(rules_along(TABLES["assists"].fields, path)[-1][1]) is ListOf]) == 17
 
@@ -1761,9 +1761,9 @@ def test_datadefs_broken_case_guard_collects_the_key_paths_down_to_the_nested_ke
                 "limit_mu_min", "limit_min_speed_m_s", "steer_full", "digital_ramp", "steer_rate_max_rad_s",
                 "counter_slide_from", "counter_slide_to", "counter_slip_min_rad", "counter_min_speed_m_s", "counter_hold_s", "counter_off",
                 "pedal_dead", "pedal_full", "pedal_analog_s", "slip_from", "slip_to",
-                "brake_target", "brake_target_turning", "rear_brake_target_low", "brake_recover_per_s", "brake_cap_min",
+                "brake_target", "brake_target_turning", "rear_brake_target_low", "brake_recover_per_s", "brake_cap_min", "brake_hold", "brake_hold_from", "brake_hold_to",
                 "drive_target", "drive_target_low_rear", "drive_target_low_front", "drive_recover_per_s", "drive_cap_min", "drive_side_from_m_s", "drive_side_to_m_s",
-                "coast_throttle", "coast_from", "coast_to", "coast_min_speed_m_s",
+                "coast_throttle", "coast_from", "coast_to", "coast_min_speed_m_s", "slide_brake", "slide_from_rad", "slide_to_rad", "slide_min_speed_m_s",
             )
         ),
         "reverse", "reverse.stop_speed_m_s", "reverse.brake_hold_s", "reverse.pedal_press_min",

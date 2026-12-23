@@ -555,6 +555,11 @@ DEAD_ZONE_CUT = "    if size <= dead:\n        return 0.0\n    out = (size - dea
 KEEP_HANDLING = "    elif stick != 0.0:\n        state.steer_is_digital = False\n"  # 舵の扱いを、アナログへ替える所（遊びの中なら、替えない）
 BRAKE_LIMIT = "    if brake > cap:\n        brake = cap\n"  # アシストが、ブレーキに上限を掛ける所
 THROTTLE_LIMIT = "    if throttle_cut:\n        throttle = cap\n"  # アシストが、アクセルに上限を掛ける所
+# アシストが、後輪が横の限界に近いとき、前輪の制動の許容を足す所（前輪の制動を抜かない）。
+BRAKE_HOLD = "    target_front += params.brake_hold * ramp(side_rear, params.brake_hold_from, params.brake_hold_to)  # 前輪の制動を抜かない\n"
+SLIDE_GATE = "    if params.slide_brake > 0.0 and forward > params.slide_min_speed_m_s:\n"  # 横滑り防止を、効かせるかを決める所
+SLIDE_SIZE = "slip if slip >= 0.0 else -slip"  # 横滑り防止が見る、滑り角の大きさ（左右の両方）
+SLIDE_PAIRS = '    ("brake_hold_from", "brake_hold_to"), ("slide_from_rad", "slide_to_rad"),\n'  # 対の順の検査に足した、2つの組
 DRIVE_WAY = "(-rear_low if backwards else rear_high)"  # アシストが、駆動の使用率の符号を、ギアでそろえる所（後軸）
 DRIVE_MOVING = "    moving = ramp(-forward if backwards else forward, params.drive_side_from_m_s, params.drive_side_to_m_s)\n"  # アシストが、止まりかけで、駆動の許容を下げない所
 REAR_BRAKE_PASSED = ", rear_brake_scale=command.rear_brake,"  # 世界が、後輪ブレーキの倍率を、車へ渡す所
@@ -676,6 +681,8 @@ DRIVER_RNG = "        self._rng = random.Random(config.seed)\n"  # 運転役の�
 DRIVER_DELAY = "        if len(self._queue) > self.config.delay_ticks:\n"  # 反応の遅れの待ち行列
 DRIVER_LIFT = "        if self._off_road(sim) or self._running_wide(sim, limit):\n"  # アクセルを離す所
 DRIVER_REVERSE = "        if car.gear == REVERSE:\n            throttle, brake = 1, 0\n"  # 後退から、前進へ戻る所
+DRIVER_HOLD_KEYS = "        if not turn:\n            return self._keys\n"  # デジタルで、判断の刻みの間、押したままにする所
+DRIVER_HAND = "self.config.noise * math.sqrt(2.0 * DT / HAND_TIME_S)"  # 手のぶれの大きさ
 # 運転役が、デジタル操作で、アクセルを踏まない。台本は作れるが、車は、スタート位置から動かない（指紋の運転役は、デジタル操作だけ）。
 DRIVER_NEVER_PRESSES_THE_GAS = rep(DRIVER_PY, "throttle_digital=int(throttle), ", "throttle_digital=0, ")
 SCRIPT_ZERO_LEFT_OUT = "for key in input_script.VALUE_KEYS if getattr(frame, key)}"  # 台本の区間に、0でない値だけを書く所
@@ -802,6 +809,8 @@ CAR_NEVER_SHOWN = rep(RENDER_PY, SHOW_CAR, "            node.visible = False\n")
 # --- 件数 ---
 # 期待の語の中の件数。数字を、件の行に直に書かない（件数が変わるたびに、数十か所を直すことになる）。道具の側から数えられるものは、数える。
 SCENARIO_COUNT = len(fingerprint.SCENARIOS)  # 指紋の筋書きの数
+# 壁の手順だけが終わらないときの、fingerprint の最後の1行（残りの筋書きと、保存する項目は、照らしてあって、違いが無い）。
+WALL_NOT_FINISHED = f"scenarios={SCENARIO_COUNT - 1} fields=6 problems=0 unmade=wall_780 reason=steps_not_finished env="
 WEB_SCENARIO_WORDS = f"scenarios={len(web_smoke.SCENARIOS)} " + " ".join(f"{name}=ok" for name in web_smoke.SCENARIOS)
 # 画面の描画命令の数。変種ごと（ふつうの値、極端な値）と、合わせた数。
 COMMANDS = {
@@ -1625,10 +1634,23 @@ CASES = [
     ("test_controls_dead_zone_is_not_removed", [rep(CONTROLS_PY, DEAD_ZONE_CUT, "    out = size / full\n")], tool("test", "-k", "controls and inside_the_dead_zone_do_not_steer"), {1}, "reason=failed"),
     ("test_controls_last_handling_is_not_kept", [rep(CONTROLS_PY, KEEP_HANDLING, KEEP_HANDLING.replace("elif stick != 0.0:", "else:"))], tool("test", "-k", "controls and last_handling"), {1}, "reason=failed"),
     # --- アシスト：test ---
-    # ロック防止を外す（制動しながら曲がれない。設計の12場面は、外しても通る）。後輪ブレーキの倍率を、世界が、車へ渡さない。駆動の絞りを外す（人の実機でのご意見の場面で、スピンに戻る）。
+    # ロック防止を外す（制動しながら曲がれない。設計の場面1〜12は、外しても通る）。後輪ブレーキの倍率を、世界が、車へ渡さない。駆動の絞りを外す（人の実機でのご意見の場面で、横滑り防止が効くまで滑る）。
     ("test_control_scenes_assist_never_limits_the_brake", [rep(ASSIST_PY, BRAKE_LIMIT, "")], tool("test", "-k", "control_scenes and under_full_braking"), {1}, "reason=failed"),
     ("test_sim_rear_brake_share_is_not_passed_to_the_car", [rep(SIM_PY, REAR_BRAKE_PASSED, ",")], tool("test", "-k", "test_sim and whole_command"), {1}, "reason=failed"),
     ("test_control_scenes_assist_never_limits_the_throttle", [rep(ASSIST_PY, THROTTLE_LIMIT, "")], tool("test", "-k", "control_scenes and do_not_spin_the_kazane"), {1}, "reason=failed"),
+    # 前輪の制動の許容を足さない（高速の全力ブレーキ中に舵を切ると、スピンに戻る）。横滑り防止を外す（軽いブレーキのまま舵いっぱいで、スピンに戻る）。
+    # 横滑り防止が、滑り角の片側だけを見る（左へ切ったときだけ、または右へ切ったときだけ、効かない）。
+    ("test_control_scenes_front_brakes_let_go_in_a_slide", [rep(ASSIST_PY, BRAKE_HOLD, "")], tool("test", "-k", "control_scenes and scenes_13_turning"), {1}, "passed=1 failed=7 "),
+    ("test_control_scenes_front_brakes_let_go_in_random_driving", [rep(ASSIST_PY, BRAKE_HOLD, "")], tool("test", "-k", "control_scenes and careless_random"), {1}, "reason=failed"),
+    ("test_control_scenes_slide_help_is_off", [rep(ASSIST_PY, SLIDE_GATE, "    if False:\n")], tool("test", "-k", "control_scenes and scenes_14"), {1}, "passed=0 failed=4 "),
+    ("test_control_scenes_slide_help_sees_left_slides_only", [rep(ASSIST_PY, SLIDE_SIZE, "slip")], tool("test", "-k", "control_scenes and scenes_14"), {1}, "passed=0 failed=4 "),
+    ("test_control_scenes_slide_help_sees_right_slides_only", [rep(ASSIST_PY, SLIDE_SIZE, "-slip")], tool("test", "-k", "control_scenes and scenes_14"), {1}, "passed=0 failed=4 "),
+    # 横滑り防止が効いているのに、作動の印を点けない。足した値の対の順を、検査しない（同じ値だと、0で割る）。
+    (
+        "test_controls_slide_help_leaves_the_mark_off", [rep(ASSIST_PY, "throttle_cut or sliding > 0.0", "throttle_cut")],
+        tool("test", "-k", "controls and while_the_body_slides"), {1}, "passed=0 failed=2 ",
+    ),
+    ("test_controls_slide_pairs_are_not_checked", [rep(CONTROLS_PY, SLIDE_PAIRS, "")], tool("test", "-k", "controls and range_below_its_end"), {1}, "passed=4 failed=2 "),
     # 駆動の使用率の符号を、後退でそろえない。止まりかけでも、横の使用率で、駆動の許容を下げる（走り出せなくなる）。
     ("test_controls_assist_drive_sign_ignores_reverse", [rep(ASSIST_PY, DRIVE_WAY, "rear_high")], tool("test", "-k", "controls and reads_the_sign"), {1}, "reason=failed"),
     ("test_controls_assist_lowers_the_drive_share_near_a_stop", [rep(ASSIST_PY, DRIVE_MOVING, "    moving = 1.0\n")], tool("test", "-k", "controls and near_a_stop"), {1}, "reason=failed"),
@@ -1769,13 +1791,24 @@ CASES = [
     # 1 tickの中を、1回だけで積分する（test の側は test_vehicle_one_substep）。
     ("fingerprint_vehicle_one_substep", [rep(VEHICLE_PY, "SUBSTEPS = 2\n", "SUBSTEPS = 1\n")], FINGERPRINT, {1}, "failed=world"),
     # 壁の押し戻しを外す（test の側は test_track_wall_does_not_push_out）。壁の手順が、壁に当たるのを待ったまま、上限まで終わらない。台本を
-    # 作れないので、2（合格にしない）。
+    # 作れないので、2（合格にしない）。残りの筋書きと、保存する項目は、照らしてある。
     (
         "fingerprint_wall_does_not_push_out", [rep(TRACK_PY, WALL_NO_CONTACT, WALL_NO_CONTACT.replace("if side == 0:", "if True:"))],
-        FINGERPRINT, {2}, "scenarios=0 fields=0 reason=script_unreadable",
+        FINGERPRINT, {2}, WALL_NOT_FINISHED,
     ),
     # 後退に入らない（test の側は test_controls_never_asks_for_reverse）。壁の手順が、後退に入るのを待ったまま、終わらない。
-    ("fingerprint_controls_never_asks_for_reverse", [rep(CONTROLS_PY, ASK_REVERSE, NEVER_ASK_REVERSE)], FINGERPRINT, {2}, "scenarios=0 fields=0 reason=script_unreadable"),
+    ("fingerprint_controls_never_asks_for_reverse", [rep(CONTROLS_PY, ASK_REVERSE, NEVER_ASK_REVERSE)], FINGERPRINT, {2}, WALL_NOT_FINISHED),
+    # 回せない筋書きがあるのに、残りだけで合格にする（道具の側を壊す）。後退に入らない車で、写しを取り直そうとしても、書かない。
+    (
+        "test_fingerprint_scenario_that_cannot_run_is_passed_over", [rep("tools/fingerprint.py", "INCOMPLETE if unmade else FAIL if problems", "FAIL if problems")],
+        tool("test", "-k", "test_fingerprint and cannot_run"), {1}, "reason=failed",
+    ),
+    (
+        "fingerprint_update_refuses_a_scenario_that_cannot_run", [rep(CONTROLS_PY, ASK_REVERSE, NEVER_ASK_REVERSE)],
+        tool("fingerprint", "--update"), {2}, "updated=0 unmade=wall_780 reason=steps_not_finished",
+    ),
+    # 同じ壊し方で、壁の筋書きと関係の無い回は、止まらずに回る（写しと照らさない長さ）。
+    ("control_run_goes_on_without_the_wall_scenario", [rep(CONTROLS_PY, ASK_REVERSE, NEVER_ASK_REVERSE)], tool("run", "--ticks", "300"), {0}, "fingerprint=skipped"),
     # 照会が、前回の区間を使わずに、いつも区間0から探す（test の側は test_track_query_ignores_the_previous_segment）。位置の答えは同じで、
     # 毎tick、全部を探して取り直す。走る筋書きの下限（照会を取り直した回数が0）を、満たさない。
     (
@@ -1804,8 +1837,9 @@ CASES = [
     ("control_drive", [], DRIVE, {0}, f"drive: OK runs={DRIVE_RUNS} laps={DRIVE_LAPS}/{DRIVE_LAPS} spins=0 off=0 walls=0 recoveries=0 worst_ratio="),
     # 車を1台に絞る。測れても、2（一部だけの回を、合格と読み違えない）。
     ("drive_only_one_car_is_not_a_pass", [], tool("drive", "--car", "kazane", "--input", "digital"), {2}, " reason=partial mode=short"),
-    # 駆動の絞りを外す（アシスト。test の側は test_control_scenes_assist_never_limits_the_throttle）。コーナーの出口で、外へ出るか、スピンする。
-    ("drive_assist_never_limits_the_throttle", [rep(ASSIST_PY, THROTTLE_LIMIT, "")], DRIVE, {1}, "failed=incidents"),
+    # 駆動の絞りを外す（アシスト。test の側は test_control_scenes_assist_never_limits_the_throttle）。コーナーの出口で、外へ出る。横滑り防止が、スピンは
+    # 止めるので、短い回（計時1周）では、事故にならない。長い回で見る（脱輪6、壁3。段1 区切り4の実測）。
+    ("drive_assist_never_limits_the_throttle", [rep(ASSIST_PY, THROTTLE_LIMIT, "")], tool("drive", "--long"), {1}, "failed=incidents mode=long"),
     # 周回判定が、周を終えた出来事を、通過点の出来事として出す。走れていても、決めた周を数え終わらないので、2（合格にしない）。
     ("drive_laps_are_never_counted", [rep(RACE_PY, LAP_EVENT, "            event = LapEvent(EVENT_GATE, self.laps, time_s)\n")], DRIVE, {2}, f"laps=0/{DRIVE_LAPS} spins="),
     # 平均ラップの線を、届かない値にする。
@@ -1831,6 +1865,12 @@ CASES = [
     # 外へ出ても、膨らんでも、アクセルを離さない。後退に入ったら、そのまま下がり続ける。
     ("test_driver_never_lifts_off_the_gas", [rep(DRIVER_PY, DRIVER_LIFT, "        if False:\n")], tool("test", "-k", "test_driver and lifts_off"), {1}, "passed=0 failed=4 "),
     ("test_driver_stays_in_reverse", [rep(DRIVER_PY, DRIVER_REVERSE, "")], tool("test", "-k", "test_driver and in_reverse"), {1}, "reason=failed"),
+    # デジタルの離す決めを、毎tick効かせる（計画の、判断の刻みの条件より、甘くなる）。手のぶれの式から、平方根が落ちる（ぶれが、3割に減る）。
+    (
+        "test_driver_keys_are_let_go_between_the_decisions", [rep(DRIVER_PY, DRIVER_HOLD_KEYS, "        if not turn:\n            return self._keys[0], *self._let_go(sim, limit, *self._keys[1:])\n")],
+        tool("test", "-k", "test_driver and only_when_the_keys_are_decided"), {1}, "passed=0 failed=2 ",
+    ),
+    ("test_driver_hand_shakes_too_little", [rep(DRIVER_PY, DRIVER_HAND, "self.config.noise * (2.0 * DT / HAND_TIME_S)")], tool("test", "-k", "test_driver and hand_shakes"), {1}, "passed=0 failed=3 "),
     # --- 台本を作る所：test ---
     # 右へ切る（−1）を、台本に書かない。書き出した台本を読み直して回すと、作ったときと違う走りになる。
     ("test_scripted_right_turns_are_lost", [rep(SCRIPTED_PY, SCRIPT_ZERO_LEFT_OUT, SCRIPT_ZERO_LEFT_OUT.replace("getattr(frame, key)}", "getattr(frame, key) > 0}"))], tool("test", "-k", "scripted and read_back"), {1}, "reason=failed"),

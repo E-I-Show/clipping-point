@@ -217,6 +217,7 @@ def test_controls_assist_problems_rejects_levels_that_are_all_the_same_and_a_cou
 
 @pytest.mark.parametrize("low, high", [
     ("counter_slide_from", "counter_slide_to"), ("slip_from", "slip_to"), ("coast_from", "coast_to"), ("drive_side_from_m_s", "drive_side_to_m_s"),
+    ("brake_hold_from", "brake_hold_to"), ("slide_from_rad", "slide_to_rad"),
 ])
 def test_controls_assist_problems_wants_the_start_of_a_range_below_its_end(low, high):
     for value in (entry()["fixed"][high], entry()["fixed"][high] + 0.5):  # 同じ値も、受けない（0で割る）
@@ -763,6 +764,52 @@ def test_controls_assist_keeps_a_little_throttle_while_the_rear_is_near_its_limi
     assert run(settled(), NEUTRAL, 20.0, REVERSE, wheel_sy=near).throttle == 0.0  # 後退のギア
     off = dataclasses.replace(params(), coast_throttle=0.0)
     assert run(settled(), NEUTRAL, 20.0, 3, values=off, wheel_sy=near).throttle == 0.0  # 係数0で、切れる
+
+
+def test_controls_assist_keeps_the_front_brakes_on_while_the_rear_is_near_its_side_limit():
+    # 前輪の制動の使用率が、許容1.0を、25%超えていても、後輪が横の限界に近ければ、許容を足す（0.8から0.6まで足し、1.1で足し切る）。
+    used = [-1.25, -1.25, 0.0, 0.0]
+    for side, want in ((0.8, 1.0), (0.95, 1.3), (1.1, 1.6), (-1.1, 1.6)):  # 左右、どちらへ使われていても、同じ
+        command = run(settled(brake=1.0), FULL_BRAKE, 20.0, wheel_util=used, wheel_sy=[0.0, 0.0, 0.2, side])
+        assert command.brake == pytest.approx(min(1.0, want / 1.25)), side
+    # 前輪が横に使われている分だけ下げた許容（0.9）にも、同じ量を足す。足した許容も超えたら、割り戻す。
+    command = run(settled(brake=1.0), FULL_BRAKE, 20.0, wheel_util=[-3.0, -3.0, 0.0, 0.0], wheel_sy=[1.0, 0.0, 1.1, 0.0])
+    assert command.brake == pytest.approx(1.5 / 3.0) and command.abs_active
+    off = dataclasses.replace(params(), brake_hold=0.0)
+    assert run(settled(brake=1.0), FULL_BRAKE, 20.0, values=off, wheel_util=used, wheel_sy=[0.0, 0.0, 1.1, 1.1]).brake == pytest.approx(1.0 / 1.25)  # 0で、切れる
+
+
+@pytest.mark.parametrize("way", [1.0, -1.0])
+def test_controls_assist_brakes_and_takes_the_gas_away_while_the_body_slides(way):
+    # 車体の滑り角が7度を超えると、ブレーキを足し（12度で0.8）、アクセルを抜く（12度で0）。左右のどちらへ滑っていても、同じ。作動の印は tcs。
+    for degrees, part in ((6.9, 0.0), (7.0, 0.0), (9.5, 0.5), (12.0, 1.0), (40.0, 1.0)):
+        state = settled(throttle=1.0)
+        command = run(state, FULL_GAS, 20.0, body_slip=way * math.radians(degrees))
+        assert (command.throttle, command.brake) == (pytest.approx(1.0 - part), pytest.approx(0.8 * part)), degrees
+        assert command.tcs_active is (part > 0.0) and not command.abs_active
+        assert (state.throttle_sent, state.brake_sent) == (command.throttle, command.brake)  # 次のtickの割り戻しは、出した量から
+    # 踏んでいるブレーキのほうが強ければ、そのまま。
+    slid = way * math.radians(12.0)
+    assert run(settled(brake=1.0), FULL_BRAKE, 20.0, body_slip=slid).brake == 1.0
+    # 足したブレーキも、ロック防止と、巻き込み防止を通る。
+    command = run(settled(brake=0.8), NEUTRAL, 20.0, body_slip=slid, wheel_util=[-1.6, -1.6, -0.6, -0.6], wheel_sy=[0.0, 0.0, 1.05, 0.0])
+    assert command.brake == pytest.approx(0.8 / (1.6 / 1.5)) and command.rear_brake == pytest.approx(0.15 / 0.6) and command.abs_active
+
+
+def test_controls_assist_slide_help_waits_for_speed_and_never_adds_gas():
+    slid = math.radians(12.0)
+    # 前進の速さが、毎秒6 mを超えている間だけ。後ろへ進んでいる間は、効かない。
+    for forward, helped in ((6.0, False), (6.1, True), (-20.0, False)):
+        command = run(settled(throttle=0.5), InputFrame(throttle_analog=0.5), abs(forward), vx=forward, body_slip=slid)
+        assert command.tcs_active is helped and (command.brake > 0.0) is helped and (command.throttle == 0.0) is helped, forward
+    # 効いている間は、エンジンブレーキの抑えで、アクセルを足さない（わずかに効き始めた所でも）。
+    near = {"wheel_sy": [0.0, 0.0, 1.0, 0.3]}
+    for degrees, least in ((6.9, 0.12), (7.05, 0.0), (12.0, 0.0)):
+        assert run(settled(), NEUTRAL, 20.0, 3, body_slip=math.radians(degrees), **near).throttle == pytest.approx(least), degrees
+    # 足すブレーキを0にすると、アクセルを抜くのも含めて、切れる。
+    off = dataclasses.replace(params(), slide_brake=0.0)
+    command = run(settled(throttle=1.0), FULL_GAS, 20.0, values=off, body_slip=slid)
+    assert (command.throttle, command.brake, command.tcs_active) == (1.0, 0.0, False)
 
 
 def test_controls_without_the_assist_nothing_is_cut_and_its_state_stays_at_one():

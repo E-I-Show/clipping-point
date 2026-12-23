@@ -154,9 +154,52 @@ def test_driver_digital_uses_the_keys_only_and_holds_them_for_the_period():
     frames, _ = driven(False)
     assert {(f.steer_analog, f.throttle_analog, f.brake_analog, f.held, f.pressed) for f in frames} == {(0.0, 0.0, 0.0, frozenset(), frozenset())}
     assert {f.steer_digital for f in frames} == {-1, 0, 1} and {f.throttle_digital for f in frames} == {f.brake_digital for f in frames} == {0, 1}
-    # 舵とブレーキが変わるのは、判断の刻みの所だけ（離す決めは、毎tick。種1なら、決めるのは、数えが6、13、… のtickで、出るのは6 tick後）。
-    changes = [tick for tick in range(1, len(frames)) if (frames[tick].steer_digital, frames[tick].brake_digital) != (frames[tick - 1].steer_digital, frames[tick - 1].brake_digital)]
+    # 押しているキーが変わるのは、判断の刻みの所だけ（離す決めも、同じ。種1なら、決めるのは、数えが6、13、… のtickで、出るのは6 tick後）。
+    # 始まりの6 tickは、待ち行列が埋まるまでの、決まった入力（6 tick目で、ふつうの答えに替わる）。
+    keys = [(frame.steer_digital, frame.throttle_digital, frame.brake_digital) for frame in frames]
+    changes = [tick for tick in range(7, len(keys)) if keys[tick] != keys[tick - 1]]
     assert len(changes) > 10 and {(tick - 6) % 7 for tick in changes} == {6}
+
+
+def test_driver_digital_lets_go_only_when_the_keys_are_decided():
+    # 直線で、目標より遅く、アクセルを踏んでいる。判断の刻みの途中で、4輪が芝に落ちても、次に決めるtickまで、押したまま。戻ったときも、同じ。
+    # アナログ（刻みが無い）は、その場で離し、その場で踏む。
+    def gas(analog: bool) -> list:
+        sim, hand, given = make(), Driver(config(analog, seed=0, delay_ticks=0)), []
+        for tick in range(28):
+            place(sim, 60.0, -9.0 if 3 <= tick < 17 else 0.0, 15.0)
+            frame = hand.decide(sim)
+            given.append(max(frame.throttle_analog, frame.throttle_digital) > 0.0)
+        return given
+
+    assert gas(False) == [True] * 7 + [False] * 14 + [True] * 7  # 決めるのは、0、7、14、21 tick目
+    assert gas(True) == [True] * 3 + [False] * 14 + [True] * 11
+
+
+def test_driver_digital_lets_the_brake_go_only_when_the_keys_are_decided():
+    # 同じく、止まりかけで、ブレーキを離す決め。刻みの途中で、毎秒2 mを切っても、次に決めるtickまで、踏んだまま。
+    sim, hand, given = make(), Driver(config(False, seed=0, delay_ticks=0)), []
+    hand._take(sim)
+    hand._speeds, hand._brake_guide = (0.1,) * sim.track.n, 0.1  # どこでも、止まれ、の目標
+    for tick in range(14):
+        place(sim, 60.0, 0.0, 2.5 if tick < 3 else 1.9)
+        given.append(hand.decide(sim).brake_digital)
+    assert given == [1] * 7 + [0] * 7
+
+
+@pytest.mark.parametrize("seed", [1, 2, 3])
+def test_driver_hand_shakes_by_three_percent_of_the_stick(seed):
+    # 手のぶれの大きさは、計画の条件（標準偏差が、スティックの全域の3%）。要る舵角が0のまま、舵の式だけを、繰り返し呼んで測る（世界を走らせると、
+    # ぶれで車が動いて、要る舵角が0でなくなり、混ざる）。始まりのぶれは0なので、時定数（0.4秒）の5倍を過ぎてから、数える。
+    sim, hand = make(), Driver(config(True, seed))
+    shakes = [hand._analog(sim, 0.0, 0.0, 0.0, 0.0)[0] for _ in range(30_120)][120:]
+    mean = sum(shakes) / len(shakes)
+    spread = math.sqrt(sum((shake - mean) ** 2 for shake in shakes) / len(shakes))
+    assert 0.025 < spread < 0.035 and abs(mean) < 0.005, (spread, mean)
+    # 1 tickごとに引き直した雑音ではなく、ゆっくり動く手（隣のtickとの差は、ぶれの大きさより、ずっと小さい）。
+    step = math.sqrt(sum((after - before) ** 2 for before, after in zip(shakes, shakes[1:])) / (len(shakes) - 1))
+    assert step < 0.4 * spread, step
+    assert Driver(config(True, seed, noise=0.0))._analog(sim, 0.0, 0.0, 0.0, 0.0)[0] == 0.0
 
 
 def test_driver_analog_undoes_the_dead_zone_and_the_full_line():

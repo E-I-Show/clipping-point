@@ -64,7 +64,7 @@ STEPS = {
     "run-akane": [PY, TOOLS / "run.py", "--scenario", "akane_2400"],
     "run-wall": [PY, TOOLS / "run.py", "--scenario", "wall_780"],
     # 運転役に、アカネ・ショートを周回させる（短い回。4車種 × アナログとデジタル × 発進の周と1周）。事故が無く、周回を数え、ラップが線の内。
-    # 長い回（--long。計画の通過条件。約35秒）は、走りか周回に触れた区切りの最後に、手で回す。
+    # 長い回（--long。計画の通過条件。約35秒）は、走りか周回か、コースのファイル（data/tracks/）に触れた区切りの最後に、手で回す。
     "drive": [PY, TOOLS / "drive.py"],
     "tour": [PY, TOOLS / "tour.py"],
     "export": [PY, TOOLS / "export.py"],

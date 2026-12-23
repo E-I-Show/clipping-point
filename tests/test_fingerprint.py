@@ -391,6 +391,45 @@ def test_fingerprint_check_fails_on_a_world_change_and_names_it(tmp_path, capsys
     assert "problems=1 failed=world env=same" in out.strip().splitlines()[-1]
 
 
+def test_fingerprint_a_scenario_that_cannot_run_is_2_but_the_rest_is_still_compared(tmp_path, capsys, monkeypatch):
+    # 終わらない壁の手順（向きが変わらない）。台本を作れない筋書きが1本あっても、残りの筋書きと、保存する項目は照らす。
+    monkeypatch.setattr(scripted, "WALL_PHASES", tuple((name, NEUTRAL, done) for name, _, done in scripted.WALL_PHASES))
+    never = fingerprint.Scenario("never", scripted.WallRecipe("never", input_reference.tool_start()))
+    lost = fingerprint.Scenario("lost", scripted.FileRecipe(tmp_path / "no_such_script.json", input_reference.tool_start(), 120))
+    assert fingerprint.update(tmp_path, (SCRIPT_SCENARIO,)) == 0
+    path = tmp_path / fingerprint.FINGERPRINT_SNAPSHOT
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["scenarios"]["never"] = data["scenarios"]["script_120"]  # 写しにはある。「いまは無い」とは、数えない
+    path.write_text(json.dumps(data), encoding="utf-8")
+    fields = len(fingerprint.current_schema()["fields"])
+    capsys.readouterr()
+    assert fingerprint.check(tmp_path, (SCRIPT_SCENARIO, never)) == 2
+    out = capsys.readouterr().out
+    assert "stuck in 'turn'" in out and f"scenarios=1 fields={fields} problems=0 unmade=never reason=steps_not_finished env=same" in out.strip().splitlines()[-1]
+    # 残りの筋書きの違いも、出す。終了コードは、2のまま。読めない台本は、別の理由の語（混ざっていれば、こちら）。
+    data["scenarios"]["script_120"] = {**data["scenarios"]["script_120"], "ticks": 121}
+    path.write_text(json.dumps(data), encoding="utf-8")
+    assert fingerprint.check(tmp_path, (never, SCRIPT_SCENARIO, lost)) == 2
+    out = capsys.readouterr().out
+    assert "筋書き script_120.ticks" in out and "problems=1 failed=world unmade=never,lost reason=script_unreadable" in out.strip().splitlines()[-1]
+    # 取り直しは、1本でも回せなければ、何も書かない。
+    before = path.read_text(encoding="utf-8")
+    assert fingerprint.update(tmp_path, (SCRIPT_SCENARIO, never)) == 2
+    assert "updated=0 unmade=never reason=steps_not_finished" in last_line(capsys) and path.read_text(encoding="utf-8") == before
+
+
+def test_fingerprint_scenario_for_a_run_passes_over_a_scenario_that_cannot_run(monkeypatch):
+    # 道具 run が、手で渡された長さの回に当たる筋書きを探すとき、壁の手順が終わらなくても、止まらない。
+    monkeypatch.setattr(scripted, "WALL_PHASES", tuple((name, NEUTRAL, done) for name, _, done in scripted.WALL_PHASES))
+    start = input_reference.tool_start()
+    never = fingerprint.Scenario("never", scripted.WallRecipe("never again", start))
+    with pytest.raises(scripted.StepsNotFinished):
+        never.ticks
+    value = fingerprint.script_of(SCRIPT_SCENARIO)[0]
+    assert fingerprint.scenario_for(value, 120, start, (never, SCRIPT_SCENARIO)) is SCRIPT_SCENARIO
+    assert fingerprint.scenario_for(value, 300, start, (never, SCRIPT_SCENARIO)) is None
+
+
 def test_fingerprint_check_fails_on_a_schema_change_and_names_it(tmp_path, capsys):
     fingerprint.update(tmp_path)
     path = tmp_path / fingerprint.SCHEMA_SNAPSHOT

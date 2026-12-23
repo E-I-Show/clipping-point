@@ -626,9 +626,9 @@ def test_web_smoke_scene_budgets_are_in_the_tool_values():
     assert web_smoke.scene_reference.missing_budgets(BUDGETS) == []
     # コースの画素の下限は、車だけが描かれた絵（コースの画素が0）を、通さない値。空の画素の下限は、背景を写さない絵（960）を、通さない値。
     assert BUDGETS["scene_track_min_px"] > 0 and BUDGETS["scene_car_min_px"] > 0 and BUDGETS["scene_sky_min_px"] > 960
-    # 描き直す前と後の、裏画面の違う画素の上限は、走っている回の終わりの値（実測の最大は 1,144）を通し、1度も描いていない回（62,043〜）と、
-    # 最初の1回だけ描いて走った回（これまでの実測の最小は、段0 区切り10の 3,147。いまの筋書きでは 12,768 と 30,712）を、通さない値。
-    assert 1144 < BUDGETS["scene_stale_max_px"] < 3147
+    # 描き直す前と後の、裏画面の違う画素の上限は、走っている回の終わりの値（実測の最大は 1,356）を通し、1度も描いていない回（62,043〜）と、
+    # 最初の1回だけ描いて走った回（これまでの実測の最小は、段0 区切り10の 3,147。いまの筋書きでは 12,612 と 30,712）を、通さない値。
+    assert 1356 < BUDGETS["scene_stale_max_px"] < 3147
     # 何も渡さずに開く筋書きの、色の数の下限は、3Dを描かない画面（4色）を通さず、3Dの絵（実測は 17〜19色）を通す値。
     assert 4 < BUDGETS["web_shipped_colors_min"] <= 17
 

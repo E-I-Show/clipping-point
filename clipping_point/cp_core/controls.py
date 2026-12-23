@@ -48,6 +48,7 @@ ITEM_WORDS = ("label", "low", "high")  # 調整項目の鍵のうち、段階の
 # 固定の値の、対の順。左の値は、右の値より小さいこと（間を、0から1へ伸ばす。同じ値だと、0で割る）。
 RISING_PAIRS = (
     ("counter_slide_from", "counter_slide_to"), ("slip_from", "slip_to"), ("coast_from", "coast_to"), ("drive_side_from_m_s", "drive_side_to_m_s"),
+    ("brake_hold_from", "brake_hold_to"), ("slide_from_rad", "slide_to_rad"),
 )
 # アシストの、力の使用率の許容。左の値（下端）は、右の値を超えないこと。
 TARGET_PAIRS = (
@@ -119,6 +120,9 @@ class ControlParams:
     rear_brake_target_low: float  # 後輪の、制動の使用率の許容の下端
     brake_recover_per_s: float  # ブレーキの上限と、後輪ブレーキの倍率を、1へ戻す速さ（毎秒）
     brake_cap_min: float  # 同じく、下限
+    brake_hold: float  # 後輪が横の限界に近いときに、前輪の制動の許容へ足す量（前輪の制動を抜かない。0なら切れている）
+    brake_hold_from: float  # 足し始める、後輪の横の使用率
+    brake_hold_to: float  # 足し切る、後輪の横の使用率
     drive_target: float  # 駆動輪の、駆動の使用率の許容（直進）
     drive_target_low_rear: float  # 同じく、後軸の下端
     drive_target_low_front: float  # 同じく、前軸の下端
@@ -130,6 +134,10 @@ class ControlParams:
     coast_from: float  # 抑えを効かせ始める、後輪の横の使用率
     coast_to: float  # 抑えが、いっぱいに効く、後輪の横の使用率
     coast_min_speed_m_s: float  # 抑えを効かせる、速さの下限
+    slide_brake: float  # 横滑り防止の、足すブレーキの量の上限（0なら、アクセルを抜くのも含めて、切れている）
+    slide_from_rad: float  # 横滑り防止を効かせ始める、車体の滑り角（大きさ）
+    slide_to_rad: float  # 横滑り防止が、いっぱいに効く、車体の滑り角
+    slide_min_speed_m_s: float  # 横滑り防止を効かせる、前進の速さの下限
 
 
 class Command(NamedTuple):
@@ -141,7 +149,7 @@ class Command(NamedTuple):
     rear_brake: float  # 後輪ブレーキの倍率（0〜1）。車両モデルの rear_brake_scale へ渡す
     shift: str  # 変速の指示（SHIFT_NONE、SHIFT_TO_REVERSE、SHIFT_TO_FORWARD）
     abs_active: bool  # アシストが、ブレーキ（後輪の倍率を含む）を絞っている
-    tcs_active: bool  # アシストが、アクセルを絞っている
+    tcs_active: bool  # アシストが、アクセルを絞っている。または、横滑り防止が効いている
     counter: bool  # カウンターの緩和で、舵の上限を広げている
 
 

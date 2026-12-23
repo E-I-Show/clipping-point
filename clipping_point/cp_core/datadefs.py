@@ -313,10 +313,12 @@ ASSIST_FIELDS = {
         "slip_from": Num(0.0, 5.0), "slip_to": Num(0.0, 5.0),
         "brake_target": Num(0.01, 2.0), "brake_target_turning": Num(0.01, 2.0), "rear_brake_target_low": Num(0.01, 2.0),
         "brake_recover_per_s": Num(0.1, 60.0), "brake_cap_min": Num(0.01, 1.0),
+        "brake_hold": Num(0.0, 2.0), "brake_hold_from": Num(0.0, 5.0), "brake_hold_to": Num(0.0, 5.0),
         "drive_target": Num(0.01, 2.0), "drive_target_low_rear": Num(0.01, 2.0), "drive_target_low_front": Num(0.01, 2.0),
         "drive_recover_per_s": Num(0.1, 60.0), "drive_cap_min": Num(0.01, 1.0),
         "drive_side_from_m_s": Num(0.0, 50.0), "drive_side_to_m_s": Num(0.0, 50.0),
         "coast_throttle": Num(0.0, 0.5), "coast_from": Num(0.0, 5.0), "coast_to": Num(0.0, 5.0), "coast_min_speed_m_s": Num(0.0, 50.0),
+        "slide_brake": Num(0.0, 1.0), "slide_from_rad": Num(0.0, 1.5), "slide_to_rad": Num(0.0, 1.5), "slide_min_speed_m_s": Num(0.0, 50.0),
     }),
     "reverse": Obj({"stop_speed_m_s": Num(0.01, 10.0), "brake_hold_s": Num(0.0, 10.0), "pedal_press_min": Num(0.001, 1.0)}),
 }

@@ -157,5 +157,7 @@ def test_scripted_wall_steps_that_do_not_finish_are_a_value_error(monkeypatch):
     phases = tuple((name, NEUTRAL if name == "turn" else frame, done) for name, frame, done in scripted.WALL_PHASES)
     monkeypatch.setattr(scripted, "WALL_PHASES", phases)
     assert scripted.WALL_LIMIT_TICKS == 1500
-    with pytest.raises(ValueError, match="stuck in 'turn'"):
+    with pytest.raises(ValueError, match="stuck in 'turn'") as caught:
         scripted.script_of(WallRecipe("never", input_reference.tool_start()))
+    # 理由の語は、読めない台本と、分ける。
+    assert scripted.reason_of(caught.value) == "steps_not_finished" and scripted.reason_of(ValueError("x")) == "script_unreadable"

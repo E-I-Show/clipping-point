@@ -1,12 +1,19 @@
 """アシスト（純Python）。決まりは docs/design/stage1.md の「アシスト」と、docs/design/overview.md の「アシスト」。
 
 操作補正（cp_core.controls の step）が、アシストONのとき、ペダルと後退の入れ替えの後に、毎tick 1回呼ぶ。AI車は通らない。舵には手を出さない。
-車両モデルが出す、前のtickの「輪ごとの使用率」を見て、ペダルの量に上限を掛ける（反応は、1 tick遅れる）。順は、次のとおり。
-  ロック防止            前の2輪の、制動の使用率が、許容を超えたら、ブレーキの量を絞る。前輪が横にも使われているほど、許容は小さい
+車両モデルが出す、前のtickの「輪ごとの使用率」と「車体の滑り角」を見て、ペダルの量を直す（反応は、1 tick遅れる）。順は、次のとおり。
+  横滑り防止            前進の速さが slide_min_speed_m_s を超えていて、車体の滑り角が大きいとき、ブレーキを足し、アクセルを抜く。どれだけ効かせるかは、
+                        滑り角が slide_from_rad 〜 slide_to_rad の間で、0から1（左右は見ない）。足したブレーキも、下の2つを通す（後輪の分は、
+                        巻き込み防止が抜くので、主に前輪が効いて、車体の向きを戻す）
+  ロック防止            前の2輪の、制動の使用率が、許容を超えたら、ブレーキの量を絞る。前輪が横にも使われているほど、許容は小さい。後軸が横の限界に
+                        近いほど、許容を足す（brake_hold。下の「前輪の制動を抜かない」）
   巻き込み防止          後ろの2輪の、制動の使用率が、許容を超えたら、後輪ブレーキの倍率だけを絞る（ペダルごと絞ると、前輪の制動まで抜けて、
                         減速が半分になり、かえって巻き込む）。後軸が横に滑っているほど、許容は小さい
   駆動の絞り            駆動輪の、駆動の使用率が、許容を超えたら、アクセルの量を絞る。その軸が横に滑っているほど、許容は小さい（後軸のほうが、小さい）
-  エンジンブレーキの抑え  前進のギアで、ブレーキを離していて、後輪が横の限界に近いとき、アクセルを、わずかに入れておく（離したときに、車が乱れない）
+  エンジンブレーキの抑え  前進のギアで、ブレーキを離していて、後輪が横の限界に近いとき、アクセルを、わずかに入れておく（離したときに、車が乱れない）。
+                        横滑り防止が効いている間は、入れない
+前輪の制動を抜かない：強い制動で荷重が前へ移ると、後輪の横の限界が下がる。そこで前輪の制動を抜くと、前輪の横の力だけが先に戻って、かえって回る
+（段1 区切り4。時速110 km以上の制動中に舵を切ると、スピンしていた）。前輪の制動を効かせたままにすると、前輪の横の力が抑えられて、回らない。
 上限の動き：超えていれば「前のtickに出した量 ÷ 超えた割合」（使用率は、出した量に比例するので、ちょうど許容になる量。下限つき）。
 超えていなければ、毎秒決まった速さで1へ戻す。変速中は、駆動が0で、使用率も0なので、ここでも戻す側になる。
 使用率の符号：制動は、車が進む向きに逆らう側を正に、駆動は、ギアの向きを正に、そろえる（負は0と見る）。後退中と、前進のギアのまま後ろへ
@@ -47,11 +54,21 @@ def _next_cap(cap: float, sent: float, over: float, recover_per_s: float, cap_mi
 
 
 def limit_pedals(params, state, car, throttle: float, brake: float) -> tuple:
-    """アシストを 1 tick 進める。返すのは (アクセル, ブレーキ, 後輪ブレーキの倍率, ブレーキを絞ったか, アクセルを絞ったか)。
+    """アシストを 1 tick 進める。返すのは (アクセル, ブレーキ, 後輪ブレーキの倍率, ブレーキを絞ったか, アクセルを絞ったか横滑り防止が効いたか)。
 
     params は ControlParams、state は ControlState（書き換える）、car は、前のtickを終えた車（読むだけ）。
     throttle と brake は、駆動と制動の量（後退中は、ペダルを入れ替えた後）。
     """
+    # --- 横滑り防止。slide_brake が0なら、働きごと切れる ---
+    forward, sliding = car.vx, 0.0
+    if params.slide_brake > 0.0 and forward > params.slide_min_speed_m_s:
+        slip = car.body_slip
+        sliding = ramp(slip if slip >= 0.0 else -slip, params.slide_from_rad, params.slide_to_rad)
+        if sliding > 0.0:
+            least = params.slide_brake * sliding
+            if brake < least:
+                brake = least
+            throttle *= 1.0 - sliding
     use0, use1, use2, use3 = car.wheel_util  # 並びは vehicle.WHEELS（前左、前右、後左、後右）
     side0, side1, side2, side3 = car.wheel_sy
     side_front, side_rear = _larger_size(side0, side1), _larger_size(side2, side3)
@@ -59,7 +76,6 @@ def limit_pedals(params, state, car, throttle: float, brake: float) -> tuple:
     # 軸の2輪の使用率の、大きいほうと小さいほう。符号をそろえるとき、逆の向きなら、小さいほうの符号を変えたものが、大きいほうになる。
     front_high, front_low = (use0, use1) if use0 > use1 else (use1, use0)
     rear_high, rear_low = (use2, use3) if use2 > use3 else (use3, use2)
-    forward = car.vx
     # --- ロック防止と、巻き込み防止。制動の使用率は、進む向きに逆らう側が正 ---
     if forward > 0.0:
         use_front, use_rear = -front_low, -rear_low
@@ -69,6 +85,7 @@ def limit_pedals(params, state, car, throttle: float, brake: float) -> tuple:
         use_front = use_rear = 0.0
     full = params.brake_target
     target_front = full - (full - params.brake_target_turning) * (side_front if side_front < 1.0 else 1.0)
+    target_front += params.brake_hold * ramp(side_rear, params.brake_hold_from, params.brake_hold_to)  # 前輪の制動を抜かない
     target_rear = full - (full - params.rear_brake_target_low) * slip_rear
     sent = state.brake_sent
     cap = _next_cap(state.brake_cap, sent, use_front / target_front, params.brake_recover_per_s, params.brake_cap_min)
@@ -95,9 +112,9 @@ def limit_pedals(params, state, car, throttle: float, brake: float) -> tuple:
     if throttle_cut:
         throttle = cap
     # --- エンジンブレーキの抑え ---
-    if not backwards and brake < BRAKE_RELEASED and forward > params.coast_min_speed_m_s:
+    if not backwards and brake < BRAKE_RELEASED and forward > params.coast_min_speed_m_s and sliding == 0.0:
         least = params.coast_throttle * ramp(side_rear, params.coast_from, params.coast_to)
         if throttle < least:
             throttle = least
     state.brake_sent, state.throttle_sent = brake, throttle
-    return throttle, brake, rear, brake_cut, throttle_cut
+    return throttle, brake, rear, brake_cut, throttle_cut or sliding > 0.0

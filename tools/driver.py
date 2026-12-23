@@ -11,7 +11,8 @@
   要る舵角      その曲率を回る舵角 ＋ 滑り角の分（UNDERSTEER）。車体が滑っている間は、η（前輪を、行きたい向きへ向ける）
   減速の要求    先の5か所の目標速度に間に合う減速度（m/s²）の、いちばん大きいもの
   舵とペダル    アナログは、量で出す（_analog）。デジタルは、押すか離すかを、period_ticks ごとに決め直す（_digital）
-  アクセルを離す  2輪以上が、舗装と縁石の外にいる間。舵を上限の近くまで切っているのに、曲がりの外側へ膨らんでいる間
+  離す決め      アクセルは、2輪以上が、舗装と縁石の外にいる間と、舵を上限の近くまで切っているのに、曲がりの外側へ膨らんでいる間。ブレーキは、
+                止まりかけ（_let_go）。アナログは毎tick、デジタルは、舵とペダルと同じく、period_ticks ごとにだけ決める（間は、押したまま）
   反応の遅れ    ここまでの答えを、待ち行列に入れて、delay_ticks だけ前の答えを出す
   後退          ギアが後退なら、待たずに、アクセルだけを踏む（前進へ戻る。後退に入ったまま、下がり続けない）
 目標速度は、車の限界（車の項目の pace）を grip 倍に下げて、理想ラインの上で計算した表（cp_core/ideal_line.py）。点の間は、線形に補う。
@@ -45,7 +46,10 @@ UNDERSTEER = 0.03  # 滑り角の分として、要る舵角へ足す係数（ra
 # デジタルのツバメとアラシ（ずれ7通り × 計時6周）の事故は、0で4件、0.2〜0.4で0件、0.5で2件、0.7で7件、1.0で40件（大きいほど、曲がりの内へ
 # 切りすぎて、T1とT6で外へ出る）。0件の範囲の、真ん中を置いた（段1 区切り4）。
 FRONT_DRIVE_GAIN = 0.3
-SLIDE_RAD = 0.09  # 車体の滑り角が、これを超えたら、滑っていると見る（約5度）
+# 車体の滑り角が、これを超えたら、滑っていると見る（約9度）。小さいと、わずかな滑りに、長く逆へ切りすぎて、反対側へ振れる。離す決めを判断の刻みに
+# 合わせ、横滑り防止を入れた後の、デジタルの実測：ずれ7通り × 計時6周では、0.09、0.12、0.15、0.20のどれでも、事故0。シロガネが2輪を路肩へ落とす
+# 回数は、0.09で9回、ほかは0回。長い回（種1〜3 × 計時10周）では、0.09で、アラシがT6で外へ出て、壁に1回当たる（0.15では、事故0）。（段1 区切り4）
+SLIDE_RAD = 0.15
 SLIDE_MIN_M_S = 5.0  # 同じく、速さの下限
 # --- 減速の要求と、いまの目標 ---
 AHEAD_M = (4.0, 10.0, 20.0, 35.0, 55.0)  # 目標速度を見る、先の距離（m）
@@ -156,12 +160,9 @@ class Driver:
         slower = self.target_speed(sim.s + speed * TARGET_S) - speed  # 目標より遅い分（m/s）
         if self.config.analog:
             steer, throttle, brake = self._analog(sim, wanted / limit, request, slower, side)
+            throttle, brake = self._let_go(sim, limit, throttle, brake)
         else:
-            steer, throttle, brake = self._digital(speed, aim, (wanted - car.steer) / limit, request, slower, side)
-        if self._off_road(sim) or self._running_wide(sim, limit):
-            throttle = 0
-        if speed < STOP_BRAKE_M_S:
-            brake = 0
+            steer, throttle, brake = self._digital(sim, limit, aim, (wanted - car.steer) / limit, request, slower, side)
         self._queue.append((steer, throttle, brake))
         if len(self._queue) > self.config.delay_ticks:
             steer, throttle, brake = self._queue.popleft()
@@ -192,25 +193,32 @@ class Driver:
             return steer, min(1.0, GAS_BASE + GAS_PER_M_S * slower, max(GAS_SIDE_MIN, GAS_SIDE * (GAS_SIDE_END - side))), 0.0
         return steer, GAS_KEEP, 0.0
 
-    def _digital(self, speed: float, aim: float, error: float, request: float, slower: float, side: float) -> tuple:
-        """デジタル操作の (舵 −1・0・1, アクセル 0・1, ブレーキ 0・1)。period_ticks ごとに決め直し、間は、押したまま。
+    def _digital(self, sim, limit: float, aim: float, error: float, request: float, slower: float, side: float) -> tuple:
+        """デジタル操作の (舵 −1・0・1, アクセル 0・1, ブレーキ 0・1)。period_ticks ごとに決め直し（離す決めも）、間は、押したまま。
 
-        error は、(要る舵角 − いまの舵角) ÷ 舵の上限。
+        limit は舵の上限（rad）、error は、(要る舵角 − いまの舵角) ÷ 舵の上限。
         """
         turn, self._count = self._count % self.config.period_ticks == 0, self._count + 1
         if not turn:
             return self._keys
-        if speed < KEY_SLOW_M_S and abs(aim) > KEY_SLOW_RAD:
+        if sim.car.speed < KEY_SLOW_M_S and abs(aim) > KEY_SLOW_RAD:
             error = 2.0 * aim
         steer = 1 if error > KEY_WHEEL_FROM else -1 if error < -KEY_WHEEL_FROM else 0
-        braking = self._keys[2] == 1
-        if request > (KEY_BRAKE_KEEP if braking else KEY_BRAKE_ON) * self._brake_guide:
-            self._keys = (steer, 0, 1)
+        throttle = brake = 0
+        if request > (KEY_BRAKE_KEEP if self._keys[2] == 1 else KEY_BRAKE_ON) * self._brake_guide:
+            brake = 1
         elif slower > KEY_GAS_SLOWER_M_S and request < KEY_GAS_REQUEST_MAX and side < KEY_GAS_SIDE_MAX:
-            self._keys = (steer, 1, 0)
-        else:
-            self._keys = (steer, 0, 0)
+            throttle = 1
+        self._keys = (steer, *self._let_go(sim, limit, throttle, brake))
         return self._keys
+
+    def _let_go(self, sim, limit: float, throttle, brake) -> tuple:
+        """離す決め。返すのは (アクセル, ブレーキ)。道の外か、膨らんでいる間は、アクセルを離す。止まりかけでは、ブレーキを離す。"""
+        if self._off_road(sim) or self._running_wide(sim, limit):
+            throttle = 0
+        if sim.car.speed < STOP_BRAKE_M_S:
+            brake = 0
+        return throttle, brake
 
     @staticmethod
     def _off_road(sim) -> bool:

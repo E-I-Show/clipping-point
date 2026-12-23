@@ -779,8 +779,9 @@ class Track:
         spacing = self.length / count
         rows = [self._across(index * spacing) for index in range(count)]
         # 縁石と壁の色。断面の間の、真ん中の距離 ÷ 1つの色の長さ の、切り捨ての偶奇（端の距離で決めると、丸めの差で、隣と同じ色になる）。
-        # 割り切り：断面の間の中は、1色。断面の間隔が、1つの色の長さより広いと、色が抜ける（いまは、断面も縁石も 4 m、壁は 8 m）。1周の継ぎ目では、
-        # 同じ色が続くことがある。見直す時：断面の間隔の違う版（細かい版と粗い版）を作る、段1の「コースの描画」。
+        # 割り切り：断面の間の中は、1色。断面の間隔が、1つの色の長さを割り切るときだけ、模様が保たれる（いまは、断面も縁石も 4 m、壁は 8 m）。
+        # 割り切れないと、色の長さが不ぞろいになり、1つの色より広いと、色が抜ける。1周の継ぎ目では、同じ色が続くことがある。
+        # 見直す時：断面の間隔の違う版（細かい版と粗い版）を作る、段1の「コースの描画」。
         stripes = [tuple(int((k + 0.5) * spacing / stripe) % 2 for stripe in (self.mesh_kerb_stripe, self.mesh_wall_stripe)) for k in range(count)]
         # 路面の継ぎ目。1周を、約 mesh_seam_gap m の等しい間隔に割り、ラインから半分ずらした所に置く。
         seam_count = max(1, int(round(self.length / self.mesh_seam_gap)))

@@ -23,6 +23,8 @@ lap_2700 のほかは、全体の検証の run が回す形と同じ（run、run
 世界は、純Pythonで回す（tools/input_reference.py。定義データは、アプリと同じ読み方で読む。pyxel は読み込まない）。
 終了コード：0＝ふるまいの写しと同じ、1＝違う（どの筋書きの、どの項目が、何から何へ変わったか。保存する項目の一覧なら、どの項目が変わったか）・
 走行の下限を満たさない、2＝ふるまいの写しが無い・読めない、筋書きが0本、台本が作れない・読めない、定義データが読めない。無いときに、黙って作らない。
+回せない筋書きがあっても、残りの筋書きと、保存する項目の一覧は照らして、違いを出す（終了コードは2のまま。最後の1行の unmade= に、回せない筋書きの
+名、reason= に、壁の手順が終わらない steps_not_finished か、読めない script_unreadable）。--update は、1本でも回せなければ、何も書かない。
 合否は、世界の要約と、保存する項目の一覧だけで決める。環境の値は、合否を変えず、最後の1行に env=same か env=changed で出す。
 要約が違い、環境の値も違えば、「環境が変わった」と先に出す（退行ではなく、Pythonか数学関数が変わったのかもしれない）。
 数学関数の試し値は、sin、cos、tan、atan2、exp、sqrt、hypot を、決まった入力の列で回した結果の要約値（関数ごと）。
@@ -94,21 +96,21 @@ NO_ACCIDENT = (
     ("wall_hits", "==", 0),  # 壁に当たっていない
     ("requery_count", "==", 0),  # 照会を、1度も取り直していない（毎tick全部を探す退行を、ここで拾う）
 )
-DRIVE_FLOORS = (  # いまの値：246.8 m、毎秒25.4 m、変速1回
+DRIVE_FLOORS = (  # いまの値：247.1 m、毎秒25.2 m、変速1回
     ("odometer_mm", ">=", 222_000),  # 走った距離（最初のコーナーの中まで、進んでいる。コーナーの入口は、スタートから140 m）
     ("top_speed_mm_s", ">=", 22_900),  # 最高速（時速82 km以上）
     ("shifts", ">=", 1),  # 変速の回数（ATが、2速へ上げている）
     ("surface", "==", "asphalt"),  # 最後に、舗装の上にいる
     *NO_ACCIDENT,
 )
-LAP_FLOORS = (  # いまの値：751.1 m、毎秒32.4 m、変速4回
+LAP_FLOORS = (  # いまの値：755.1 m、毎秒33.0 m、変速4回
     ("laps", ">=", 1),  # 1周を、数え終わっている
     ("odometer_mm", ">=", 676_000),
     ("top_speed_mm_s", ">=", 29_100),
     ("shifts", ">=", 3),
     *NO_ACCIDENT,
 )
-AKANE_FLOORS = (  # いまの値：664.0 m、毎秒29.9 m、変速4回。進行距離は658.0 m
+AKANE_FLOORS = (  # いまの値：664.7 m、毎秒29.9 m、変速4回。進行距離は658.7 m
     # 進行距離が、T4の終わり（コースの項目の corners の 650.7 m）より先。s_mm では見ない（スタート位置が s = 1,794 m なので、動かない車でも満たす）。
     ("progress_mm", ">=", 650_700),
     ("odometer_mm", ">=", 597_000),
@@ -168,10 +170,16 @@ def floor_lines(current: dict, scenarios=SCENARIOS) -> list:
 
 
 def scenario_for(script_value, ticks: int, start: StartSpec, scenarios=SCENARIOS):
-    """台本（辞書。台本なしなら None）と、回すtick数と、開始の指定（車、コース、走らせ方）が同じ筋書き。無ければ None。台本は、中身で比べる。"""
+    """台本（辞書。台本なしなら None）と、回すtick数と、開始の指定（車、コース、走らせ方）が同じ筋書き。無ければ None。台本は、中身で比べる。
+
+    台本を作れない筋書きは、飛ばす（壁の手順が終わらない退行のときに、関係の無い回まで、止めない）。
+    """
     for scenario in scenarios:
-        if scenario.start == start and scenario.ticks == ticks and script_of(scenario)[0] == script_value:
-            return scenario
+        try:
+            if scenario.start == start and scenario.ticks == ticks and script_of(scenario)[0] == script_value:
+                return scenario
+        except ValueError:
+            continue
     return None
 
 
@@ -207,6 +215,24 @@ def current_scenarios(scenarios=SCENARIOS) -> dict:
         scenario.name: {"script": scenario.recipe.name, "ticks": scenario.ticks, "seed": scenario.seed, "summary": summary_of(scenario)}
         for scenario in scenarios
     }
+
+
+def made_scenarios(scenarios=SCENARIOS) -> tuple:
+    """(いまの値, 回せなかった筋書き {名: ValueError})。台本を作れない筋書きがあっても、残りは回す。"""
+    made, unmade = {}, {}
+    for scenario in scenarios:
+        try:
+            made.update(current_scenarios((scenario,)))
+        except ValueError as exc:
+            print(f"  fingerprint: 筋書き {scenario.name} を回せない（台本が作れないか、定義データが読めない）：{exc}")
+            unmade[scenario.name] = exc
+    return made, unmade
+
+
+def unmade_words(unmade: dict) -> str:
+    """最後の1行に出す、回せなかった筋書きの名と、理由の語。読めないものが1つでもあれば、そちらの語。"""
+    reasons = {scripted.reason_of(exc) for exc in unmade.values()}
+    return f"unmade={','.join(unmade)} reason={'script_unreadable' if 'script_unreadable' in reasons else 'steps_not_finished'}"
 
 
 def current_schema() -> dict:
@@ -296,12 +322,13 @@ def snapshot_text(note: str, body: dict) -> str:
 
 
 def update(root: Path = ROOT, scenario_list=SCENARIOS) -> int:
-    """2つのふるまいの写しを書く。変わったほうの名を出す。走行の下限を満たさない筋書きが1本でもあれば、何も書かずに1。"""
-    try:
-        scenarios = current_scenarios(scenario_list)
-    except ValueError as exc:
-        print(f"  fingerprint: 台本が作れないか、定義データが読めない：{exc}")
-        return finish("fingerprint", INCOMPLETE, "updated=0 reason=script_unreadable")
+    """2つのふるまいの写しを書く。変わったほうの名を出す。走行の下限を満たさない筋書きが1本でもあれば、何も書かずに1。
+
+    回せない筋書きが1本でもあれば、何も書かずに2。
+    """
+    scenarios, unmade = made_scenarios(scenario_list)
+    if unmade:
+        return finish("fingerprint", INCOMPLETE, f"updated=0 {unmade_words(unmade)}")
     if not scenarios:
         return finish("fingerprint", INCOMPLETE, "updated=0 reason=no_scenarios")
     below = floor_lines(scenarios, scenario_list)
@@ -332,22 +359,21 @@ def update(root: Path = ROOT, scenario_list=SCENARIOS) -> int:
 
 
 def check(root: Path = ROOT, scenario_list=SCENARIOS) -> int:
-    """2つのふるまいの写しと照らす。走行の下限も見る（写しと同じでも、満たさなければ1）。"""
+    """2つのふるまいの写しと照らす。走行の下限も見る（写しと同じでも、満たさなければ1）。
+
+    台本を作れない筋書きがあれば2（合格にしない）。それでも、残りの筋書きと、保存する項目は照らして、違いを出す。
+    """
     snapshot, schema = read_fingerprint_snapshot(root), read_schema_snapshot(root)
     missing = [Path(rel).name for rel, value in ((FINGERPRINT_SNAPSHOT, snapshot), (SCHEMA_SNAPSHOT, schema)) if value is None]
     if missing:
         for name in missing:
             print(f"  fingerprint: ふるまいの写し（tests/snapshots/{name}）が無いか、読めない。黙って作らない。取り直す口は --update")
         return finish("fingerprint", INCOMPLETE, f"scenarios=0 fields=0 reason=no_snapshot missing={','.join(missing)}")
-    try:
-        scenarios = current_scenarios(scenario_list)
-    except ValueError as exc:
-        print(f"  fingerprint: 台本が作れないか、定義データが読めない：{exc}")
-        return finish("fingerprint", INCOMPLETE, "scenarios=0 fields=0 reason=script_unreadable")
-    if not scenarios:
+    scenarios, unmade = made_scenarios(scenario_list)
+    if not scenarios and not unmade:
         return finish("fingerprint", INCOMPLETE, "scenarios=0 fields=0 reason=no_scenarios")
     fields = current_schema()
-    world_lines = compare_scenarios(snapshot["scenarios"], scenarios)
+    world_lines = compare_scenarios({name: entry for name, entry in snapshot["scenarios"].items() if name not in unmade}, scenarios)
     schema_lines = compare_schema(schema, fields)
     below = floor_lines(scenarios, scenario_list)
     env_lines = environment_changed(snapshot["environment"], environment())
@@ -363,8 +389,10 @@ def check(root: Path = ROOT, scenario_list=SCENARIOS) -> int:
     failed = [name for name, lines in (("world", world_lines), ("schema", schema_lines), ("floor", below)) if lines]
     if failed:
         summary += " failed=" + ",".join(failed)
+    if unmade:
+        summary += f" {unmade_words(unmade)}"
     summary += f" env={'changed' if env_lines else 'same'}"
-    return finish("fingerprint", FAIL if problems else OK, summary)
+    return finish("fingerprint", INCOMPLETE if unmade else FAIL if problems else OK, summary)
 
 
 def main() -> int:

@@ -17,7 +17,8 @@
 同じ組からは、いつも同じ台本。作るのは1度だけで、覚えておいて、同じ物を返す（世界の種は WORLD_SEED。運転役の乱数は、組の中の種）。
 世界を走らせて作るので、世界の式や、車、コース、操作補正の値を変えると、台本も変わる（指紋の写しの input_digest が動く）。
 使うのは、デジタル操作の運転役だけ（入力が 0 と ±1 なので、数学関数の差で台本が変わりにくく、区間も短い）。
-作れないとき（台本のファイルが読めない、定義データが読めない、壁の手順が WALL_LIMIT_TICKS までに終わらない）は ValueError。
+作れないとき（台本のファイルが読めない、定義データが読めない、壁の手順が WALL_LIMIT_TICKS までに終わらない）は ValueError。壁の手順が終わらない
+ときだけは、その中の StepsNotFinished（道具の最後の1行の理由の語を、分けるため。reason_of()）。
 """
 import functools
 import math
@@ -39,6 +40,15 @@ LENGTH_STEP = 50  # 組の長さの刻み（tick）。測った長さを、こ�
 WALL_LIMIT_TICKS = 1500  # 壁の手順の、長さの上限。超えたら、台本を作れない
 WALL_TURN_RAD = math.radians(65.0)  # 左のキーを離す向き。離した後も回るので、壁へは、約90度で当たる（4車種の実測で、87〜92度）
 GAS, BRAKE, LEFT_GAS = InputFrame(throttle_digital=1), InputFrame(brake_digital=1), InputFrame(steer_digital=1, throttle_digital=1)
+
+
+class StepsNotFinished(ValueError):
+    """壁の手順が、上限までに終わらない（後退に入らない、壁に当たらない、など。世界のふるまいの退行）。"""
+
+
+def reason_of(exc: ValueError) -> str:
+    """台本を作れなかった理由の語（道具の最後の1行の reason）。壁の手順が終わらないのと、読めないのを、分ける。"""
+    return "steps_not_finished" if isinstance(exc, StepsNotFinished) else "script_unreadable"
 
 
 @dataclass(frozen=True)
@@ -108,13 +118,13 @@ def drive_frames(recipe: DriveRecipe) -> list:
 
 
 def wall_frames(recipe: WallRecipe) -> tuple:
-    """壁の手順を回した、(入力フレームの並び, 段の始まりのtick {名: tick})。上限までに終わらなければ ValueError。"""
+    """壁の手順を回した、(入力フレームの並び, 段の始まりのtick {名: tick})。上限までに終わらなければ StepsNotFinished。"""
     sim, frames, starts = world_of(recipe), [], {}
     for name, frame, done in WALL_PHASES:
         starts[name] = sim.tick
         while not done(sim, sim.tick - starts[name]):
             if sim.tick >= WALL_LIMIT_TICKS:
-                raise ValueError(f"{recipe.name}: the wall steps did not finish in {WALL_LIMIT_TICKS} ticks (stuck in {name!r} since tick {starts[name]})")
+                raise StepsNotFinished(f"{recipe.name}: the wall steps did not finish in {WALL_LIMIT_TICKS} ticks (stuck in {name!r} since tick {starts[name]})")
             frames.append(frame)
             sim.step(frame)
     return frames, starts
