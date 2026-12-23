@@ -1,0 +1,9 @@
+{
+  "segments": [
+    {"ticks": 5},
+    {"ticks": 3, "held": ["confirm"]},
+    {"ticks": 5},
+    {"ticks": 3, "held": ["confirm"]},
+    {"ticks": 4}
+  ]
+}

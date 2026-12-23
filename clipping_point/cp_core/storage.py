@@ -29,7 +29,7 @@ BAD_SUFFIX = ".bad"  # 壊れた値を退避する鍵の、後ろに付ける字
 DEFAULT_NAMESPACE = "main"  # ふつうの保存の名前空間
 BACKEND_METHODS = ("read", "write", "delete", "keys")  # 保存先が持つ4つの口
 
-# 知らせの文。印字できるASCIIの大文字で、仮の表示の囲みに収まる長さ（全部の文を tests/test_storage.py が、はみ出しの検査に掛ける）。
+# 知らせの文。印字できるASCIIの大文字で、メニューの画面の、知らせの1行に収まる長さ（全部の文を tests/test_storage.py が、はみ出しの検査に掛ける）。
 NOTICE_MEMORY_FALLBACK = "SAVE STORAGE UNAVAILABLE. PROGRESS WILL NOT BE KEPT"  # 保存先を、メモリへ切り替えた
 NOTICE_UNREADABLE = "SAVE DATA UNREADABLE. USING DEFAULTS"  # 保存が読めないので、既定値で動かす
 NOTICE_NEWER_VERSION = "SAVE DATA IS FROM A NEWER VERSION. NOT SAVING"  # 保存が新しい形式バージョンなので、保存しない

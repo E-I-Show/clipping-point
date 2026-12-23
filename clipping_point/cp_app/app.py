@@ -3,20 +3,24 @@
 1回の周期：入力を1度だけ読む → 更新（1 tick）→ 描画の番なら裏画面に描く → 裏画面を画面へ写す（毎回）。
 入力フレームは、1 tickに1度だけ作る。台本があれば台本から、無ければ入力アダプタ（cp_app/input_pyxel.py）から。
 ブラウザ版のトリガーは、直読み（cp_app/input_web.py）を先に試す。台本があるときは、入力アダプタも直読みも呼ばない。
+画面の状態（いまの画面、カーソル、選択の値、世界、視点）は、cp_core/flow.py の Flow が持つ。アプリは、更新のたびに Flow.step() へ入力フレームを渡し、
+描くときに、いまの画面と世界を読むだけ（世界を、自分では持たない）。世界（Flow.session）は、走行とポーズの間だけある。
 実描画（render()）の順：背景 → 3D（根の draw を1回。背景を消さない設定）→ 2Dの描画命令 → （draw() が）裏画面を画面へ写す。
-Pyxelの描画関数を呼ぶ所は、3つに分ける。背景と3Dは cp_app/render.py（Scene.draw）、2Dの描画命令の実行は cp_app/canvas_pyxel.py、
+3Dを描くのは、世界があるとき。無ければ、裏画面を黒で消す（どちらも、場面の側の口）。条件は、世界の有無だけにする（検証の口を、条件に入れない。
+ふつうの起動でだけ、3Dが出ない、を作らないため）。
+Pyxelの描画関数を呼ぶ所は、3つに分ける。背景と3Dは cp_app/render.py（Scene.draw、Scene.clear）、2Dの描画命令の実行は cp_app/canvas_pyxel.py、
 裏画面を画面へ写すのは、ここ（draw()）。ここでは、ほかの描画関数を直に呼ばない。
-2Dの絵は必ず cp_ui の描画命令（Canvas）を通し、画面の組み立ては cp_ui.screens に置く。
-描く画面は、いまは、仮の表示だけ（cp_core.flow の START_SCREEN で、画面の登録（cp_ui.screens の SCREENS）を引く）。画面の状態（cp_core.flow の Flow。
-タイトルから、選択、走行、リザルトまで）は、まだ使わない（つなぐのは、段1の「仮の画面とタイムアタック、MT」の区切りの、2回目）。
+2Dの絵は必ず cp_ui の描画命令（Canvas）を通し、画面の組み立ては cp_ui.screens に置く。Flow.view() の並び（下から順）を、同じ Canvas へ組み立てる。
+世界があるときは、いちばん上に、開発用の重ねる表示 debug を足す（既定で出す。F2 キーで、出すか隠すかを替える）。debug の値は、アプリが作る。
+実描画1回が描いたものは、1つの値（Picture。更新の数、画面の表示用の値、2Dの描画命令、視点、車の id、姿勢、見た目）にまとめて、覚えておく。
 ファイルを読むときは、必ず Path(__file__) を基準にする（pyxel.init が作業ディレクトリを変える）。
 
 3Dの場面（cp_app/render.py の Scene）は、main() が作って、アプリと、巡回の口へ渡す。Pyxelの物は、Pyxelを始めた後に、Scene.build() で組む
 （パレットを当てる、色見本の絵、背景、コースと車のノード）。描くのは、世界の車の姿勢（cp_core/camera.py の CarPose）と、車の見た目（舵、車輪の回転、
 ブレーキランプ、車体の揺れ。cp_core/car_shape.py の CarLook）。どちらの値も、描くたびに、世界から作る。3Dの描画は、世界へ、何も戻さない。
-視点は、いつも後方追従（場面は、バンパーの視点も持つ。替えるボタンは、まだ無い）。
+見せる車は、世界の車（Scene.set_car()。初めての車だけ、そこで作る）。視点は、Flow が持ついまの視点（Flow.viewpoint）を、描く口と、判定の両方へ渡す。
 
-処理時間。更新1回と実描画1回の時間と、毎秒の回数は、ふつうの起動でも、直近の分だけ測って（cp_app/perf.py の処理時間の輪）、仮の表示に出す。
+処理時間。更新1回と実描画1回の時間と、毎秒の回数は、ふつうの起動でも、直近の分だけ測って（cp_app/perf.py の処理時間の輪）、debug に出す。
 起動にかかった時間は、2つ出す。BOOT は、main() の始まりから、最初の更新まで（デスクトップ版もブラウザ版も）。PAGE は、ブラウザ版だけ、
 ページを開いてから、main() が始まるまで（ブラウザの時計。cp_app/web_bridge.py を通して読む）。測った値は、世界へ渡さない。
 
@@ -25,8 +29,9 @@ Pyxelの描画関数を呼ぶ所は、3つに分ける。背景と3Dは cp_app/r
   CP_SMOKE_TICKS=<回すtick数>                既定は120
   CP_SMOKE_DRIVER=flip|run                   flip：自前のループ（速い）。run：pyxel.run（本番と同じ経路）
   CP_SMOKE_SCRIPT=<台本（JSON）の絶対パス>    あれば、入力フレームを台本から作る。CP_SMOKE があるときだけ読む
-  CP_SMOKE_START=<開始の指定（JSONの文）>      あれば、その車、コース、走らせ方で始める（形は cp_core/options.py）。CP_SMOKE があるときだけ読む。
-                                             無ければ、アプリの既定（下の「開始の指定」）
+  CP_SMOKE_START=<開始の指定（JSONの文）>      あれば、その車、コース、走らせ方の走行で始める（形は cp_core/options.py）。CP_SMOKE があるときだけ読む。
+                                             無ければ、タイトルで始める（下の「開始の指定」）
+台本は、更新の数（世界のtickではない）で引く。画面を進める入力も、台本に書ける。
 結果ファイルは全tickの後にだけ書く。終了コードが0でも、結果ファイルが無ければ回り切っていない。
 台本のパスが相対パス、ファイルが読めない、台本か開始の指定の形が違う、のどれでも、起動時に例外にする。
 
@@ -48,17 +53,22 @@ trace_max が1以上のときだけ、入力の跡を取り（cp_app/input_trace
   判定用の実描画（scene_report()）                  結果を書く直前に、裏画面を、いまの世界で描き直し、判定用の柱と印を置いて、別の絵へ4枚描いて、
                                                     画素を数える（cp_app/render.py の Scene.judge）。結果の scene に入れる。形と確かめは tools/scene_reference.py。
                                                     柱と印と、判定用の絵は、検証の口があるときにだけ作る（Scene.build(probes=self.checked)）
-結果の scene_stats には、場面を組んだときの数（三角形の数、塊の数、組むのにかかった時間）、直近に描いた数、起動にかかった時間、
-定義データを読んで検査するのにかかった時間（data_ms）を入れる（報告のための値。線で見るのは、ブラウザ版の data_ms だけ）。
+  残っていた裏画面の確かめ（scene_report()）        周期の中の実描画が、直近に描いたもの（Picture）で、もう1度描き、残っていた裏画面との、違う画素の数
+                                                    （0のはず）と、それが何回前の更新のものかを、結果の scene の stale と stale_ticks に入れる
+結果の、画面の状態の値（world_report()）：いまの画面の名 screen、世界を進めなかった更新の数 held_ticks、世界の要約 sim、世界が使った開始の指定 start、
+コース中央へ戻した回数 recoveries。世界の無い画面で終わったら、sim、start、recoveries と、scene は null。
+結果の scene_stats には、場面が見せている車とコースの id（car、track）、場面を組んだときの数（三角形の数、塊の数、組むのにかかった時間）、
+直近に描いた数、直近に作った車の時間（car_ms）、起動にかかった時間、定義データを読んで検査するのにかかった時間（data_ms）を入れる
+（id は、道具が、世界の id と照らす。ほかは、報告のための値。線で見るのは、三角形の最大と、ブラウザ版の data_ms だけ）。
 
 保存。保存先は、起動時に main() が選ぶ（cp_app/storage_select.py）。ブラウザ版は localStorage（試し書きが通らなければメモリ）。
 デスクトップ版は、どの起動でも次の環境変数を読む。相対パスは、起動時に ValueError。
   CP_SAVE_DIR=<保存のファイルの置き場の絶対パス>   あればファイル、無ければメモリ（保存は残らない）
-起動時に main() が、定義データの後に、設定を読み込む（壊れた値の退避と、既定値での書き直しを含む。巡回の口でも読む）。3Dの場面と世界を作るより前
-（アシストのONとOFFが、開始の指定の既定に入るため）。設定を変える画面が、まだ無いので、保存はしない。
-知らせの1行（保存先を切り替えた、保存が読めない）は、仮の表示に出す。一度に出すのは、多くて1つ（保存先の切り替えが先）。
+起動時に main() が、定義データの後に、設定を読み込む（壊れた値の退避と、既定値での書き直しを含む。巡回の口でも読む）。3Dの場面と、画面の状態を作るより前
+（アシストのONとOFF、変速の方式、視点が、始まりの値に入るため）。設定を保存する画面が、まだ無いので、保存はしない。
+知らせの1行（保存先を切り替えた、保存が読めない）は、Flow へ渡す。出すのは、タイトル、選択、リザルト。一度に出すのは、多くて1つ（保存先の切り替えが先）。
 保存の往復（cp_core/profile.py の selfcheck。名前空間 selfcheck）は、検証の口（CP_SMOKE、window.CP_PROBE）のときだけ回し、
-結果の storage に {backend, ok, notice, detail} を入れる。notice は、最後に組み立てた表示用の値から取る。
+結果の storage に {backend, ok, notice, detail} を入れる。notice は、最後に描いた画面の、知らせを持つ表示用の値から取る（走行の画面で終われば、いつも空）。
 
 定義データ。起動時に main() が、保存先を選んだ後に読んで、読み込み検査を通す（cp_app/data_files.py と cp_core/datadefs.py）。
 問題があれば、全部を並べた例外（DataError）で止まる。デスクトップ版もブラウザ版も、巡回の口でも読む。
@@ -67,12 +77,12 @@ trace_max が1以上のときだけ、入力の跡を取り（cp_app/input_trace
 重ねている間、設定を読む保存の口の名前空間は pack_<名>（main の代わり）。保存の往復の名前空間（selfcheck）は、そのまま。
 結果の data に {tables, warnings, pack, namespace} を入れる。namespace は、設定を読んだ保存の口（SaveStore.namespace）から取る。
 
-開始の指定（車、コース、走らせ方。cp_core/options.py の StartSpec）。検証の口から渡されていれば、それ。無ければ、アプリの既定（cp_core/flow.py の
-default_start()）：車とコースは、そこの定数（CAR_ID、TRACK_ID）、アシストと変速の方式は保存した設定、調整項目の段階は定義データの既定、ペダルの
-割り当ては TRIGGER。
-main() が1度だけ決めて、世界と3Dの場面を、同じ1つの値から作る。結果の start には、世界が実際に使った値を入れる（start_report()）。
-世界（Sim）は、読み込んだ定義と、開始の指定から作る。Pyxelを始める前に作る（無い id は、分かる文の例外で、ここで止まる）。仮の表示には、車の値（速度、ギア、回転数、位置、路面の種類）を2行で出す。
-車の値は、世界の状態から、cp_core.flow の car_view() が作る（ここでは、小数を丸めない）。
+開始の指定（車、コース、走らせ方。cp_core/options.py の StartSpec）。検証の口から渡されていれば、Flow へ渡し、その走行で始まる。無ければ、タイトルで始まり、
+選択の値と、アプリの既定（cp_core/flow.py の default_start()：車とコースは、そこの定数（CAR_ID、TRACK_ID）、アシストと変速の方式は保存した設定、
+調整項目の段階は定義データの既定、ペダルの割り当ては TRIGGER）から、Flow が作る。
+結果の start には、世界が実際に使った値を入れる（渡された値を写さない。写すと、使っていなくても通る）。
+渡された開始の指定の世界は、Pyxelを始める前に作る（無い id は、分かる文の例外で、ここで止まる）。
+割り切り：3Dの場面のコースは、起動時に1つだけ組む（渡された開始の指定か、アプリの既定のコース）。コースを選ぶ画面を作るときに、見直す。
 """
 import json
 import os
@@ -84,11 +94,11 @@ import pyxel
 
 from cp_core import camera, car_shape, input_script, profile
 from cp_core.fixed_loop import TICK_HZ, RenderGate
-from cp_core.flow import START_SCREEN, WORLD_SEED, PlaceholderView, car_view, default_start
+from cp_core.flow import SCREEN_DEBUG, Flow, default_start
 from cp_core.input_frame import NEUTRAL, InputFrame, quantize
 from cp_core.options import PEDALS_TRIGGER, StartSpec, start_from_value
-from cp_core.sim import Sim
 from cp_core.storage import SaveStore
+from cp_core.views import DebugView, car_view
 from cp_ui.canvas import SCREEN_H, SCREEN_W, Canvas
 from cp_ui.screens import SCREENS, TITLE
 
@@ -112,7 +122,27 @@ class RunConfig:
     ticks: int
     driver: str
     script: input_script.InputScript | None = None  # 台本。無ければ、入力アダプタから読む
-    start: StartSpec | None = None  # 開始の指定。無ければ、アプリの既定
+    start: StartSpec | None = None  # 開始の指定。無ければ、タイトルで始まる
+
+
+@dataclass(frozen=True)
+class Shot:
+    """実描画1回が描いた、3Dの絵の値。"""
+
+    view: str  # 視点の名
+    car_id: str  # 見せた車
+    pose: camera.CarPose  # 車の姿勢
+    look: car_shape.CarLook  # 車の見た目
+
+
+@dataclass(frozen=True)
+class Picture:
+    """実描画1回が描いたもの。これだけから、同じ絵を描き直せる（App.paint()）。"""
+
+    ticks: int  # 描いた時の、更新の数
+    views: tuple  # 描いた画面。下から順の、(画面の名, 表示用の値) の並び
+    commands: tuple  # 2Dの描画命令
+    shot: Shot | None  # 3Dの絵の値。世界が無ければ None（裏画面を、黒で消す）
 
 
 def read_run_config(env) -> RunConfig | None:
@@ -142,7 +172,7 @@ def read_run_config(env) -> RunConfig | None:
 
 class App:
     def __init__(
-        self, selected: storage_select.Selected, data, scene: render.Scene, start: StartSpec, store: SaveStore, loaded: profile.Loaded,
+        self, selected: storage_select.Selected, data, scene: render.Scene, start: StartSpec | None, store: SaveStore, loaded: profile.Loaded,
         run_config: RunConfig | None = None, probe: web_bridge.Probe | None = None, js=None, boot_started_s: float | None = None,
         page_s: float | None = None, data_s: float | None = None,
     ) -> None:
@@ -161,20 +191,17 @@ class App:
         self.data_s = data_s
         # 読み込んだ定義（cp_core.datadefs の GameData）。読み込み検査は、main() で済んでいる。
         self.data = data
-        # 世界。読み込んだ定義と、開始の指定（車、コース、走らせ方）から作る（定義は、世界が、ここで1度だけ引く）。無い id は、分かる文の例外で、
-        # ここで止まる。ペダルの割り当ては、世界の持つ走らせ方から引く（read_frame()）。
-        self.sim = Sim(WORLD_SEED, data, start.car, start.track, start.options)
         # 保存。設定は、main() が読み込んである（loaded）。壊れた値の退避と、既定値での書き直しは、読み込みの中で済んでいる。
         self.storage_name = selected.name  # 保存先の名。結果に入れる
         self.store = store  # 設定を読んだ保存の口
-        self.settings = loaded.settings  # 設定。使う所は、いまは、アシストと変速の方式だけ（default_start()）。視点と音は、作る区切りで足す
-        # 知らせの1行。一度に出すのは、多くて1つ。保存先の切り替えを先にする。仮の表示に出す。
-        self.notice = selected.notice or loaded.notice
         # 保存の往復は、検証の口のときだけ回す（名前空間 selfcheck。ふつうの鍵には触れない）。返るのは (通ったか, 失敗の理由)。
         self.storage_check = profile.selfcheck(selected.backend) if self.checked else None
-        self.view = None  # 最後に組み立てた表示用の値。結果の知らせは、ここから取る
-        self.canvas = None  # 最後に実行した描画命令（Canvas）。判定用の実描画が、2Dの描画命令の矩形を、ここから引く
-        # 処理時間の輪。ふつうの起動でも回す（直近の分だけを持つ）。仮の表示に出す。世界（Sim）へは渡さない。
+        # 画面の状態。世界も、ここが持つ。渡すのは、読み込んだ定義、設定、知らせの1行（一度に出すのは、多くて1つ。保存先の切り替えを先にする）、
+        # 開始の指定（検証の口から渡されたときだけ。渡せば、その走行で始まる。無い id は、分かる文の例外で、ここで止まる）。
+        self.flow = Flow(data, loaded.settings, selected.notice or loaded.notice, start)
+        self.show_debug = True  # 開発用の重ねる表示 debug を出すか。F2 キーで替える
+        self.drawn = None  # 直近の実描画が描いたもの（Picture）。1度も描いていなければ None
+        # 処理時間の輪。ふつうの起動でも回す（直近の分だけを持つ）。debug に出す。世界（Sim）へは渡さない。
         self.update_ring, self.render_ring = PerfRing(UPDATE_RING), PerfRing(RENDER_RING)
         # 全部をためる測り方は、検証の口があるときだけ。慣らしは、外から渡された値（デスクトップ版は0）。世界（Sim）へは渡さない。
         self.meter = PerfMeter(probe.warmup_ticks if probe is not None else 0) if self.checked else None
@@ -184,7 +211,7 @@ class App:
         # 台本。デスクトップ版は環境変数から、ブラウザ版は外から渡す値から。無ければ、入力アダプタから読む。
         self.script = run_config.script if run_config is not None else probe.script if probe is not None else None
         self.script_reads = 0  # 台本から入力フレームを作った回数
-        self.frame = NEUTRAL  # 直近の入力フレーム。仮の表示に出す
+        self.frame = NEUTRAL  # 直近の入力フレーム（画面の状態へ渡したもの。離すまで0は、掛かっていない）。debug に出す
         fast = run_config is not None and run_config.driver == "flip"
         pyxel.init(
             SCREEN_W,
@@ -203,7 +230,7 @@ class App:
         # 判定用の柱と印は、検証の口があるときにだけ作る。時計は、ここから渡す（組むのにかかった時間を、結果に出すため）。
         self.scene = scene
         self.scene.build(probes=self.checked, clock=time.perf_counter)
-        self.back = pyxel.Image(SCREEN_W, SCREEN_H)  # 裏画面。3Dと2D（仮の表示）は、ここへ描く。最初の実描画までは、色の番号0（黒）
+        self.back = pyxel.Image(SCREEN_W, SCREEN_H)  # 裏画面。3Dと2Dは、ここへ描く。最初の実描画までは、色の番号0（黒）
         self.ticks = 0  # 回した更新の数
         self.renders = 0  # 実描画の回数
         self.done = False
@@ -212,11 +239,16 @@ class App:
 
     # --- 入力 ---
     def read_frame(self) -> InputFrame:
-        """このtickの入力フレームを作る。1 tickに1度だけ呼ぶ。台本があれば台本から、無ければ入力アダプタから。"""
+        """このtickの入力フレームを作る。1 tickに1度だけ呼ぶ。台本があれば台本から（更新の数で引く）、無ければ入力アダプタから。
+
+        debug の切り替えのキーも、ここで読む（入力フレームには入らない。台本のときは、読まない）。
+        """
         if self.script is not None:
             self.script_reads += 1
-            return self.script.frame_at(self.sim.tick)
-        pedals = self.sim.options.pedals
+            return self.script.frame_at(self.ticks)
+        if self.adapter.debug_pressed():
+            self.show_debug = not self.show_debug
+        pedals = self.flow.pedals
         direct = self.triggers.read() if pedals == PEDALS_TRIGGER else None  # 直読みは、トリガーで踏む割り当てのときだけ
         return self.adapter.read(self.js is not None, direct, pedals)
 
@@ -235,20 +267,31 @@ class App:
             source = "adapter" if adapter_reads else "none"
         return {"input_source": source, "adapter_reads": adapter_reads, "direct_reads": self.triggers.reads}
 
-    # --- 開始の指定 ---
-    def start_report(self) -> dict:
-        """結果に足す、世界が実際に使った、車、コース、走らせ方（開始の指定と同じ形）。渡された値を写さない（写すと、使っていなくても通る）。"""
-        return StartSpec(self.sim.car_id, self.sim.track_id, self.sim.options).as_value()
+    # --- 画面の状態と、世界 ---
+    def world_report(self) -> dict:
+        """結果に足す、いまの画面の名、世界を進めなかった更新の数、世界の要約、世界が実際に使った、車、コース、走らせ方、コース中央へ戻した回数。
+
+        start は、開始の指定と同じ形。渡された値を写さない（写すと、使っていなくても通る）。世界が無ければ、sim、start、recoveries は None。
+        """
+        flow, session = self.flow, self.flow.session
+        return {
+            "screen": flow.screen,
+            "held_ticks": flow.held_ticks,
+            "sim": None if session is None else session.summary(),
+            "start": None if session is None else StartSpec(session.car_id, session.track_id, session.options).as_value(),
+            "recoveries": None if session is None else session.recoveries,
+        }
 
     # --- 保存 ---
     def storage_report(self) -> dict:
         """結果に足す、保存先の名、保存の往復の結果、知らせの1行。
 
-        notice は、最後に組み立てた表示用の値から取る（アプリが持つ知らせを、直に入れない）。
-        表示用の値へ渡し忘れると、ここが空になり、道具（保存先に触れると例外になる筋書き）で落ちる。
+        notice は、最後に描いた画面の、知らせを持つ表示用の値から取る（アプリが持つ知らせを、直に入れない）。無ければ空。
+        画面の状態へ渡し忘れると、ここが空になり、道具（保存先に触れると例外になる筋書き）で落ちる。
         """
         ok, detail = self.storage_check if self.storage_check is not None else (False, "the round trip was not run")
-        notice = self.view.notice if self.view is not None else ""
+        views = () if self.drawn is None else self.drawn.views
+        notice = next((view.notice for _, view in views if hasattr(view, "notice")), "")
         return {"backend": self.storage_name, "ok": ok, "notice": notice, "detail": detail}
 
     # --- 定義データ ---
@@ -267,7 +310,7 @@ class App:
             self.boot_s = started_s - self.boot_started_s  # 起動にかかった時間。最初の更新で決まる。表示と報告にだけ使う
         frame = self.read_frame()
         self.frame = frame
-        self.sim.step(frame)
+        self.flow.step(frame)
         if self.trace is not None:
             self.trace.on_tick(self.ticks, quantize(frame))
         self.gate.on_tick()
@@ -319,39 +362,74 @@ class App:
         return time.perf_counter() * 1000.0 if self.meter is not None else None
 
     def render(self) -> None:
-        """実描画。裏画面へ、背景 → 3D（根の draw を1回）→ 2Dの描画命令 の順に描く。画面へ写すのは draw()。"""
-        canvas = Canvas()
-        # 表示用の値。実描画の回数と、処理時間の値は、表示にだけ使う（世界へは渡さない）。車の値は、世界の状態から作る。
-        view = PlaceholderView(self.sim.tick, self.renders, self.frame, self.notice, car_view(self.sim), view_of(self.update_ring, self.render_ring, self.boot_s, self.page_s))
-        self.view = view
-        SCREENS[START_SCREEN](canvas, view)
-        # 背景と3D。世界の車の姿勢（位置、路面の高さ、向き、傾き）と、見た目（舵、回転、ランプ、揺れ）を、後方追従の視点で描く。
-        # 世界は、読むだけ（何も戻さない）。
-        self.scene.draw(self.back, camera.CHASE, camera.car_pose_of(self.sim), self.car_look())
-        execute(canvas.commands, self.back)
-        self.canvas = canvas
+        """実描画。いま描くものをまとめて、裏画面へ描き、描いたものを覚えておく。画面へ写すのは draw()。"""
+        picture = self.picture()
+        self.paint(picture)
+        self.drawn = picture
 
-    def car_look(self) -> car_shape.CarLook:
-        """いまの世界の、車の見た目。ふだんの実描画と、判定用の実描画が、どちらもここから取る（別に作ると、食い違う）。"""
-        return car_shape.car_look_of(self.sim, self.scene.shape)
+    def picture(self) -> Picture:
+        """いま描くもの。画面の状態と世界は、読むだけ（何も戻さない）。3Dの絵と debug があるのは、世界があるとき。"""
+        session, views, shot = self.flow.session, self.flow.view(), None
+        if session is not None:
+            self.scene.set_car(session.car_id)  # 世界の車を見せる（初めての車なら、ここで作る）
+            shot = Shot(self.flow.viewpoint, session.car_id, camera.car_pose_of(session), self.car_look(session))
+            if self.show_debug:
+                views = (*views, (SCREEN_DEBUG, self.debug_view(session)))
+        canvas = Canvas()
+        for name, view in views:
+            SCREENS[name](canvas, view)
+        return Picture(self.ticks, views, tuple(canvas.commands), shot)
+
+    def paint(self, picture: Picture) -> None:
+        """裏画面へ、背景 → 3D（根の draw を1回）→ 2Dの描画命令 の順に描く。3Dの絵が無ければ、黒で消す。picture だけから、いつも同じ絵を描く。"""
+        shot = picture.shot
+        if shot is None:
+            self.scene.clear(self.back)
+        else:
+            self.scene.set_car(shot.car_id)
+            self.scene.draw(self.back, shot.view, shot.pose, shot.look)
+        execute(picture.commands, self.back)
+
+    def debug_view(self, session) -> DebugView:
+        """開発用の重ねる表示 debug の値。実描画の回数と、処理時間の値は、表示にだけ使う（世界へは渡さない）。"""
+        return DebugView(
+            tick=session.tick, renders=self.renders, frame=self.frame, car=car_view(session),
+            perf=view_of(self.update_ring, self.render_ring, self.boot_s, self.page_s),
+        )
+
+    def car_look(self, session) -> car_shape.CarLook:
+        """いまの世界の、車の見た目。ふだんの実描画と、判定用の実描画が、どちらもここから取る（別に作ると、食い違う）。形は、いま見せている車のもの。"""
+        return car_shape.car_look_of(session, self.scene.car.shape)
 
     # --- 判定用の実描画。検証の口があるときだけ、結果を書く直前に呼ぶ ---
-    def scene_report(self) -> dict:
-        """結果に足す、3Dの絵の判定の値（結果の scene。形は tools/scene_reference.py の頭の注）。
+    def scene_report(self) -> dict | None:
+        """結果に足す、3Dの絵の判定の値（結果の scene。形は tools/scene_reference.py の頭の注）。世界が無ければ None。
 
-        結果を書くのは、更新の中。裏画面は、1〜2 tick前の世界の絵なので、先に、いまの世界で描き直す（ふだんの実描画と同じ道 render()）。
-        その絵と、2Dの描画命令の矩形を、描き直したのと同じ視点で、判定用の実描画（Scene.judge）へ渡す。判定の後、柱と印は隠れ、コースと車は、見える状態に戻る。
-        描き直す前の裏画面（周期の中の実描画 draw() が描いた絵）も読んで渡す（結果の stale。周期の中で描いていなければ、ここで分かる）。
+        結果を書くのは、更新の中。残っている裏画面は、周期の中の実描画（draw()）が、1〜2回前の更新の後に描いた絵。
+        先に、その実描画が覚えたもの（drawn）で、もう1度描いて、残っていた絵と照らす（stale。1画素も違わないはず。周期の中で、別の姿勢か視点で描くか、
+        途中から描かなくなれば、ここで分かる）。何回前の更新のものかも数える（stale_ticks）。1度も描いていなければ、どちらも None。
+        その後で、いまの世界で描き直して（ふだんの実描画と同じ道 render()）、その絵と、2Dの描画命令の矩形を、判定用の実描画（Scene.judge）へ渡す。
+        判定へ渡す視点、姿勢、見た目は、画面の状態と世界から、あらためて引く。判定の後、柱と印は隠れ、コースと車は、見える状態に戻る。
         """
-        before = render.read_pixels(self.back)
+        left, drawn, stale, stale_ticks = render.read_pixels(self.back), self.drawn, None, None
+        if drawn is not None:
+            self.paint(drawn)
+            stale, stale_ticks = render.count_diff(left, render.read_pixels(self.back)), self.ticks - drawn.ticks
         self.render()
-        rects = [command.bounds for command in self.canvas.commands]
-        return self.scene.judge(render.read_pixels(self.back), rects, camera.CHASE, camera.car_pose_of(self.sim), self.car_look(), before)
+        session = self.flow.session
+        if session is None:
+            return None
+        rects = [command.bounds for command in self.drawn.commands]
+        judged = self.scene.judge(render.read_pixels(self.back), rects, self.flow.viewpoint, camera.car_pose_of(session), self.car_look(session))
+        return {**judged, "stale": stale, "stale_ticks": stale_ticks}
 
     def scene_stats(self) -> dict:
-        """結果に足す、場面の数（三角形の数、塊の数、組むのにかかった時間、直近に描いた数）と、起動にかかった時間（ms）。"""
+        """結果に足す、場面が見せている車とコースの id、場面の数（三角形の数、塊の数、組むのにかかった時間、直近に描いた数）、起動にかかった時間（ms）。"""
         spans = {"boot_ms": self.boot_s, "page_ms": self.page_s, "data_ms": self.data_s}
-        return {**self.scene.stats, **{name: None if span_s is None else round(span_s * 1000.0, 3) for name, span_s in spans.items()}}
+        return {
+            "car": self.scene.car.car_id, "track": self.scene.track_id,
+            **self.scene.stats, **{name: None if span_s is None else round(span_s * 1000.0, 3) for name, span_s in spans.items()},
+        }
 
     # --- 画面なしで回す口 ---
     def finish_run(self, config: RunConfig) -> None:
@@ -362,13 +440,12 @@ class App:
         result = {
             "ticks": self.ticks,
             "renders": self.renders,
-            "sim": self.sim.summary(),
+            **self.world_report(),
             "scene": scene,
             "scene_stats": self.scene_stats(),
             "screen_diff": screen_diff,
             "perf": self.meter.report(),
             "driver": self.loop,  # 指定された経路ではなく、実際に入ったループ
-            "start": self.start_report(),
             **self.input_report(),
             "storage": self.storage_report(),
             "data": self.data_report(),
@@ -393,12 +470,11 @@ class App:
         result = {
             "ticks": self.ticks,
             "renders": self.renders,
-            "sim": self.sim.summary(),
+            **self.world_report(),
             "scene": scene,
             "scene_stats": self.scene_stats(),
             "warmup_ticks": self.probe.warmup_ticks,
             "perf": self.meter.report(),
-            "start": self.start_report(),
             **self.input_report(),
             "storage": self.storage_report(),
             "data": self.data_report(),
@@ -425,9 +501,9 @@ class App:
 
 
 def main() -> None:
-    boot_started_s = time.perf_counter()  # アプリの起動の始まり。仮の表示の BOOT は、ここから、最初の更新まで
+    boot_started_s = time.perf_counter()  # アプリの起動の始まり。debug の BOOT は、ここから、最初の更新まで
     js = web_bridge.browser_js(sys.platform)  # デスクトップ版では None
-    # ブラウザ版だけ：ページを開いてから、ここまでの時間（仮の表示の PAGE）。デスクトップ版では None。
+    # ブラウザ版だけ：ページを開いてから、ここまでの時間（debug の PAGE）。デスクトップ版では None。
     page_s = web_bridge.page_elapsed_s(js)
     # 保存先を選ぶ。ブラウザ版は、ここで試し書きをする。デスクトップ版は、どの起動でも CP_SAVE_DIR を読む
     # （巡回の口でも読む。相対パスは、ここで ValueError）。
@@ -440,12 +516,13 @@ def main() -> None:
     # 設定を読む保存の口。名前空間は、読み込んだ定義から取る（試験用データを重ねている間は pack_<名>。ふだんの保存に触れない）。
     store = SaveStore(selected.backend, data.save_namespace)
     loaded = profile.load_settings(store)
-    # 開始の指定。検証の口から渡されていれば、それ。無ければ、アプリの既定。世界と3Dの場面を、この1つの値から作る。
+    # 開始の指定。検証の口から渡されていれば、それ（その走行で始まる）。無ければ None（タイトルで始まる）。
     run_config, probe = read_run_config(os.environ), web_bridge.read_probe(js)
-    given = run_config.start if run_config is not None else probe.start if probe is not None else None
-    start = given if given is not None else default_start(data, loaded.settings)
-    # 3Dの場面。ここでは、作るだけ（Pyxelの物は、Pyxelを始めた後に、アプリか、巡回の口が、build() で組む）。
-    scene = render.Scene(pyxel, data, start.car, start.track)
+    start = run_config.start if run_config is not None else probe.start if probe is not None else None
+    # 3Dの場面。ここでは、作るだけ（Pyxelの物は、Pyxelを始めた後に、アプリか、巡回の口が、build() で組む）。コースと、始めに見せる車は、
+    # 開始の指定か、アプリの既定のもの（車は、走行へ入るときに、選んだ車へ替わる）。
+    first = start if start is not None else default_start(data, loaded.settings)
+    scene = render.Scene(pyxel, data, first.car, first.track)
     # 巡回の口。デスクトップ版で、CP_TOUR があるときだけ。ブラウザ版では読まない。
     tour_config = tour.read_config(os.environ) if js is None else None
     if tour_config is not None:

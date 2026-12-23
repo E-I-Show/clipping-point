@@ -6,8 +6,9 @@
 煙テスト用に作り直したHTMLは開かない。ランタイムへの要求は、ランタイムの写し（.cache/pyxel_web/mirror/）へ差し替える。
 筋書きは6本。順に、1本ずつ回す。どの筋書きでも、直読みの警告（cp_app/input_web.py の WARN_MARK の付いたコンソールの行）が0件であることを見る。
   shipped  何も渡さずに開く。見るもの：Pythonの例外が無い、エラー表示が無い、読み込みの失敗が無い、
-           ランタイムの写しの外への要求が無い、開始のクリックの後の決めた秒数で画面が描かれている（背景と違う画素がある）、
-           画面に3Dの絵が載っている（色の数が、下限以上。ふつうの起動を、実物のPyxelで通すのは、この筋書きだけ）。
+           ランタイムの写しの外への要求が無い、開始のクリックの後の決めた秒数で、タイトルが出ている（背景と違う画素の数が、道具が、デスクトップ版の
+           巡回の口で描いたタイトルの絵（見本データの、ふつうの値。知らせは無い）の画素の数の、拡大の分（9倍）と同じ。ほかの画面、知らせの出たタイトル、
+           3Dの絵では、数が違う）。ふつうの起動の、走行の3Dの絵は、ここでは見ない。
            保存：終わりの localStorage を、ブラウザの実行役に読ませ、このアプリの鍵（頭が clippingpoint/）が1つも無いことを見る。
            ふつうの起動は、何も操作しなければ、localStorage に何も残さない（試し書きの鍵は消えている。保存の往復は、
            検証の口のときだけ回す。設定は、読むだけで書かない）。読めていなければ、何も見ずに通さない。
@@ -17,17 +18,22 @@
            世界の要約がデスクトップ版と合う（項目ごとの比べ方。下の「世界の要約の突き合わせ」）、
            アプリの間引きの判断（下の「毎秒の回数の判定」）、更新と実描画の毎秒の回数、更新1回と実描画1回の時間（95%点）、
            ブラウザ版であること（sys.platform が emscripten）、Pythonの版。線は tools/budgets.json。
-           保存：保存先の名が localstorage、保存の往復が通っている、知らせの1行が空。道具が、ブラウザの localStorage の
+           保存：保存先の名が localstorage、保存の往復が通っている（知らせの1行は、見ない。走行の画面は、知らせを持たないので、いつも空。知らせが
+           無いことは、shipped のタイトルの画素の数で見る）。道具が、ブラウザの localStorage の
            往復の鍵（clippingpoint/selfcheck.settings）の値を自分で読み（ブラウザの実行役が、結果に入れる）、base64 と封筒を開けて、
            往復の見本と比べる。ふつうの保存（名前空間 main）の鍵が、できていないことも見る。
            定義データ：結果の data の、表ごとの件数が、道具が定義データのファイルを自分で読んで数えた件数と同じ、警告が0件、
            試験用データを重ねていない（null）、設定を読んだ保存の口の名前空間が main。数え方と確かめは tools/data_reference.py。
-           3Dの絵：結果の scene（アプリが、結果を出す直前に、判定用の実描画で数えた値）の確かめ8つ（view、backdrop、scene3d、mirror、palette、
-           scene_same、back_ink、back_live。判定の関数は tools/scene_reference.py。道具 run と同じ）。何も押さないので、車は、スタート位置のまま。
+           3Dの絵：結果の scene（アプリが、結果を出す直前に、判定用の実描画で数えた値）の確かめ9つ（view、backdrop、scene3d、mirror、palette、
+           scene_same、back_ink、back_live、car_paint。判定の関数は tools/scene_reference.py。道具 run と同じ）と、場面の車とコースの id が、世界の
+           ものと同じこと（scene_ids）。何も押さないので、車は、スタート位置のまま。
   script   window.CP_PROBE に、回すtick数、道具の台本（tools/input_script_smoke.json）、入力の跡の件数の上限を置いて開く。
            見るもの：ブラウザ版であること、回したtick、入力の出どころが台本で、入力アダプタも直読みも呼んでいない、
-           世界の要約がデスクトップ版（同じ台本を渡して回した）と合い、参照（tools/input_reference.py）とも合う（項目ごとの比べ方）、
-           入力の跡が打ち切られていない、入力の跡が、台本を入力フレームへ直して量子化した列と、全tickで同じ。
+           世界の要約がデスクトップ版（同じ台本を渡して回した）と合い、参照（tools/input_reference.py の flow_reference。画面の状態を通す）とも合う
+           （項目ごとの比べ方）、入力の跡が打ち切られていない、入力の跡が、台本を入力フレームへ直して量子化した列と、全tickで同じ。
+           台本は、10個のボタンの全部を押すので、途中で視点がバンパーになり、ポーズが開き、コース中央へ戻して、走行へ戻る。終わりの画面、世界を
+           進めなかった更新の数、世界のtick、戻した回数、視点を、道具の側に書いた数（SCRIPT_END）でも見る（ポーズが、世界を止めること）。
+           3Dの絵は、見ない。
            同じ値を渡して、もう1度開き、2回の世界の要約が、完全に同じことも見る（確かめの名は sim_repeat。同じ環境の中では、
            同じ入力から、同じ結果が出る。世界が、実時間や標準の乱数を読むと、ここで落ちる）。
   gamepad  偽のコントローラー（tools/web/fake_gamepad.js）を差し込んで開く。台本は渡さない。予定と、判定に使う値は PAD_STAGES。
@@ -36,18 +42,19 @@
            入力の跡から計算し直した入力の要約値が世界の要約と同じ（アプリが読んだ入力フレームが、そのまま世界へ渡っている）、
            予定の区間ごとに、頭の判定しないtickを除いた全tickで、入力の跡から戻した値が PAD_STAGES のとおり、押した瞬間の立ち方。
   storage_blocked  差し込むスクリプト（tools/web/block_storage.js）で、localStorage に触れると例外になるようにして開く。
-           見るもの：ブラウザ版であること、回したtick、入力の出どころ、保存先の名が memory（試し書きが通らず、切り替えた）、
+           開始の指定を渡さないので、タイトルのまま終わる。見るもの：ブラウザ版であること、回したtick、入力の出どころ、終わりの画面がタイトルで、
+           世界が無いこと、保存先の名が memory（試し書きが通らず、切り替えた）、
            知らせの1行が、メモリへ切り替えた文と同じ（空でない）、メモリの上での保存の往復が通っている。
   drive    走行の場面（アプリが走るコース）。window.CP_PROBE に、運転役の台本（指紋の筋書き akane_2400 の、頭の1,034 tick。シロガネ、
            アカネ・ショート。tools/scripted.py が、その場で作る）と、慣らしを置いて開く。入力の跡は、取らない。見るもの：ブラウザ版であること、
            回したtick、入力の出どころが台本、世界の要約がデスクトップ版（同じ台本を渡して回した）と合い、参照とも合う（項目ごとの比べ方）、
            走行の下限（切った長さ用。DRIVE_FLOORS）、アプリの間引きの判断、更新と実描画の毎秒の回数、更新1回と実描画1回の時間（95%点）、
-           3Dの絵の確かめ8つ（車が、T2の入口まで走った所。向きは約−1.36 rad、z は約−144 m。向きの符号の誤りと、反転の付け忘れを拾う）。
+           3Dの絵の確かめ9つと scene_ids（車が、T2の入口まで走った所。向きは約−1.36 rad、z は約−144 m。向きの符号の誤りと、反転の付け忘れを拾う）。
            画面の絵は out/web_smoke/drive.png（目で見る）。
 script、gamepad、storage_blocked は、処理時間と回数の線を見ない（見るのは probe と drive）。慣らしは0。
 開始の指定（車、コース、走らせ方）：probe、script、gamepad、drive は、window.CP_PROBE の start で渡し、世界が実際に使った値（結果の start）が、
-渡した値と同じことを見る（確かめの名は sim_ids）。storage_blocked は、渡さずに開き、アプリの既定（tools/input_reference.py の app_start()）と
-同じことを見る。shipped は、検証の口が無いので、見ない。
+渡した値と同じことを見る（確かめの名は sim_ids）。storage_blocked は、渡さずに開くので、世界が無く、見ない（アプリの既定を照らすのは、デスクトップ版の
+手順 run-default。既定を作るのは、どちらの版でも、同じ cp_core の関数）。shipped は、検証の口が無いので、見ない。
 毎秒の回数の判定（probe と drive。中身は tools/frame_rate.py）：
   コンテナのブラウザは、画面の更新を抜かすことがあり（環境の抜け）、その分だけ、実描画の回数が減る。アプリが draw() の呼び出しごとに残した
   値（結果の perf の cycles）から、アプリの間引きの判断が決まりと1回も違わないこと（gate_mismatch）、間引きへ渡した時刻が正しいこと
@@ -127,9 +134,8 @@ SCENARIOS = ("shipped", "probe", "script", "gamepad", "storage_blocked", "drive"
 # 走行の場面の筋書き（drive）。アプリが走るコースの、指紋の筋書き（tools/fingerprint.py）の台本を、頭の DRIVE_TICKS で切って回す（全部を回すと
 # 35秒かかる）。切った長さ用の、走行の下限を、別に持つ。走る距離が違うので、指紋の筋書きの下限は、そのままでは掛からない。
 DRIVE_SCENARIO = "akane_2400"
-# 終わりのtickは、絵の変わり方の小さい所を選ぶ。ブラウザ版は、結果を書く時の裏画面が、1〜3 tick前の絵のことがあり、変わり方が大きい所で終えると、
-# 正しく描いていても、確かめ back_live（上限は tools/budgets.json の scene_stale_max_px）が落ちうる。段1 区切り6で、1,100 tickから替えた：車の形、影、
-# 揺れを足した後は、1,100 tickでは、3 tick前の絵との違いが2,917画素（計算も実測も。上限を超える）。1,034 tickなら、1〜4 tick前で612、1,074、1,477、1,963画素。
+# 終わりのtickは、T2の入口まで走った所。向きと z が0から離れていて、向きの符号の誤りと、反転の付け忘れが、絵に出る。段1 区切り6で、絵の変わり方の
+# 小さい所を選んで1,100 tickから替えた値（いまの確かめ back_live は、絵の変わり方に頼らないので、その縛りは無い。下限と、絵を見た記録を保つため、変えない）。
 DRIVE_TICKS = 1034
 # 仮の値：およそ9割（いまの値：351.8 m、毎秒29.9 m。T2の入口）。指紋の筋書きの下限と、同じ時に置き直す。
 DRIVE_FLOORS = (("odometer_mm", ">=", 316_000), ("top_speed_mm_s", ">=", 26_900), *fingerprint.NO_ACCIDENT)
@@ -139,6 +145,12 @@ SELFCHECK_STORAGE_KEY = f"{storage_web.PREFIX}{profile.SELFCHECK_NAMESPACE}{stor
 MAIN_STORAGE_PREFIX = f"{storage_web.PREFIX}{storage.DEFAULT_NAMESPACE}{storage.NAMESPACE_SEPARATOR}"
 # 開始の指定（車、コース、走らせ方）。検証の口を通す筋書きは、これを渡して開く（drive は、指紋の筋書きの値）。渡さないのは、shipped と storage_blocked。
 START = input_reference.tool_start()
+# 筋書き script の終わりの値。参照も同じ Flow で作るので、数でも持つ（1つずつ動かして確かめた：tick 48 で視点がバンパーになり、56 でポーズが開き、73 で
+# RETURN TO TRACK を選んで、走行へ戻る。進めなかった更新は、56〜73 の18回）。台本（tools/input_script_smoke.json）を変えたら、数え直す。
+SCRIPT_END = {"screen": "race", "held_ticks": 18, "recoveries": 1, "view": camera.BUMPER}
+CANVAS_SCALE = 3  # ブラウザの実行役が開くページの、画面の拡大（960×720。整数倍）。画素の数は、その2乗になる
+# タイトルの画素の数の、デスクトップ版の絵の9倍との、許す差。実測は、0（97,380画素。段1 区切り7）。拡大は整数倍で、色も混ざらないので、0のまま置く。
+TITLE_INK_TOLERANCE = 0
 MIN_MEASURED_TICKS = 60  # 慣らしの後に測るtick数の下限。これより短いと、毎秒の回数が1回の揺れで線を外れる
 PAD_PLAN_NAME = "CP_FAKE_PAD_PLAN"  # 偽のコントローラーの予定を置く、window の値の名前（fake_gamepad.js と同じ）
 PAD_LOG = re.compile(r"CP_FAKE_PAD stage=(\d+) tick=(\d+)")  # 偽のコントローラーが、予定の区間へ入るたびにコンソールへ出す行
@@ -226,21 +238,22 @@ def page_checks(page: dict, html_sha256: str) -> list:
     return checks
 
 
-def judge_shipped(page: dict, html_sha256: str, budgets: dict) -> list:
+def judge_shipped(page: dict, html_sha256: str, title_ink: int) -> list:
     """何も渡さずに開く筋書きの確かめ。
 
-    ふつうの起動（検証の口が無い）を、実物のPyxelで通すのは、この筋書きだけ。画面の絵は、2つ見る。
-      canvas_ink     背景（いちばん多い色）と違う画素が、1つ以上（何も写っていない画面を、通さない）
-      canvas_colors  色の数が、下限（budgets の web_shipped_colors_min）以上。3Dの絵（空、山並み、路面、芝、壁、車）が載ると、色が多い。
-                     2Dの仮の表示だけ（ふつうの起動でだけ、3Dを描かない）なら、4色
+    ふつうの起動（検証の口が無い）で、タイトルが出ること（title_ink）：背景（いちばん多い色）と違う画素の数が、title_ink（デスクトップ版の巡回の口で描いた、
+    タイトルの絵の画素の数。1以上）の、拡大の分（CANVAS_SCALE の2乗）との差が、TITLE_INK_TOLERANCE 以内。1つ以上あること、だけを見る形では、
+    別の画面が出ていても通る。
     """
     state = page.get("state") or {}
     canvas = page.get("canvas") or {}
-    ink, colors, colors_min = canvas.get("ink"), canvas.get("colors"), budgets["web_shipped_colors_min"]
+    ink, want = canvas.get("ink"), title_ink * CANVAS_SCALE ** 2
     return page_checks(page, html_sha256) + [
         ("started", page.get("clickedAt") is not None and state.get("initialized") is True, "アプリが始まっていない"),
-        ("canvas_ink", type(ink) is int and ink > 0, f"画面が描かれていない（背景と違う画素が {ink}）"),
-        ("canvas_colors", type(colors) is int and colors >= colors_min, f"画面に、3Dの絵が載っていない（色の数が {colors}。{colors_min} 以上のはず）"),
+        (
+            "title_ink", type(ink) is int and want > 0 and abs(ink - want) <= TITLE_INK_TOLERANCE,
+            f"タイトルが出ていない（背景と違う画素が {ink}。{want} のはず。デスクトップ版のタイトルの絵の {title_ink} の {CANVAS_SCALE ** 2} 倍）",
+        ),
         nothing_stored_check(page),
     ]
 
@@ -307,12 +320,19 @@ def summary_fields_without_rule(*summaries) -> list:
     return input_reference.unknown_summary_fields(*summaries)
 
 
-def scene_checks(result: dict, budgets: dict, want_palette, palette_why: str = "") -> list:
-    """3Dの絵の確かめ8つ（結果の scene。判定の関数は tools/scene_reference.py）。probe と drive が、同じ関数で見る。視点の期待は、いつも後方追従。
+def scene_checks(result: dict, budgets: dict, car_id: str, want_palette, palette_why: str = "") -> list:
+    """3Dの絵の確かめ9つ（結果の scene。判定の関数は tools/scene_reference.py）と、場面の車とコースの id の確かめ（scene_ids）。probe と drive が、
+    同じ関数で見る。視点の期待は、いつも後方追従。car_id は、期待する車（渡した開始の指定のもの）。
 
-    want_palette は、道具が定義データのファイルを自分で読んだ32色（読めなかったら None。palette_why は、その理由）。
+    want_palette は、道具が定義データのファイルを自分で読んだ32色（読めなかったら None。palette_why は、その理由）。車体の色も、ここで、道具が自分で読む。
     """
-    return scene_reference.scene_checks(result, camera.CHASE, budgets, want_palette, f"（読めなかった：{palette_why}）" if palette_why else "")
+    return [
+        *scene_reference.scene_checks(
+            result, camera.CHASE, budgets, want_palette, f"（読めなかった：{palette_why}）" if palette_why else "",
+            car=(car_id, scene_reference.expected_paints()[0]), stale_max=budgets[scene_reference.BUDGET_STALE],
+        ),
+        ("scene_ids", *scene_reference.check_scene_ids(result)),
+    ]
 
 
 def timing_checks(result: dict, budgets: dict) -> list:
@@ -371,13 +391,13 @@ def judge_probe(
         ),
         start_check(result, START),
         summary_check("sim", result.get("sim"), desktop_sim, budgets["web_summary_tolerance"], periods, "デスクトップ版"),
-        # 保存。アプリの申告（保存先の名、往復が通ったか、知らせ）と、道具が自分で読んだ localStorage の値。
-        *storage_checks(result, storage_select.BACKEND_WEB, ""),
+        # 保存。アプリの申告（保存先の名、往復が通ったか）と、道具が自分で読んだ localStorage の値。
+        *storage_checks(result, storage_select.BACKEND_WEB),
         *stored_value_checks(page),
         # 定義データ。ブラウザ版は、試験用データを重ねない（名は null、保存の名前空間は main）。
         *data_reference.data_checks(result, data_tables, None, f"（数えられなかった：{data_why}）" if data_why else ""),
         # 3Dの絵。何も押さないので、車は、スタート位置のまま（向きの符号の誤りを拾うのは、走行の場面の筋書き drive）。
-        *scene_checks(result, budgets, want_palette, palette_why),
+        *scene_checks(result, budgets, START.car, want_palette, palette_why),
         *timing_checks(result, budgets),
     ]
 
@@ -429,18 +449,17 @@ def judge_drive(
         # 走行の下限。車が、実際に走っていること（台本が渡っていない、世界へ届いていない、を拾う）。
         ("floor", not below, "。".join(below)),
         # 3Dの絵。車は、T2の入口まで走っている（向きが、0、±π/2、π のどれとも違い、z が0でない）。
-        *scene_checks(result, budgets, want_palette, palette_why),
+        *scene_checks(result, budgets, scenario.start.car, want_palette, palette_why),
         *timing_checks(result, budgets),
     ]
 
 
-def storage_checks(result: dict, backend: str, notice: str) -> list:
-    """保存についての、アプリの申告の確かめ。backend は保存先の名、notice は知らせの1行（どちらも、こうなっているはずの値）。"""
+def storage_checks(result: dict, backend: str) -> list:
+    """保存についての、アプリの申告の確かめ。backend は、保存先の名（こうなっているはずの値）。"""
     saved = result.get("storage") if isinstance(result.get("storage"), dict) else {}
     return [
         ("storage_backend", saved.get("backend") == backend, f"保存先の名が {saved.get('backend')!r}（{backend!r} のはず）"),
         ("storage_ok", saved.get("ok") is True, f"保存の往復が通っていない（通ったか {saved.get('ok')!r}、理由 {saved.get('detail')!r}）"),
-        ("storage_notice", saved.get("notice") == notice, f"知らせの1行が {saved.get('notice')!r}（{notice!r} のはず。表示用の値から取った値）"),
     ]
 
 
@@ -482,11 +501,15 @@ def stored_value_checks(page: dict) -> list:
 def judge_storage_blocked(page: dict, html_sha256: str, result: dict, ticks: int) -> list:
     """localStorage に触れると例外になるようにして開く筋書きの確かめ。保存先は、メモリへ切り替わっているはず。
 
-    開始の指定を渡さずに開くので、世界は、アプリの既定で回っているはず（ブラウザ版で、既定の道を照らすのは、この筋書きだけ）。
+    開始の指定を渡さず、何も押さないので、タイトルのまま、世界は無い。知らせの1行は、描いたタイトルの、表示用の値から取った値（見るのは、この筋書きだけ）。
     """
-    return page_checks(page, html_sha256) + input_checks(result, ticks, "adapter") + [start_check(result, input_reference.app_start())] + storage_checks(
-        result, storage_select.BACKEND_MEMORY, storage.NOTICE_MEMORY_FALLBACK
-    )
+    saved, notice = result.get("storage") if isinstance(result.get("storage"), dict) else {}, storage.NOTICE_MEMORY_FALLBACK
+    return page_checks(page, html_sha256) + input_checks(result, ticks, "adapter") + [
+        ("screen", result.get("screen") == "title", f"終わりの画面が {result.get('screen')!r}（'title' のはず）"),
+        ("no_world", "sim" in result and result["sim"] is None, f"タイトルなのに、世界がある（世界の要約 {result.get('sim')!r}。null のはず）"),
+        *storage_checks(result, storage_select.BACKEND_MEMORY),
+        ("storage_notice", saved.get("notice") == notice, f"知らせの1行が {saved.get('notice')!r}（{notice!r} のはず。描いた画面の、表示用の値から取った値）"),
+    ]
 
 
 def source_checks(result: dict, ticks: int, source: str) -> list:
@@ -540,20 +563,36 @@ def repeat_check(sim, again_sim) -> tuple:
     )
 
 
+def script_end_checks(result: dict, ticks: int) -> list:
+    """筋書き script の終わりの、画面の状態の確かめ。道具の側に書いた数（SCRIPT_END）と照らす。視点は、判定用の実描画が受けた視点の名（結果の scene の view）。"""
+    scene, sim = (result.get(key) if isinstance(result.get(key), dict) else {} for key in ("scene", "sim"))
+    seen = {**{key: result.get(key) for key in ("screen", "held_ticks", "recoveries")}, "view": scene.get("view")}
+    want_tick = ticks - SCRIPT_END["held_ticks"]
+    return [
+        *(
+            (f"end_{key}", type(seen[key]) is type(want) and seen[key] == want, f"台本の終わりの {key} が {seen[key]!r}（{want!r} のはず）")
+            for key, want in SCRIPT_END.items()
+        ),
+        ("end_sim_tick", sim.get("tick") == want_tick, f"台本の終わりの、世界のtickが {sim.get('tick')!r}（{want_tick} のはず。ポーズの間は、進まない）"),
+    ]
+
+
 def judge_script(page: dict, html_sha256: str, result: dict, desktop_sim, script, ticks: int, tolerance: int, again_sim, periods=None) -> list:
     """台本を渡して開く筋書きの確かめ。script は検査済みの台本。desktop_sim は、同じ台本を渡したデスクトップ版の世界の要約。
 
     tolerance は、許容差つきの項目の、量子化の刻みで数えた差の上限。again_sim は、同じ値を渡して、もう1度開いたときの、世界の要約。
     periods は、折り返して比べる項目の、1周の長さ（無ければ、道具の既定の世界から引く）。
+    参照は、画面の状態（アプリと同じ Flow）を通して作る（台本が、途中でポーズを開き、コース中央へ戻すため）。
     """
     periods = input_reference.summary_periods() if periods is None else periods
-    want_sim, want_rows = input_reference.sim_summary(script, ticks, start=START), input_reference.quantized_rows(script, ticks)
+    want_sim, want_rows = input_reference.flow_reference(script, ticks, START)["sim"], input_reference.quantized_rows(script, ticks)
     rows, why = read_trace(result, ticks)
     bad_tick = None if rows is None else first_difference(rows, want_rows)
     detail = "" if rows is None or bad_tick is None else f"tick {bad_tick} が {rows[bad_tick]}（台本は {want_rows[bad_tick]}。並びは {QUANTIZED_FIELDS}）"
     sim = result.get("sim")
     return page_checks(page, html_sha256) + input_checks(result, ticks, "script") + [
         start_check(result, START),
+        *script_end_checks(result, ticks),
         summary_check("sim", sim, desktop_sim, tolerance, periods, "デスクトップ版"),
         summary_check("sim_reference", sim, want_sim, tolerance, periods, "参照"),
         repeat_check(sim, again_sim),
@@ -731,15 +770,35 @@ def desktop_result(name: str, ticks: int, script_path=None, start=START):
     return data
 
 
+def desktop_title_ink():
+    """デスクトップ版の巡回の口（clipping_point/cp_app/tour.py）で描いた、タイトルの絵（見本データの、ふつうの値）の、背景と違う画素の数。取れなければ None。"""
+    result_path = WORK / "desktop_title.json"
+    env = child_env(CP_TOUR=result_path, CP_TOUR_DIR=WORK, CP_TOUR_ONLY="title")
+    code, out, err = run([sys.executable, APP / "main.py"], timeout=60, env=env, cwd=WORK)
+    try:
+        shots = json.loads(result_path.read_text(encoding="utf-8"))["shots"] if code == 0 else []
+        ink = next(shot["screen_ink"] for shot in shots if (shot["screen"], shot["variant"]) == ("title", "typical"))
+    except (OSError, ValueError, KeyError, TypeError, StopIteration):
+        ink = None
+    if type(ink) is not int or ink < 1:
+        show_tail(out, err)
+        return None
+    return ink
+
+
 def scenario_shipped(args, budgets: dict, html_sha256: str, context: dict) -> tuple:
     """何も渡さずに開く。返すのは (確かめ, 最後の1行に出す値, 回り切れない理由)。回り切れなければ、確かめは None。"""
+    title_ink = desktop_title_ink()
+    if title_ink is None:
+        return None, [], "no_desktop_title"
     # 終わりの localStorage の中身（鍵の頭が合うもの）を、ブラウザの実行役に読ませる。何も残っていないことを、道具が自分で見る。
     extra = ["--watch-ms", int(budgets["web_shipped_watch_s"] * 1000), "--local-storage", storage_web.PREFIX]
     page = open_page("shipped", args.timeout, extra)
     if page is None:
         return None, [], "no_runner_result"
     canvas = page.get("canvas") or {}
-    return judge_shipped(page, html_sha256, budgets), [f"canvas_ink={canvas.get('ink')}", f"canvas_colors={canvas.get('colors')}"], ""
+    facts = [f"canvas_ink={canvas.get('ink')}", f"title_ink={title_ink}", f"canvas_colors={canvas.get('colors')}"]
+    return judge_shipped(page, html_sha256, title_ink), facts, ""
 
 
 def measure(name: str, budgets: dict, open_once, prefix: str = "") -> tuple:
@@ -841,7 +900,8 @@ def scenario_script(args, budgets: dict, html_sha256: str, context: dict) -> tup
     inputs = result.get("inputs") if isinstance(result.get("inputs"), dict) else {}
     changes = inputs.get("changes")
     fact = (
-        f"script_changes={len(changes) if isinstance(changes, list) else None}"
+        f"script_end={result.get('screen')}/{result.get('held_ticks')}/{result.get('recoveries')}"
+        f" script_changes={len(changes) if isinstance(changes, list) else None}"
         f" script_gap={input_reference.summary_gap(result.get('sim'), desktop_sim, periods)}"
     )
     checks = judge_script(page, html_sha256, result, desktop_sim, script, ticks, budgets["web_summary_tolerance"], again.get("sim"), periods)

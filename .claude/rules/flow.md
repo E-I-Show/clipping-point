@@ -16,17 +16,19 @@ paths:
 
 ## 約束
 
-- 画面の状態 `Flow(読み込んだ定義, 設定, 知らせ, 開始の指定=None)` に、更新のたびに `step(入力フレーム)` を1回。世界（`session`）を作り、進めるのは、ここだけ。アプリは、まだ使わず、仮の表示（`START_SCREEN`）を描く（つなぐのは、段1 区切り7の2回目）。
+- 画面の状態 `Flow(読み込んだ定義, 設定, 知らせ, 開始の指定=None)` に、更新のたびに `step(入力フレーム)` を1回。世界（`session`）を作り、進めるのは、ここだけ。アプリは世界を持たず、`session` と `view()` を、読むだけ。
 - 1 tickに行う画面の操作は1つ。順は、決定 → 戻る → ポーズ → 上下 → 左右。Enter はポーズと決定、Esc はポーズと戻るの両方に入る。見るのは、押した瞬間だけ。
 - 画面が替わったtickは、世界を進めない。視点を替えたtickは、進める。カーソルは端で止まり、画面を開くたびに、始めの項目へ戻る。どの画面でも、始めの項目のまま決定で、走行へ進める。
-- 離すまで0は、画面の操作で走行へ入った直後の、デジタル値だけ（ペダルごと）。アナログ値と、開始の指定で始めた回の始まりには、掛けない。受け取った入力フレームは、書き換えない。
+- 離すまで0は、画面の操作で走行へ入った直後の、デジタル値だけ（ペダルごと）。待つのは、デジタル値と、重なっているメニューのボタン（`flow.py` の `PEDAL_BUTTONS`。アクセルは `confirm`、ブレーキは `back`）の、両方が立っている間だけ。どちらかが下りたtickから、効く（トリガーが1のまま届く機器でも、決定を離せば走れる）。アナログ値と、開始の指定で始めた回の始まりには、掛けない。受け取った入力フレームは、書き換えない。
+- `debug`（開発用の重ねる表示。`ui.md`）は、`Flow` の画面ではない。アプリが、世界があるときだけ、`view()` の並びの上に足す。値も、アプリが作る。
 - 出来事（`events`）は、世界を進めたtickだけ。進めなければ、空。
 - 表示用の値（`cp_core/views.py`）は、整数、文字列、真偽と、その組だけ。省ける項目を作らない。時刻はミリ秒の整数（無ければ None）。頭打ちは、作る所（`race_view()`、`result_view()`）で。型は、上限では例外にしない。
 - 巡回の口は、デスクトップ版で、環境変数 `CP_TOUR` があるときだけ動く。結果ファイルは、全部の画面を回した後にだけ書く。合否は `tools/tour.py` が決める。
 
 ## 値を読む口
 
-- 画面の名：`cp_core/flow.py` の `FLOW_SCREENS`（`Flow` の画面）と、`SCREEN_NAMES`（いまアプリが描く、仮の表示）
+- 画面の名：`cp_core/flow.py` の `FLOW_SCREENS`（`Flow` の画面）と、`SCREEN_NAMES`（それに `debug` を足した、描く画面の全部）
+- 結果に出す値（`screen`、`held_ticks`、`sim`、`start`、`recoveries`）：`cp_app/app.py` の `world_report()`。世界が無い画面で終わると、あとの3つは null
 - いまの画面、下から順の表示用の値、視点、入力アダプタへ渡す割り当て、進めなかった更新の数：`Flow` の `screen`、`view()`、`viewpoint`、`pedals`、`held_ticks`
 - 画面ごとの項目の名と並び：`cp_core/views.py` の `TITLE_ITEMS`、`SELECT_ROWS`、`PAUSE_ITEMS`、`RESULT_ITEMS`
 - 既定の開始の指定、世界の種、既定の車とコース：`flow.py` の `default_start()`、`WORLD_SEED`、`CAR_ID`、`TRACK_ID`
@@ -38,7 +40,8 @@ paths:
 
 ## テストと道具
 
-- 壊す件は `test_flow_`、`test_views_`。
+- 壊す件は `test_flow_`、`test_views_`、`run_default_`。
+- 道具 `python3 tools/run.py --app-default`（手順 `run-default`）：決定を2度押す台本（`tools/input_script_menu.json`）で、タイトルから走行まで進める。ブラウザ版で、ポーズが世界を止めることは、web-smoke の筋書き `script`（`web-smoke.md`）。
 - テスト：`test_flow.py`（画面の移り変わりの全部、離すまで0、世界を進めるtick）、`test_views.py`、`test_tour.py`（画素を照らす関数。巡回の流れは偽の Pyxel で通す）、`test_screen_tools.py`（2本の道具の判定）。
 - 道具 `python3 tools/tour.py [--only 名|scene]`：実物のPyxelで、命令を1つずつ描き、矩形の外の画素と、内に画素が無い命令を数える。余白の画素、画像の大きさ、照らした命令の数も見る。3Dの絵（`scene`）は `scene-judge.md`。見本の車の姿勢は、コースの表から引く（`render.md` の `car_pose_at()`）。
 

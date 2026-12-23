@@ -37,7 +37,7 @@ paths:
 
 - 走らせ方 `RunOptions`：アシスト、段階の組2つ、ペダルの割り当て、変速の方式。既定の値は置かない（道具とアプリの食い違いに気づけない）。
 - 開始の指定 `StartSpec`：車、コース、走らせ方。検証の口からJSONで渡す（`CP_SMOKE_START`、`window.CP_PROBE` の `start`）。省いたら、アプリの既定（`flow.py` の `default_start()`）。
-- `main()` が1度だけ決めて、世界と3Dの場面を、同じ値から作る。結果の `start` は、世界から取る。渡された値を写さない。
+- 省いたら、タイトルから始まる。世界は `Flow` が作り、場面は、その車とコースを見せる。結果の `start` は、世界から取る。渡された値を写さない。
 - 道具の走らせ方は、`tools/input_reference.py` の `tool_options()` の1か所（応答カーブは直線）。アプリの既定の、道具の側の期待する値は `app_start()`。
 
 ## 値を読む口
@@ -57,7 +57,7 @@ paths:
 ## テストと道具
 
 - `tests/test_controls.py`：式が決めた量を出すこと。`tests/test_control_scenes.py`：合格の線（段1の設計の6.6の17場面。1、2、10は必ず満たす。17は、番号で決まる無作為の操作300組。1〜3、13、14、16は、MT でも）。線を緩めず、値を直す。`tests/test_options.py`：走らせ方と配線。
-- 道具 run の確かめ `sim_ids`：世界が使った値が、渡した値と同じ。アプリの既定で回るのは、手順 `run-default` と、web-smoke の `storage_blocked` だけ。
+- 道具 run の確かめ `sim_ids`：世界が使った値が、渡した値と同じ。アプリの既定で走るのは、手順 `run-default` だけ。
 - 壊す件は `test_control`、`test_options_`、`run_given_`、`run_pack_given_`、`run_default_`、`check_data_assist`。
 
 ## 落とし穴

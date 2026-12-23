@@ -323,12 +323,12 @@ def test_verify_run_with_the_defaults_of_the_app_is_a_step_of_the_full_verificat
     # 開始の指定を渡さずに回す、ただ1つの手順。アプリの既定（車、コース、走らせ方）の取り違えは、ここでしか見えない。
     names = list(verify.STEPS)
     assert names[names.index("run") + 1] == "run-default" and "run-default" not in verify.NOT_YET
-    assert [str(part) for part in verify.STEPS["run-default"][1:]] == [str(ROOT / "tools" / "run.py"), "--app-default", "--no-script"]
+    assert [str(part) for part in verify.STEPS["run-default"][1:]] == [str(ROOT / "tools" / "run.py"), "--app-default"]
     assert [name for name, cmd in verify.STEPS.items() if "--app-default" in cmd] == ["run-default"]
 
 
 def test_verify_runs_of_the_driving_scenarios_are_steps_of_the_full_verification():
-    # 車が走る筋書きを、アプリに通す回。変速、芝、壁、後退のギアが、仮の表示の値になる道と、アカネ・ショートとターボの車を、毎回通す。
+    # 車が走る筋書きを、アプリに通す回。変速、芝、壁、後退のギアが、debug の値になる道と、アカネ・ショートとターボの車を、毎回通す。
     names = list(verify.STEPS)
     assert names[names.index("run-pack") + 1:names.index("run-pack") + 4] == ["run-drive", "run-akane", "run-wall"]
     # 渡すのは、筋書きの名だけ（台本、tick数、車、コースは、道具 run が、筋書きから引く）。名が筋書きにあることは tests/test_fingerprint.py。

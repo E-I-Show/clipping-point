@@ -8,11 +8,11 @@
   全部をためる測り方（PerfMeter）  検証の口があるときだけ使う。煙テストの線の判定（95%点、毎秒の回数）に使う。要約には、平均と最大も出す。
                             draw() の呼び出しごとの記し（on_cycle()。要約の cycles）も残す。毎秒の回数が、アプリのせいで落ちたのか、
                             環境のせいで落ちたのかを、道具（tools/frame_rate.py）が見分けるため
-処理時間の輪の値を、仮の表示の、処理時間の値（cp_core.flow の PerfView）にするのは view_of()。表示の桁（cp_ui.screens の
+処理時間の輪の値を、開発用の重ねる表示 debug の、処理時間の値（cp_core.views の PerfView）にするのは view_of()。表示の桁（cp_ui.screens の
 MS_DIGITS、RATE_DIGITS、SECONDS_DIGITS）を超えた値は、桁いっぱいに頭打ちにして渡す（例外にしない）。
 """
 from cp_core.fixed_loop import TICK_HZ
-from cp_core.flow import PerfView, capped_tenths
+from cp_core.views import PerfView, capped_tenths
 from cp_ui.screens import MS_DIGITS, RATE_DIGITS, SECONDS_DIGITS
 
 P95 = 0.95
@@ -115,7 +115,7 @@ class PerfRing:
 
 
 def view_of(update_ring: PerfRing, render_ring: PerfRing, boot_s, page_s) -> PerfView:
-    """処理時間の輪の値と、起動にかかった時間から、仮の表示の、処理時間の値を作る。値は、0.1 刻みの整数か、None（測れていない）。
+    """処理時間の輪の値と、起動にかかった時間から、debug の、処理時間の値を作る。値は、0.1 刻みの整数か、None（測れていない）。
 
     boot_s は、アプリの起動にかかった時間（秒。main() の始まりから、最初の更新まで）。page_s は、ブラウザ版だけ、ページを開いてから
     main() が始まるまで（秒）。デスクトップ版は None。表示の桁を超えた値は、桁いっぱいに頭打ちにする。

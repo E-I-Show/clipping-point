@@ -8,7 +8,7 @@
 out/tour/ を消して作り直し、アプリの巡回の口（clipping_point/cp_app/tour.py。環境変数 CP_TOUR、CP_TOUR_DIR、CP_TOUR_ONLY）を回す。
 アプリは、画面 × 変種ごとに、画像（out/tour/<画面の名>_<変種>.png。画面の2倍）を保存し、数えた値を結果ファイルに書く。
 3Dの絵は、見本ごとに、画像（out/tour/scene_<見本の名>.png）を保存し、判定用の実描画の値（結果の scenes の scene）を書く。
-合否は、ここで決める。3Dの絵の判定は tools/scene_reference.py（確かめは view、backdrop、scene3d、mirror、palette、scene_same。
+合否は、ここで決める。3Dの絵の判定は tools/scene_reference.py（確かめは view、backdrop、scene3d、mirror、palette、scene_same、car_paint。
 2Dの描画命令を重ねず、周期の中の実描画も無い絵なので、back_ink と back_live は外す）。期待は、見本の視点の欄（後方追従か、バンパー）で引く
 （結果の申告では、引かない）。下限と余裕は tools/budgets.json。
 終了コード：
@@ -132,11 +132,12 @@ def load_scene_plan() -> tuple:
     return {sample[0]: sample[1] for sample in tour_port.SCENE_SHOTS[input_reference.APP_TRACK_ID]}, tour_port.SCENE_ONLY, tour_port.SCENE_FILE_HEAD
 
 
-def judge_scenes(planned: dict, data, sizes: dict, budgets: dict, want_palette, why: str = "") -> tuple:
+def judge_scenes(planned: dict, data, sizes: dict, budgets: dict, want_palette, why: str = "", car=None) -> tuple:
     """結果ファイルの、3Dの絵の件（scenes）と、画像の大きさから、判定する。
 
     planned は、見本の {名: 視点の名}（期待は、この視点で引く）。sizes は、画像の (幅, 高さ)（無ければ None。鍵は、見本の名）。budgets は、道具の値。
-    want_palette は、道具が定義データから自分で読んだ32色（読めなかったら None。why は、その理由）。
+    want_palette は、道具が定義データから自分で読んだ32色（読めなかったら None。why は、その理由）。car は、確かめ car_paint に使う
+    (期待する車の id, 道具が自分で読んだ {車の id: 車体の色})（渡さなければ、合格にしない）。
     返すのは (回り切れなかった所の一覧, 問題の一覧, 回り切った枚数)。一覧の中身は (種類, 文)。問題の種類は、確かめの名。
     """
     scenes = data.get("scenes") if isinstance(data, dict) else None
@@ -162,7 +163,7 @@ def judge_scenes(planned: dict, data, sizes: dict, budgets: dict, want_palette, 
         incomplete += gaps
         if not gaps:
             done += 1
-        for check, ok, message in scene_reference.scene_checks(entry, view, budgets, want_palette, why, SCENE_SHOT_CHECKS):
+        for check, ok, message in scene_reference.scene_checks(entry, view, budgets, want_palette, why, SCENE_SHOT_CHECKS, car=car):
             if not ok:
                 problems.append((check, f"{label}: {message}"))
     return incomplete, problems, done
@@ -242,7 +243,8 @@ def main() -> int:
     incomplete, problems, done, checked_total = judge(planned, want_commands, data, sizes) if planned else ([], [], 0, 0)
     scene_sizes = {name: png_size(WORK / f"{scene_file_head}{name}.png") for name in planned_scenes}
     why = f"（読めなかった：{palette_why}）" if palette_why else ""
-    scene_incomplete, scene_problems, scenes_done = judge_scenes(planned_scenes, data, scene_sizes, budgets, want_palette, why)
+    car = (input_reference.APP_CAR_ID, scene_reference.expected_paints()[0])  # 巡回の3Dの絵は、アプリの既定の車。色は、道具が自分で読む
+    scene_incomplete, scene_problems, scenes_done = judge_scenes(planned_scenes, data, scene_sizes, budgets, want_palette, why, car)
     incomplete += scene_incomplete
     problems += scene_problems
     shots = data.get("shots") if isinstance(data, dict) else None

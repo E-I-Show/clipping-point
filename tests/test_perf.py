@@ -8,7 +8,7 @@ import pytest
 
 from cp_app import perf
 from cp_app.perf import RENDER_RING, UPDATE_RING, PerfMeter, PerfRing, percentile
-from cp_core.flow import PERF_NOT_MEASURED, PerfView
+from cp_core.views import PERF_NOT_MEASURED, PerfView
 from cp_ui import fixtures, screens
 
 TICK_S = 1.0 / 60.0
@@ -295,7 +295,7 @@ def test_perf_cycles_keep_a_time_that_was_not_passed_or_was_passed_in_seconds():
     assert [row[:2] for row in meter.report()["cycles"]] == [[None, 0.0], [-1998.0, 0.0]]  # 秒で渡した値は、大きく離れて見える
 
 
-# --- 処理時間の輪の値を、仮の表示の、処理時間の値にする ---
+# --- 処理時間の輪の値を、debug の、処理時間の値にする ---
 def filled_rings(update_ms: float = 0.34, render_ms: float = 2.44) -> tuple:
     """毎秒60回の更新（120回）と、毎秒30回の実描画（60回）を足した、2つの輪。"""
     update_ring, render_ring = PerfRing(UPDATE_RING), PerfRing(RENDER_RING)
@@ -323,7 +323,7 @@ def test_perf_view_of_empty_rings_is_not_measured_and_does_not_raise():
     assert (view.update_mean_ms_x10, view.updates_per_s_x10, view.render_mean_ms_x10, view.boot_s_x10) == (10, None, None, 5)
 
 
-def test_perf_view_caps_the_values_at_the_digits_of_the_placeholder():
+def test_perf_view_caps_the_values_at_the_digits_of_the_debug_screen():
     # 表示の桁を超えた値は、桁いっぱいに頭打ちにして渡す（例外にしない）。桁は、画面の側の定数。
     update_ring, render_ring = PerfRing(4), PerfRing(4)
     for index in range(4):
@@ -332,4 +332,4 @@ def test_perf_view_caps_the_values_at_the_digits_of_the_placeholder():
     view = perf.view_of(update_ring, render_ring, 86400.0, float("inf"))
     widest_ms, widest_rate, widest_s = (10 ** (digits + 1) - 1 for digits in (screens.MS_DIGITS, screens.RATE_DIGITS, screens.SECONDS_DIGITS))
     assert view == PerfView(widest_ms, widest_ms, widest_ms, widest_ms, widest_rate, widest_rate, widest_s, widest_s)
-    assert view == fixtures.build("placeholder", "extreme").perf  # 見本データの極端な値と同じ
+    assert view == fixtures.build("debug", "extreme").perf  # 見本データの極端な値と同じ

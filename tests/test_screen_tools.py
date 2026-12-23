@@ -185,7 +185,7 @@ def test_tour_tool_expects_the_screen_at_twice_its_size():
 
 
 # --- tour：結果ファイルの判定 ---
-PLANNED = [("placeholder", "typical"), ("placeholder", "extreme")]
+PLANNED = [("debug", "typical"), ("debug", "extreme")]
 WANT = {key: 8 for key in PLANNED}
 SIZES = {key: (640, 480) for key in PLANNED}
 
@@ -193,7 +193,7 @@ SIZES = {key: (640, 480) for key in PLANNED}
 def shot(variant: str = "typical", **changes) -> dict:
     """問題の無い、結果ファイルの1件。"""
     base = {
-        "screen": "placeholder", "variant": variant, "file": f"placeholder_{variant}.png", "commands": 8, "checked": 8,
+        "screen": "debug", "variant": variant, "file": f"debug_{variant}.png", "commands": 8, "checked": 8,
         "margin_ink": 0, "screen_ink": 5417, "command_problems": [], "violations": [], "check_ms": 0.7,
     }
     return {**base, **changes}
@@ -214,11 +214,11 @@ def test_tour_tool_clean_result_passes():
 def test_tour_tool_planned_shot_missing_from_the_result_is_incomplete():
     # 予定の欠け。巡回が、画面か変種を1つ飛ばした。
     incomplete, problems, done, checked = tour_tool.judge(PLANNED, WANT, result(shot("typical")), SIZES)
-    assert kinds(incomplete) == ["missing_shot"] and "placeholder/extreme" in incomplete[0][1]
+    assert kinds(incomplete) == ["missing_shot"] and "debug/extreme" in incomplete[0][1]
     assert (problems, done, checked) == ([], 1, 8)
 
 
-@pytest.mark.parametrize("data", [None, [], "text", {}, {"shots": None}, {"shots": {"placeholder": {}}}])
+@pytest.mark.parametrize("data", [None, [], "text", {}, {"shots": None}, {"shots": {"debug": {}}}])
 def test_tour_tool_result_without_a_list_of_shots_is_incomplete(data):
     # 結果ファイルの欠け。
     incomplete, problems, done, checked = tour_tool.judge(PLANNED, WANT, data, SIZES)
@@ -250,7 +250,7 @@ def test_tour_tool_entry_with_a_missing_field_is_incomplete():
 
 
 def test_tour_tool_missing_image_is_incomplete():
-    sizes = {**SIZES, ("placeholder", "extreme"): None}
+    sizes = {**SIZES, ("debug", "extreme"): None}
     incomplete, _, done, checked = tour_tool.judge(PLANNED, WANT, result(), sizes)
     assert kinds(incomplete) == ["no_image"] and (done, checked) == (1, 8)
     assert kinds(tour_tool.judge(PLANNED, WANT, result(), {})[0]) == ["no_image", "no_image"]
@@ -258,7 +258,7 @@ def test_tour_tool_missing_image_is_incomplete():
 
 def test_tour_tool_image_of_another_size_is_incomplete():
     # 全体の絵でない絵を保存した（余白ごとの大きさ）。
-    sizes = {**SIZES, ("placeholder", "typical"): (704, 544)}
+    sizes = {**SIZES, ("debug", "typical"): (704, 544)}
     incomplete, _, done, _ = tour_tool.judge(PLANNED, WANT, result(), sizes)
     assert kinds(incomplete) == ["image_size"] and "704x544" in incomplete[0][1] and done == 1
 
@@ -276,14 +276,14 @@ def test_tour_tool_checked_commands_must_match_the_count_built_without_pyxel(che
 
 
 def test_tour_tool_checked_commands_are_compared_per_shot():
-    want = {("placeholder", "typical"): 8, ("placeholder", "extreme"): 12}
+    want = {("debug", "typical"): 8, ("debug", "extreme"): 12}
     assert kinds(tour_tool.judge(PLANNED, want, result(), SIZES)[0]) == ["commands_checked"]
     assert tour_tool.judge(PLANNED, want, result(shot("typical"), shot("extreme", checked=12)), SIZES) == ([], [], 2, 20)
     assert kinds(tour_tool.judge(PLANNED, {}, result(), SIZES)[0]) == ["commands_checked", "commands_checked"]
 
 
 def test_tour_tool_one_shot_can_have_several_gaps():
-    sizes = {**SIZES, ("placeholder", "typical"): None}
+    sizes = {**SIZES, ("debug", "typical"): None}
     incomplete, _, done, _ = tour_tool.judge(PLANNED, WANT, result(shot("typical", screen_ink=0, checked=0), shot("extreme")), sizes)
     assert kinds(incomplete) == ["no_image", "blank_screen", "commands_checked"] and done == 1
 
@@ -311,11 +311,11 @@ def test_tour_tool_violations_are_problems():
     found = [{"kind": "out_of_box", "text": "command #3 text 'RENDER 9999999' at (4,28) 55x5 leaves box #1 'status' at (2,18) 48x18"}]
     incomplete, problems, _, _ = tour_tool.judge(PLANNED, WANT, result(shot("typical"), shot("extreme", violations=found)), SIZES)
     assert incomplete == [] and kinds(problems) == ["violation"]
-    assert "placeholder/extreme" in problems[0][1] and "out_of_box" in problems[0][1] and "RENDER 9999999" in problems[0][1]
+    assert "debug/extreme" in problems[0][1] and "out_of_box" in problems[0][1] and "RENDER 9999999" in problems[0][1]
 
 
 def test_tour_tool_problems_are_still_listed_for_a_shot_with_gaps():
-    sizes = {**SIZES, ("placeholder", "typical"): None}
+    sizes = {**SIZES, ("debug", "typical"): None}
     incomplete, problems, done, _ = tour_tool.judge(PLANNED, WANT, result(shot("typical", margin_ink=3), shot("extreme")), sizes)
     assert kinds(incomplete) == ["no_image"] and kinds(problems) == ["margin_ink"] and done == 1
 
@@ -338,9 +338,10 @@ SCENES = len(SCENE_NAMES)
 SCENE_SIZES = {name: (640, 480) for name in SCENE_NAMES}
 TOOL_BUDGETS = _common.load_budgets()
 PALETTE = tour_tool.scene_reference.expected_palette()[0]
+CAR = (tour_tool.input_reference.APP_CAR_ID, tour_tool.scene_reference.expected_paints()[0])  # 期待する車と、道具が自分で読んだ、車ごとの車体の色
 # 実物のアプリの、巡回の値（スタート位置）。2Dの描画命令は、重ねていない（矩形の内も外も、違う画素は0）。
 SCENE = {
-    "view": "chase", "sky": 24565, "track": 43207, "car": 5082, "ink_inside": 0, "ink_outside": 0,
+    "view": "chase", "sky": 24565, "track": 46392, "car": 4848, "paints": {"red": 1522, "yellow": 0, "silver": 0, "blue": 0}, "ink_inside": 0, "ink_outside": 0,
     "probes": {
         "pillar_left": {"pixels": 229, "x10": 1138}, "pillar_right": {"pixels": 211, "x10": 2052},
         "mark_right": {"pixels": 292, "x10": 2111}, "mark_nose": {"pixels": 132, "x10": 1595},
@@ -349,7 +350,7 @@ SCENE = {
 }
 # 同じく、バンパーの見本の値。車は描かない。模型の右の印は、目の後ろ。
 BUMPER_SCENE = {
-    **SCENE, "view": "bumper", "car": 0,
+    **SCENE, "view": "bumper", "car": 0, "paints": {"red": 0, "yellow": 0, "silver": 0, "blue": 0},
     "probes": {
         "pillar_left": {"pixels": 945, "x10": 660}, "pillar_right": {"pixels": 945, "x10": 2530},
         "mark_right": {"pixels": 0, "x10": 0}, "mark_nose": {"pixels": 5109, "x10": 1632},
@@ -373,8 +374,8 @@ def scenes_with(**changed) -> dict:
     return scene_result(*(entry for entry in entries if entry is not None))
 
 
-def judge_scenes(data, planned=SCENE_VIEWS, sizes=SCENE_SIZES, want_palette=PALETTE) -> tuple:
-    return tour_tool.judge_scenes(planned, data, sizes, TOOL_BUDGETS, want_palette)
+def judge_scenes(data, planned=SCENE_VIEWS, sizes=SCENE_SIZES, want_palette=PALETTE, car=CAR) -> tuple:
+    return tour_tool.judge_scenes(planned, data, sizes, TOOL_BUDGETS, want_palette, "", car)
 
 
 def test_tour_tool_scene_plan_comes_from_the_tour_port_of_the_app():
@@ -385,9 +386,9 @@ def test_tour_tool_scene_plan_comes_from_the_tour_port_of_the_app():
 
 
 def test_tour_tool_scene_shots_skip_only_the_check_that_needs_2d_commands():
-    # 3Dの絵には、2Dの描画命令を重ねない。周期の中の実描画も、無い。矩形の内の画素（back_ink）と、描き直す前の裏画面（back_live）
+    # 3Dの絵には、2Dの描画命令を重ねない。周期の中の実描画も、無い。矩形の内の画素（back_ink）と、残っていた裏画面（back_live）
     # だけを外す。scene_same は、回す（保存した絵が、判定用の3枚目と同じ＝ふだんの描く道が、判定と同じ3Dを描いている）。
-    assert tour_tool.SCENE_SHOT_CHECKS == ("view", "backdrop", "scene3d", "mirror", "palette", "scene_same")
+    assert tour_tool.SCENE_SHOT_CHECKS == ("view", "backdrop", "scene3d", "mirror", "palette", "scene_same", "car_paint")
     assert set(tour_tool.scene_reference.SCENE_CHECKS) - set(tour_tool.SCENE_SHOT_CHECKS) == set(tour_tool.scene_reference.NOT_FOR_SHOTS)
     assert set(tour_tool.SCENE_SHOT_CHECKS) < set(tour_tool.scene_reference.SCENE_CHECKS)
 
@@ -401,14 +402,14 @@ def test_tour_tool_judges_a_scene_by_the_view_of_the_sample_not_by_the_view_in_t
     # バンパーの見本を、描くのも判定も後方追従で行った結果。絵の中では、つじつまが合っている（結果の申告だけで期待を引くと、通る）。
     drawn_as_chase = {**scene_entry("bumper_t3"), "scene": SCENE}
     incomplete, problems, done = judge_scenes(scenes_with(bumper_t3=drawn_as_chase))
-    assert incomplete == [] and kinds(problems) == ["view", "scene3d", "mirror"] and done == SCENES
+    assert incomplete == [] and kinds(problems) == ["view", "scene3d", "mirror", "car_paint"] and done == SCENES
     # 逆も。
     drawn_as_bumper = {**scene_entry("start_line"), "scene": BUMPER_SCENE}
-    assert kinds(judge_scenes(scenes_with(start_line=drawn_as_bumper))[1]) == ["view", "scene3d", "mirror"]
+    assert kinds(judge_scenes(scenes_with(start_line=drawn_as_bumper))[1]) == ["view", "scene3d", "mirror", "car_paint"]
     # 道具の側の視点が、知らない名なら、結果が何でも、合格にしない。
     unknown = {**SCENE_VIEWS, "start_line": "helicopter"}
-    assert kinds(judge_scenes(scene_result(), planned=unknown)[1]) == ["view", "scene3d", "mirror"]
-    assert kinds(judge_scenes(scenes_with(start_line=scene_entry("start_line", view="helicopter")), planned=unknown)[1]) == ["view", "scene3d", "mirror"]
+    assert kinds(judge_scenes(scene_result(), planned=unknown)[1]) == ["view", "scene3d", "mirror", "car_paint"]
+    assert kinds(judge_scenes(scenes_with(start_line=scene_entry("start_line", view="helicopter")), planned=unknown)[1]) == ["view", "scene3d", "mirror", "car_paint"]
 
 
 @pytest.mark.parametrize(
@@ -421,6 +422,7 @@ def test_tour_tool_judges_a_scene_by_the_view_of_the_sample_not_by_the_view_in_t
         ({"probes": {**SCENE["probes"], "mark_nose": {"pixels": 0, "x10": 0}}}, "mirror"),
         ({"palette": [0] * 32}, "palette"),
         ({"ink_outside": 12}, "scene_same"),
+        ({"paints": {"red": 0, "yellow": 1328, "silver": 0, "blue": 0}}, "car_paint"),  # アプリの既定の車（カザネ。赤）でない
     ],
 )
 def test_tour_tool_a_broken_scene_is_a_problem_under_the_name_of_its_check(changes, kind):
@@ -467,6 +469,11 @@ def test_tour_tool_scene_image_that_is_missing_or_of_another_size_is_incomplete(
 def test_tour_tool_palette_that_the_tool_could_not_read_fails_every_scene():
     incomplete, problems, done = judge_scenes(scene_result(), want_palette=None)
     assert incomplete == [] and kinds(problems) == ["palette"] * SCENES and done == SCENES
+
+
+def test_tour_tool_paints_that_the_tool_could_not_read_fail_every_scene():
+    for car in (None, (CAR[0], None), ("no_such_car", CAR[1])):
+        assert kinds(judge_scenes(scene_result(), car=car)[1]) == ["car_paint"] * SCENES
 
 
 def test_tour_tool_scenes_that_were_not_planned_are_ignored():

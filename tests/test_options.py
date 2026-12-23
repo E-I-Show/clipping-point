@@ -14,7 +14,7 @@ from cp_core import controls, options, profile
 from cp_core.flow import CAR_ID, TRACK_ID, WORLD_SEED, default_start
 from cp_core.options import PEDALS, TRANSMISSIONS, RunOptions, StartSpec, start_from_value
 from cp_core.profile import Settings
-from test_screens import APP_PY, app_method, assigned_once
+from test_screens import APP_PY, app_method, assigned_once, self_attribute_values
 
 ANALOG, DIGITAL = (1, 2, 3, 4, 5, 1, 2, 3), (5, 4, 3, 2, 1, 5, 4, 3)
 OPTIONS = RunOptions(assist=False, analog_levels=ANALOG, digital_levels=DIGITAL, pedals="r_stick", transmission="MT")
@@ -134,10 +134,11 @@ def test_options_app_default_start_comes_from_the_constants_the_saved_settings_a
 
 
 def test_options_app_takes_the_default_start_and_the_seed_from_the_flow():
-    # 守りのテスト。既定の車、コース、世界の種を、app.py に、別に書かない（画面の状態が作る世界と、食い違う）。
+    # 守りのテスト。既定の車、コース、世界の種を、app.py に、別に書かない（画面の状態が作る世界と、食い違う）。世界の種は、読み込みもしない
+    # （世界を作るのは、画面の状態だけ）。
     tree = ast.parse(APP_PY.read_text(encoding="utf-8"))
     imported = {alias.name for node in tree.body if isinstance(node, ast.ImportFrom) and node.module == "cp_core.flow" for alias in node.names}
-    assert {"default_start", "WORLD_SEED"} <= imported
+    assert "default_start" in imported and "WORLD_SEED" not in imported
     named = {target.id for node in ast.walk(tree) if isinstance(node, ast.Assign) for target in node.targets if isinstance(target, ast.Name)}
     assert not {"WORLD_SEED", "CAR_ID", "TRACK_ID"} & named and "default_start" not in {node.name for node in ast.walk(tree) if isinstance(node, ast.FunctionDef)}
 
@@ -148,22 +149,31 @@ def main_of_the_app() -> ast.FunctionDef:
 
 
 def test_options_app_uses_the_given_start_and_the_default_only_without_one():
-    # 守りのテスト。渡された開始の指定が、あれば、それ。無ければ、保存した設定から作った既定。
+    # 守りのテスト。渡された開始の指定があれば、それを、画面の状態へ渡す（その走行で始まる）。無ければ None（タイトルで始まる。走行の開始の指定は、
+    # 保存した設定と選択の値から、画面の状態が作る。tests/test_flow.py）。3Dの場面の、始めの車とコースだけは、無ければ、既定から取る。
     main = main_of_the_app()
-    given, start = assigned_once(main, "given"), assigned_once(main, "start")
-    assert [ast.unparse(node.value) for node in given] == ["run_config.start if run_config is not None else probe.start if probe is not None else None"]
-    assert [ast.unparse(node.value) for node in start] == ["given if given is not None else default_start(data, loaded.settings)"]
+    start, first = assigned_once(main, "start"), assigned_once(main, "first")
+    assert [ast.unparse(node.value) for node in start] == ["run_config.start if run_config is not None else probe.start if probe is not None else None"]
+    assert [ast.unparse(node.value) for node in first] == ["start if start is not None else default_start(data, loaded.settings)"]
+    assert [ast.unparse(value) for value in self_attribute_values(app_method("__init__"), "flow")] == ["Flow(data, loaded.settings, selected.notice or loaded.notice, start)"]
 
 
 def test_options_app_reports_the_start_the_world_used_not_the_one_it_was_given():
-    # 守りのテスト。結果の start は、世界（self.sim）から取る。渡された値を、そのまま写すと、世界が使っていなくても、道具の確かめ（sim_ids）が通る。
-    report = app_method("start_report")
-    returns = [node for node in ast.walk(report) if isinstance(node, ast.Return)]
-    assert len(returns) == 1 and ast.unparse(returns[0].value) == "StartSpec(self.sim.car_id, self.sim.track_id, self.sim.options).as_value()"
+    # 守りのテスト。結果の start は、世界（画面の状態の session）から取る。渡された値を、そのまま写すと、世界が使っていなくても、道具の確かめ（sim_ids）が
+    # 通る。世界の無い画面では、どれも None（作り物の値で埋めない）。
+    report = app_method("world_report")
+    assert [ast.unparse(node) for node in report.body[1:2]] == ["flow, session = (self.flow, self.flow.session)"]
+    returned = next(node.value for node in ast.walk(report) if isinstance(node, ast.Return))
+    assert {key.value: ast.unparse(value) for key, value in zip(returned.keys, returned.values)} == {
+        "screen": "flow.screen", "held_ticks": "flow.held_ticks",
+        "sim": "None if session is None else session.summary()",
+        "start": "None if session is None else StartSpec(session.car_id, session.track_id, session.options).as_value()",
+        "recoveries": "None if session is None else session.recoveries",
+    }
     # 結果の2つの口が、どちらも、これを入れる。
     for name in ("finish_run", "finish_probe"):
-        entries = [
+        spread = [
             ast.unparse(value) for node in ast.walk(app_method(name)) if isinstance(node, ast.Dict)
-            for key, value in zip(node.keys, node.values) if isinstance(key, ast.Constant) and key.value == "start"
+            for key, value in zip(node.keys, node.values) if key is None
         ]
-        assert entries == ["self.start_report()"], name
+        assert spread == ["self.world_report()", "self.input_report()"], name

@@ -4,7 +4,7 @@ Pyxelは使わない。道具 run、tour、web-smoke が、この関数を使う
 ここでは、確かめが、合っている場合に通り、合わない場合に、その名で落ちることを見る。期待は、道具の側が持つ視点（後方追従か、バンパー）で引く。
   view（描いた視点の名）、backdrop（空の画素）、scene3d（コースの画素と車の画素）、mirror（柱と印の重心）、palette（読み戻した32色）、
   scene_same（2Dの描画命令の矩形の外の、違う画素）、back_ink（矩形の内の、違う画素）、
-  back_live（描き直す前と後の、裏画面の違う画素）
+  back_live（残っていた裏画面と、もう1度描いた絵の、違う画素。何回前の更新のものか）、car_paint（車の画素の中の、車体の色ごとの数）
 """
 import json
 
@@ -18,7 +18,12 @@ from cp_core.camera import BUMPER, CHASE
 from cp_ui.canvas import SCREEN_W
 
 # 判定の値の見本。
-BUDGETS = {"scene_sky_min_px": 5000, "scene_track_min_px": 8000, "scene_car_min_px": 300, "scene_mirror_margin_px": 15, "scene_stale_max_px": 2000, "scene_triangles_max": 9000}
+BUDGETS = {
+    "scene_sky_min_px": 5000, "scene_track_min_px": 8000, "scene_car_min_px": 300, "scene_paint_min_px": 200, "scene_mirror_margin_px": 15,
+    "scene_stale_max_ticks": 6, "scene_triangles_max": 9000,
+}
+CAR = ("kazane", {"kazane": "red", "tsubame": "yellow", "shirogane": "silver"})  # 期待する車と、道具が自分で読んだ、車ごとの車体の色
+STALE_MAX = 3  # 残っていた裏画面が、何回前の更新のものまでよいか（呼ぶ側が決める値の見本）
 PALETTE = list(data_files.load({}, None).entry("palettes", palette.EVENING)["colors"])  # アプリと同じ読み方で読んだ32色
 # 正しく写った絵の、柱と印。左の柱は、中央（159.5）の左、右の柱と、模型の右の印は、右、鼻先の印は、中央。
 PROBES = {
@@ -26,15 +31,20 @@ PROBES = {
     "mark_right": {"pixels": 300, "x10": 2119}, "mark_nose": {"pixels": 130, "x10": 1595},
 }
 SCENE = {
-    "view": "chase", "sky": 21000, "track": 30000, "car": 2400, "ink_inside": 3500, "ink_outside": 0, "stale": 150, "probes": PROBES, "palette": PALETTE,
-    "digest": 123456789,
+    "view": "chase", "sky": 21000, "track": 30000, "car": 2400, "paints": {"red": 900, "yellow": 0, "silver": 40}, "ink_inside": 3500, "ink_outside": 0,
+    "stale": 0, "stale_ticks": 1, "probes": PROBES, "palette": PALETTE, "digest": 123456789,
 }
 # バンパーの、正しく写った絵。車は描かない。模型の右の印は、目の後ろ。
 BUMPER_PROBES = {
     "pillar_left": {"pixels": 945, "x10": 660}, "pillar_right": {"pixels": 945, "x10": 2530},
     "mark_right": {"pixels": 0, "x10": 0}, "mark_nose": {"pixels": 5109, "x10": 1632},
 }
-BUMPER_SCENE = {**SCENE, "view": "bumper", "car": 0, "probes": BUMPER_PROBES}
+BUMPER_SCENE = {**SCENE, "view": "bumper", "car": 0, "paints": {"red": 0, "yellow": 0, "silver": 0}, "probes": BUMPER_PROBES}
+
+
+def checks_of(result, view=CHASE, budgets=None, want_palette=PALETTE, why="", names=scene_reference.SCENE_CHECKS, car=CAR, stale_max=STALE_MAX) -> list:
+    """確かめの一覧。車と、裏画面の古さの上限は、見本の値を渡す。"""
+    return scene_reference.scene_checks(result, view, BUDGETS if budgets is None else budgets, want_palette, why, names, car=car, stale_max=stale_max)
 
 
 def scene(**values) -> dict:
@@ -47,16 +57,16 @@ def probes(**values) -> dict:
     return scene(probes={**PROBES, **{name: {"pixels": pixels, "x10": x10} for name, (pixels, x10) in values.items()}})
 
 
-def failed(result, names=scene_reference.SCENE_CHECKS, want_palette=PALETTE, view=CHASE) -> list:
-    return [name for name, ok, _ in scene_reference.scene_checks(result, view, BUDGETS, want_palette, "", names) if not ok]
+def failed(result, names=scene_reference.SCENE_CHECKS, want_palette=PALETTE, view=CHASE, **given) -> list:
+    return [name for name, ok, _ in checks_of(result, view, want_palette=want_palette, names=names, **given) if not ok]
 
 
 # --- 合っている場合 ---
 @pytest.mark.parametrize("view, good", [(CHASE, SCENE), (BUMPER, BUMPER_SCENE)])
 def test_scene_reference_good_scene_passes_every_check(view, good):
-    checks = scene_reference.scene_checks({"scene": good, "ticks": 120}, view, BUDGETS, PALETTE)
+    checks = checks_of({"scene": good, "ticks": 120}, view)
     assert [name for name, _, _ in checks] == list(scene_reference.SCENE_CHECKS)
-    assert list(scene_reference.SCENE_CHECKS) == ["view", "backdrop", "scene3d", "mirror", "palette", "scene_same", "back_ink", "back_live"]
+    assert list(scene_reference.SCENE_CHECKS) == ["view", "backdrop", "scene3d", "mirror", "palette", "scene_same", "back_ink", "back_live", "car_paint"]
     assert [name for name, ok, _ in checks if not ok] == []
     assert all(type(message) is str and message for _, _, message in checks)
 
@@ -75,8 +85,8 @@ def test_scene_reference_wants_are_kept_for_both_views_and_name_every_probe():
     "view, seen, names",
     [
         # 判定だけ、または、描くのも判定も、違う視点：結果の view が、道具の側の視点と違う。
-        (BUMPER, SCENE, ["view", "scene3d", "mirror"]),  # バンパーの見本を、後方追従で描いて、後方追従と申告した
-        (CHASE, BUMPER_SCENE, ["view", "scene3d", "mirror"]),
+        (BUMPER, SCENE, ["view", "scene3d", "mirror", "car_paint"]),  # バンパーの見本を、後方追従で描いて、後方追従と申告した
+        (CHASE, BUMPER_SCENE, ["view", "scene3d", "mirror", "car_paint"]),
         # 申告だけは正しくて、絵が後方追従（描くものは、バンパー。車は無いが、模型の右の印が、目の前に写る）。
         (BUMPER, {**BUMPER_SCENE, "probes": PROBES}, ["mirror"]),
         # バンパーで、車を描いた。1画素でも、問題。
@@ -95,8 +105,8 @@ def test_scene_reference_wants_are_kept_for_both_views_and_name_every_probe():
         (CHASE, {**SCENE, "view": "helicopter"}, ["view"]),
         (CHASE, {**SCENE, "view": None}, ["view"]),
         # 道具の側の視点が、知らない名。結果と同じ名でも、合格にしない（期待が無い）。
-        ("helicopter", {**SCENE, "view": "helicopter"}, ["view", "scene3d", "mirror"]),
-        (None, {**SCENE, "view": None}, ["view", "scene3d", "mirror"]),
+        ("helicopter", {**SCENE, "view": "helicopter"}, ["view", "scene3d", "mirror", "car_paint"]),
+        (None, {**SCENE, "view": None}, ["view", "scene3d", "mirror", "car_paint"]),
     ],
 )
 def test_scene_reference_the_wants_come_from_the_view_the_tool_holds(view, seen, names):
@@ -120,9 +130,9 @@ def test_scene_reference_a_subset_of_the_checks_can_be_asked_for():
     # scene_same は、渡した絵と、判定用の3枚目が同じことを見るので、巡回でも回す。
     assert scene_reference.NOT_FOR_SHOTS == ("back_ink", "back_live")
     names = tuple(name for name in scene_reference.SCENE_CHECKS if name not in scene_reference.NOT_FOR_SHOTS)
-    assert names == ("view", "backdrop", "scene3d", "mirror", "palette", "scene_same")
-    shot = {"scene": {**{key: value for key, value in SCENE.items() if key != "stale"}, "ink_inside": 0}}  # 巡回の結果には、stale が無い
-    assert [name for name, _, _ in scene_reference.scene_checks(shot, CHASE, BUDGETS, PALETTE, "", names)] == list(names)
+    assert names == ("view", "backdrop", "scene3d", "mirror", "palette", "scene_same", "car_paint")
+    shot = {"scene": {**{key: value for key, value in SCENE.items() if key not in ("stale", "stale_ticks")}, "ink_inside": 0}}  # 巡回の結果には、stale が無い
+    assert [name for name, _, _ in checks_of(shot, names=names)] == list(names)
     assert failed(shot, names) == [] and failed(shot) == ["back_ink", "back_live"]
     assert failed(scene(ink_outside=999), names) == ["scene_same"]
     with pytest.raises(ValueError):
@@ -166,16 +176,36 @@ def test_scene_reference_a_subset_of_the_checks_can_be_asked_for():
         (scene(ink_inside=0), ["back_ink"]),
         (scene(ink_inside=None), ["back_ink"]),
         (scene(ink_inside=True), ["back_ink"]),
-        # 周期の中の実描画が、裏画面へ描いていない（描き直す前と後で、上限を超えて違う）。値が無い、形が違う。
-        (scene(stale=2001), ["back_live"]),
+        # 周期の中の実描画が、覚えた値と違う絵を描いている（1画素でも）、古すぎる（描かなくなった）、1度も描いていない。値が無い、形が違う。
+        (scene(stale=1), ["back_live"]),
         (scene(stale=70000), ["back_live"]),
+        (scene(stale=None, stale_ticks=None), ["back_live"]),
         (scene(stale=None), ["back_live"]),
-        (scene(stale=True), ["back_live"]),
-        (scene(stale=150.0), ["back_live"]),
-        (scene(stale=-1), ["back_live"]),
-        # 上限ちょうどと、0（止まっている回）は、通る。
-        (scene(stale=2000), []),
-        (scene(stale=0), []),
+        (scene(stale=False), ["back_live"]),
+        (scene(stale=0.0), ["back_live"]),
+        (scene(stale_ticks=4), ["back_live"]),
+        (scene(stale_ticks=119), ["back_live"]),
+        (scene(stale_ticks=None), ["back_live"]),
+        (scene(stale_ticks=True), ["back_live"]),
+        (scene(stale_ticks=1.0), ["back_live"]),
+        (scene(stale_ticks=-1), ["back_live"]),
+        # 上限ちょうどは、通る。
+        (scene(stale_ticks=3), []),
+        (scene(stale_ticks=0), []),
+        # 選んだ車が、描かれていない：前の車の色がいちばん多い、同じ数、少なすぎる、どの色も無い。値が無い、色の並びが違う、形が違う。
+        (scene(paints={"red": 0, "yellow": 1328, "silver": 0}), ["car_paint"]),
+        (scene(paints={"red": 900, "yellow": 1328, "silver": 0}), ["car_paint"]),  # 2台が、重なって見えている
+        (scene(paints={"red": 900, "yellow": 900, "silver": 0}), ["car_paint"]),
+        (scene(paints={"red": 199, "yellow": 0, "silver": 0}), ["car_paint"]),
+        (scene(paints={"red": 200, "yellow": 0, "silver": 199}), []),
+        (scene(paints={"red": 0, "yellow": 0, "silver": 0}), ["car_paint"]),
+        (scene(paints=None), ["car_paint"]),
+        (scene(paints={}), ["car_paint"]),
+        (scene(paints={"red": 900}), ["car_paint"]),  # 1色だけを数えれば、いつも、いちばん多い
+        (scene(paints={"red": 900, "yellow": 0, "silver": 0, "blue": 0}), ["car_paint"]),
+        (scene(paints={"red": 900, "yellow": None, "silver": 0}), ["car_paint"]),
+        (scene(paints={"red": 900.0, "yellow": 0, "silver": 0}), ["car_paint"]),
+        (scene(paints={"red": True, "yellow": 0, "silver": 0}), ["car_paint"]),
         # 合否に使わない値は、何でもよい。
         (scene(digest=0), []),
         (scene(digest=None), []),
@@ -233,19 +263,46 @@ def test_scene_reference_probes_just_beyond_the_margin_pass():
     assert failed(probes(pillar_left=(1, 0), pillar_right=(1, 3190))) == []  # 画面の端
     # 余裕を変えると、線が動く。
     wide = {**BUDGETS, "scene_mirror_margin_px": 60}
-    assert [name for name, ok, _ in scene_reference.scene_checks({"scene": SCENE}, CHASE, wide, PALETTE) if not ok] == ["mirror"]
+    assert failed({"scene": SCENE}, budgets=wide) == ["mirror"]
     none = {**BUDGETS, "scene_mirror_margin_px": 0}
-    assert [name for name, ok, _ in scene_reference.scene_checks(probes(pillar_left=(1, 1594), mark_nose=(1, 1595)), CHASE, none, PALETTE) if not ok] == []
+    assert failed(probes(pillar_left=(1, 1594), mark_nose=(1, 1595)), budgets=none) == []
+
+
+def test_scene_reference_paint_follows_the_car_the_tool_asked_for_and_the_view():
+    yellow = scene(paints={"red": 0, "yellow": 700, "silver": 0})
+    assert failed(yellow, car=("tsubame", CAR[1])) == [] and failed(scene(), car=("tsubame", CAR[1])) == ["car_paint"]
+    # 期待する車と色が無ければ、結果が何でも、合格にしない（渡していない、読めなかった、その id の車が無い）。
+    for car in (None, ("kazane", None), ("no_such_car", CAR[1]), ("kazane", {})):
+        assert failed(scene(), car=car) == ["car_paint"] and failed({"scene": BUMPER_SCENE}, view=BUMPER, car=car) == ["car_paint"]
+    # 車を描かない視点では、どの色も、ちょうど0。
+    assert failed({"scene": {**BUMPER_SCENE, "paints": {"red": 1, "yellow": 0, "silver": 0}}}, view=BUMPER) == ["car_paint"]
+    message = dict((name, text) for name, _, text in checks_of(yellow))["car_paint"]
+    assert "'kazane'" in message and "'red'" in message and "700" in message and "200" in message
+
+
+def test_scene_reference_back_buffer_without_a_limit_does_not_pass():
+    assert failed(scene(), stale_max=None) == ["back_live"] and failed(scene(stale_ticks=8), stale_max=8) == []
+    assert scene_reference.FAST_STALE_TICKS == 2
+
+
+@pytest.mark.parametrize("stats, start, ok", [
+    ({"car": "kazane", "track": "test_loop"}, {"car": "kazane", "track": "test_loop", "options": {}}, True),
+    ({"car": "tsubame", "track": "test_loop"}, {"car": "kazane", "track": "test_loop"}, False), ({"car": "kazane", "track": "akane_short"}, {"car": "kazane", "track": "test_loop"}, False),
+    ({}, {"car": "kazane", "track": "test_loop"}, False), (None, None, False), ({"car": "kazane", "track": "test_loop"}, None, False), ({}, {}, False),
+])
+def test_scene_reference_scene_ids_are_those_the_world_used(stats, start, ok):
+    seen, message = scene_reference.check_scene_ids({"scene_stats": stats, "start": start})
+    assert seen is ok and message and scene_reference.check_scene_ids(None)[0] is False
 
 
 def test_scene_reference_messages_say_what_was_seen():
-    seen = scene(sky=12, track=34, car=56, ink_outside=78, ink_inside=0, stale=65432)
-    by_name = {name: message for name, _, message in scene_reference.scene_checks(seen, CHASE, BUDGETS, PALETTE)}
-    assert "'chase'" in by_name["view"] and "'chase'" in dict((name, text) for name, _, text in scene_reference.scene_checks(seen, BUMPER, BUDGETS, PALETTE))["view"]
+    seen = scene(sky=12, track=34, car=56, ink_outside=78, ink_inside=0, stale=65432, stale_ticks=987)
+    by_name = {name: message for name, _, message in checks_of(seen)}
+    assert "'chase'" in by_name["view"] and "'chase'" in dict((name, text) for name, _, text in checks_of(seen, BUMPER))["view"]
     assert "12" in by_name["backdrop"] and "5000" in by_name["backdrop"]
     assert "34" in by_name["scene3d"] and "56" in by_name["scene3d"] and "8000" in by_name["scene3d"] and "300" in by_name["scene3d"]
     assert "78" in by_name["scene_same"] and "0" in by_name["back_ink"]
-    assert "65432" in by_name["back_live"] and "2000" in by_name["back_live"]
+    assert "65432" in by_name["back_live"] and "987" in by_name["back_live"] and "3 回以内" in by_name["back_live"]
     problems = scene_reference.probe_problems(probes(pillar_left=(180, 2052), mark_nose=(0, 0))["scene"], CHASE, 15)
     assert len(problems) == 2 and "pillar_left" in problems[0] and "+45.7" in problems[0] and "中央より左" in problems[0]
     assert "mark_nose" in problems[1] and "写っていない" in problems[1]
@@ -253,7 +310,7 @@ def test_scene_reference_messages_say_what_was_seen():
     (problem,) = scene_reference.probe_problems({"probes": {**BUMPER_PROBES, "mark_right": {"pixels": 7, "x10": 2100}}}, BUMPER, 15)
     assert "mark_right" in problem and "写っている" in problem and "7" in problem
     wrong = PALETTE[:7] + [0] + PALETTE[8:]
-    message = dict((name, text) for name, _, text in scene_reference.scene_checks(scene(palette=wrong), CHASE, BUDGETS, PALETTE))["palette"]
+    message = dict((name, text) for name, _, text in checks_of(scene(palette=wrong)))["palette"]
     assert "[7]" in message  # 違う番号
 
 
@@ -265,7 +322,7 @@ def test_scene_reference_result_without_the_scene_fails_every_check(result):
 
 def test_scene_reference_palette_that_could_not_be_read_never_passes():
     # 道具が、定義データのパレットを読めなかったら、アプリの申告が、どんな値でも、合格にしない。
-    checks = scene_reference.scene_checks({"scene": SCENE}, CHASE, BUDGETS, None, "（読めなかった：no such file）")
+    checks = checks_of({"scene": SCENE}, want_palette=None, why="（読めなかった：no such file）")
     assert [name for name, ok, _ in checks if not ok] == ["palette"]
     assert "読めなかった" in dict((name, message) for name, _, message in checks)["palette"]
     assert failed(scene(palette=None), want_palette=None) == ["palette"]
@@ -274,7 +331,7 @@ def test_scene_reference_palette_that_could_not_be_read_never_passes():
 # --- 道具の値（下限と余裕） ---
 def test_scene_reference_budgets_it_needs_are_named_and_checked():
     assert scene_reference.BUDGET_KEYS == (
-        "scene_sky_min_px", "scene_track_min_px", "scene_car_min_px", "scene_mirror_margin_px", "scene_stale_max_px", "scene_triangles_max",
+        "scene_sky_min_px", "scene_track_min_px", "scene_car_min_px", "scene_paint_min_px", "scene_mirror_margin_px", "scene_stale_max_ticks", "scene_triangles_max",
     )
     assert scene_reference.missing_budgets(BUDGETS) == []
     assert scene_reference.missing_budgets({}) == list(scene_reference.BUDGET_KEYS)
@@ -305,7 +362,20 @@ def test_scene_reference_reads_the_real_palette_by_itself_and_agrees_with_the_lo
     colors, why = scene_reference.expected_palette()
     assert why == "" and colors == PALETTE and type(colors) is list and len(colors) == 32
     assert scene_reference.expected_palette(pack="extreme") == (PALETTE, "")  # 試験用データ（extreme）は、パレットを持たない
-    assert scene_reference.PALETTES_FILE == "palettes.json" and (ROOT / "clipping_point" / "data" / scene_reference.PALETTES_FILE).is_file()
+    assert scene_reference.PALETTES_TABLE == "palettes" and (ROOT / "clipping_point" / "data" / "palettes.json").is_file()
+
+
+def test_scene_reference_reads_the_paints_of_the_cars_by_itself_and_agrees_with_the_loader_of_the_app(tmp_path):
+    shipped, packed = data_files.load({}, None), data_files.load({data_files.PACK_ENV: "extreme"}, None)
+    paints, why = scene_reference.expected_paints()
+    assert why == "" and paints == {"kazane": "red", "tsubame": "yellow", "shirogane": "silver", "arashi": "blue"}
+    assert paints == {ident: shipped.entry("cars", ident)["shape"]["paint"] for ident in shipped.ids("cars")}
+    # 重ねた試験用データの車も入る（同じ id は、差し替え）。
+    assert scene_reference.expected_paints("extreme")[0] == {ident: packed.entry("cars", ident)["shape"]["paint"] for ident in packed.ids("cars")}
+    missing, why = scene_reference.expected_paints(None, tmp_path, tmp_path)
+    assert missing is None and "cars.json" in why
+    write(tmp_path / "cars.json", {"cars": [{"id": "plain"}]})  # 形（shape）の無い車
+    assert scene_reference.expected_paints(None, tmp_path, tmp_path)[0] is None
 
 
 def test_scene_reference_palette_of_a_pack_replaces_the_same_id(tmp_path):
@@ -340,8 +410,10 @@ def test_scene_reference_missing_palette_file_or_id_gives_no_colours_and_a_reaso
 
 # --- 最後の1行に出す値 ---
 def test_scene_reference_words_for_the_last_line():
-    assert scene_reference.scene_words({"scene": SCENE}) == "view=chase sky=21000 track=30000 car=2400 ink=3500/0 stale=150 digest=123456789"
-    assert scene_reference.scene_words({}) == "view=None sky=None track=None car=None ink=None/None stale=None digest=None"
+    assert scene_reference.scene_words({"scene": SCENE}) == (
+        "view=chase sky=21000 track=30000 car=2400 paints=red:900,yellow:0,silver:40 ink=3500/0 stale=0 stale_ticks=1 digest=123456789"
+    )
+    assert scene_reference.scene_words({}) == "view=None sky=None track=None car=None paints=None ink=None/None stale=None stale_ticks=None digest=None"
 
 
 def test_scene_reference_words_for_the_probes():
@@ -362,8 +434,8 @@ def test_scene_reference_words_for_the_measured_times_and_the_scene_numbers():
     assert scene_reference.perf_words({"perf": perf}) == "update_ms=0.07/0.11/0.9 render_ms=2.5/3.4/5.9 cycles_over_tick=0"
     assert scene_reference.perf_words({}) == "update_ms=None/None/None render_ms=None/None/None cycles_over_tick=None"
     assert scene_reference.perf_words({"perf": None}) == scene_reference.perf_words(None)
-    stats = {"triangles_drawn": 2972, "triangles_max": 3890, "build_ms": 9.4, "mesh_ms": 2.5, "boot_ms": 131.2, "page_ms": None, "data_ms": 21.4, "chunks": 12}
-    assert scene_reference.stats_words({"scene_stats": stats}) == "triangles=2972 triangles_max=3890 build_ms=9.4 mesh_ms=2.5 boot_ms=131.2 page_ms=None data_ms=21.4"
-    assert scene_reference.stats_words({}) == "triangles=None triangles_max=None build_ms=None mesh_ms=None boot_ms=None page_ms=None data_ms=None"
+    stats = {"triangles_drawn": 2972, "triangles_max": 3890, "build_ms": 9.4, "mesh_ms": 2.5, "car_ms": 1.1, "boot_ms": 131.2, "page_ms": None, "data_ms": 21.4, "chunks": 12}
+    assert scene_reference.stats_words({"scene_stats": stats}) == "triangles=2972 triangles_max=3890 build_ms=9.4 mesh_ms=2.5 car_ms=1.1 boot_ms=131.2 page_ms=None data_ms=21.4"
+    assert scene_reference.stats_words({}) == "triangles=None triangles_max=None build_ms=None mesh_ms=None car_ms=None boot_ms=None page_ms=None data_ms=None"
     for words in (scene_reference.perf_words({"perf": perf}), scene_reference.stats_words({"scene_stats": stats})):
         assert all("=" in word for word in words.split())  # どの語も「名=値」（道具が、頭に筋書きの名を付けて並べる）

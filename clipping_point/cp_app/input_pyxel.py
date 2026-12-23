@@ -13,6 +13,8 @@
   trigger   両トリガー（ブラウザ版の読み方は、read() の注）
   button    軸を読まない。アナログ値は0
   r_stick   右スティックの上がアクセル、下がブレーキ
+入力フレームに入らないキーは、1つだけ：開発用の重ねる表示 debug の、出すか隠すかの切り替え（DEBUG_KEY。debug_pressed()）。世界の入力の要約値と、
+台本に混ざらない。コントローラーには割り当てない。
 """
 from cp_core.input_frame import InputFrame
 from cp_core.options import PEDALS, PEDALS_R_STICK, PEDALS_TRIGGER
@@ -42,6 +44,7 @@ BUTTON_KEYS = {
     "confirm": ("KEY_Z", "KEY_RETURN", "GAMEPAD1_BUTTON_A", "GAMEPAD1_BUTTON_START"),
     "back": ("KEY_X", "KEY_ESCAPE", "GAMEPAD1_BUTTON_B"),
 }
+DEBUG_KEY = "KEY_F2"  # debug の切り替え。入力フレームには入れない（F1 は、ブラウザがヘルプを開くことがある）
 NO_BUTTONS = frozenset()
 
 
@@ -58,6 +61,7 @@ class PyxelInput:
         self._steer_axis, self._throttle_axis, self._brake_axis, self._pedal_stick_axis = (
             getattr(pyxel, name) for name in (STEER_AXIS, THROTTLE_AXIS, BRAKE_AXIS, PEDAL_STICK_AXIS)
         )
+        self._debug_key = getattr(pyxel, DEBUG_KEY)
         # 1 tickに、同じキーを2度読まない。読むキーを、重なりを除いて並べ、1つずつにビットを割り当てる。
         # 読んだ結果は、ビットを重ねた整数1つにまとめる（ブラウザ版では、辞書やジェネレータで組み立てるより軽い。実測）。
         groups = (STEER_LEFT_KEYS, STEER_RIGHT_KEYS, THROTTLE_KEYS, BRAKE_KEYS, *BUTTON_KEYS.values())
@@ -71,6 +75,10 @@ class PyxelInput:
         self._throttle, self._brake = mask(THROTTLE_KEYS), mask(BRAKE_KEYS)
         self._buttons = tuple((name, mask(keys)) for name, keys in BUTTON_KEYS.items())  # (ボタンの名, そのキーのビット)
         self.reads = 0  # read() を呼んだ回数。検証が、1 tickに1度だけ呼ばれていることを見るのに使う
+
+    def debug_pressed(self) -> bool:
+        """debug の切り替えのキーを、このtickに押した瞬間か。入力フレームには入れない。read() の回数にも数えない。"""
+        return bool(self._btnp(self._debug_key))
 
     def read(self, is_web: bool, direct, pedals: str) -> InputFrame:
         """入力フレームを1つ作る。1 tickに1度だけ呼ぶ。

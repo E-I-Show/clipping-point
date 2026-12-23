@@ -6,15 +6,16 @@ import pytest
 
 import scripted
 from conftest import ROOT
-from cp_core import palette, storage
-from cp_core.flow import PERF_NOT_MEASURED, SCREEN_NAMES, CarView, PerfView, PlaceholderView, car_view
+from cp_core import palette, storage, views
+from cp_core.flow import SCREEN_NAMES
 from cp_core.input_frame import BUTTONS, NEUTRAL, InputFrame
 from cp_core.vehicle import REVERSE
+from cp_core.views import PERF_NOT_MEASURED, CarView, DebugView, LapRow, PauseView, PerfView, RaceView, ResultView, SelectView, TitleView, car_view
 from cp_ui import fixtures, screens
 from cp_ui.canvas import FONT_H, SCREEN_BOX, SCREEN_H, SCREEN_W, Canvas
 from cp_ui.check import find_violations
 from cp_ui.digits import big_text, big_text_width
-from cp_ui.screens import COL_BACK, SCREENS, TITLE, build_placeholder, car_lines, perf_lines
+from cp_ui.screens import COL_BACK, SCREENS, TITLE, build_debug, car_lines, perf_lines, time_text
 
 APP_PY = ROOT / "clipping_point" / "cp_app" / "app.py"
 # いちばん長くなる入力フレーム。舵は負（符号の分、1字長い）、10個のボタンを全部押している。
@@ -24,11 +25,11 @@ EVERYTHING = InputFrame(
 )
 # ふつうの車の値と、いちばん長くなる車の値（見本データの極端な値と同じ）。
 CAR = CarView(speed_kmh=87, gear=3, rpm=5200, x_dm=1234, z_dm=-56, surface="asphalt", abs_active=False, tcs_active=False, counter=False)
-FAR_CAR = fixtures.build("placeholder", "extreme").car
+FAR_CAR = fixtures.build("debug", "extreme").car
 # ふつうの処理時間の値と、いちばん長くなる処理時間の値（見本データの極端な値と同じ）。
 PERF = PerfView(3, 12, 24, 41, 600, 300, 12, None)
-WIDEST_PERF = fixtures.build("placeholder", "extreme").perf
-# 仮の表示の文字の並び（知らせが無いとき）。題 → tick → 実描画の回数 → 処理時間の2行 → 入力の値の2行 → 車の値の2行。
+WIDEST_PERF = fixtures.build("debug", "extreme").perf
+# debug の文字の並び。題 → tick → 実描画の回数 → 処理時間の2行 → 入力の値の2行 → 車の値の2行。
 TEXT_COUNT = 9
 PERF_AT, INPUT_AT, HELD_AT, CAR_AT = 3, 5, 6, 7
 # 3Dの絵を隠さない範囲（画面の中ほど）。上の帯は、これより上、下の帯は、これより下に置く。
@@ -38,31 +39,43 @@ CLEAR_TOP, CLEAR_BOTTOM = 44, 190
 SHOULDERS = {"speed": (252, 170, SCREEN_W, CLEAR_BOTTOM), "marks": (0, 170, 68, CLEAR_BOTTOM)}
 
 
-def placeholder_canvas(
-    tick: int = 120, renders: int = 60, frame: InputFrame = NEUTRAL, notice: str = "", car: CarView = CAR, perf: PerfView = PERF,
-) -> Canvas:
+def debug_canvas(tick: int = 120, renders: int = 60, frame: InputFrame = NEUTRAL, car: CarView = CAR, perf: PerfView = PERF) -> Canvas:
     canvas = Canvas()
-    build_placeholder(canvas, PlaceholderView(tick, renders, frame, notice, car, perf))
+    build_debug(canvas, DebugView(tick, renders, frame, car, perf))
     return canvas
 
 
-def placeholder(*args, **kwargs) -> list:
-    return placeholder_canvas(*args, **kwargs).commands
+def debug_commands(*args, **kwargs) -> list:
+    return debug_canvas(*args, **kwargs).commands
+
+
+def texts_in(canvas: Canvas, box: str = "") -> list:
+    """文字の命令の、文字の並び。box があれば、その名の囲みに直に入ったものだけ。"""
+    return [
+        command.text for command in canvas.commands
+        if command.kind == "text" and (not box or command.box != SCREEN_BOX and canvas.boxes[command.box].name == box)
+    ]
 
 
 def texts(*args, **kwargs) -> list:
-    return [command.text for command in placeholder(*args, **kwargs) if command.kind == "text"]
+    return texts_in(debug_canvas(*args, **kwargs))
 
 
-def test_screens_placeholder_shows_title_tick_and_render_count():
+def screen_canvas(screen: str, view) -> Canvas:
+    canvas = Canvas()
+    SCREENS[screen](canvas, view)
+    return canvas
+
+
+def test_screens_debug_shows_title_tick_and_render_count():
     assert texts(120, 60)[:3] == [TITLE, "TICK 120", "RENDER 60"]
 
 
-def test_screens_placeholder_follows_the_given_numbers():
+def test_screens_debug_follows_the_given_numbers():
     assert texts(7, 3)[1:3] == ["TICK 7", "RENDER 3"]
 
 
-def test_screens_placeholder_has_two_lines_for_the_input_frame():
+def test_screens_debug_has_two_lines_for_the_input_frame():
     assert len(texts()) == TEXT_COUNT
     values, held = texts()[INPUT_AT:INPUT_AT + 2]
     assert values == "STEER A    +0 D +0  THROTTLE A    0 D 0  BRAKE A    0 D 0"
@@ -70,7 +83,7 @@ def test_screens_placeholder_has_two_lines_for_the_input_frame():
 
 
 # --- 処理時間の2行 ---
-def test_screens_placeholder_has_two_lines_for_the_measured_times_after_the_counts():
+def test_screens_debug_has_two_lines_for_the_measured_times_after_the_counts():
     # 並びの順：題 → tick と実描画の回数 → 処理時間の2行。
     times, rates = texts()[PERF_AT:PERF_AT + 2]
     assert times == "UPDATE MS AVG  0.3 MAX  1.2  RENDER MS AVG  2.4 MAX  4.1"
@@ -107,8 +120,8 @@ def test_screens_perf_lines_keep_their_width_up_to_the_widest_values():
     assert (screens.MS_DIGITS, screens.RATE_DIGITS, screens.SECONDS_DIGITS) == (2, 3, 3)
 
 
-def test_screens_placeholder_measured_times_sit_in_their_own_box_and_stay_inside_with_the_widest_values():
-    canvas = placeholder_canvas(9999999, 9999999, EVERYTHING, car=FAR_CAR, perf=WIDEST_PERF)
+def test_screens_debug_measured_times_sit_in_their_own_box_and_stay_inside_with_the_widest_values():
+    canvas = debug_canvas(9999999, 9999999, EVERYTHING, car=FAR_CAR, perf=WIDEST_PERF)
     box = next(box for box in canvas.boxes if box.name == "perf")
     lines = [command for command in canvas.commands if command.kind == "text" and canvas.boxes[command.box] is box]
     assert [command.text for command in lines] == list(perf_lines(WIDEST_PERF))
@@ -117,9 +130,8 @@ def test_screens_placeholder_measured_times_sit_in_their_own_box_and_stay_inside
 
 
 # --- 上の帯と、下の帯。画面の中ほどは、3Dの絵を隠さない ---
-@pytest.mark.parametrize("notice", ["", "SAVE DATA UNREADABLE. USING DEFAULTS"])
-def test_screens_placeholder_leaves_the_middle_of_the_screen_to_the_3d_picture(notice):
-    canvas = placeholder_canvas(9999999, 9999999, EVERYTHING, notice, FAR_CAR, WIDEST_PERF)
+def test_screens_debug_leaves_the_middle_of_the_screen_to_the_3d_picture():
+    canvas = debug_canvas(9999999, 9999999, EVERYTHING, FAR_CAR, WIDEST_PERF)
 
     def clear_of_the_middle(name, bounds) -> bool:
         """囲み（名 name。囲みの外の命令は None）の矩形が、置いてよい所にあるか。肩の囲みは、その範囲の内。ほかは、どれも、上の帯か下の帯。"""
@@ -134,22 +146,22 @@ def test_screens_placeholder_leaves_the_middle_of_the_screen_to_the_3d_picture(n
         assert clear_of_the_middle(name, command.bounds), command
     for box in canvas.boxes:
         assert clear_of_the_middle(box.name, box.bounds), box.name
-    # 上の帯：題、tick と実描画の回数、処理時間。下の帯：入力の値、車の値、知らせ。下の帯の右の肩：大きい速度とギア。左の肩：作動の印。
+    # 上の帯：題、tick と実描画の回数、処理時間。下の帯：入力の値、車の値。下の帯の右の肩：大きい速度とギア。左の肩：作動の印。
     above = [box.name for box in canvas.boxes if box.y + box.h <= CLEAR_TOP]
     below = [box.name for box in canvas.boxes if box.y >= CLEAR_BOTTOM]
     shoulders = [box.name for box in canvas.boxes if box.name not in (*above, *below)]
     assert above == ["title", "status", "perf"]
-    assert below == ["input", "input_values", "car"] + (["notice"] if notice else [])
+    assert below == ["input", "input_values", "car"]
     assert shoulders == ["speed", "marks"] == list(SHOULDERS)
     # 肩が空けておく範囲：y が170より上は、全幅。170〜190は、x が68〜252。
     assert all(top == 170 and bottom == CLEAR_BOTTOM and (left >= 252 or right <= 68) for left, top, right, bottom in SHOULDERS.values())
 
 
-def test_screens_placeholder_puts_a_dark_rectangle_behind_the_text_of_every_box():
-    # 仮の表示は、3Dの絵の上に重ねる。文字の後ろに、囲みごとに、暗い色の矩形を敷く（文字より先に描く。囲みの全体を覆う）。
-    canvas = placeholder_canvas(frame=EVERYTHING, notice="SAVE DATA UNREADABLE. USING DEFAULTS", car=FAR_CAR)
+def test_screens_debug_puts_a_dark_rectangle_behind_the_text_of_every_box():
+    # debug は、3Dの絵の上に重ねる。文字の後ろに、囲みごとに、暗い色の矩形を敷く（文字より先に描く。囲みの全体を覆う）。
+    canvas = debug_canvas(frame=EVERYTHING, car=FAR_CAR)
     outer = [index for index, box in enumerate(canvas.boxes) if box.parent == SCREEN_BOX]
-    assert [canvas.boxes[index].name for index in outer] == ["title", "status", "perf", "speed", "marks", "input", "car", "notice"]
+    assert [canvas.boxes[index].name for index in outer] == ["title", "status", "perf", "speed", "marks", "input", "car"]
     for index in outer:
         box = canvas.boxes[index]
         inside = [
@@ -172,17 +184,18 @@ def test_screens_placeholder_puts_a_dark_rectangle_behind_the_text_of_every_box(
     assert len(grounds) == len(outer) and all(command.h < CLEAR_TOP for command in rects)
 
 
-def test_screens_placeholder_colors_come_from_the_palette_roles():
+def test_screens_debug_colors_come_from_the_palette_roles():
     # 色の番号は、役割の名で引く（夕方のパレットの、番号の役割と合わせる）。
     assert (screens.COL_BACK, screens.COL_BAR, screens.COL_PANEL) == (palette.BLACK, palette.NAVY, palette.BLACK)
     assert (screens.COL_TEXT, screens.COL_EDGE) == (palette.WHITE, palette.BLUE)
-    used = {command.col for command in placeholder(frame=EVERYTHING, notice="SAVE DATA UNREADABLE. USING DEFAULTS")}
+    assert (screens.COL_PICK, screens.COL_VOID) == (palette.BLUE_DARK, palette.ORANGE)
+    used = {command.col for command in debug_commands(frame=EVERYTHING)}
     assert used == {screens.COL_BAR, screens.COL_PANEL, screens.COL_TEXT, screens.COL_EDGE}
-    assert all(command.col == screens.COL_TEXT for command in placeholder() if command.kind == "text")
+    assert all(command.col == screens.COL_TEXT for command in debug_commands() if command.kind == "text")
 
 
 # --- 車の値の2行 ---
-def test_screens_placeholder_has_two_lines_for_the_car():
+def test_screens_debug_has_two_lines_for_the_car():
     first, second = texts()[CAR_AT:CAR_AT + 2]
     assert first == "SPEED  87 KM/H  GEAR 3  RPM  5200"
     assert second == "POS X   +123.4 Z     -5.6  ON ASPHALT"
@@ -209,8 +222,8 @@ def test_screens_car_lines_keep_their_width_up_to_the_longest_values():
     assert car_lines(FAR_CAR) == ("SPEED 999 KM/H  GEAR R  RPM 99999", "POS X -20000.0 Z -20000.0  ON ASPHALT")
 
 
-def test_screens_placeholder_car_lines_sit_in_their_own_box_below_the_input_frame():
-    canvas = placeholder_canvas(frame=EVERYTHING, car=FAR_CAR)
+def test_screens_debug_car_lines_sit_in_their_own_box_below_the_input_frame():
+    canvas = debug_canvas(frame=EVERYTHING, car=FAR_CAR)
     box = next(box for box in canvas.boxes if box.name == "car")
     input_box = next(box for box in canvas.boxes if box.name == "input")
     lines = [command for command in canvas.commands if command.kind == "text" and canvas.boxes[command.box] is box]
@@ -221,21 +234,22 @@ def test_screens_placeholder_car_lines_sit_in_their_own_box_below_the_input_fram
 
 
 @pytest.mark.parametrize("recipe, surfaces", [(scripted.DRIVE, {"ASPHALT"}), (scripted.WALL, {"ASPHALT", "GRASS"})], ids=["drive", "wall"])
-def test_screens_placeholder_builds_without_violations_on_every_tick_of_the_scripts(recipe, surfaces):
-    # アプリが描く道と同じ形：世界の状態から、車の値を作って、仮の表示を組み立てる。後退のギア、芝、壁に当たっている間も。
+def test_screens_debug_builds_without_violations_on_every_tick_of_the_scripts(recipe, surfaces):
+    # アプリが描く道と同じ形：世界の状態から、走行の値と車の値を作って、走行と debug を、同じ Canvas へ重ねる。後退のギア、芝、壁に当たっている間も。
     sim, script = scripted.world_of(recipe), scripted.script_of(recipe)[1]
     seen = set()
     for tick in range(recipe.ticks):
         frame = script.frame_at(tick)
         sim.step(frame)
         canvas = Canvas()
-        build_placeholder(canvas, PlaceholderView(sim.tick, tick // 2, frame, "", car_view(sim), PERF))
+        SCREENS["race"](canvas, views.race_view(sim))
+        build_debug(canvas, DebugView(sim.tick, tick // 2, frame, car_view(sim), PERF))
         assert find_violations(canvas) == [], tick
         seen.add(canvas.commands[-1].text.split("ON ")[1])
     assert seen == surfaces
 
 
-def test_screens_placeholder_shows_analog_values_in_thousandths_and_digital_values():
+def test_screens_debug_shows_analog_values_in_thousandths_and_digital_values():
     frame = InputFrame(steer_analog=0.5, steer_digital=1, throttle_analog=0.3, throttle_digital=1, brake_analog=0.6)
     assert texts(frame=frame)[INPUT_AT] == "STEER A  +500 D +1  THROTTLE A  300 D 1  BRAKE A  600 D 0"
     # 舵は左が正。右へ切ると負。
@@ -243,34 +257,34 @@ def test_screens_placeholder_shows_analog_values_in_thousandths_and_digital_valu
     assert texts(frame=right)[INPUT_AT] == "STEER A -1000 D -1  THROTTLE A    0 D 0  BRAKE A 1000 D 1"
 
 
-def test_screens_placeholder_shows_the_held_buttons_in_upper_case_in_the_fixed_order():
+def test_screens_debug_shows_the_held_buttons_in_upper_case_in_the_fixed_order():
     assert texts(frame=InputFrame(held=frozenset({"confirm", "up"})))[HELD_AT] == "HELD UP CONFIRM"
     assert texts(frame=EVERYTHING)[HELD_AT] == "HELD " + " ".join(name.upper() for name in BUTTONS)
 
 
-def test_screens_placeholder_shows_held_buttons_not_the_pressed_ones():
+def test_screens_debug_shows_held_buttons_not_the_pressed_ones():
     # 押した瞬間は1 tickだけなので、目で追えない。出すのは、押しているボタン。
     assert texts(frame=InputFrame(pressed=frozenset({"pause"})))[HELD_AT] == "HELD -"
 
 
-def test_screens_placeholder_input_lines_keep_their_width():
+def test_screens_debug_input_lines_keep_their_width():
     # 値が変わっても、1行目の長さは変わらない（数字がちらつかない）。
     lengths = {len(texts(frame=frame)[INPUT_AT]) for frame in (NEUTRAL, EVERYTHING, InputFrame(steer_analog=0.001, throttle_analog=0.5))}
     assert len(lengths) == 1
 
 
 @pytest.mark.parametrize("frame", [NEUTRAL, EVERYTHING])
-def test_screens_placeholder_text_is_ascii_only(frame):
-    for command in placeholder(frame=frame):
+def test_screens_debug_text_is_ascii_only(frame):
+    for command in debug_commands(frame=frame):
         if command.kind == "text":
             assert command.text.isascii() and command.text.isprintable()
             assert command.text == command.text.upper()
 
 
 @pytest.mark.parametrize("frame", [NEUTRAL, EVERYTHING])
-def test_screens_placeholder_stays_inside_the_screen(frame):
+def test_screens_debug_stays_inside_the_screen(frame):
     # 7桁のtick（約46時間ぶん）でも、10個のボタンを全部押していても、画面の内に収まる。
-    canvas = placeholder_canvas(9999999, 9999999, frame)
+    canvas = debug_canvas(9999999, 9999999, frame)
     for command in canvas.commands:
         x, y, w, h = command.bounds
         assert w > 0 and h > 0
@@ -303,25 +317,25 @@ def lines_too_close(canvas: Canvas) -> list:
     return close
 
 
-def test_screens_placeholder_lines_do_not_overlap():
+def test_screens_debug_lines_do_not_overlap():
     # 上の帯では、tick と実描画の回数の囲みと、処理時間の囲みが、横に並ぶ。重なりは、文字の矩形で見る（行の y だけでは、見ない）。
-    canvas = placeholder_canvas(9999999, 9999999, EVERYTHING, car=FAR_CAR, perf=WIDEST_PERF)
+    canvas = debug_canvas(9999999, 9999999, EVERYTHING, car=FAR_CAR, perf=WIDEST_PERF)
     assert overlapping_texts(canvas.commands) == []
     assert lines_too_close(canvas) == []
 
 
-def test_screens_placeholder_draws_something_other_than_the_background():
-    assert any(command.col != COL_BACK for command in placeholder())
+def test_screens_debug_draws_something_other_than_the_background():
+    assert any(command.col != COL_BACK for command in debug_commands())
 
 
-def test_screens_placeholder_uses_every_kind_of_command():
+def test_screens_debug_uses_every_kind_of_command():
     # 巡回が、どの種類の命令も、実物のPyxelの画素と照らせるようにするため。1つも使わない種類は、照らされない。
-    assert {command.kind for command in placeholder()} == {"text", "rect", "rectb", "line"}
+    assert {command.kind for command in debug_commands()} == {"text", "rect", "rectb", "line"}
 
 
-def test_screens_placeholder_is_built_from_boxes():
-    canvas = placeholder_canvas(frame=EVERYTHING)
-    # 並びの順：題 → tick と実描画 → 処理時間。大きい速度とギア → 入力の値 → 車の値（→ 知らせ）。
+def test_screens_debug_is_built_from_boxes():
+    canvas = debug_canvas(frame=EVERYTHING)
+    # 並びの順：題 → tick と実描画 → 処理時間。大きい速度とギア → 入力の値 → 車の値。
     assert [box.name for box in canvas.boxes] == ["title", "status", "perf", "speed", "input", "input_values", "car"]
     # 入力の2行の囲みは、縁だけの矩形の囲みの中（入れ子）。
     assert [box.parent for box in canvas.boxes] == [SCREEN_BOX, SCREEN_BOX, SCREEN_BOX, SCREEN_BOX, SCREEN_BOX, 4, SCREEN_BOX]
@@ -334,7 +348,7 @@ def test_screens_placeholder_is_built_from_boxes():
 # --- 大きい速度とギア（下の帯の右の肩） ---
 def speed_digits(car: CarView) -> list:
     """囲み speed の中の、数字の矩形（下地の後ろ）の、位置と大きさ。"""
-    canvas = placeholder_canvas(car=car)
+    canvas = debug_canvas(car=car)
     return [command.bounds for command in canvas.commands if canvas.boxes[command.box].name == "speed"][1:]
 
 
@@ -348,81 +362,217 @@ def big_text_bounds(right: int, text: str) -> list:
 @pytest.mark.parametrize("speed, gear, texts_wanted", [
     (87, 3, ("87", "3")), (0, 1, ("0", "1")), (5, REVERSE, ("5", "R")), (100, 4, ("100", "4")), (999, REVERSE, ("999", "R")),
 ])
-def test_screens_placeholder_draws_the_speed_and_the_gear_large_and_aligned_to_the_right(speed, gear, texts_wanted):
+def test_screens_debug_draws_the_speed_and_the_gear_large_and_aligned_to_the_right(speed, gear, texts_wanted):
     # 値は、文字の1行目と同じ（CarView の speed_kmh と gear。後退は R）。桁が減っても、右端は動かない（頭の空きは、0で埋めずに、空ける）。
     digits = speed_digits(dataclasses.replace(CAR, speed_kmh=speed, gear=gear))
     assert digits == big_text_bounds(296, texts_wanted[0]) + big_text_bounds(316, texts_wanted[1])
 
 
-def test_screens_placeholder_speed_box_sits_right_above_the_input_box_and_holds_the_widest_values():
-    canvas = placeholder_canvas(frame=EVERYTHING, car=FAR_CAR)
+def test_screens_debug_speed_box_sits_right_above_the_input_box_and_holds_the_widest_values():
+    canvas = debug_canvas(frame=EVERYTHING, car=FAR_CAR)
     box = next(box for box in canvas.boxes if box.name == "speed")
     assert box.bounds == (252, 170, 66, 19) == screens.SPEED_BOX and box.parent == SCREEN_BOX
     assert FAR_CAR.speed_kmh == 999 and FAR_CAR.gear == REVERSE and find_violations(canvas) == []
     # 速度とギアの間は、字の間（2画素）より広い（1つの数に見えない）。
     assert min(x for x, _, _, _ in big_text_bounds(316, "R")) - max(x + w for x, _, w, _ in big_text_bounds(296, "999")) >= 10
     # 4桁になっても（実物の車では、ならない）、囲みから出ない。
-    assert find_violations(placeholder_canvas(car=dataclasses.replace(FAR_CAR, speed_kmh=9999))) == []
+    assert find_violations(debug_canvas(car=dataclasses.replace(FAR_CAR, speed_kmh=9999))) == []
 
 
 # --- アシストとカウンターの、作動の印（下の帯の左の肩） ---
 def marks_of(**lit) -> list:
     """囲み marks の中の文字と、その x。囲みが無ければ None。"""
-    canvas = placeholder_canvas(car=dataclasses.replace(CAR, **lit))
+    canvas = debug_canvas(car=dataclasses.replace(CAR, **lit))
     if "marks" not in [box.name for box in canvas.boxes]:
         return None
     return [(command.text, command.x) for command in canvas.commands if command.kind == "text" and canvas.boxes[command.box].name == "marks"]
 
 
-def test_screens_placeholder_shows_a_mark_for_each_help_that_is_working_and_keeps_its_place():
+def test_screens_debug_shows_a_mark_for_each_help_that_is_working_and_keeps_its_place():
     assert marks_of() is None  # 1つも無ければ、囲みも、下に敷く矩形も作らない
     assert marks_of(abs_active=True) == [("ABS", 6)] and marks_of(tcs_active=True) == [("TCS", 24)] and marks_of(counter=True) == [("CNTR", 42)]
     assert marks_of(abs_active=True, counter=True) == [("ABS", 6), ("CNTR", 42)]  # ほかの印が消えても、動かない
     assert marks_of(abs_active=True, tcs_active=True, counter=True) == [("ABS", 6), ("TCS", 24), ("CNTR", 42)]
-    canvas = placeholder_canvas(car=FAR_CAR)
+    canvas = debug_canvas(car=FAR_CAR)
     box = next(box for box in canvas.boxes if box.name == "marks")
     assert box.bounds == (2, 180, 66, 9) == screens.MARKS_BOX and box.parent == SCREEN_BOX and find_violations(canvas) == []
 
 
+# --- 時刻の字 ---
+@pytest.mark.parametrize("value, text", [
+    (None, "-:--.---"), (0, "0:00.000"), (7, "0:00.007"), (34_567, "0:34.567"), (59_999, "0:59.999"), (60_000, "1:00.000"), (75_234, "1:15.234"),
+    (605_020, "10:05.020"), (views.TIME_MAX_MS, "99:59.999"),
+])
+def test_screens_time_text_is_written_from_whole_milliseconds(value, text):
+    assert time_text(value) == text
+
+
+# --- 走行の1行 ---
+RACE = RaceView(lap=2, time_ms=34_567, best_ms=75_234, lap_valid=True)
+
+
+def test_screens_race_shows_the_lap_the_time_and_the_best_in_one_line():
+    canvas = screen_canvas("race", RACE)
+    assert "  ".join(texts_in(canvas)) == "LAP 2  TIME 0:34.567  BEST 1:15.234"
+    # 1行に、2字分ずつ空けて並べる（1つの文字の命令で書いたのと、同じ見た目）。
+    lines = [command for command in canvas.commands if command.kind == "text"]
+    assert len({command.y for command in lines}) == 1
+    assert all(later.x == earlier.x + 4 * (len(earlier.text) + 2) for earlier, later in zip(lines, lines[1:]))
+    waiting = screen_canvas("race", RaceView(lap=1, time_ms=None, best_ms=None, lap_valid=True))
+    assert texts_in(waiting) == ["LAP 1", "TIME -:--.---", "BEST -:--.---"]  # ライン待ちで、ベストも無い
+
+
+def test_screens_race_changes_only_the_colour_of_the_time_in_a_voided_lap():
+    def cells(view) -> list:
+        return [(command.bounds, getattr(command, "text", ""), command.col) for command in screen_canvas("race", view).commands]
+
+    good, void = cells(RACE), cells(dataclasses.replace(RACE, lap_valid=False))
+    changed = [(a, b) for a, b in zip(good, void, strict=True) if a != b]
+    assert [(a[:2] == b[:2], a[1], a[2], b[2]) for a, b in changed] == [(True, "TIME 0:34.567", screens.COL_TEXT, screens.COL_VOID)]
+    assert screens.COL_VOID not in (screens.COL_TEXT, screens.COL_PANEL)
+
+
+@pytest.mark.parametrize("view", [RACE, fixtures.build("race", "extreme")], ids=["typical", "extreme"])
+def test_screens_race_line_sits_between_the_debug_band_and_the_clear_middle(view):
+    # 置いてよいのは y 34〜43。debug の上の帯（y 32 まで）と、重ならず、3Dの絵を隠さない範囲（y 44 から）にも、入らない。
+    canvas = screen_canvas("race", view)
+    assert all(34 <= y and y + h <= CLEAR_TOP for _, y, _, h in (command.bounds for command in canvas.commands))
+    build_debug(canvas, DebugView(9999999, 9999999, EVERYTHING, FAR_CAR, WIDEST_PERF))
+    assert find_violations(canvas) == []  # 文字どうしが、重ならない
+    lap, others = canvas.boxes[0], canvas.boxes[1:]
+    assert lap.name == "lap" and all(other.y + other.h <= lap.y or other.y >= lap.y + lap.h for other in others)
+
+
+# --- メニュー ---
+MENUS = {
+    "title": TitleView(cursor="time_attack", notice=""),
+    "select": SelectView(cursor="car", car_name="TSUBAME", car_number=2, car_count=4, transmission="AT", assist=True, notice=""),
+    "pause": PauseView(cursor="resume"),
+    "result": ResultView(
+        cursor="again", best_ms=75_234, laps=(LapRow(number=6, time_ms=80_000, valid=True), LapRow(number=7, time_ms=70_000, valid=False)), recoveries=1, notice="",
+    ),
+}
+MENU_ITEMS = {"title": views.TITLE_ITEMS, "select": views.SELECT_ROWS, "pause": views.PAUSE_ITEMS, "result": views.RESULT_ITEMS}
+
+
+@pytest.mark.parametrize("screen, cursor", [(screen, cursor) for screen, items in MENU_ITEMS.items() for cursor in items])
+def test_screens_menu_marks_the_picked_row_with_a_band_and_a_sign(screen, cursor):
+    # 選んでいる行は、色（帯）だけに頼らず、「>」の印でも示す。
+    canvas = screen_canvas(screen, dataclasses.replace(MENUS[screen], cursor=cursor))
+    rows = [box for box in canvas.boxes if box.name.startswith("row_")]
+    assert [box.name for box in rows] == [f"row_{name}" for name in MENU_ITEMS[screen]]  # 並びは、項目の並びのとおり、上から
+    assert all(earlier.y + earlier.h <= later.y for earlier, later in zip(rows, rows[1:]))
+    for box in rows:
+        inside = [command for command in canvas.commands if command.box != SCREEN_BOX and canvas.boxes[command.box] is box]
+        bands = [command for command in inside if command.kind == "rect"]
+        signs = [command for command in inside if command.kind == "text" and command.x == box.x + 4]
+        if box.name == f"row_{cursor}":
+            assert [(band.bounds, band.col) for band in bands] == [(box.bounds, screens.COL_PICK)] and inside[0] is bands[0]  # 帯は、文字より先
+            assert [sign.text for sign in signs] == [">"]
+        else:
+            assert bands == [] and signs == []
+    assert find_violations(canvas) == []
+
+
+@pytest.mark.parametrize("screen, words", [
+    ("title", ["TIME ATTACK"]), ("select", ["CAR", "TRANSMISSION", "ASSIST"]), ("pause", ["RESUME", "RETURN TO TRACK", "RESTART", "FINISH", "TITLE"]), ("result", ["AGAIN", "TITLE"]),
+])
+def test_screens_menu_items_have_their_words(screen, words):
+    canvas = screen_canvas(screen, MENUS[screen])
+    assert [next(text for text in texts_in(canvas, f"row_{name}") if text != ">") for name in MENU_ITEMS[screen]] == words
+    assert set(MENU_ITEMS) == set(SCREEN_NAMES) - {"race", "debug"}
+
+
+def test_screens_menu_headings_and_guides():
+    # 上に題の帯。下に、使うボタンの案内（キーとコントローラーのボタンの、両方）。
+    assert {screen: texts_in(screen_canvas(screen, view), "title") for screen, view in MENUS.items() if screen != "pause"} == {
+        "title": ["CLIPPING POINT"], "select": ["SELECT"], "result": ["RESULT"],
+    }
+    assert {screen: texts_in(screen_canvas(screen, view), "guide") for screen, view in MENUS.items() if screen != "pause"} == {
+        "title": ["Z/A OK"], "select": ["UP/DOWN ROW  LEFT/RIGHT CHANGE  Z/A START  X/B BACK"], "result": ["UP/DOWN ROW  Z/A OK  X/B BACK"],
+    }
+    assert texts_in(screen_canvas("pause", MENUS["pause"]), "pause") == ["PAUSE", "Z/A OK  X/B RESUME"]
+
+
+@pytest.mark.parametrize("number, marks", [(1, [">"]), (2, ["<", ">"]), (3, ["<", ">"]), (4, ["<"])])
+def test_screens_select_shows_the_car_its_number_and_where_it_can_go(number, marks):
+    # 左右へ替えられる印は、端では出さない（折り返さない）。
+    canvas = screen_canvas("select", dataclasses.replace(MENUS["select"], cursor="assist", car_number=number))
+    row = texts_in(canvas, "row_car")
+    assert [text for text in row if text in ("<", ">")] == marks and row[0] == "CAR" and "TSUBAME" in row and row[-1] == f"{number}/4"
+
+
+@pytest.mark.parametrize("change, row, want", [
+    ({"transmission": "AT"}, "row_transmission", ["TRANSMISSION", "AT", ">"]), ({"transmission": "MT"}, "row_transmission", ["TRANSMISSION", "<", "MT"]),
+    ({"assist": True}, "row_assist", ["ASSIST", "ON", ">"]), ({"assist": False}, "row_assist", ["ASSIST", "<", "OFF"]),
+])
+def test_screens_select_shows_the_transmission_and_the_assist(change, row, want):
+    assert texts_in(screen_canvas("select", dataclasses.replace(MENUS["select"], **change)), row) == want
+
+
+def test_screens_result_lists_the_laps_and_marks_the_void_ones():
+    canvas = screen_canvas("result", MENUS["result"])
+    assert texts_in(canvas, "best") == ["BEST  1:15.234"] and texts_in(canvas, "recoveries") == ["RETURNED TO TRACK  1"]
+    assert texts_in(canvas, "laps") == ["LAP 6", "1:20.000", "LAP 7", "VOID"]  # 無効の周は、時刻の代わりに VOID
+    assert [command.col for command in canvas.commands if getattr(command, "text", "") == "VOID"] == [screens.COL_VOID]
+    empty = screen_canvas("result", dataclasses.replace(MENUS["result"], best_ms=None, laps=(), recoveries=0))
+    assert texts_in(empty, "laps") == ["NO LAP"] and texts_in(empty, "best") == ["BEST  -:--.---"]
+
+
+@pytest.mark.parametrize("cursor", views.PAUSE_ITEMS)
+def test_screens_pause_sits_in_the_middle_over_the_race_and_the_debug(cursor):
+    # アプリと同じ順（走行 → ポーズ → debug）で重ねる。ポーズの囲みは、画面の中ほど（3Dの絵のために空けておく範囲）の内で、左右の真ん中。
+    canvas = screen_canvas("race", fixtures.build("race", "extreme"))
+    SCREENS["pause"](canvas, PauseView(cursor=cursor))
+    build_debug(canvas, DebugView(9999999, 9999999, EVERYTHING, FAR_CAR, WIDEST_PERF))
+    assert find_violations(canvas) == []
+    box = next(box for box in canvas.boxes if box.name == "pause")
+    assert box.y >= CLEAR_TOP and box.y + box.h <= 170 and 2 * box.x + box.w == SCREEN_W
+    inside = [command for command in canvas.commands if command.box != SCREEN_BOX and canvas.boxes[command.box] is box]
+    assert inside[0].kind == "rect" and inside[0].bounds == box.bounds and inside[0].col == screens.COL_PANEL  # 暗い囲みを、先に敷く
+
+
 # --- 知らせの1行 ---
-def test_screens_placeholder_shows_the_notice_as_one_more_line_in_its_own_box():
+@pytest.mark.parametrize("screen", ["title", "select", "result"])
+def test_screens_menus_show_the_notice_as_one_more_line_in_its_own_box(screen):
     notice = "SAVE DATA UNREADABLE. USING DEFAULTS"
-    canvas = placeholder_canvas(notice=notice)
-    assert texts(notice=notice) == [*texts(), notice]  # ほかの行は、そのまま。知らせを、最後に足す
-    assert [box.name for box in canvas.boxes] == ["title", "status", "perf", "speed", "input", "input_values", "car", "notice"]
-    box = canvas.boxes[-1]
-    assert box.parent == SCREEN_BOX
-    last = canvas.commands[-1]
-    assert last.kind == "text" and last.text == notice and canvas.boxes[last.box] is box
-    # 車の値の囲みの下に置く（重ならない）。
-    car_box = canvas.boxes[-2]
-    assert box.y >= car_box.y + car_box.h and last.y >= box.y
-
-
-def test_screens_placeholder_without_a_notice_draws_no_notice_line_and_no_box():
-    canvas = placeholder_canvas(notice="")
-    assert len([command for command in canvas.commands if command.kind == "text"]) == TEXT_COUNT
-    assert "notice" not in [box.name for box in canvas.boxes]
+    without, canvas = screen_canvas(screen, MENUS[screen]), screen_canvas(screen, dataclasses.replace(MENUS[screen], notice=notice))
+    assert "notice" not in [box.name for box in without.boxes]  # 無いときは、囲みも、下に敷く矩形も作らない
+    assert texts_in(canvas, "notice") == [notice] and sorted(texts_in(canvas)) == sorted([*texts_in(without), notice])  # ほかの行は、そのまま
+    box, guide = (next(box for box in canvas.boxes if box.name == name) for name in ("notice", "guide"))
+    assert box.y + box.h <= guide.y  # 案内の帯の、すぐ上
 
 
 @pytest.mark.parametrize("notice", storage.NOTICES)
-@pytest.mark.parametrize("frame", [NEUTRAL, EVERYTHING])
-def test_screens_placeholder_with_every_notice_stays_inside_the_screen_and_its_box(notice, frame):
-    canvas = placeholder_canvas(9999999, 9999999, frame, notice, FAR_CAR, WIDEST_PERF)
+@pytest.mark.parametrize("screen", ["title", "select", "result"])
+def test_screens_menus_with_every_notice_stay_inside_the_screen_and_the_box(screen, notice):
+    canvas = screen_canvas(screen, dataclasses.replace(fixtures.build(screen, "extreme"), notice=notice))
     assert find_violations(canvas) == []
     assert overlapping_texts(canvas.commands) == [] and lines_too_close(canvas) == []  # 行が重ならない
 
 
-def test_screens_placeholder_notice_box_has_room_for_78_characters_and_no_more():
+def test_screens_notice_box_has_room_for_78_characters_and_no_more():
     # 知らせの文の長さの上限。囲みの内に収まるのは、78字まで（文は cp_core/storage.py の NOTICES。いまは、いちばん長くて51字）。
-    assert find_violations(placeholder_canvas(notice="X" * 78)) == []
-    assert [violation.kind for violation in find_violations(placeholder_canvas(notice="X" * 79))] == ["off_screen", "out_of_box"]
+    assert find_violations(screen_canvas("title", TitleView(cursor="time_attack", notice="X" * 78))) == []
+    assert [violation.kind for violation in find_violations(screen_canvas("title", TitleView(cursor="time_attack", notice="X" * 79)))] == ["off_screen", "out_of_box"]
     assert max(len(notice) for notice in storage.NOTICES) <= 78
 
 
 # --- 画面の登録 ---
-def test_screens_registry_holds_the_placeholder():
-    assert SCREENS == {"placeholder": build_placeholder}
+def test_screens_registry_holds_the_builders():
+    assert SCREENS == {
+        "title": screens.build_title, "select": screens.build_select, "race": screens.build_race, "pause": screens.build_pause, "result": screens.build_result,
+        "debug": build_debug,
+    }
+
+
+@pytest.mark.parametrize("screen", sorted(SCREENS))
+def test_screens_no_screen_paints_over_the_whole_picture(screen):
+    # 背景は塗らない（消すのは、描く側）。塗ると、走行の上に重ねたとき、3Dの絵が消える。字は、英数字と記号だけ。
+    for variant in fixtures.VARIANTS:
+        canvas = screen_canvas(screen, fixtures.build(screen, variant))
+        assert all(command.w * command.h < SCREEN_W * SCREEN_H // 4 for command in canvas.commands if command.kind == "rect")
+        assert all(text.isascii() and text.isprintable() and text == text.upper() for text in texts_in(canvas))
 
 
 def test_screens_registry_has_the_same_names_as_the_logic():
@@ -439,7 +589,7 @@ def test_screens_every_screen_builds_without_violations_in_every_variant(screen,
     assert find_violations(canvas) == []
 
 
-# --- アプリから仮の表示への配線 ---
+# --- アプリから画面への配線 ---
 def app_method(name: str) -> ast.FunctionDef:
     """app.py の App のメソッドを、ソースから読む。pyxel は読み込まない。"""
     tree = ast.parse(APP_PY.read_text(encoding="utf-8"))
@@ -467,53 +617,51 @@ def assigned_once(function: ast.FunctionDef, name: str) -> list:
     ]
 
 
-def test_screens_app_shows_the_input_frame_it_gave_to_the_world():
-    # 守りのテスト。仮の表示の入力フレームの2行は、実機で、実物のコントローラーの値を見るための表示。
-    # update() の `self.frame = frame` を消しても、render() が表示用の値に NEUTRAL を入れても、世界へは正しい入力フレームが
-    # 届くので、道具は全部通り、表示だけが0と「HELD -」で固まる（run も web-smoke も、画面は「背景と違う画素がある」までしか
-    # 見ない。巡回は、見本データで描くので、この配線を通らない）。
-    # 見るのは、ソースの上のつながりだけ。画面の状態を作る段1で、入力で画面を進める巡回に置き換える。
+def values_given_to(function: ast.FunctionDef, called: str) -> dict:
+    """function の中の、名 called の、ただ1つの呼び出しへ、名を付けて渡している値 {名: 式の文}（位置で渡した値は、番号が鍵）。"""
+    calls = [call for call in ast.walk(function) if isinstance(call, ast.Call) and ast.unparse(call.func) == called]
+    assert len(calls) == 1, called
+    return {**dict(enumerate(ast.unparse(arg) for arg in calls[0].args)), **{keyword.arg: ast.unparse(keyword.value) for keyword in calls[0].keywords}}
+
+
+def test_screens_app_shows_the_input_frame_it_gave_to_the_screens():
+    # 守りのテスト。debug の入力フレームの2行は、実機で、実物のコントローラーの値を見るための表示。
+    # update() の `self.frame = frame` を消しても、表示用の値に NEUTRAL を入れても、世界へは正しい入力フレームが届くので、道具は全部通り、
+    # 表示だけが0と「HELD -」で固まる（run も web-smoke も、2Dの絵は「描画命令の画素がある」までしか見ない。巡回は、見本データで描くので、
+    # この配線を通らない）。見るのは、ソースの上のつながりだけ。
     update = app_method("update")
-    # (1) update() の中に self.frame への代入が1つあり、その値が、sim.step() に渡したものと同じ名であること。
-    stored = [
-        node.value
-        for node in ast.walk(update)
-        if isinstance(node, ast.Assign) and any(is_self_attribute(target, "frame") for target in node.targets)
-    ]
-    assert len(stored) == 1 and isinstance(stored[0], ast.Name)
-    steps = [
-        call
-        for call in ast.walk(update)
-        if isinstance(call, ast.Call) and isinstance(call.func, ast.Attribute) and call.func.attr == "step" and is_self_attribute(call.func.value, "sim")
-    ]
-    assert len(steps) == 1 and len(steps[0].args) == 1 and not steps[0].keywords
-    assert isinstance(steps[0].args[0], ast.Name) and steps[0].args[0].id == stored[0].id
-    # その名は、update() の中で1度だけ決まる（同じ名でも、途中で別の値に替わっていないこと）。
-    assert len(assigned_once(update, stored[0].id)) == 1
-    # (2) render() が、表示用の値を1つだけ組み立て、その入力フレームに self.frame を入れていること。
-    render = app_method("render")
-    views = [
-        call
-        for call in ast.walk(render)
-        if isinstance(call, ast.Call) and isinstance(call.func, ast.Name) and call.func.id == "PlaceholderView"
-    ]
-    assert len(views) == 1
-    frame_args = [*views[0].args[2:3], *(keyword.value for keyword in views[0].keywords if keyword.arg == "frame")]
-    assert len(frame_args) == 1 and is_self_attribute(frame_args[0], "frame")
-    # (3) render() が、画面の登録を、いま描く画面の名（cp_core.flow の START_SCREEN）で引き、(2) の表示用の値を渡して描いていること。
-    draws = [
-        call
-        for call in ast.walk(render)
-        if isinstance(call, ast.Call) and isinstance(call.func, ast.Subscript)
-        and isinstance(call.func.value, ast.Name) and call.func.value.id == "SCREENS"
-    ]
-    assert len(draws) == 1 and len(draws[0].args) == 2 and not draws[0].keywords
-    name = draws[0].func.slice
-    assert isinstance(name, ast.Name) and name.id == "START_SCREEN"
-    view_arg = draws[0].args[1]
-    assert isinstance(view_arg, ast.Name)
-    bound = assigned_once(render, view_arg.id)
-    assert len(bound) == 1 and bound[0].value is views[0]
+    # (1) update() が、このtickの入力フレームを1度だけ読み、同じ名のまま、self.frame に残し、画面の状態へ渡し、入力の跡に入れる
+    # （どれも、離すまで0を掛ける前のもの。掛けるのは、画面の状態の中）。
+    assert [ast.unparse(node.value) for node in assigned_once(update, "frame")] == ["self.read_frame()"]
+    assert [ast.unparse(value) for value in self_attribute_values(update, "frame")] == ["frame"]
+    assert values_given_to(update, "self.flow.step") == {0: "frame"} and values_given_to(update, "quantize") == {0: "frame"}
+    # (2) debug の値の、入力フレームに、self.frame を入れる。
+    assert values_given_to(app_method("debug_view"), "DebugView")["frame"] == "self.frame"
+
+
+def test_screens_app_draws_every_view_of_the_flow_in_order_and_the_debug_on_top_of_a_world_only():
+    # 守りのテスト。いま描くものを作る picture()：画面の状態の view() の並びの順に、名で画面の登録を引いて、同じ Canvas へ組み立てる。
+    # debug を足すのは、世界があり、出す設定のときだけ、並びの最後。タイトルにも debug を出す形、順を逆にする形（ポーズが、走行の1行に隠れる）は、
+    # 道具では見えない（巡回は、画面を1つずつ描く）。
+    picture = app_method("picture")
+    first = picture.body[1]  # 説明の文の次
+    assert ast.unparse(first) == "session, views, shot = (self.flow.session, self.flow.view(), None)"
+    # 条件は2つだけ：世界の有無と、その中の、debug を出すか。
+    conditions = [node for node in ast.walk(picture) if isinstance(node, (ast.If, ast.IfExp, ast.While, ast.BoolOp))]
+    assert [ast.unparse(node.test) for node in conditions] == ["session is not None", "self.show_debug"]
+    world, shown = conditions
+    assert world in picture.body and shown in world.body and not world.orelse and not shown.orelse
+    assert [ast.unparse(node) for node in shown.body] == ["views = (*views, (SCREEN_DEBUG, self.debug_view(session)))"]
+    assert len(assigned_once(picture, "views")) == 1  # ほかに、並びを変える所は無い
+    loops = [node for node in picture.body if isinstance(node, ast.For)]
+    assert [ast.unparse(loop) for loop in loops] == ["for name, view in views:\n    SCREENS[name](canvas, view)"]
+    assert [ast.unparse(node.value) for node in assigned_once(picture, "canvas")] == ["Canvas()"] and loops[0].lineno > world.lineno
+    returned = [ast.unparse(node.value) for node in ast.walk(picture) if isinstance(node, ast.Return)]
+    assert returned == ["Picture(self.ticks, views, tuple(canvas.commands), shot)"]
+    # 既定で出す。替えるのは、入力を読む所の1か所（入力アダプタの、入力フレームに入らない口）。
+    assert [ast.unparse(value) for value in self_attribute_values(app_method("__init__"), "show_debug")] == ["True"]
+    toggles = [node for node in ast.walk(app_method("read_frame")) if isinstance(node, ast.If) and "show_debug" in ast.unparse(node)]
+    assert [ast.unparse(node) for node in toggles] == ["if self.adapter.debug_pressed():\n    self.show_debug = not self.show_debug"]
 
 
 def self_attribute_values(function: ast.FunctionDef, name: str) -> list:
@@ -530,38 +678,21 @@ def is_attribute_of(node, owner: str, name: str) -> bool:
 
 
 def test_screens_app_passes_the_notice_to_the_view_and_reports_it_from_the_view():
-    # 守りのテスト。知らせの1行（保存先を切り替えた、保存が読めない）が、表示用の値へ渡っていること。
-    # ふつうの起動では知らせが無いので、渡し忘れても、run も、web-smoke の4本の筋書きも通る。落ちるのは、
+    # 守りのテスト。知らせの1行（保存先を切り替えた、保存が読めない）が、画面の状態を通って、表示用の値へ渡っていること。
+    # ふつうの起動では知らせが無いので、渡し忘れても、run も、web-smoke のほかの筋書きも通る。落ちるのは、
     # 保存先に触れると例外になる筋書き（storage_blocked）だけ。ここでは、ソースの上のつながりを見る。
-    # 画面の状態を作る段1で、本物の通知に置き換える。
-    # (1) __init__() が、知らせを1度だけ決める。保存先の切り替えの知らせが先で、無ければ、読み込みの知らせ（一度に出すのは、多くて1つ）。
+    # (1) __init__() が、画面の状態を1度だけ作り、知らせを渡す。保存先の切り替えの知らせが先で、無ければ、読み込みの知らせ（一度に出すのは、多くて1つ）。
+    # どの画面が知らせを持つかは、tests/test_flow.py（タイトル、選択、リザルト）。
     init = app_method("__init__")
-    notices = self_attribute_values(init, "notice")
-    assert len(notices) == 1 and isinstance(notices[0], ast.BoolOp) and isinstance(notices[0].op, ast.Or)
-    first, second = notices[0].values
-    assert is_attribute_of(first, "selected", "notice") and is_attribute_of(second, "loaded", "notice")
-    # (2) render() が、表示用の値の知らせに self.notice を入れ、組み立てた表示用の値を self.view に残す。
+    assert [ast.unparse(value) for value in self_attribute_values(init, "flow")] == ["Flow(data, loaded.settings, selected.notice or loaded.notice, start)"]
+    # (2) render() が、描いたもの（表示用の値の並びを持つ）を、描いた後に self.drawn に残す。
     render = app_method("render")
-    views = [
-        call
-        for call in ast.walk(render)
-        if isinstance(call, ast.Call) and isinstance(call.func, ast.Name) and call.func.id == "PlaceholderView"
-    ]
-    assert len(views) == 1
-    notice_args = [*views[0].args[3:4], *(keyword.value for keyword in views[0].keywords if keyword.arg == "notice")]
-    assert len(notice_args) == 1 and is_self_attribute(notice_args[0], "notice")
-    kept = self_attribute_values(render, "view")
-    assert len(kept) == 1 and isinstance(kept[0], ast.Name)
-    bound = assigned_once(render, kept[0].id)
-    assert len(bound) == 1 and bound[0].value is views[0]
-    # (3) 結果に入れる知らせは、最後に組み立てた表示用の値（self.view）から取る。アプリが持つ知らせ（self.notice）を、直に入れない。
+    assert [ast.unparse(node) for node in render.body[1:]] == ["picture = self.picture()", "self.paint(picture)", "self.drawn = picture"]
+    # (3) 結果に入れる知らせは、最後に描いた表示用の値の並びから取る（知らせを持つ画面が無ければ、空）。アプリや画面の状態が持つ知らせを、直に入れない。
     report = app_method("storage_report")
-    assert not [node for node in ast.walk(report) if is_self_attribute(node, "notice")]
-    from_view = [
-        node for node in ast.walk(report)
-        if isinstance(node, ast.Attribute) and node.attr == "notice" and is_self_attribute(node.value, "view")
-    ]
-    assert len(from_view) == 1
+    assert [ast.unparse(node.value) for node in assigned_once(report, "views")] == ["() if self.drawn is None else self.drawn.views"]
+    assert [ast.unparse(node.value) for node in assigned_once(report, "notice")] == ["next((view.notice for _, view in views if hasattr(view, 'notice')), '')"]
+    assert not [node for node in ast.walk(report) if is_self_attribute(node, "flow")]
     # (4) 結果の2つの口（画面なしで回す口と、外から渡す値）が、どちらも storage_report() を呼ぶ。
     for name in ("finish_run", "finish_probe"):
         calls = [
@@ -571,41 +702,26 @@ def test_screens_app_passes_the_notice_to_the_view_and_reports_it_from_the_view(
         assert len(calls) == 1, name
 
 
-def test_screens_app_shows_the_car_of_the_world_it_steps():
-    # 守りのテスト。仮の表示の車の値の2行は、実機で、車が動いていることを見るための表示。
-    # render() が、別の世界（作ったばかりの、止まった車）から車の値を作っても、道具は全部通る（run も web-smoke も、画面は
-    # 「背景と違う画素がある」までしか見ない）。ここでは、ソースの上のつながりを見る。HUDを作る段1で、置き換える。
-    # (1) __init__() が、世界を1度だけ作る。種、読み込んだ定義と、受け取った開始の指定の、車の id、コースの id、走らせ方を、この順で渡す。
+def test_screens_app_holds_no_world_and_shows_the_car_of_the_world_of_the_flow():
+    # 守りのテスト。debug の車の値の2行は、実機で、車が動いていることを見るための表示。
+    # アプリが、別の世界（作ったばかりの、止まった車）を持って、そこから車の値を作っても、道具は全部通る（run も web-smoke も、2Dの絵は
+    # 「描画命令の画素がある」までしか見ない）。ここでは、ソースの上のつながりを見る。
+    # (1) アプリは、世界を持たず、作らない。世界を読むのは、いつも self.flow.session。
+    source = APP_PY.read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    names = {node.id for node in ast.walk(tree) if isinstance(node, ast.Name)} | {alias.name for node in ast.walk(tree) if isinstance(node, ast.ImportFrom) for alias in node.names}
+    assert not names & {"Sim", "make_sim"} and "self.sim" not in source
+    sessions = {ast.unparse(node.value) for node in ast.walk(tree) if isinstance(node, ast.Attribute) and node.attr == "session"}
+    assert sessions == {"self.flow"}
+    # (2) 画面の状態は、Pyxelを始める前に作る（渡された開始の指定の、無い id は、ウィンドウを開く前に、分かる文の例外で止まる）。
     init = app_method("__init__")
-    worlds = self_attribute_values(init, "sim")
-    assert len(worlds) == 1 and isinstance(worlds[0], ast.Call) and isinstance(worlds[0].func, ast.Name) and worlds[0].func.id == "Sim"
-    assert [ast.unparse(arg) for arg in worlds[0].args] == ["WORLD_SEED", "data", "start.car", "start.track", "start.options"] and not worlds[0].keywords
     assert [arg.arg for arg in init.args.args][:5] == ["self", "selected", "data", "scene", "start"]
-    # 世界は、Pyxelを始める前に作る（無い id は、ウィンドウを開く前に、分かる文の例外で止まる）。
     starts = [call for call in ast.walk(init) if isinstance(call, ast.Call) and is_attribute_of(call.func, "pyxel", "init")]
-    assert len(starts) == 1 and worlds[0].lineno < starts[0].lineno
-    # (2) 開始の指定の決め方（渡された値か、アプリの既定）は、tests/test_options.py が見る。
-    # (3) render() が、表示用の値の車の値を、car_view(self.sim) で作る（進めている世界から。小数を、ここで丸めない）。
-    render = app_method("render")
-    views = [
-        call
-        for call in ast.walk(render)
-        if isinstance(call, ast.Call) and isinstance(call.func, ast.Name) and call.func.id == "PlaceholderView"
-    ]
-    assert len(views) == 1
-    car_args = [*views[0].args[4:5], *(keyword.value for keyword in views[0].keywords if keyword.arg == "car")]
-    assert len(car_args) == 1 and isinstance(car_args[0], ast.Call)
-    made = car_args[0]
-    assert isinstance(made.func, ast.Name) and made.func.id == "car_view" and not made.keywords
-    assert len(made.args) == 1 and is_self_attribute(made.args[0], "sim")
-    # (4) その世界は、update() が進めているものと同じ（self.sim）。
-    update = app_method("update")
-    steps = [
-        call
-        for call in ast.walk(update)
-        if isinstance(call, ast.Call) and isinstance(call.func, ast.Attribute) and call.func.attr == "step" and is_self_attribute(call.func.value, "sim")
-    ]
-    assert len(steps) == 1
+    assert len(starts) == 1 and self_attribute_values(init, "flow")[0].lineno < starts[0].lineno
+    # (3) debug の車の値と tick を、受け取った世界から作る（小数を、ここで丸めない）。渡すのは、いま描く世界（picture() の session）。
+    given = values_given_to(app_method("debug_view"), "DebugView")
+    assert (given["car"], given["tick"], given["renders"]) == ("car_view(session)", "session.tick", "self.renders")
+    assert values_given_to(app_method("picture"), "self.debug_view") == {0: "session"}
 
 
 def ring_adds(function: ast.FunctionDef, ring: str) -> list:
@@ -617,7 +733,7 @@ def ring_adds(function: ast.FunctionDef, ring: str) -> list:
 
 
 def test_screens_app_shows_the_times_it_measures_on_every_start():
-    # 守りのテスト。仮の表示の処理時間の2行は、実機で、人が読んで知らせるための表示（計画の段0の通過条件）。
+    # 守りのテスト。debug の処理時間の2行は、実機で、人が読んで知らせるための表示（計画の段0の通過条件）。
     # 処理時間の輪へ値を足し忘れても、表示用の値へ渡し忘れても、道具は全部通る（画面は「2Dの描画命令の画素がある」までしか見ない）。
     # ここでは、ソースの上のつながりを見る。
     # (1) __init__() が、処理時間の輪を2つ作る（更新と実描画）。検証の口があるかどうかに、よらない。
@@ -638,19 +754,8 @@ def test_screens_app_shows_the_times_it_measures_on_every_start():
     assert not ring_adds(update, "render_ring") and not ring_adds(draw, "update_ring")
     for call in ring_adds(update, "update_ring") + ring_adds(draw, "render_ring"):
         assert [arg.id for arg in call.args] == ["started_s", "ended_s"]
-    # (3) render() が、表示用の値の処理時間の値を、view_of(更新の輪, 実描画の輪, 起動にかかった時間, ページの時間) で作る。
-    render = app_method("render")
-    views = [
-        call
-        for call in ast.walk(render)
-        if isinstance(call, ast.Call) and isinstance(call.func, ast.Name) and call.func.id == "PlaceholderView"
-    ]
-    assert len(views) == 1
-    perf_args = [*views[0].args[5:6], *(keyword.value for keyword in views[0].keywords if keyword.arg == "perf")]
-    assert len(perf_args) == 1 and isinstance(perf_args[0], ast.Call)
-    made_view = perf_args[0]
-    assert isinstance(made_view.func, ast.Name) and made_view.func.id == "view_of" and not made_view.keywords
-    assert [is_self_attribute(arg, name) for arg, name in zip(made_view.args, ("update_ring", "render_ring", "boot_s", "page_s"), strict=True)] == [True] * 4
+    # (3) debug の処理時間の値を、view_of(更新の輪, 実描画の輪, 起動にかかった時間, ページの時間) で作る。
+    assert values_given_to(app_method("debug_view"), "DebugView")["perf"] == "view_of(self.update_ring, self.render_ring, self.boot_s, self.page_s)"
     # (4) 起動にかかった時間は、update() が、最初の更新で1度だけ決める。main() の始まりの実時間から。
     boots = self_attribute_values(update, "boot_s")
     assert len(boots) == 1 and isinstance(boots[0], ast.BinOp) and isinstance(boots[0].op, ast.Sub)

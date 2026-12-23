@@ -227,6 +227,23 @@ def test_input_script_world_file_changes_nothing_but_the_world():
     assert flow.session.summary() == input_reference.sim_summary(parsed, 120, start=start)
 
 
+def test_input_script_menu_file_goes_from_the_title_to_the_race_with_two_presses():
+    # 画面の入力だけの台本。値は、どれも0。決定を2度押すと、タイトルから、選択、走行へ進む。世界が進み始めるまでの更新の数は、道具の側に書いた数と同じ。
+    _, parsed = input_reference.load_script(input_reference.MENU_SCRIPT)
+    assert set().union(*(frame.held for frame in frames(parsed))) == {"confirm"} and all(quantize(frame)[:6] == (0,) * 6 for frame in frames(parsed))
+    assert parsed.total_ticks == 20 and [tick for tick, frame in enumerate(frames(parsed)) if frame.pressed] == [5, 13]
+    flow, ticks = Flow(input_reference.load_data(), Settings(), "", None), []
+    for tick in range(120):
+        flow.step(parsed.frame_at(tick))
+        ticks.append(None if flow.session is None else flow.session.tick)
+    assert ticks.count(None) == 13 and ticks[13:16] == [0, 1, 2] and flow.held_ticks == input_reference.MENU_TICKS == 14
+    # 参照（世界を直に回して、走行の前の分を飛ばす）と、画面の状態を通した値が、同じ。
+    want = input_reference.sim_summary(parsed, 120, start=input_reference.app_start(), first=input_reference.MENU_TICKS)
+    got = input_reference.flow_reference(parsed, 120, None)
+    assert got == {"screen": "race", "held_ticks": 14, "view": "chase", "sim": want, "recoveries": 0} and want["tick"] == 106
+    assert input_reference.flow_reference(None, 120, None) == {"screen": "title", "held_ticks": 120, "view": "chase", "sim": None, "recoveries": None}
+
+
 @FILES
 def test_input_script_tool_file_reads_the_same_after_the_trip_through_javascript(path, buttons):
     # JavaScriptを通ると、端数の無い小数は整数になる。同じ台本として読めること。

@@ -7,15 +7,18 @@ tools/run.py、tools/tour.py、tools/web_smoke.py が使う。同じ判定を、
     "sky"          1枚目（背景と地面）の、空の役割の色の画素の数
     "track"        1枚目と、2枚目（1枚目＋コース）の、違う画素の数（コースの画素。地面は、1枚目に入れるので、含まない）
     "car"          2枚目と、3枚目（その視点で、ふだん描くもの。後方追従なら、2枚目＋車）の、違う画素の数（車の画素）
+    "paints"       車の画素の中の、車体の色ごとの画素の数 {色の役割の名: 数}。色は、定義データの車の全部の、車体の色（shape の paint）
     "ink_inside"   裏画面（3Dと2D）と、3枚目の、違う画素のうち、2Dの描画命令の矩形の内の数
     "ink_outside"  同じく、矩形の外の数
-    "stale"        描き直す前の裏画面（周期の中の実描画が描いた絵。1〜2 tick前の世界）と、描き直した後の裏画面の、違う画素の数。
-                   アプリの結果にだけ入る（巡回の3Dの絵には、周期の中の実描画が無いので、入らない）
-    "probes"       4枚目（柱と印だけ）の、柱と印ごとの {"pixels": 画素の数, "x10": 重心の x（0.1画素の単位）}。名は PROBES
+    "stale"        残っていた裏画面（周期の中の実描画が、直近に描いた絵）と、その実描画が覚えていた値（視点、車の姿勢と見た目、見せた車、2Dの描画命令）で
+                   もう1度描いた絵の、違う画素の数。1度も描いていなければ null
+    "stale_ticks"  その実描画が、結果を書く時から、何回前の更新の後のものか。1度も描いていなければ null
+                   この2つは、アプリの結果にだけ入る（巡回の3Dの絵には、周期の中の実描画が無いので、入らない）
+    "probes"      4枚目（柱と印だけ）の、柱と印ごとの {"pixels": 画素の数, "x10": 重心の x（0.1画素の単位）}。名は PROBES
     "palette"      当てたパレットを読み戻した32色（0xRRGGBB の整数）
     "digest"       3枚目の画素の要約値（デスクトップ版とブラウザ版の絵の違いを、報告に書くための値。合否には、使わない）
   }
-  値は、視点の名のほかは、どれも整数（bool と小数は、受けない）。
+  値は、視点の名のほかは、どれも整数（bool と小数は、受けない）。世界の無い画面で終わった回では、scene は null（どの確かめも、合格にしない）。
 期待は、視点ごとに違う（VIEW_WANTS）。どの視点の期待で見るかは、呼ぶ側（道具）が、名で渡す（既定は無い）：run と web-smoke は、いつも後方追従、
 tour は、見本の視点の欄。結果の view では、引かない（結果の申告だけで引くと、バンパーの見本を、描くのも判定も後方追従で行った絵を、通す）。
 確かめ（SCENE_CHECKS）：
@@ -29,9 +32,13 @@ tour は、見本の視点の欄。結果の view では、引かない（結果
   palette     palette が、道具が定義データから自分で読んだ32色と同じ（パレットを当てていない絵を、通さない）
   scene_same  ink_outside が 0（ふだんの実描画が、判定と同じ3Dを描いている）
   back_ink    ink_inside が 1 以上（2Dの描画命令が、裏画面に描かれている）
-  back_live   stale が、上限以下（周期の中の実描画が、裏画面へ描いている。scene_same と back_ink は、結果を書く直前に描き直した絵を
-              見るので、周期の中で1度も描かない、途中から描かない、を通す。描いていなければ、黒のままか、古い絵で、ほぼ全面が違う）
+  back_live   stale が 0 で、stale_ticks が、呼ぶ側の渡す上限以下（周期の中の実描画が、裏画面へ、覚えた値のとおりに描いている。scene_same と back_ink は、
+              結果を書く直前に描き直した絵を見るので、周期の中で1度も描かない、途中から描かない、別の姿勢か視点で描く、を通す）。上限は、道具 run の
+              速い経路が FAST_STALE_TICKS（間引きの決まりから、多くて2）、本番と同じ経路とブラウザ版は、環境の抜けがあるので、道具の値（BUDGET_STALE）
+  car_paint   車の写る視点なら、期待する車の色（道具が、定義データの車の paint を自分で読む）が、paints の中で、いちばん多く、下限以上。
+              車の写らない視点なら、どの色も、ちょうど0（前の車を見せたままの絵、2台が重なった絵を、通さない）
 巡回の3Dの絵（2Dの描画命令を重ねず、周期の中の実描画も無い）では、back_ink と back_live を外す（NOT_FOR_SHOTS）。scene_same は、回す。
+場面の車とコースの id（check_scene_ids）は、結果の scene_stats の car と track を、世界が使った id（結果の start）と照らす。
 三角形の数（check_triangles）は、結果の scene ではなく、scene_stats の triangles_max（その回の実描画の中で、いちばん多かった数）を、上限と照らす。
 見るのは道具 run だけ（数は、時計にも環境にも頼らないので、ブラウザ版では見ない）。見えない塊を隠していない絵を、通さない。
 下限、上限、余裕は tools/budgets.json（BUDGET_KEYS）。値は、実測してから置く。
@@ -51,7 +58,7 @@ import data_reference  # noqa: E402
 from cp_core import camera, car_shape, datadefs, palette  # noqa: E402 - pyxel を読み込まないモジュール
 from cp_ui.canvas import SCREEN_W  # noqa: E402
 
-SCENE_CHECKS = ("view", "backdrop", "scene3d", "mirror", "palette", "scene_same", "back_ink", "back_live")  # 結果の scene の確かめの名
+SCENE_CHECKS = ("view", "backdrop", "scene3d", "mirror", "palette", "scene_same", "back_ink", "back_live", "car_paint")  # 結果の scene の確かめの名
 NOT_FOR_SHOTS = ("back_ink", "back_live")  # 巡回の3Dの絵では、回さない確かめ（2Dの描画命令の画素と、周期の中の実描画）
 # 柱と印の名（結果の scene の probes の鍵）。左の柱、右の柱、模型の右の印、鼻先の印。
 PROBES = (camera.PILLAR_LEFT, camera.PILLAR_RIGHT, car_shape.MARK_RIGHT, car_shape.MARK_NOSE)
@@ -82,11 +89,13 @@ VIEW_WANTS = {
 CENTER_X10 = (SCREEN_W - 1) * 5  # 画面の中央の x（0.1画素の単位。画素の番号は 0〜幅−1）
 MAX_X10 = (SCREEN_W - 1) * 10  # 重心の x の上限（0.1画素の単位）
 BUDGET_SKY, BUDGET_TRACK, BUDGET_CAR = "scene_sky_min_px", "scene_track_min_px", "scene_car_min_px"  # 空、コース、車の画素の下限
+BUDGET_PAINT = "scene_paint_min_px"  # 車の画素の中の、その車の色の画素の下限
 BUDGET_MIRROR = "scene_mirror_margin_px"  # 柱と印の重心の、中央からの余裕（画素）
-BUDGET_STALE = "scene_stale_max_px"  # 描き直す前と後の、裏画面の違う画素の数の上限
+BUDGET_STALE = "scene_stale_max_ticks"  # 本番と同じ経路とブラウザ版で、残っていた裏画面が、何回前の更新のものまでよいか
 BUDGET_TRIANGLES = "scene_triangles_max"  # 1回の実描画で描く、三角形の数の上限
-BUDGET_KEYS = (BUDGET_SKY, BUDGET_TRACK, BUDGET_CAR, BUDGET_MIRROR, BUDGET_STALE, BUDGET_TRIANGLES)  # tools/budgets.json の鍵
-PALETTES_FILE = f"palettes{datadefs.SUFFIX}"  # パレットの定義データのファイルの名
+BUDGET_KEYS = (BUDGET_SKY, BUDGET_TRACK, BUDGET_CAR, BUDGET_PAINT, BUDGET_MIRROR, BUDGET_STALE, BUDGET_TRIANGLES)  # tools/budgets.json の鍵
+FAST_STALE_TICKS = 2  # 道具 run の速い経路で、残っていた裏画面が、何回前の更新のものまでよいか（毎秒30回の間引きは、2 tickに1度は描く。描く呼び出しは、更新のたびに来る）
+PALETTES_TABLE, CARS_TABLE = "palettes", "cars"  # パレットと車の、定義データの表の名（ファイルの名は、これに .json）
 
 
 def missing_budgets(budgets: dict) -> list:
@@ -94,26 +103,39 @@ def missing_budgets(budgets: dict) -> list:
     return [key for key in BUDGET_KEYS if type(budgets.get(key)) is not int or budgets[key] < 0]
 
 
-def expected_palette(palette_id: str = palette.EVENING, pack=None, data_dir=data_reference.DATA_DIR, packs_root=data_reference.PACKS_ROOT) -> tuple:
-    """道具が、パレットの定義データのファイルを自分で読んで取った32色。返すのは (色の並び, 読めなかった理由)。読めなければ、並びは None。
+def _read_table(table: str, take, pack, data_dir, packs_root) -> tuple:
+    """道具が、定義データの表1つのファイルを自分で読む。返すのは ({項目の id: take(項目)}, 読めなかった理由)。読めなければ、辞書は None。
 
     アプリの読み込み（読み込み検査）は通さない（標準のJSONの読みだけ）。pack は、重ねた試験用データの名（無ければ None）。
-    試験用データにパレットのファイルがあれば、同じ id の項目を差し替え、新しい id を足す（アプリの重ね方と同じ）。
+    試験用データに同じ表のファイルがあれば、同じ id の項目を差し替え、新しい id を足す（アプリの重ね方と同じ）。
     """
     found = {}
     directories = [Path(data_dir)] + ([] if pack is None else [Path(packs_root) / pack])
     for index, directory in enumerate(directories):
-        path = directory / PALETTES_FILE
+        path = directory / f"{table}{datadefs.SUFFIX}"
         if index and not path.is_file():
-            continue  # 試験用データは、パレットを持たなくてよい
+            continue  # 試験用データは、その表を持たなくてよい
         try:
-            for entry in json.loads(path.read_text(encoding="utf-8"))["palettes"]:
-                found[str(entry[datadefs.ID_KEY])] = list(entry["colors"])
+            for entry in json.loads(path.read_text(encoding="utf-8"))[table]:
+                found[str(entry[datadefs.ID_KEY])] = take(entry)
         except (OSError, ValueError, KeyError, TypeError) as exc:
             return None, f"{path}: {type(exc).__name__}: {exc}"
+    return found, ""
+
+
+def expected_palette(palette_id: str = palette.EVENING, pack=None, data_dir=data_reference.DATA_DIR, packs_root=data_reference.PACKS_ROOT) -> tuple:
+    """道具が、パレットの定義データのファイルを自分で読んで取った32色。返すのは (色の並び, 読めなかった理由)。読めなければ、並びは None。"""
+    found, why = _read_table(PALETTES_TABLE, lambda entry: list(entry["colors"]), pack, data_dir, packs_root)
+    if found is None:
+        return None, why
     if palette_id not in found:
-        return None, f"{PALETTES_FILE} に、id が {palette_id!r} のパレットが無い"
+        return None, f"{PALETTES_TABLE}{datadefs.SUFFIX} に、id が {palette_id!r} のパレットが無い"
     return found[palette_id], ""
+
+
+def expected_paints(pack=None, data_dir=data_reference.DATA_DIR, packs_root=data_reference.PACKS_ROOT) -> tuple:
+    """道具が、車の定義データのファイルを自分で読んで取った、車体の色。返すのは ({車の id: 色の役割の名}, 読めなかった理由)。読めなければ、辞書は None。"""
+    return _read_table(CARS_TABLE, lambda entry: str(entry["shape"]["paint"]), pack, data_dir, packs_root)
 
 
 def _scene(result) -> dict:
@@ -212,10 +234,44 @@ def check_back_ink(scene: dict) -> tuple:
     return _count(inside) and inside >= 1, f"2Dの描画命令が、裏画面に描かれていない（矩形の内の、違う画素が {inside!r}。1 以上のはず）"
 
 
-def check_back_live(scene: dict, budgets: dict) -> tuple:
-    """周期の中の実描画が、裏画面へ描いているか（描き直す前と後の、裏画面の違う画素が、上限以下）。"""
-    stale, high = scene.get("stale"), budgets[BUDGET_STALE]
-    return _count(stale) and stale <= high, f"周期の中の実描画が、裏画面へ描いていない（描き直す前と後の、違う画素が {stale!r}。{high} 以下のはず）"
+def check_back_live(scene: dict, stale_max) -> tuple:
+    """周期の中の実描画が、裏画面へ、覚えた値のとおりに描いているか（もう1度描いた絵と、1画素も違わない）。それが、stale_max 回前までの更新のものか。
+
+    stale_max が None（呼ぶ側が、渡していない）なら、合格にしない。
+    """
+    stale, ticks = scene.get("stale"), scene.get("stale_ticks")
+    ok = _count(stale) and stale == 0 and _count(ticks) and stale_max is not None and ticks <= stale_max
+    return ok, (
+        f"周期の中の実描画が、裏画面へ描いていないか、覚えた値と違う絵を描いている（もう1度描いた絵との、違う画素が {stale!r}（0 のはず）、"
+        f"その実描画が {ticks!r} 回前の更新のもの（{stale_max!r} 回以内のはず））"
+    )
+
+
+def check_car_paint(scene: dict, view: str, car, budgets: dict) -> tuple:
+    """選んだ車が、描かれているか（車の画素の中で、その車の色が、いちばん多く、下限以上）。車の写らない視点なら、どの色も0。
+
+    car は (期待する車の id, 道具が自分で読んだ {車の id: 車体の色})。None か、色を読めなかったか、その id の車が無ければ、合格にしない。
+    数えた色の並びが、道具の読んだ車の色の全部と違うときも、合格にしない（1色だけを数えて、いちばん多い、を通さない）。
+    """
+    car_id, paints = car if car is not None else (None, None)
+    seen, want, low = scene.get("paints"), VIEW_WANTS.get(view), budgets[BUDGET_PAINT]
+    paint = (paints or {}).get(car_id)
+    counted = isinstance(seen, dict) and paint is not None and set(seen) == set(paints.values()) and all(_count(count) for count in seen.values())
+    if want is None or not counted:
+        ok = False
+    elif want.car:
+        ok = seen[paint] >= low and all(count < seen[paint] for name, count in seen.items() if name != paint)
+    else:
+        ok = not any(seen.values())
+    wanted = f"{paint!r} がいちばん多く、{low} 以上のはず" if want is None or want.car else "どれも 0 のはず。この視点では、車を描かない"
+    return ok, f"選んだ車（{car_id!r}）が、描かれていない（車の画素の中の、車体の色ごとの数が {seen!r}。{wanted}）"
+
+
+def check_scene_ids(result) -> tuple:
+    """場面が見せている車とコースの id（結果の scene_stats の car と track）が、世界が使ったもの（結果の start）と同じか。世界が無ければ、合格にしない。"""
+    stats, start = ((result.get(key) if isinstance(result, dict) and isinstance(result.get(key), dict) else {}) for key in ("scene_stats", "start"))
+    seen, want = (stats.get("car"), stats.get("track")), (start.get("car"), start.get("track"))
+    return None not in want and seen == want, f"3Dの場面の車とコースが {seen!r}（世界は {want!r}）"
 
 
 def check_triangles(result: dict, budgets: dict) -> tuple:
@@ -225,12 +281,14 @@ def check_triangles(result: dict, budgets: dict) -> tuple:
     return _count(most) and 1 <= most <= high, f"描いた三角形の数の最大が {most!r}（1〜{high} のはず。見えない塊を隠していないか、メッシュが細かくなった）"
 
 
-def scene_checks(result: dict, view: str, budgets: dict, want_palette, why: str = "", names=SCENE_CHECKS) -> list:
+def scene_checks(result: dict, view: str, budgets: dict, want_palette, why: str = "", names=SCENE_CHECKS, *, car=None, stale_max=None) -> list:
     """結果の scene の確かめ。返すのは [(名前, 合っているか, 合わないときの文)]。並びは names の順。
 
     view は、道具の側の視点の名（期待を引く。既定は無い。知らない名は、合格にしない）。
     budgets は、道具の値（tools/budgets.json。BUDGET_KEYS が要る。無ければ KeyError。先に missing_budgets で見る）。
     want_palette は、道具が自分で読んだ32色（expected_palette。読めなかったら None。合格にしない）。why は、読めなかった理由。
+    car は、確かめ car_paint に使う (期待する車の id, expected_paints() の辞書)。stale_max は、確かめ back_live に使う、何回前の更新のものまでよいか。
+    どちらも、渡さずにその確かめを回すと、合格にしない。
     names は、回す確かめ（既定は、全部。巡回の3Dの絵では、NOT_FOR_SHOTS の2つだけを外す。scene_same は、渡した絵と3枚目が
     同じことを見るので、残す）。知らない名は ValueError。
     """
@@ -246,7 +304,8 @@ def scene_checks(result: dict, view: str, budgets: dict, want_palette, why: str 
         "palette": lambda: check_palette(scene, want_palette, why),
         "scene_same": lambda: check_scene_same(scene),
         "back_ink": lambda: check_back_ink(scene),
-        "back_live": lambda: check_back_live(scene, budgets),
+        "back_live": lambda: check_back_live(scene, stale_max),
+        "car_paint": lambda: check_car_paint(scene, view, car, budgets),
     }
     return [(name, *checks[name]()) for name in names]
 
@@ -273,20 +332,23 @@ def perf_words(result: dict) -> str:
 
 
 def stats_words(result: dict) -> str:
-    """最後の1行に出す、場面の数（結果の scene_stats。直近に描いた三角形の数と、その回の最大、場面を組む時間、メッシュを作る時間、
-    起動にかかった時間、定義データを読む時間。ms）。ここでは、判定しない（三角形の線は check_triangles、data_ms の線は、ブラウザ版の煙テストが、
+    """最後の1行に出す、場面の数（結果の scene_stats。直近に描いた三角形の数と、その回の最大、場面を組む時間、メッシュを作る時間、直近に作った車1台の
+    時間、起動にかかった時間、定義データを読む時間。ms）。ここでは、判定しない（三角形の線は check_triangles、data_ms の線は、ブラウザ版の煙テストが、
     開いたページの最小で見る）。"""
     stats = result.get("scene_stats") if isinstance(result, dict) and isinstance(result.get("scene_stats"), dict) else {}
     return (
         f"triangles={stats.get('triangles_drawn')} triangles_max={stats.get('triangles_max')} build_ms={stats.get('build_ms')} mesh_ms={stats.get('mesh_ms')} "
-        f"boot_ms={stats.get('boot_ms')} page_ms={stats.get('page_ms')} data_ms={stats.get('data_ms')}"
+        f"car_ms={stats.get('car_ms')} boot_ms={stats.get('boot_ms')} page_ms={stats.get('page_ms')} data_ms={stats.get('data_ms')}"
     )
 
 
 def scene_words(result: dict) -> str:
-    """最後の1行に出す、結果の scene の値（視点、空、コース、車の画素。矩形の内と外の違う画素。描き直す前と後の違う画素。3枚目の画素の要約値）。"""
+    """最後の1行に出す、結果の scene の値（視点、空、コース、車の画素。車体の色ごとの画素。矩形の内と外の違う画素。残っていた裏画面の、もう1度描いた絵との
+    違う画素と、何回前の更新のものか。3枚目の画素の要約値）。"""
     scene = _scene(result)
+    paints = scene.get("paints") if isinstance(scene.get("paints"), dict) else {}
     return (
         f"view={scene.get('view')} sky={scene.get('sky')} track={scene.get('track')} car={scene.get('car')} "
-        f"ink={scene.get('ink_inside')}/{scene.get('ink_outside')} stale={scene.get('stale')} digest={scene.get('digest')}"
+        f"paints={','.join(f'{name}:{count}' for name, count in paints.items()) or None} "
+        f"ink={scene.get('ink_inside')}/{scene.get('ink_outside')} stale={scene.get('stale')} stale_ticks={scene.get('stale_ticks')} digest={scene.get('digest')}"
     )

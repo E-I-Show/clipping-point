@@ -201,7 +201,7 @@ def test_web_bridge_emits_one_result_line_then_the_done_mark():
     assert js.console.lines[1] == web_bridge.DONE_MARK
 
 
-# --- ページを開いてからの時間（仮の表示の PAGE） ---
+# --- ページを開いてからの時間（debug の PAGE） ---
 class FakePerformance:
     """js.performance の代わり。now() は、ページを開いてからのミリ秒を返す。"""
 

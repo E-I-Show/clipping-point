@@ -14,15 +14,17 @@ paths:
 
 - 判定用の柱と印（片面の板。陰影を切る。表は、車の後ろ向き）と、判定用の実描画（`Scene.judge()`）は、検証の口があるときだけ。ふつうの起動では、作らない。
 - 柱は、ロジックの座標で、車の下の路面の高さから、まっすぐ立てる（カメラと同じ高さに上がるので、画面の中の位置は、どこでも同じ）。印は、模型の座標で、車の根の下に置く（路面の傾きに、車と一緒に傾く）。
-- 判定は、結果を書く直前に、裏画面を読んでから（周期の中の実描画が描いた絵。`before`）、描き直して。後で、柱と印を隠し、コースと車を戻す（例外でも）。合否と文は `tools/scene_reference.py` の1か所。
+- 判定は、結果を書く直前に、いまの世界で裏画面を描き直してから。後で、柱と印を隠し、コースと車を戻す（例外でも）。合否と文は `tools/scene_reference.py` の1か所。
+- その前に、アプリ（`app.py` の `scene_report()`）が、残っていた裏画面を確かめる。周期の中の実描画が覚えた値（`Picture`。更新の数、視点、姿勢、見た目、車、2Dの描画命令）で、もう1度描き、1画素も違わず（`stale` が0）、その値が、上限より古くない（`stale_ticks`）こと。これが `back_live`。上限は、道具 run の速い経路が2（`FAST_STALE_TICKS`）、実時間で回る経路が `scene_stale_max_ticks`。
+- 見せている車は、`car_paint`（車の画素の中で、その車の `paint` の色が、いちばん多く、下限以上。バンパーは、4色とも0）と、`scene_ids`（場面が見せる車とコースの id が、世界のものと同じ）で見る。期待する色は、道具が、定義データを自分で読む。
 - 判定の4枚も、ふだんの実描画と同じ描く口、同じ視点、同じ車の姿勢と見た目（`car-look.md`）、同じ版（近い版と遠い版の決め方は、状態を持たない）で描く。車の画素には、影も入る。3枚目は、その視点でふだん描くもの（バンパーは、2枚目と同じ）。
-- 期待は、視点ごとに違う（`scene_reference.py` の `VIEW_WANTS` の1か所）。バンパーは、車の画素がちょうど0、模型の右の印の画素も0。引くのは、道具の側が持つ視点（tour は、見本の視点の欄。run と web-smoke は、いつも後方追従）。結果の `view` では引かない（申告だけで引くと、バンパーの見本を、描くのも判定も後方追従で行った絵が通る）。違えば、確かめ `view` が落ちる。知らない名は、合格にしない。
+- 期待は、視点ごとに違う（`scene_reference.py` の `VIEW_WANTS` の1か所）。バンパーは、車の画素がちょうど0、模型の右の印の画素も0。引くのは、道具の側が持つ視点（tour は、見本の視点の欄。run と、web-smoke の `probe` と `drive` は、いつも後方追従）。結果の `view` では引かない（申告だけで引くと、バンパーの見本を、描くのも判定も後方追従で行った絵が通る）。違えば、確かめ `view` が落ちる。知らない名は、合格にしない。
 - 測った値は、世界へ戻さない。
 
 ## 値を読む口
 
 - 柱と印：`camera.pillar_parts()`、`car_shape.mark_parts()`。部品の名が、結果の `scene` の `probes` の鍵
-- 画素：`read_pixels()`、`count_diff()`、`split_diff()`、`color_centroid()`
+- 画素：`read_pixels()`、`count_diff()`、`changed_pixels()`、`split_diff()`、`color_centroid()`
 - 結果の `scene` の形、確かめの名、道具の値の鍵：`scene_reference.py` の頭の注、`SCENE_CHECKS`、`BUDGET_KEYS`
 - 三角形の線：`tools/budgets.json` の `scene_triangles_max`（場面の `stats` の `triangles_max` と照らす。1周 × 向き8通り × 4車種 × 2つの視点ぶんは `test_render.py`）
 
@@ -34,7 +36,7 @@ paths:
 ## テストと道具
 
 - テスト：`test_render.py`（判定の4枚の順、数え方、後の戻し、アプリの配線の守り）、`test_scene_reference.py`（確かめの関数）。
-- 道具 run：確かめ `view`、`backdrop`、`scene3d`、`mirror`、`palette`、`scene_same`、`back_ink`、`back_live`、`triangles`。巡回 `tour.py --only scene`（`out/tour/scene_<名>.png`。`NOT_FOR_SHOTS` の2つは回さない）。web-smoke の筋書き `drive`。
+- 道具 run：確かめ `view`、`backdrop`、`scene3d`、`mirror`、`palette`、`scene_same`、`back_ink`、`back_live`、`car_paint`、`scene_ids`、`triangles`。巡回 `tour.py --only scene`（`out/tour/scene_<名>.png`。`NOT_FOR_SHOTS` の2つは回さない）。web-smoke の筋書き `drive`。
 - selftest-break の `run_scene_`、`run_drive_`、`run_akane_`、`tour_scene_`、`tour_heading_`、`test_scene_`、`web_drive_` で始まる件。
 
 ## 落とし穴
@@ -43,6 +45,7 @@ paths:
 - 路面の傾きは小さい（アカネ・ショートのバンクは3度まで。ただし、T4とT7の出入口では、舗装の端で約8%、グラベルで約15%まで傾く）ので、傾きの符号の誤りも、高さの足し忘れも、判定の下限を割らないことがある。拾うのは、`test_render_the_car_stands_flat_on_the_sloping_road` と、目で見る絵。
 - バンパーで車も描く誤りは、道具では落ちない（目が車体の中にあり、面の裏は描かれないので、いまの形では0画素）。拾うのは `test_render.py`。
 - バンパーでは、鼻先の印が、目の1.4 m先に、大きく写る。印は車の左右の傾きで動き、カメラは動かないので、バンクで重心がずれる（1.5度で約4画素）。余裕は20画素（`scene_mirror_margin_px`）で、いちばんずれる所（T7の出口のグラベルで、壁へ真横を向いて約18画素）の余りは、約2画素。
-- 描き直した絵を見る確かめ（`scene_same`、`back_ink`）は、周期の中で描かない回を通す。拾うのは `back_live`（走る回）と、守りのテスト。
-- ふつうの起動（検証の口が無い）を実物で通すのは、web-smoke の `shipped` だけ（色の数）。描く文を、条件の下に置かない。
+- 描き直した絵を見る確かめ（`scene_same`、`back_ink`）は、周期の中で描かない回を通す。拾うのは `back_live` と、守りのテスト。
+- 車の切り替えの誤り（前の車も見えている、尾灯を前の車の絵へ塗る）は、始めの車のまま走る回では落ちない。拾うのは `test_render_set_car_…`。
+- ふつうの起動（検証の口が無い）の、走行の絵を実物で通す筋書きは、まだ無い（web-smoke の `shipped` は、タイトルまで）。描く文を、条件の下に置かない（守りのテスト）。
 - `data_ptr()` は、ブラウザ版でも使える。

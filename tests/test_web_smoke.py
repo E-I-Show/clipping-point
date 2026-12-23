@@ -37,6 +37,7 @@ CYCLES = frame_rate.steady_cycles(WARMUP + 1, TICKS - 1)  # draw() の呼び出�
 # 台本を渡す筋書きと、偽のコントローラーの筋書きの値。
 SCRIPT_VALUE, SCRIPT = input_reference.load_script(input_reference.SMOKE_SCRIPT)
 SCRIPT_TICKS = BUDGETS["web_script_ticks"]
+SCRIPT_SIM = input_reference.flow_reference(SCRIPT, SCRIPT_TICKS)["sim"]  # 台本を、画面の状態を通して回した、世界の要約（参照）
 SIM_TOLERANCE = BUDGETS["web_summary_tolerance"]  # 世界の要約の、許容差つきの項目に許す差（量子化の刻みで数える）
 STAGE, SETTLE = BUDGETS["web_pad_stage_ticks"], BUDGETS["web_pad_settle_ticks"]
 PAD_TICKS = web_smoke.pad_ticks(STAGE)
@@ -51,16 +52,19 @@ DATA_TABLES = web_smoke.data_reference.expected_tables()[0]
 WANT_PALETTE = web_smoke.scene_reference.expected_palette()[0]
 # 正しく写った、判定用の実描画の値（実物のアプリの、スタート位置の値）。
 SCENE = {
-    "view": "chase", "sky": 24565, "track": 43207, "car": 5082, "ink_inside": 20806, "ink_outside": 0, "stale": 30,
+    "view": "chase", "sky": 24565, "track": 43215, "car": 4795, "paints": {"red": 1461, "yellow": 0, "silver": 0, "blue": 0},
+    "ink_inside": 23380, "ink_outside": 0, "stale": 0, "stale_ticks": 2,
     "probes": {
         "pillar_left": {"pixels": 229, "x10": 1138}, "pillar_right": {"pixels": 211, "x10": 2052},
         "mark_right": {"pixels": 292, "x10": 2111}, "mark_nose": {"pixels": 132, "x10": 1595},
     },
     "palette": list(WANT_PALETTE), "digest": 3123312044,
 }
-# 開始の指定。検証の口を通す筋書きが渡す値と、渡さない筋書き（storage_blocked）での、アプリの既定。
+DRIVE_SCENE = {**SCENE, "car": 5006, "paints": {"red": 0, "yellow": 0, "silver": 1157, "blue": 0}}  # 走行の場面の車（シロガネ。銀）
+# 開始の指定。検証の口を通す筋書きが渡す値と、アプリの既定（渡していないときの値）。
 GIVEN_START, APP_START = input_reference.tool_start().as_value(), input_reference.app_start().as_value()
-SCENE_CHECKS = ["view", "backdrop", "scene3d", "mirror", "palette", "scene_same", "back_ink", "back_live"]
+SCENE_CHECKS = ["view", "backdrop", "scene3d", "mirror", "palette", "scene_same", "back_ink", "back_live", "car_paint"]
+TITLE_INK = 10820  # デスクトップ版の巡回の口で描いた、タイトルの絵の、背景と違う画素の数（実物の値）
 
 
 @pytest.fixture(autouse=True)
@@ -82,7 +86,7 @@ def page(**changes) -> dict:
         "clickedAt": 3500,
         "untilAt": None,
         "state": {"overlayText": None, "hasFatalError": False, "initialized": True},
-        "canvas": {"ink": 510750, "pixels": 691200, "colors": 19},  # 実物の、スタート位置の絵（画面の3倍のスクリーンショット）
+        "canvas": {"ink": 97380, "pixels": 691200, "colors": 5},  # 実物の、タイトルの絵（画面の3倍のスクリーンショット）
         "localStorage": None,
     }
     return {**base, **changes}
@@ -128,8 +132,8 @@ def result(**changes) -> dict:
         "data": {"tables": dict(DATA_TABLES), "warnings": 0, "pack": None, "namespace": "main"},
         # 3Dの絵。判定用の実描画の値。
         "scene": {**SCENE, "probes": dict(SCENE["probes"])},
-        # 場面の数と、起動にかかった時間。線で見るのは、定義データを読む時間（data_ms）だけ。
-        "scene_stats": {"triangles_drawn": 2972, "boot_ms": 900.0, "page_ms": 4200.0, "data_ms": 90.5},
+        # 場面が見せている車とコース、場面の数と、起動にかかった時間。id は、世界の id（start）と照らす。線で見るのは、定義データを読む時間（data_ms）だけ。
+        "scene_stats": {"car": "kazane", "track": "test_loop", "triangles_drawn": 2972, "boot_ms": 900.0, "page_ms": 4200.0, "data_ms": 90.5},
     }
     return {**base, **changes}
 
@@ -191,8 +195,8 @@ def failed(checks) -> list:
 
 
 def judge_shipped(a_page, sha) -> list:
-    """何も渡さずに開く筋書きの確かめ。線は、実物の道具の値（tools/budgets.json）。"""
-    return web_smoke.judge_shipped(a_page, sha, BUDGETS)
+    """何も渡さずに開く筋書きの確かめ。デスクトップ版のタイトルの絵の画素の数は、実物の値。"""
+    return web_smoke.judge_shipped(a_page, sha, TITLE_INK)
 
 
 def probe_failed(res, sim=None, a_page=None) -> list:
@@ -213,26 +217,18 @@ def test_web_smoke_clean_shipped_page_passes():
     assert failed(judge_shipped(shipped_page(), SHA)) == []
 
 
-def test_web_smoke_blank_canvas_fails():
-    assert failed(judge_shipped(shipped_page(canvas={"ink": 0, "colors": 19}), SHA)) == ["canvas_ink"]
-    assert failed(judge_shipped(shipped_page(canvas={"ink": 0, "colors": 1}), SHA)) == ["canvas_ink", "canvas_colors"]  # 1色だけの画面
-    assert failed(judge_shipped(shipped_page(canvas=None), SHA)) == ["canvas_ink", "canvas_colors"]
-
-
-def test_web_smoke_shipped_page_without_the_3d_picture_fails():
-    # ふつうの起動でだけ、3Dを描かない（黒地に、2Dの仮の表示だけ）。背景と違う画素は、ある。色の数が、少ない
-    # （段0 区切り10の実測：3Dを描かないと、4色で、背景と違う画素は 57,735。描くと、19色で 510,750）。
-    low = BUDGETS["web_shipped_colors_min"]
-    assert failed(judge_shipped(shipped_page(canvas={"ink": 57735, "colors": 4}), SHA)) == ["canvas_colors"]
-    assert failed(judge_shipped(shipped_page(canvas={"ink": 57735, "colors": low - 1}), SHA)) == ["canvas_colors"]
-    assert failed(judge_shipped(shipped_page(canvas={"ink": 57735, "colors": low}), SHA)) == []
-    assert failed(judge_shipped(shipped_page(canvas={"ink": 530451, "colors": 17}), SHA)) == []  # 走行の場面の絵
-    # 色の数を、数えていない結果（古い形）、数でない値は、通さない。
-    for colors in (None, True, 19.0, "19"):
-        assert failed(judge_shipped(shipped_page(canvas={"ink": 510750, "colors": colors}), SHA)) == ["canvas_colors"]
-    assert failed(judge_shipped(shipped_page(canvas={"ink": 510750}), SHA)) == ["canvas_colors"]
-    message = next(text for name, _, text in judge_shipped(shipped_page(canvas={"ink": 57735, "colors": 4}), SHA) if name == "canvas_colors")
-    assert "4" in message and str(low) in message
+def test_web_smoke_shipped_page_that_does_not_show_the_title_fails():
+    # タイトルの画素の数は、デスクトップ版の巡回の絵の、9倍（画面は3倍）。背景と違う画素が1つ以上あること、だけでは、別の画面が出ていても通る。
+    assert web_smoke.CANVAS_SCALE == 3 and web_smoke.TITLE_INK_TOLERANCE == 0 and 9 * TITLE_INK == 97380
+    for ink in (0, 97379, 97381, 9 * 12103, 9 * 13664, 510750):  # 何も写っていない、選択の画面、知らせの出たタイトル、3Dの絵
+        assert failed(judge_shipped(shipped_page(canvas={"ink": ink, "colors": 5}), SHA)) == ["title_ink"], ink
+    for ink in (None, True, 97380.0, "97380"):  # 数えていない結果、数でない値
+        assert failed(judge_shipped(shipped_page(canvas={"ink": ink}), SHA)) == ["title_ink"], ink
+    assert failed(judge_shipped(shipped_page(canvas=None), SHA)) == ["title_ink"]
+    message = next(text for name, _, text in judge_shipped(shipped_page(canvas={"ink": 123, "colors": 5}), SHA) if name == "title_ink")
+    assert "123" in message and "97380" in message and "10820" in message
+    # 比べる相手が0なら、何も写っていない画面を、通さない。
+    assert "title_ink" in failed(web_smoke.judge_shipped(shipped_page(canvas={"ink": 0, "colors": 1}), SHA, 0))
 
 
 def test_web_smoke_page_that_never_started_fails():
@@ -264,7 +260,7 @@ def test_web_smoke_other_html_bytes_fail():
 # --- 保存（shipped の筋書き）：ふつうの起動の後の localStorage に、このアプリの鍵が1つも無い ---
 def test_web_smoke_shipped_storage_check_comes_last_and_only_once():
     names = [name for name, _, _ in judge_shipped(shipped_page(), SHA)]
-    assert names[-4:] == ["started", "canvas_ink", "canvas_colors", "storage_empty"] and names.count("storage_empty") == 1
+    assert names[-3:] == ["started", "title_ink", "storage_empty"] and names.count("storage_empty") == 1
     assert web_smoke.nothing_stored_check(shipped_page())[:2] == ("storage_empty", True)
 
 
@@ -318,9 +314,10 @@ def test_web_smoke_shipped_scenario_asks_the_browser_runner_for_the_local_storag
         return shipped_page()
 
     monkeypatch.setattr(web_smoke, "open_page", fake_open_page)
+    monkeypatch.setattr(web_smoke, "desktop_title_ink", lambda: TITLE_INK)
     args = argparse.Namespace(timeout=7.0)
     checks, facts, reason = web_smoke.scenario_shipped(args, BUDGETS, SHA, {})
-    assert failed(checks) == [] and reason == "" and facts == ["canvas_ink=510750", "canvas_colors=19"]
+    assert failed(checks) == [] and reason == "" and facts == ["canvas_ink=97380", "title_ink=10820", "canvas_colors=5"]
     (name, timeout_s, extra), = asked
     assert (name, timeout_s) == ("shipped", 7.0)
     at = extra.index("--local-storage")
@@ -329,6 +326,25 @@ def test_web_smoke_shipped_scenario_asks_the_browser_runner_for_the_local_storag
     # ブラウザの実行役の結果が無ければ、回り切れない。
     monkeypatch.setattr(web_smoke, "open_page", lambda name, timeout_s, extra: None)
     assert web_smoke.scenario_shipped(args, BUDGETS, SHA, {}) == (None, [], "no_runner_result")
+    # 比べる相手（デスクトップ版のタイトルの絵）が取れなければ、開く前に、回り切れない。
+    monkeypatch.setattr(web_smoke, "desktop_title_ink", lambda: None)
+    monkeypatch.setattr(web_smoke, "open_page", lambda name, timeout_s, extra: pytest.fail("比べる相手が無いのに、開いた"))
+    assert web_smoke.scenario_shipped(args, BUDGETS, SHA, {}) == (None, [], "no_desktop_title")
+
+
+@pytest.mark.parametrize("code, shots, want", [
+    (0, [{"screen": "title", "variant": "typical", "screen_ink": 10820}, {"screen": "title", "variant": "extreme", "screen_ink": 13664}], 10820),
+    (0, [{"screen": "title", "variant": "extreme", "screen_ink": 13664}], None), (0, [{"screen": "title", "variant": "typical", "screen_ink": 0}], None),
+    (0, [{"screen": "title", "variant": "typical"}], None), (0, None, None), (1, [{"screen": "title", "variant": "typical", "screen_ink": 10820}], None),
+])
+def test_web_smoke_desktop_title_ink_is_counted_by_the_tour_port_on_the_typical_title(monkeypatch, tmp_path, code, shots, want):
+    def fake_run(cmd, timeout=None, env=None, cwd=None):
+        assert (env["CP_TOUR"], env["CP_TOUR_DIR"], env["CP_TOUR_ONLY"]) == (str(tmp_path / "desktop_title.json"), str(tmp_path), "title")
+        (tmp_path / "desktop_title.json").write_text(json.dumps({"shots": shots}), encoding="utf-8")
+        return code, "", ""
+
+    monkeypatch.setattr(web_smoke, "run", fake_run)
+    assert web_smoke.desktop_title_ink() == want
 
 
 def test_web_smoke_without_node_is_2_before_anything_is_touched(monkeypatch, capsys):
@@ -467,14 +483,14 @@ def test_web_smoke_probe_python_error_is_reported_with_the_values():
 
 
 # --- 保存（probe の筋書き）：アプリの申告と、道具が自分で読んだ localStorage の値 ---
-STORAGE_CHECKS = ["storage_backend", "storage_ok", "storage_notice", "storage_value", "storage_main"]
+STORAGE_CHECKS = ["storage_backend", "storage_ok", "storage_value", "storage_main"]  # 知らせは、見ない（走行の画面は、知らせを持たないので、いつも空）
 
 
 def test_web_smoke_probe_storage_checks_come_right_after_the_summary_check():
     names = [name for name, _, _ in web_smoke.judge_probe(probe_page(), SHA, result(), {"tick": TICKS}, TICKS, WARMUP, BUDGETS, DATA_TABLES)]
     at = names.index("sim")
-    assert names[at + 1:at + 6] == STORAGE_CHECKS
-    assert all(names.count(name) == 1 for name in STORAGE_CHECKS)
+    assert names[at + 1:at + 1 + len(STORAGE_CHECKS)] == STORAGE_CHECKS
+    assert all(names.count(name) == 1 for name in STORAGE_CHECKS) and "storage_notice" not in names
 
 
 @pytest.mark.parametrize(
@@ -486,10 +502,8 @@ def test_web_smoke_probe_storage_checks_come_right_after_the_summary_check():
         (with_storage(ok=False, detail="CorruptError: checksum mismatch"), ["storage_ok"]),
         (with_storage(ok=None), ["storage_ok"]),
         (with_storage(ok=1), ["storage_ok"]),  # 真偽の値でなければ、通っていない
-        (with_storage(notice=storage.NOTICE_UNREADABLE), ["storage_notice"]),
-        (with_storage(notice=None), ["storage_notice"]),
-        (result(storage=None), ["storage_backend", "storage_ok", "storage_notice"]),
-        ({key: value for key, value in result().items() if key != "storage"}, ["storage_backend", "storage_ok", "storage_notice"]),  # 古い形の結果
+        (result(storage=None), ["storage_backend", "storage_ok"]),
+        ({key: value for key, value in result().items() if key != "storage"}, ["storage_backend", "storage_ok"]),  # 古い形の結果
     ],
 )
 def test_web_smoke_probe_each_storage_deviation_fails_under_its_own_name(res, names):
@@ -581,12 +595,12 @@ def test_web_smoke_probe_data_that_the_tool_could_not_count_does_not_pass():
     assert "cars.json: ValueError" in next(message for name, _, message in checks if name == "data_tables")
 
 
-# --- 3Dの絵（probe と drive の筋書き）：結果の scene の確かめ7つ。判定の関数は tools/scene_reference.py ---
+# --- 3Dの絵（probe と drive の筋書き）：結果の scene の確かめ9つと、場面の車とコースの id。判定の関数は tools/scene_reference.py ---
 def test_web_smoke_probe_scene_checks_come_right_after_the_data_checks_and_before_the_lines():
     names = [name for name, _, _ in web_smoke.judge_probe(probe_page(), SHA, result(), {"tick": TICKS}, TICKS, WARMUP, BUDGETS, DATA_TABLES)]
     at, count = names.index("data_namespace"), len(SCENE_CHECKS)
-    assert count == 8 and names[at + 1:at + 1 + count] == SCENE_CHECKS == list(web_smoke.scene_reference.SCENE_CHECKS)
-    assert names[at + 1 + count:] == ["gate_mismatch", "gate_clock", "perf_renders", *web_smoke.TIMING_CHECKS]
+    assert count == 9 and names[at + 1:at + 1 + count] == SCENE_CHECKS == list(web_smoke.scene_reference.SCENE_CHECKS)
+    assert names[at + 1 + count:] == ["scene_ids", "gate_mismatch", "gate_clock", "perf_renders", *web_smoke.TIMING_CHECKS]
     assert all(names.count(name) == 1 for name in SCENE_CHECKS)
 
 
@@ -602,8 +616,12 @@ def test_web_smoke_probe_scene_checks_come_right_after_the_data_checks_and_befor
         (with_scene(palette=[0] * 32), ["palette"]),  # パレットを当てていない
         (with_scene(ink_outside=5), ["scene_same"]),  # ふだんの実描画の3Dが、判定と違う
         (with_scene(ink_inside=0), ["back_ink"]),  # 2Dの描画命令が、描かれていない
-        (with_scene(stale=62405), ["back_live"]),  # 周期の中の実描画が、1度も描いていない（裏画面が、黒のまま）
-        (with_scene(stale=None), ["back_live"]),
+        (with_scene(stale=None, stale_ticks=None), ["back_live"]),  # 周期の中の実描画が、1度も描いていない
+        (with_scene(stale_ticks=9), ["back_live"]),  # 描かなくなった（残っていた裏画面が、環境の抜けの余裕を超えて、古い）
+        (with_scene(stale=3), ["back_live"]),  # 覚えた値と違う絵
+        (with_scene(paints={"red": 0, "yellow": 1328, "silver": 0, "blue": 0}), ["car_paint"]),  # 別の車が描かれている
+        (result(scene_stats={**result()["scene_stats"], "car": "tsubame"}), ["scene_ids"]),
+        (result(scene_stats={**result()["scene_stats"], "track": "akane_short"}), ["scene_ids"]),
         (result(scene=None), SCENE_CHECKS),
         ({key: value for key, value in result().items() if key != "scene"}, SCENE_CHECKS),  # 古い形の結果
     ],
@@ -623,11 +641,10 @@ def test_web_smoke_scene_budgets_are_in_the_tool_values():
     assert web_smoke.scene_reference.missing_budgets(BUDGETS) == []
     # コースの画素の下限は、車だけが描かれた絵（コースの画素が0）を、通さない値。空の画素の下限は、背景を写さない絵（960）を、通さない値。
     assert BUDGETS["scene_track_min_px"] > 0 and BUDGETS["scene_car_min_px"] > 0 and BUDGETS["scene_sky_min_px"] > 960
-    # 描き直す前と後の、裏画面の違う画素の上限は、走っている回の終わりの値（実測の最大は 1,356）を通し、1度も描いていない回（62,043〜）と、
-    # 最初の1回だけ描いて走った回（これまでの実測の最小は、段0 区切り10の 3,147。いまの筋書きでは 12,612 と 30,712）を、通さない値。
-    assert 1356 < BUDGETS["scene_stale_max_px"] < 3147
-    # 何も渡さずに開く筋書きの、色の数の下限は、3Dを描かない画面（4色）を通さず、3Dの絵（実測は 17〜19色）を通す値。
-    assert 4 < BUDGETS["web_shipped_colors_min"] <= 17
+    # 残っていた裏画面の古さの上限は、環境の抜けのある回（実測の最大は 4）を通し、途中で描かなくなった回を、通さない値（筋書きのtick数より、ずっと小さい）。
+    assert 4 < BUDGETS["scene_stale_max_ticks"] < 30
+    # 色の数の下限は、3Dを描かない画面（いまのタイトルで5色）を通さず、3Dの絵（実測は 17〜19色）を通す値。いまは、見る筋書きが無い（鍵だけを残してある）。
+    assert 5 < BUDGETS["web_shipped_colors_min"] <= 17
 
 
 # --- 保存先に触れると例外になるようにして開く筋書き ---
@@ -635,11 +652,16 @@ BLOCKED_TICKS = BUDGETS["web_blocked_ticks"]
 
 
 def blocked_result(**changes) -> dict:
-    """問題の無い、保存先に触れると例外になる筋書きの結果。保存先はメモリへ切り替わり、知らせが出ている。"""
+    """問題の無い、保存先に触れると例外になる筋書きの結果。タイトルのまま、保存先はメモリへ切り替わり、知らせが出ている。"""
     base = {
         "ticks": BLOCKED_TICKS,
         "renders": BLOCKED_TICKS // 2,
-        "sim": input_reference.sim_summary(None, BLOCKED_TICKS),
+        "screen": "title",
+        "held_ticks": BLOCKED_TICKS,
+        "sim": None,
+        "start": None,
+        "scene": None,
+        "recoveries": None,
         "warmup_ticks": 0,
         "platform": "emscripten",
         "python": "3.14.2",
@@ -647,7 +669,6 @@ def blocked_result(**changes) -> dict:
         "input_source": "adapter",
         "adapter_reads": BLOCKED_TICKS,
         "direct_reads": BLOCKED_TICKS,
-        "start": APP_START,  # 開始の指定を渡さないので、アプリの既定
         "storage": {"backend": "memory", "ok": True, "notice": storage.NOTICE_MEMORY_FALLBACK, "detail": ""},
     }
     return {**base, **changes}
@@ -676,6 +697,9 @@ def test_web_smoke_clean_storage_blocked_scenario_passes():
         (blocked_storage(ok=False, detail="StorageError: localStorage is missing"), ["storage_ok"]),
         (blocked_storage(backend="localstorage", ok=False, notice=storage.NOTICE_BACKEND_UNREADABLE), ["storage_backend", "storage_ok", "storage_notice"]),
         (blocked_result(storage=None), ["storage_backend", "storage_ok", "storage_notice"]),
+        (blocked_result(screen="race", sim=input_reference.sim_summary(None, BLOCKED_TICKS)), ["screen", "no_world"]),  # タイトルを飛ばして、走行から始まった
+        (blocked_result(screen="select"), ["screen"]),
+        ({key: value for key, value in blocked_result().items() if key not in ("screen", "sim")}, ["screen", "no_world"]),  # 古い形の結果
         (blocked_result(platform="linux"), ["platform"]),
         (blocked_result(ticks=BLOCKED_TICKS - 1), ["ticks"]),
         (blocked_result(input_source="script"), ["input_source"]),
@@ -698,7 +722,7 @@ def test_web_smoke_storage_blocked_does_not_look_at_the_timing_lines_or_the_stor
     names = [name for name, _, _ in web_smoke.judge_storage_blocked(page(untilAt=6000), SHA, blocked_result(), BLOCKED_TICKS)]
     assert not set(names) & set(web_smoke.TIMING_CHECKS)
     assert "storage_value" not in names and "storage_main" not in names  # localStorage は読めない。メモリの中は、道具から見えない
-    assert names[-3:] == ["storage_backend", "storage_ok", "storage_notice"]
+    assert names[-5:] == ["screen", "no_world", "storage_backend", "storage_ok", "storage_notice"] and "sim_ids" not in names
 
 
 def test_web_smoke_blocked_init_script_is_the_block_script_then_the_probe_line():
@@ -729,22 +753,22 @@ def test_web_smoke_browser_runner_reads_local_storage_only_when_asked_and_throug
     assert "window.localStorage.getItem(key)" in block and "key.startsWith(prefix)" in block
 
 
-# --- 開始の指定（車、コース、走らせ方）が、ブラウザ版の世界に届いていること。shipped のほかの、どの筋書きでも見る ---
-def test_web_smoke_every_scenario_with_a_probe_checks_what_the_world_used():
+# --- 開始の指定（車、コース、走らせ方）が、ブラウザ版の世界に届いていること。世界のある、どの筋書きでも見る ---
+def test_web_smoke_every_scenario_with_a_world_checks_what_the_world_used():
     judged = {
         "probe": (probe_failed, result), "script": (script_failed, script_result), "gamepad": (pad_failed, pad_result), "drive": (drive_failed, drive_result),
-        "storage_blocked": (blocked_failed, blocked_result),
     }
-    assert set(judged) == set(web_smoke.SCENARIOS) - {"shipped"}
+    assert set(judged) == set(web_smoke.SCENARIOS) - {"shipped", "storage_blocked"}  # この2つは、開始の指定を渡さず、タイトルのまま終わる
     for name, (failed_of, result_of) in judged.items():
-        # 開始の指定を渡さないのは、storage_blocked だけ（ブラウザ版の、アプリの既定の道を照らす）。
-        given = DRIVE.start.as_value() if name == "drive" else GIVEN_START  # 走行の場面だけは、筋書きの車とコース
-        want, other = (APP_START, GIVEN_START) if name == "storage_blocked" else (given, APP_START)
-        assert want != other and failed_of(result_of(start=want)) == [], name
-        assert failed_of(result_of(start=other)) == ["sim_ids"], name  # 渡した値を捨てて、既定で回った（storage_blocked は、その逆）
+        want = DRIVE.start.as_value() if name == "drive" else GIVEN_START  # 走行の場面だけは、筋書きの車とコース
+        # 3Dの絵を見る筋書きでは、場面の id とも食い違う。
+        names = ["sim_ids", "scene_ids"] if name in ("probe", "drive") else ["sim_ids"]
+        assert want != APP_START and failed_of(result_of(start=want)) == [], name
         elsewhere = {"akane_short": "test_loop", "test_loop": "akane_short"}[want["track"]]
-        assert failed_of(result_of(start={**want, "track": elsewhere})) == ["sim_ids"], name
-        assert failed_of(result_of(start=None)) == ["sim_ids"], name
+        for other in (APP_START if name != "drive" else GIVEN_START, {**want, "track": elsewhere}, None):  # 渡した値を捨てて、既定で回った、など
+            assert failed_of(result_of(start=other)) == names, (name, other)
+        slower = {**want, "options": {**want["options"], "assist": False}}
+        assert failed_of(result_of(start=slower)) == ["sim_ids"], name  # 走らせ方だけが違う
 
 
 def test_web_smoke_desktop_reference_starts_from_the_same_start(monkeypatch, tmp_path):
@@ -797,7 +821,11 @@ def script_result(**changes) -> dict:
     base = {
         "ticks": SCRIPT_TICKS,
         "renders": SCRIPT_TICKS // 2,
-        "sim": input_reference.sim_summary(SCRIPT, SCRIPT_TICKS),
+        "screen": "race",
+        "held_ticks": 18,
+        "recoveries": 1,
+        "scene": {"view": "bumper"},  # 3Dの絵の値のうち、見るのは、視点の名だけ
+        "sim": dict(SCRIPT_SIM),
         "warmup_ticks": 0,
         "platform": "emscripten",
         "python": "3.14.2",
@@ -816,7 +844,7 @@ SAME = object()  # 2回目に開いたときの世界の要約が、1回目と�
 
 def script_failed(res, desktop_sim=None, a_page=None, again_sim=SAME, tolerance: int = SIM_TOLERANCE) -> list:
     """台本の筋書きの判定で、落ちた確かめの名。again_sim は、同じ値を渡して、もう1度開いたときの、世界の要約（既定は、1回目と同じ）。"""
-    sim = input_reference.sim_summary(SCRIPT, SCRIPT_TICKS) if desktop_sim is None else desktop_sim
+    sim = dict(SCRIPT_SIM) if desktop_sim is None else desktop_sim
     again = res.get("sim") if again_sim is SAME else again_sim
     return failed(web_smoke.judge_script(a_page or page(untilAt=6000), SHA, res, sim, SCRIPT, SCRIPT_TICKS, tolerance, again))
 
@@ -851,8 +879,16 @@ def test_web_smoke_script_scenario_runs_past_the_end_of_the_script():
         (script_result(direct_reads=SCRIPT_TICKS), ["direct_reads"]),  # 台本のときも、直読みを呼んでいる
         (script_result(direct_reads=1), ["direct_reads"]),
         (script_result(direct_reads=None), ["direct_reads"]),
-        (script_result(sim={"tick": SCRIPT_TICKS, "input_digest": 1}), ["sim", "sim_reference"]),
-        (script_result(sim=None), ["sim", "sim_reference", "sim_repeat"]),
+        (script_result(sim={"tick": SCRIPT_TICKS - 18, "input_digest": 1}), ["sim", "sim_reference"]),
+        (script_result(sim=None), ["end_sim_tick", "sim", "sim_reference", "sim_repeat"]),
+        # 終わりの、画面の状態。道具の側の数と違う。
+        (script_result(screen="pause"), ["end_screen"]),
+        (script_result(held_ticks=0), ["end_held_ticks"]),
+        (script_result(held_ticks=18.0), ["end_held_ticks"]),
+        (script_result(recoveries=0), ["end_recoveries"]),
+        (script_result(recoveries=True), ["end_recoveries"]),
+        (script_result(scene={"view": "chase"}), ["end_view"]),
+        (script_result(scene=None), ["end_view"]),
         (script_result(inputs=None), ["trace_complete", "trace"]),
         (script_result(inputs=trace_report(script_rows(), max_changes=5)), ["trace_complete", "trace"]),
         (script_result(inputs={**trace_report(script_rows()), "truncated": True}), ["trace_complete", "trace"]),
@@ -870,8 +906,18 @@ def test_web_smoke_script_summary_must_equal_the_desktop_one_and_the_reference()
     # デスクトップ版だけが違う（ブラウザ版は参照と同じ）なら、sim だけが落ちる。
     assert script_failed(script_result(), desktop_sim={"tick": SCRIPT_TICKS, "input_digest": 1}) == ["sim"]
     # 何も押していない入力で回した世界の要約は、台本の参照と違う。
-    neutral = input_reference.sim_summary(None, SCRIPT_TICKS)
+    neutral = input_reference.sim_summary(None, SCRIPT_TICKS - 18)
     assert script_failed(script_result(sim=neutral), desktop_sim=neutral) == ["sim_reference"]
+    # ポーズの間も世界を進めた要約（世界を直に回した値）は、デスクトップ版も同じ誤りなら、数と、参照で落ちる。
+    straight = input_reference.sim_summary(SCRIPT, SCRIPT_TICKS)
+    assert script_failed(script_result(sim=straight, held_ticks=0), desktop_sim=straight) == ["end_held_ticks", "end_sim_tick", "sim_reference"]
+
+
+def test_web_smoke_script_end_values_are_those_of_the_flow():
+    # 道具の側に書いた数と、参照（画面の状態を通した値）が、同じ。台本を変えたら、数え直す。
+    want = input_reference.flow_reference(SCRIPT, SCRIPT_TICKS)
+    assert {name: want[name] for name in web_smoke.SCRIPT_END} == web_smoke.SCRIPT_END == {"screen": "race", "held_ticks": 18, "recoveries": 1, "view": "bumper"}
+    assert SCRIPT_SIM["tick"] == SCRIPT_TICKS - 18 == 102
 
 
 # --- 世界の要約の突き合わせ（デスクトップ版とブラウザ版。項目ごとの比べ方） ---
@@ -998,7 +1044,7 @@ def test_web_smoke_summary_gap_is_the_largest_difference_in_steps_of_the_quantiz
 
 
 def test_web_smoke_script_summary_within_the_tolerance_of_the_desktop_and_the_reference_passes():
-    reference = input_reference.sim_summary(SCRIPT, SCRIPT_TICKS)
+    reference = dict(SCRIPT_SIM)
     near = {**reference, "x_mm": reference["x_mm"] + SIM_TOLERANCE, "vx_mm_s": reference["vx_mm_s"] - SIM_TOLERANCE, "rpm": reference["rpm"] + 1}
     assert script_failed(script_result(sim=near)) == []
     far = {**reference, "x_mm": reference["x_mm"] + SIM_TOLERANCE + 1}
@@ -1010,7 +1056,7 @@ def test_web_smoke_script_summary_within_the_tolerance_of_the_desktop_and_the_re
 
 def test_web_smoke_script_second_run_must_give_exactly_the_same_summary():
     # 同じ環境の中では、同じ入力から、同じ結果が出る。2回目との比べは、許容差なし（全部の項目が、完全に同じ）。
-    reference = input_reference.sim_summary(SCRIPT, SCRIPT_TICKS)
+    reference = dict(SCRIPT_SIM)
     assert script_failed(script_result(), again_sim=dict(reference)) == []
     assert script_failed(script_result(), again_sim={**reference, "x_mm": reference["x_mm"] + 1}) == ["sim_repeat"]
     assert script_failed(script_result(), again_sim={**reference, "requery_count": 1}) == ["sim_repeat"]
@@ -1023,8 +1069,8 @@ def test_web_smoke_script_second_run_must_give_exactly_the_same_summary():
 
 def test_web_smoke_script_summary_checks_come_in_a_fixed_order():
     names = [name for name, _, _ in web_smoke.judge_script(
-        page(untilAt=6000), SHA, script_result(), input_reference.sim_summary(SCRIPT, SCRIPT_TICKS), SCRIPT, SCRIPT_TICKS, SIM_TOLERANCE,
-        input_reference.sim_summary(SCRIPT, SCRIPT_TICKS),
+        page(untilAt=6000), SHA, script_result(), dict(SCRIPT_SIM), SCRIPT, SCRIPT_TICKS, SIM_TOLERANCE,
+        dict(SCRIPT_SIM),
     )]
     at = names.index("sim")
     assert names[at:] == ["sim", "sim_reference", "sim_repeat", "trace_complete", "trace"]
@@ -1049,7 +1095,7 @@ def test_web_smoke_the_three_comparisons_with_the_desktop_go_through_one_functio
 
     monkeypatch.setattr(web_smoke, "summary_check", spy)
     assert probe_failed(result(sim={"anything": 1})) == []
-    assert script_failed(script_result(sim={"anything": 1})) == []
+    assert script_failed(script_result(sim={"anything": 1})) == ["end_sim_tick"]
     assert seen == [
         ("sim", SIM_TOLERANCE, PERIODS, "デスクトップ版"), ("sim", SIM_TOLERANCE, PERIODS, "デスクトップ版"), ("sim_reference", SIM_TOLERANCE, PERIODS, "参照"),
     ]
@@ -1077,16 +1123,16 @@ def run_script_scenario() -> tuple:
 
 
 def test_web_smoke_script_scenario_opens_the_page_twice_with_the_same_values(monkeypatch):
-    reference = input_reference.sim_summary(SCRIPT, SCRIPT_TICKS)
+    reference = dict(SCRIPT_SIM)
     opened = fake_openings(monkeypatch, [script_result(), script_result()], reference)
     checks, facts, reason = run_script_scenario()
     assert reason == "" and failed(checks) == []
     assert [name for name, _ in opened] == ["script", "script_again"] and opened[0][1] == opened[1][1]
-    assert facts == [f"script_changes={len(script_result()['inputs']['changes'])} script_gap=0"]
+    assert facts == [f"script_end=race/18/1 script_changes={len(script_result()['inputs']['changes'])} script_gap=0"]
 
 
 def test_web_smoke_script_scenario_fails_when_the_second_run_differs(monkeypatch):
-    reference = input_reference.sim_summary(SCRIPT, SCRIPT_TICKS)
+    reference = dict(SCRIPT_SIM)
     second = script_result(sim={**reference, "odometer_mm": reference["odometer_mm"] + 1})
     fake_openings(monkeypatch, [script_result(), second], reference)
     checks, _, reason = run_script_scenario()
@@ -1094,13 +1140,13 @@ def test_web_smoke_script_scenario_fails_when_the_second_run_differs(monkeypatch
 
 
 def test_web_smoke_script_scenario_is_incomplete_when_the_second_run_gives_no_result(monkeypatch):
-    fake_openings(monkeypatch, [script_result(), None], input_reference.sim_summary(SCRIPT, SCRIPT_TICKS))
+    fake_openings(monkeypatch, [script_result(), None], dict(SCRIPT_SIM))
     assert run_script_scenario() == (None, [], "no_runner_result")
 
 
 @pytest.mark.parametrize("where", ["browser", "browser_again", "desktop"])
 def test_web_smoke_script_scenario_is_incomplete_when_a_summary_has_a_field_without_a_rule(monkeypatch, capsys, where):
-    reference = input_reference.sim_summary(SCRIPT, SCRIPT_TICKS)
+    reference = dict(SCRIPT_SIM)
     grown = {**reference, "lap": 0}
     results = [script_result(sim=grown if where == "browser" else reference), script_result(sim=grown if where == "browser_again" else reference)]
     fake_openings(monkeypatch, results, grown if where == "desktop" else reference)
@@ -1444,6 +1490,7 @@ def drive_result(**changes) -> dict:
         ticks=DRIVE_TICKS, renders=DRIVE_TICKS // 2, sim=dict(DRIVE_SIM),
         perf={**measured, "with_warmup": {**measured, "renders": DRIVE_TICKS // 2}, "cycles": DRIVE_CYCLES},
         input_source="script", adapter_reads=0, direct_reads=0, start=DRIVE.start.as_value(),
+        scene=dict(DRIVE_SCENE), scene_stats={**result()["scene_stats"], "car": DRIVE.start.car, "track": DRIVE.start.track},
     )
     return {**base, **changes}
 
@@ -1496,7 +1543,7 @@ def test_web_smoke_drive_checks_come_in_a_fixed_order():
     at = names.index("platform")
     assert names[at:] == [
         "platform", "ticks", "input_source", "adapter_reads", "direct_reads", "measured_ticks", "sim_ids", "sim", "sim_reference", "floor",
-        *SCENE_CHECKS, *DRIVE_LINES,
+        *SCENE_CHECKS, "scene_ids", *DRIVE_LINES,
     ]
     assert len(set(names)) == len(names)
 
@@ -1537,11 +1584,11 @@ def test_web_smoke_drive_summary_is_compared_field_by_field_with_the_desktop_and
         (drive_result(perf={**drive_result()["perf"], "renders_per_s": 28.9}), "renders_per_s"),
         (drive_result(perf={**drive_result()["perf"], "update_ms_p95": 4.1}), "update_ms_p95"),
         (drive_result(perf={**drive_result()["perf"], "render_ms_p95": 12.1}), "render_ms_p95"),
-        (drive_result(scene={**SCENE, "track": 0}), "scene3d"),
-        (drive_result(scene={**SCENE, "view": "bumper"}), "view"),
-        (drive_result(scene={**SCENE, "sky": 960}), "backdrop"),
-        (drive_result(scene={**SCENE, "probes": {**SCENE["probes"], "mark_nose": {"pixels": 132, "x10": 600}}}), "mirror"),  # 車の向きの符号が、逆
-        (drive_result(scene={**SCENE, "ink_outside": 1}), "scene_same"),
+        (drive_result(scene={**DRIVE_SCENE, "track": 0}), "scene3d"),
+        (drive_result(scene={**DRIVE_SCENE, "view": "bumper"}), "view"),
+        (drive_result(scene={**DRIVE_SCENE, "sky": 960}), "backdrop"),
+        (drive_result(scene={**DRIVE_SCENE, "probes": {**SCENE["probes"], "mark_nose": {"pixels": 132, "x10": 600}}}), "mirror"),  # 車の向きの符号が、逆
+        (drive_result(scene={**DRIVE_SCENE, "ink_outside": 1}), "scene_same"),
     ],
 )
 def test_web_smoke_drive_each_deviation_fails_under_its_own_name(res, name):
@@ -1664,7 +1711,7 @@ def test_web_smoke_rates_missed_every_time_are_incomplete_not_a_failure_and_not_
         # 毎秒の回数のほかの確かめも外れた（処理時間、走行の要約、3Dの絵）。
         (slow_result(drive_result(), render_ms_p95=12.1), ["renders_per_s", "render_ms_p95"]),
         (slow_result(drive_result(sim={**DRIVE_SIM, "shifts": DRIVE_SIM["shifts"] + 1})), ["sim", "sim_reference", "renders_per_s"]),
-        (slow_result(drive_result(scene={**SCENE, "track": 0})), ["scene3d", "renders_per_s"]),
+        (slow_result(drive_result(scene={**DRIVE_SCENE, "track": 0})), ["scene3d", "renders_per_s"]),
         # 判断の食い違い。抜けがあっても、アプリのせい。
         (with_cycles(drive_result(), [[*row[:4], False] if index % 6 == 0 else row for index, row in enumerate(DRIVE_CYCLES)], renders_per_s=20.0), ["gate_mismatch", "renders_per_s"]),
         # アプリの抜けが、上限を超えた（抜けの直前の周期が、1 tickの長さ以上）。
@@ -1684,7 +1731,7 @@ def test_web_smoke_other_ways_to_miss_the_rate_fail_at_once_without_measuring_ag
 
 
 def test_web_smoke_a_second_attempt_that_fails_for_another_reason_is_a_failure(monkeypatch, capsys):
-    broken = drive_result(scene={**SCENE, "track": 0})
+    broken = drive_result(scene={**DRIVE_SCENE, "track": 0})
     fake_drive_openings(monkeypatch, [SLOW_DRIVE, broken, drive_result()], DRIVE_DESKTOP)
     checks, facts, reason = run_drive_scenario()
     assert reason == "" and failed(checks) == ["scene3d"] and "drive_attempts=2 " in facts[0]

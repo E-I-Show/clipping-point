@@ -365,15 +365,16 @@ def test_storage_notices_are_printable_ascii_in_upper_case_on_one_line(notice):
 
 @pytest.mark.parametrize("notice", NOTICES)
 @pytest.mark.parametrize("variant", fixtures.VARIANTS)
-def test_storage_every_notice_fits_the_placeholder_screen(notice, variant):
+@pytest.mark.parametrize("screen", ["title", "select", "result"])
+def test_storage_every_notice_fits_the_screens_that_show_it(screen, notice, variant):
     # 全部の文を、見本データを通して、はみ出しの検査に掛ける。
-    view = dataclasses.replace(fixtures.build("placeholder", variant), notice=notice)
+    view = dataclasses.replace(fixtures.build(screen, variant), notice=notice)
     canvas = Canvas()
-    SCREENS["placeholder"](canvas, view)
+    SCREENS[screen](canvas, view)
     assert notice in [command.text for command in canvas.commands if command.kind == "text"]
     assert find_violations(canvas) == []
 
 
 def test_storage_extreme_fixture_carries_the_longest_notice():
-    longest = fixtures.build("placeholder", "extreme").notice
+    longest = fixtures.build("title", "extreme").notice
     assert longest in NOTICES and len(longest) == max(len(notice) for notice in NOTICES)

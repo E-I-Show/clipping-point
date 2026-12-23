@@ -16,6 +16,10 @@ pyxel を読み込まないモジュールだけを読む）。
   tools/input_script_world.json（WORLD_SCRIPT）  世界用。道具 run の既定と、指紋の筋書き script_120。押すボタンは、変速の2つだけ（画面を進める
       ボタンと、視点のボタンを含めない。世界の筋書きが、画面の操作に左右されないように）。2つを同時に押す区間が、合わせて20 tick以上ある。
   tools/input_script_smoke.json（SMOKE_SCRIPT）  入力の跡の確かめ用。10個のボタンの全部を押す。web-smoke の筋書き script が使う。
+      途中で視点が替わり、ポーズが開くので、参照は、画面の状態（cp_core/flow.py の Flow）を通して作る（flow_reference()）。
+ほかに、画面の入力だけの、小さい台本が1本ある（値は、どれも0）：
+  tools/input_script_menu.json（MENU_SCRIPT）    決定を2度押して、タイトルから、選択、走行へ進む。道具 run の --app-default が使う。
+      世界が進み始めるまでの更新の数は、ここに、数で書く（MENU_TICKS。参照も同じ Flow で作ると、同じ誤りを写すため）。
 デスクトップ版とブラウザ版の突き合わせ（summary_differences）も、ここに置く。項目ごとの比べ方は、世界（cp_core/sim.py の
 summary_compare()）から引く。比べ方の表に無い項目が、要約にあれば ValueError（道具は、2にする。見ずに通さない）。
 """
@@ -32,16 +36,22 @@ if str(APP) not in sys.path:
 from cp_app import data_files  # noqa: E402 - pyxel を読み込まないモジュール
 from cp_core import controls, input_script  # noqa: E402
 from cp_core import sim as world  # noqa: E402
+from cp_core.flow import Flow  # noqa: E402
 from cp_core.input_frame import DIGEST_START, NEUTRAL, fold, quantize  # noqa: E402
 from cp_core.options import LEVEL_MIN, PEDALS_TRIGGER, TRANSMISSION_AT, RunOptions, StartSpec  # noqa: E402
+from cp_core.profile import Settings  # noqa: E402
 from cp_core.sim import Sim  # noqa: E402
 
 SMOKE_SCRIPT = TOOLS / "input_script_smoke.json"  # 入力の跡の確かめ用の台本（10個のボタンの全部）
 WORLD_SCRIPT = TOOLS / "input_script_world.json"  # 世界用の台本（ボタンは、変速の2つだけ）
+MENU_SCRIPT = TOOLS / "input_script_menu.json"  # 画面の入力だけの台本（決定を2度押す）
+# MENU_SCRIPT で、世界が進み始めるまでの、更新の数。0〜4 が何も押さない（タイトル）、5 が1度目の決定（選択へ）、13 が2度目の決定（走行へ。画面が替わった
+# tickは、世界を進めない）。14 から、世界が進む。
+MENU_TICKS = 14
 # 道具の、車とコースの id の既定。道具が世界を作るときは、ここから引く。
 CAR_ID = "kazane"
 TRACK_ID = "test_loop"
-# アプリの既定の、車とコースの id（cp_app/app.py の CAR_ID、TRACK_ID と同じはずの値）。コースは、道具の既定（テストと指紋の土台の、
+# アプリの既定の、車とコースの id（cp_core/flow.py の CAR_ID、TRACK_ID と同じはずの値）。コースは、道具の既定（テストと指紋の土台の、
 # 仮の周回路）と違う。
 APP_CAR_ID = "kazane"
 APP_TRACK_ID = "akane_short"
@@ -99,12 +109,32 @@ def make_sim(seed: int = 0, pack=None, start: StartSpec = tool_start()) -> Sim:
     return Sim(seed, load_data(pack), start.car, start.track, start.options)
 
 
-def sim_summary(script, ticks: int, seed: int = 0, pack=None, start: StartSpec = tool_start()) -> dict:
-    """世界に、台本の入力フレームを tick 0 から順に ticks 回流したときの、世界の要約。pack は、重ねる試験用データの名。"""
+def sim_summary(script, ticks: int, seed: int = 0, pack=None, start: StartSpec = tool_start(), first: int = 0) -> dict:
+    """世界に、台本の入力フレームを、first 番目から ticks 番目の手前まで、順に流したときの、世界の要約。pack は、重ねる試験用データの名。
+
+    first は、世界が進み始めるまでの、更新の数（タイトルから始める回。開始の指定を渡す回は、0）。
+    """
     sim = make_sim(seed, pack, start)
-    for tick in range(ticks):
+    for tick in range(first, ticks):
         sim.step(frame_at(script, tick))
     return sim.summary()
+
+
+def flow_reference(script, ticks: int, start: StartSpec | None = tool_start(), pack=None) -> dict:
+    """画面の状態（アプリと同じ Flow。設定は既定、知らせは無し）に、台本の入力フレームを、順に ticks 回流した後の、参照の値。
+
+    返すのは、アプリの結果と同じ名の値：screen（いまの画面）、held_ticks（世界を進めなかった更新の数）、recoveries（コース中央へ戻した回数）、
+    sim（世界の要約）と、view（いまの視点）。世界が無ければ、sim と recoveries は None。start が None なら、タイトルで始める。
+    アプリと同じ Flow を通すので、Flow の誤りは、ここでは見えない（道具は、画面、止まった数、戻した回数、視点を、数でも持つ）。
+    """
+    flow = Flow(load_data(pack), Settings(), "", start)
+    for tick in range(ticks):
+        flow.step(frame_at(script, tick))
+    session = flow.session
+    return {
+        "screen": flow.screen, "held_ticks": flow.held_ticks, "view": flow.viewpoint,
+        "sim": None if session is None else session.summary(), "recoveries": None if session is None else session.recoveries,
+    }
 
 
 def quantized_rows(script, ticks: int) -> list:

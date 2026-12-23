@@ -39,7 +39,7 @@ paths:
 - 保存する項目の一覧：`profile.schema()`。一覧の写しは `tests/snapshots/profile_schema.json`（照らすのは、道具 fingerprint と守りのテスト）
 - 保存先の名（`localstorage`、`file`、`memory`）と環境変数の名：`cp_app/storage_select.py`
 - localStorage での鍵の頭（`clippingpoint/`）と、実測した見え方：`cp_app/storage_web.py` の頭の注
-- 結果に出す値（`storage` の `backend`、`ok`、`notice`、`detail`）：`cp_app/app.py` の `storage_report()`。`notice` は、表示用の値から取る
+- 結果に出す値（`storage` の `backend`、`ok`、`notice`、`detail`）：`cp_app/app.py` の `storage_report()`。`notice` は、表示用の値から取る（知らせを持つのは、メニューの画面だけ。走行で終わると、空）
 - 結果に出す名前空間（`data` の `namespace`）：`cp_app/app.py` の `data_report()`。設定を読んだ保存の口（`SaveStore.namespace`）から取る
 
 ## Xを足したらYも
@@ -56,7 +56,7 @@ paths:
 
 - テスト：`test_storage.py`（封筒、鍵、容量超過、退避、`put` の守り、知らせの文）、`test_storage_file.py`、`test_storage_web.py` と `test_storage_select.py`（偽の js）、`test_profile.py`（往復、保存しない項目、一覧の写し、読み込みの表の1行ずつ、作り物の見本での移行）。
 - 道具 run：置き場（`out/run/saves`）を渡し、書かれたファイルを自分で読んで、往復の見本と比べる。`main` のファイルが無いことも見る。読む関数のテストは `tests/test_run_tool.py`。
-- 道具 web-smoke の筋書き `probe`（localStorage の値を、道具が自分で読む）、`storage_blocked`（`block_storage.js` で、触れると例外にする）、`shipped`（ふつうの起動の後の localStorage に、`clippingpoint/` の鍵が1つも無い。試し書きの鍵も残さない）。
+- 道具 web-smoke の筋書き `probe`（localStorage の値を、道具が自分で読む）、`storage_blocked`（`block_storage.js` で、触れると例外にする。タイトルのまま終わり、知らせを見る）、`shipped`（ふつうの起動の後の localStorage に、`clippingpoint/` の鍵が1つも無い。試し書きの鍵も残さない）。
 
 ## 落とし穴
 

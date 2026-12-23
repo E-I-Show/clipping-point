@@ -49,15 +49,15 @@ STEPS = {
     "fingerprint": [PY, TOOLS / "fingerprint.py"],  # 指紋と、保存する項目の一覧を、ふるまいの写しと照らす
     "screen-check": [PY, TOOLS / "screen_check.py"],
     "run": [PY, TOOLS / "run.py"],
-    # 開始の指定を渡さずに回す（アプリの既定の車、コース、走らせ方）。ほかの手順は、どれも、道具の走らせ方を渡すので、既定の取り違え
-    # （アナログとデジタルの組など）は、ここでしか見えない。tick数は、既定の120。
-    "run-default": [PY, TOOLS / "run.py", "--app-default", "--no-script"],
+    # 開始の指定を渡さずに回す。タイトルから、決定を2度押して、選択、走行へ進み、アプリの既定の車、コース、走らせ方で走る。ほかの手順は、どれも、道具の
+    # 走らせ方を渡して、走行から始めるので、既定の取り違え（アナログとデジタルの組など）と、画面を進む道は、ここでしか見えない。tick数は、既定の120。
+    "run-default": [PY, TOOLS / "run.py", "--app-default"],
     "run-realtime": [PY, TOOLS / "run.py", "--realtime"],
     # 試験用データ（testpacks/extreme/）を重ねて、足した車とコースで回す。重ねる口、保存の名前空間の切り替え、渡した車とコースの id で世界が
     # 作られることを、毎回通す（道具の既定の車の id は、アプリの定数と同じ値なので、渡した車の id を捨てても、run と run-realtime では見えない）。
     # 巡回を重ねて回すのは、車名を出す画面ができる段1の「仮の画面とタイムアタック、MT」の区切り。
     "run-pack": [PY, TOOLS / "run.py", "--pack", "extreme", "--car", "wide_test_car", "--track", "wide_test_loop"],
-    # 指紋の筋書き（tools/fingerprint.py）のうち、車が走るものを、アプリに通す。画面なしの速い経路。変速、芝、壁、後退のギアが、仮の表示の値に
+    # 指紋の筋書き（tools/fingerprint.py）のうち、車が走るものを、アプリに通す。画面なしの速い経路。変速、芝、壁、後退のギアが、画面の値に
     # なる道と、車とコースの違う回（run-akane。シロガネ、アカネ・ショート）を、毎回通す。指紋の写しと、筋書きの走行の下限を照らす。台本、tick数、
     # 車、コースは、道具 run が、筋書きから引く。1周の筋書き（lap_2700）は、fingerprint だけで回す。下の手順 drive（運転役の周回）とは、別の手順。
     "run-drive": [PY, TOOLS / "run.py", "--scenario", "drive_900"],

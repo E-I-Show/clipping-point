@@ -21,7 +21,7 @@ PAD = "GAMEPAD1_"
 # 実物のPyxelにある定数の名前。割り当ての表（input_pyxel）からは作らず、ここに書く（表の打ち間違いを写さないため）。
 KEY_NAMES = (
     "KEY_LEFT", "KEY_RIGHT", "KEY_UP", "KEY_DOWN", "KEY_Z", "KEY_X", "KEY_S", "KEY_A", "KEY_C", "KEY_RETURN", "KEY_ESCAPE",
-    "KEY_SPACE", "KEY_W", "KEY_D",
+    "KEY_SPACE", "KEY_W", "KEY_D", "KEY_F2",
 )
 PAD_BUTTON_NAMES = tuple(
     PAD + "BUTTON_" + name
@@ -313,12 +313,37 @@ def test_input_pyxel_unknown_assignment_is_an_error(pedals):
 
 
 def test_input_pyxel_app_reads_the_browser_triggers_only_for_the_trigger_assignment():
-    # 守りのテスト。直読みを呼ぶのは、割り当てが trigger のときだけ。割り当ては、世界の持つ走らせ方から引いて、入力アダプタへ、そのまま渡す。
+    # 守りのテスト。直読みを呼ぶのは、割り当てが trigger のときだけ。割り当ては、画面の状態の口（世界があれば、その走らせ方のもの。tests/test_flow.py）から
+    # 引いて、入力アダプタへ、そのまま渡す。
     read_frame = app_method("read_frame")
-    assert [ast.unparse(node.value) for node in assigned_once(read_frame, "pedals")] == ["self.sim.options.pedals"]
+    assert [ast.unparse(node.value) for node in assigned_once(read_frame, "pedals")] == ["self.flow.pedals"]
     assert [ast.unparse(node.value) for node in assigned_once(read_frame, "direct")] == ["self.triggers.read() if pedals == PEDALS_TRIGGER else None"]
     reads = [call for call in ast.walk(read_frame) if isinstance(call, ast.Call) and ast.unparse(call.func) == "self.adapter.read"]
     assert len(reads) == 1 and [ast.unparse(arg) for arg in reads[0].args] == ["self.js is not None", "direct", "pedals"]
+
+
+def test_input_pyxel_app_plays_the_script_by_the_count_of_updates_and_then_reads_nothing_else():
+    # 守りのテスト。台本は、更新の数で引く（世界のtickで引くと、世界の無い画面で落ち、ポーズの間は、同じ所を繰り返す）。台本のときは、入力アダプタも、
+    # 直読みも、debug の切り替えのキーも、読まない。
+    first = app_method("read_frame").body[1]  # 説明の文の次
+    assert ast.unparse(first) == "if self.script is not None:\n    self.script_reads += 1\n    return self.script.frame_at(self.ticks)"
+
+
+# --- 入力フレームに入らないキー（debug の切り替え） ---
+def test_input_pyxel_debug_key_is_read_apart_from_the_input_frame():
+    # 押した瞬間だけ。入力フレームには、何も立たない（世界の入力の要約値と、台本に混ざらない）。read() の回数にも、数えない。
+    fake = FakePyxel(down=["KEY_F2"], hit=["KEY_F2"])
+    adapter = PyxelInput(fake)
+    assert adapter.debug_pressed() is True and adapter.reads == 0
+    assert fake.calls == [("btnp", "KEY_F2")]
+    assert adapter.read(False, None, "trigger") == NEUTRAL and adapter.reads == 1
+    held = PyxelInput(FakePyxel(down=["KEY_F2"]))
+    assert held.debug_pressed() is False  # 押し続けても、替わり続けない
+    # ほかの割り当てと、重ならない。コントローラーには割り当てない。
+    everything = {name for keys in input_pyxel.BUTTON_KEYS.values() for name in keys}
+    assert input_pyxel.DEBUG_KEY == "KEY_F2" and "KEY_F2" not in everything
+    others = PyxelInput(FakePyxel(down=list(ONE_KEY), hit=list(ONE_KEY)))
+    assert others.debug_pressed() is False
 
 
 # --- 読み方 ---

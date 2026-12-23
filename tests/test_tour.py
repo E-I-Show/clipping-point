@@ -140,8 +140,8 @@ def test_tour_no_config_without_cp_tour():
 
 def test_tour_config_holds_the_result_file_the_shot_dir_and_the_screen():
     assert tour.read_config({"CP_TOUR": "/tmp/t/result.json", "CP_TOUR_DIR": "/tmp/t"}) == tour.TourConfig("/tmp/t/result.json", "/tmp/t", "")
-    config = tour.read_config({"CP_TOUR": "/tmp/t/result.json", "CP_TOUR_DIR": "/tmp/t", "CP_TOUR_ONLY": "placeholder"})
-    assert config.only == "placeholder"
+    config = tour.read_config({"CP_TOUR": "/tmp/t/result.json", "CP_TOUR_DIR": "/tmp/t", "CP_TOUR_ONLY": "debug"})
+    assert config.only == "debug"
     # 3Dの絵だけを回す名。画面の名と、重ならない。
     config = tour.read_config({"CP_TOUR": "/tmp/t/result.json", "CP_TOUR_DIR": "/tmp/t", "CP_TOUR_ONLY": "scene"})
     assert config.only == tour.SCENE_ONLY == "scene" and tour.SCENE_ONLY not in SCREENS
@@ -237,7 +237,9 @@ class FakePyxel:
         return image
 
 
-SKY_COL, GROUND_COL = 16, 6  # 偽の場面が塗る色（空と地面）。仮の表示が使わない色
+SKY_COL, GROUND_COL = 16, 6  # 偽の場面が塗る色（空と地面）。2Dの画面が使わない色
+PLANNED = [(screen, variant) for screen in SCREENS for variant in fixtures.VARIANTS]  # 回す画面 × 変種。登録の順
+SHOTS = len(PLANNED)
 
 
 class FakeScene:
@@ -285,11 +287,14 @@ def test_tour_run_writes_one_entry_per_screen_and_variant(tmp_path):
     _, result = run_tour(tmp_path)
     assert json.loads((tmp_path / "result.json").read_text(encoding="utf-8")) == result
     assert not (tmp_path / "result.json.tmp").exists()
-    assert [(shot["screen"], shot["variant"]) for shot in result["shots"]] == [("placeholder", "typical"), ("placeholder", "extreme")]
-    # 命令の数は、ふつうの値で34（文字9、下地の矩形6、縁だけの矩形1、線1、大きい速度とギア「87」「3」の矩形17）。極端な値は49
-    # （知らせの1行の分、文字と下地の矩形が1つずつ多く、作動の印の分、文字が3つと下地の矩形が1つ多い。大きい速度とギア「999」「R」の矩形が26）。
-    for shot, commands in zip(result["shots"], (34, 49), strict=True):
-        assert shot["commands"] == shot["checked"] == commands  # どの命令も、1つずつ照らしている
+    assert [(shot["screen"], shot["variant"]) for shot in result["shots"]] == PLANNED and SHOTS == 12
+    # debug の命令の数は、ふつうの値で34（文字9、下地の矩形6、縁だけの矩形1、線1、大きい速度とギア「87」「3」の矩形17）。極端な値は47
+    # （作動の印の分、文字が3つと下地の矩形が1つ多い。大きい速度とギア「999」「R」の矩形が26）。
+    assert {shot["variant"]: shot["commands"] for shot in result["shots"] if shot["screen"] == "debug"} == {"typical": 34, "extreme": 47}
+    for shot in result["shots"]:
+        canvas = Canvas()
+        SCREENS[shot["screen"]](canvas, fixtures.build(shot["screen"], shot["variant"]))
+        assert shot["commands"] == shot["checked"] == len(canvas.commands)  # どの命令も、1つずつ照らしている
         assert shot["margin_ink"] == 0 and shot["screen_ink"] > 0
         assert shot["command_problems"] == [] and shot["violations"] == []
         assert shot["file"] == f"{shot['screen']}_{shot['variant']}.png"
@@ -303,11 +308,9 @@ def test_tour_run_saves_the_whole_picture_cut_to_the_screen_size(tmp_path):
     assert (shot.width, shot.height) == (SCREEN_W, SCREEN_H)
     # 保存するのは、画面の大きさの画像だけ。全体の絵そのもの（余白つき）と、命令を1つずつ描く裏画面は、保存しない。
     assert whole.saved == [] and single.saved == []
-    assert [(path, scale) for path, scale, _ in shot.saved[:2]] == [
-        (str(tmp_path / "placeholder_typical.png"), 2), (str(tmp_path / "placeholder_extreme.png"), 2),
-    ]
+    assert [(path, scale) for path, scale, _ in shot.saved[:SHOTS]] == [(str(tmp_path / f"{screen}_{variant}.png"), 2) for screen, variant in PLANNED]
     # 保存した絵は、全部の命令を描いた絵（最後の1つだけを描いた絵ではない）。背景と違う画素の数が、数えた値と同じ。
-    for (_, _, pixels), entry in zip(shot.saved[:2], result["shots"], strict=True):
+    for (_, _, pixels), entry in zip(shot.saved[:SHOTS], result["shots"], strict=True):
         assert len(pixels) - pixels.count(COL_BACK) == entry["screen_ink"]
 
 
@@ -322,48 +325,45 @@ def test_tour_run_clears_the_whole_picture_before_each_screen(tmp_path):
     class Dirty(FakeImage):
         def __init__(self, width: int, height: int) -> None:
             super().__init__(width, height)
-            self.data[:] = bytes([9]) * len(self.data)  # 仮の表示が使わない色
+            self.data[:] = bytes([9]) * len(self.data)  # どの画面も使わない色
 
     clean, clean_result = run_tour(tmp_path)
     dirty = FakePyxel()
     dirty.image_type = Dirty
     _, dirty_result = run_tour(tmp_path, dirty)
-    assert len(saved_pictures(clean)) == 2
+    assert len(saved_pictures(clean)) == SHOTS
     assert saved_pictures(dirty) == saved_pictures(clean)
     for clean_shot, dirty_shot in zip(clean_result["shots"], dirty_result["shots"]):
         assert {**dirty_shot, "check_ms": 0} == {**clean_shot, "check_ms": 0}  # 時間のほかは同じ
 
 
 def test_tour_run_draws_each_variant_with_its_own_fixture(tmp_path):
-    # 変種を取り違えていないこと。極端な値の絵は、ふつうの値の絵と違い、画面の内の画素の数が多い（文字が長い）。
-    pyxel, result = run_tour(tmp_path)
+    # 変種を取り違えていないこと。極端な値の絵は、ふつうの値の絵と違い、画面の内の画素の数が多い（文字が長い。debug で見る）。
+    pyxel, result = run_tour(tmp_path, only="debug")
     typical, extreme = saved_pictures(pyxel)
     assert typical != extreme
     ink = {shot["variant"]: shot["screen_ink"] for shot in result["shots"]}
     assert ink["extreme"] > ink["typical"] > 0
 
 
-@pytest.mark.parametrize("variant", fixtures.VARIANTS)
-def test_tour_run_saves_the_picture_of_the_variant_in_the_file_name(tmp_path, variant):
-    # 保存した絵が、その変種の見本データで、画面を1度だけ描いた絵と、同じ画素であること
-    # （前の件の絵が混ざっていない。別の変種の絵でもない）。
-    pyxel, result = run_tour(tmp_path)
-    index = [shot["variant"] for shot in result["shots"]].index(variant)
-    canvas = Canvas()
-    SCREENS["placeholder"](canvas, fixtures.build("placeholder", variant))
-    want = FakeImage(SCREEN_W, SCREEN_H)
-    want.cls(COL_BACK)
-    execute(canvas.commands, want)
-    path, _, pixels = pyxel.images[2].saved[index]
-    assert path == str(tmp_path / f"placeholder_{variant}.png")
-    assert pixels == bytes(want.data)
+def test_tour_run_saves_the_picture_of_the_screen_and_the_variant_in_the_file_name(tmp_path):
+    # 保存した絵が、その画面と変種の見本データで、画面を1度だけ描いた絵と、同じ画素であること
+    # （前の件の絵が混ざっていない。別の画面や変種の絵でもない）。
+    pyxel, _ = run_tour(tmp_path)
+    for (screen, variant), (path, _, pixels) in zip(PLANNED, pyxel.images[2].saved):
+        canvas = Canvas()
+        SCREENS[screen](canvas, fixtures.build(screen, variant))
+        want = FakeImage(SCREEN_W, SCREEN_H)
+        want.cls(COL_BACK)
+        execute(canvas.commands, want)
+        assert path == str(tmp_path / f"{screen}_{variant}.png") and pixels == bytes(want.data)
 
 
 def test_tour_run_can_be_limited_to_one_screen(tmp_path, monkeypatch):
-    monkeypatch.setitem(tour.SCREENS, "other", tour.SCREENS["placeholder"])
-    monkeypatch.setitem(fixtures.BUILDERS, "other", fixtures.BUILDERS["placeholder"])
+    monkeypatch.setitem(tour.SCREENS, "other", tour.SCREENS["debug"])
+    monkeypatch.setitem(fixtures.BUILDERS, "other", fixtures.BUILDERS["debug"])
     _, result = run_tour(tmp_path)
-    assert [shot["screen"] for shot in result["shots"]] == ["placeholder", "placeholder", "other", "other"]
+    assert [shot["screen"] for shot in result["shots"]] == [screen for screen, _ in PLANNED] + ["other", "other"]
     _, result = run_tour(tmp_path, only="other")
     assert [(shot["screen"], shot["variant"]) for shot in result["shots"]] == [("other", "typical"), ("other", "extreme")]
 
@@ -407,7 +407,7 @@ def test_tour_run_shoots_every_scene_sample_after_the_screens(tmp_path):
     assert [entry["file"] for entry in result["scenes"]] == [f"scene_{name}.png" for name in names]
     # 画像は、画面の絵の後ろに、同じ拡大率で保存する。
     saved = pyxel.images[2].saved
-    assert [(path, scale) for path, scale, _ in saved[2:]] == [(str(tmp_path / f"scene_{name}.png"), 2) for name in names]
+    assert [(path, scale) for path, scale, _ in saved[SHOTS:]] == [(str(tmp_path / f"scene_{name}.png"), 2) for name in names]
     # 見本ごとに、描く（ふだんの実描画と同じ描く口。描くものは、既定）→ 判定、の順。車の姿勢は、コースの表から引いた、同じ1つ。見た目は、止まった車。
     steps = [entry for entry in scene.log if entry[0] in ("draw", "judge")]
     assert [entry[0] for entry in steps] == ["draw", "judge"] * 3
@@ -432,7 +432,7 @@ def test_tour_run_judges_the_very_picture_it_saved(tmp_path):
     # 判定用の実描画へ渡す絵は、保存した絵と同じ画素（別に描き直した絵ではない）。2Dの描画命令は、重ねていない（矩形は、空）。
     scene = FakeScene()
     pyxel, result = run_tour(tmp_path, scene=scene)
-    saved = [pixels for _, _, pixels in pyxel.images[2].saved[2:]]
+    saved = [pixels for _, _, pixels in pyxel.images[2].saved[SHOTS:]]
     assert len(saved) == len(scene.judged) == 3 and len(set(saved)) == 3  # 見本ごとに、違う絵
     for pixels, (shown, rects, _), entry in zip(saved, scene.judged, result["scenes"], strict=True):
         assert shown == pixels and rects == ()
@@ -448,7 +448,7 @@ def test_tour_run_can_be_limited_to_the_scenes_or_to_one_screen(tmp_path):
     _, result = run_tour(tmp_path, only=tour.SCENE_ONLY, scene=akane)
     assert [entry["name"] for entry in result["scenes"]] == ["start_line", "t4_entry", "t1_wall", "t9_valley", "t4_edge", "bumper_t3"]
     scene = FakeScene()
-    _, result = run_tour(tmp_path, only="placeholder", scene=scene)
+    _, result = run_tour(tmp_path, only="title", scene=scene)
     assert len(result["shots"]) == 2 and result["scenes"] == []
     assert [entry[0] for entry in scene.log] == ["build"]  # 場面は組む（パレットを当てる）が、3Dの絵は描かない
 
@@ -580,7 +580,7 @@ def test_tour_run_reports_an_outline_drawn_wider_than_its_command(tmp_path):
 
     pyxel = FakePyxel()
     pyxel.image_type = WideOutlines
-    _, result = run_tour(tmp_path, pyxel)
+    _, result = run_tour(tmp_path, pyxel, only="debug")
     assert problems_of(result) == [("rectb", "ink_outside")] * 2
 
 
@@ -591,8 +591,8 @@ def test_tour_run_reports_commands_that_were_recorded_but_not_drawn(tmp_path):
 
     pyxel = FakePyxel()
     pyxel.image_type = NoText
-    _, result = run_tour(tmp_path, pyxel)
-    assert problems_of(result) == [("text", "no_ink")] * 22  # 文字の命令は、ふつうの値で9つ、極端な値で13（知らせの1行と、作動の印の3つ）
+    _, result = run_tour(tmp_path, pyxel, only="debug")
+    assert problems_of(result) == [("text", "no_ink")] * 21  # 文字の命令は、ふつうの値で9つ、極端な値で12（作動の印の3つ）
     # 全体の数（余白の画素、画面が空でないこと）だけでは、見えない。
     assert all(shot["margin_ink"] == 0 and shot["screen_ink"] > 0 for shot in result["shots"])
 
@@ -604,7 +604,7 @@ def test_tour_run_reports_a_line_drawn_at_another_place(tmp_path):
 
     pyxel = FakePyxel()
     pyxel.image_type = ShiftedLines
-    _, result = run_tour(tmp_path, pyxel)
+    _, result = run_tour(tmp_path, pyxel, only="debug")
     assert problems_of(result) == [("line", "ink_outside"), ("line", "no_ink")] * 2
 
 
@@ -616,8 +616,8 @@ def test_tour_run_reports_text_wider_than_the_computed_ink_box_even_on_a_filled_
 
     pyxel = FakePyxel()
     pyxel.image_type = WideGlyphs
-    _, result = run_tour(tmp_path, pyxel)
-    assert problems_of(result) == [("text", "ink_outside")] * 22  # 文字の命令の全部（ふつうの値で9つ、極端な値で13）
+    _, result = run_tour(tmp_path, pyxel, only="debug")
+    assert problems_of(result) == [("text", "ink_outside")] * 21  # 文字の命令の全部（ふつうの値で9つ、極端な値で12）
     assert all(shot["margin_ink"] == 0 for shot in result["shots"])
 
 

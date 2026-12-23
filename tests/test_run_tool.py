@@ -175,7 +175,8 @@ BUDGETS = run_tool.load_budgets()
 PALETTE = run_tool.scene_reference.expected_palette()[0]
 # 実物のアプリの、既定の run（道具の台本。120 tick）の値。
 SCENE = {
-    "view": "chase", "sky": 24585, "track": 43204, "car": 5082, "ink_inside": 20806, "ink_outside": 0, "stale": 33,
+    "view": "chase", "sky": 24555, "track": 43218, "car": 4793, "paints": {"red": 1461, "yellow": 0, "silver": 0, "blue": 0},
+    "ink_inside": 23380, "ink_outside": 0, "stale": 0, "stale_ticks": 1,
     "probes": {
         "pillar_left": {"pixels": 229, "x10": 1138}, "pillar_right": {"pixels": 211, "x10": 2052},
         "mark_right": {"pixels": 292, "x10": 2111}, "mark_nose": {"pixels": 132, "x10": 1595},
@@ -184,13 +185,13 @@ SCENE = {
 }
 
 
-def scene_failed(scene, pack=None) -> list:
-    return [name for name, (ok, _) in run_tool.scene_checks_of({"scene": scene}, BUDGETS, pack).items() if not ok]
+def scene_failed(scene, pack=None, car_id="kazane", driver="flip") -> list:
+    return [name for name, (ok, _) in run_tool.scene_checks_of({"scene": scene}, BUDGETS, car_id, driver, pack).items() if not ok]
 
 
 def test_run_tool_scene_checks_are_those_of_the_scene_reference_in_their_order():
-    checks = run_tool.scene_checks_of({"scene": SCENE}, BUDGETS)
-    assert list(checks) == ["view", "backdrop", "scene3d", "mirror", "palette", "scene_same", "back_ink", "back_live"] == list(run_tool.scene_reference.SCENE_CHECKS)
+    checks = run_tool.scene_checks_of({"scene": SCENE}, BUDGETS, "kazane", "flip")
+    assert list(checks) == ["view", "backdrop", "scene3d", "mirror", "palette", "scene_same", "back_ink", "back_live", "car_paint"] == list(run_tool.scene_reference.SCENE_CHECKS)
     assert scene_failed(SCENE) == []
     assert all(type(message) is str and message for _, message in checks.values())
     # まだ無い確かめの一覧から、scene3d と mirror は、外れた。
@@ -210,27 +211,38 @@ def test_run_tool_scene_checks_are_those_of_the_scene_reference_in_their_order()
         ({"palette": list(range(32))}, ["palette"]),  # パレットを当てていない
         ({"ink_outside": 61234}, ["scene_same"]),  # ふだんの実描画が、3Dを描いていない
         ({"ink_inside": 0}, ["back_ink"]),  # 2Dの描画命令を、実行していない
-        # 周期の中の実描画が、1度も描いていない（裏画面が、黒のまま。段0 区切り10の実測：既定の run で 62,405）。
-        ({"stale": 62405}, ["back_live"]),
-        # 最初の1回だけ描いた（スタート位置の絵が、残っている。段0 区切り10の実測。いまの筋書きでは、もっと大きい：drive_900 で 12,612、
-        # wall_780 で 30,712）。
-        ({"stale": 8094}, ["back_live"]),
-        ({"stale": 3147}, ["back_live"]),
+        ({"stale": None, "stale_ticks": None}, ["back_live"]),  # 周期の中の実描画が、1度も描いていない
+        ({"stale_ticks": 119}, ["back_live"]),  # 最初の1回だけ描いた。絵は、覚えた値のとおり（車が動かない回でも、拾う）
+        ({"stale": 1}, ["back_live"]),  # 覚えた値と、1画素でも違う絵
+        ({"paints": {"red": 0, "yellow": 1328, "silver": 0, "blue": 0}}, ["car_paint"]),  # 別の車を見せている
     ],
 )
 def test_run_tool_each_broken_picture_fails_under_its_own_name(changes, names):
     assert scene_failed({**SCENE, **changes}) == names
 
 
-def test_run_tool_result_without_the_count_before_the_redraw_fails_the_live_check():
-    # 描き直す前の裏画面を読んでいない結果（stale が無い）。見ずに通さない。走っている回の値（終わりの絵の実測の最大は、筋書き drive_900 の 1,356）は、通る。
-    assert scene_failed({key: value for key, value in SCENE.items() if key != "stale"}) == ["back_live"]
-    assert scene_failed({**SCENE, "stale": 1356}) == [] and scene_failed({**SCENE, "stale": 0}) == []
+def test_run_tool_result_without_the_left_back_buffer_fails_the_live_check():
+    # 残っていた裏画面を見ていない結果（stale か stale_ticks が無い）。見ずに通さない。
+    for name in ("stale", "stale_ticks"):
+        assert scene_failed({key: value for key, value in SCENE.items() if key != name}) == ["back_live"]
+
+
+def test_run_tool_the_left_back_buffer_may_be_two_updates_old_in_the_fast_loop_and_a_little_older_in_real_time():
+    # 速い経路は、間引きの決まりから、多くて2回前。本番と同じ経路は、環境の抜けがあるので、道具の値まで。
+    high = BUDGETS["scene_stale_max_ticks"]
+    assert [scene_failed({**SCENE, "stale_ticks": ticks}) for ticks in (0, 1, 2, 3, high)] == [[], [], [], ["back_live"], ["back_live"]] and high > 3
+    assert [scene_failed({**SCENE, "stale_ticks": ticks}, driver="run") for ticks in (1, 3, high, high + 1)] == [[], [], [], ["back_live"]]
+
+
+def test_run_tool_the_paint_is_that_of_the_car_the_tool_asked_for():
+    silver = {**SCENE, "paints": {"red": 0, "yellow": 0, "silver": 2055, "blue": 0}}
+    assert scene_failed(silver, car_id="shirogane") == [] and scene_failed(silver) == ["car_paint"] and scene_failed(SCENE, car_id="shirogane") == ["car_paint"]
+    assert scene_failed(SCENE, car_id="no_such_car") == ["car_paint"]
 
 
 def test_run_tool_result_without_a_scene_fails_every_scene_check():
-    for data in ({}, {"scene": None}, {"scene": []}, {"back_ink": 4321}):  # 古い形の結果（back_ink が、結果の頭にある）も
-        assert [name for name, (ok, _) in run_tool.scene_checks_of(data, BUDGETS).items() if not ok] == list(run_tool.scene_reference.SCENE_CHECKS)
+    for data in ({}, {"scene": None}, {"scene": []}, {"back_ink": 4321}):  # 世界の無い画面で終わった回（null）と、古い形の結果（back_ink が、結果の頭にある）
+        assert [name for name, (ok, _) in run_tool.scene_checks_of(data, BUDGETS, "kazane", "flip").items() if not ok] == list(run_tool.scene_reference.SCENE_CHECKS)
 
 
 def test_run_tool_palette_of_a_pack_run_is_read_with_the_pack_overlaid():
@@ -267,6 +279,22 @@ def test_run_tool_scenario_is_not_mixed_with_values_given_by_hand(run_main, caps
     with pytest.raises(SystemExit) as stopped:
         run_main("--scenario", "drive_900", *words)
     assert stopped.value.code == 2 and f"cannot be used with {words[0]}" in capsys.readouterr().err
+
+
+# --- タイトルから始める回（--app-default） ---
+@pytest.mark.parametrize("words", [(), ("--realtime",), ("--pack", "extreme")])
+def test_run_tool_app_default_plays_the_menu_script_and_passes_no_start(run_main, words):
+    with pytest.raises(AppStarted) as started:
+        run_main("--app-default", *words)
+    env = started.value.args[0]
+    assert env["CP_SMOKE_SCRIPT"] == str(run_tool.input_reference.MENU_SCRIPT) and "CP_SMOKE_START" not in env
+
+
+@pytest.mark.parametrize("words", [("--script", "tools/input_script_smoke.json"), ("--no-script",), ("--car", "kazane"), ("--track", "akane_short")])
+def test_run_tool_app_default_is_not_mixed_with_a_script_or_a_start_given_by_hand(run_main, capsys, words):
+    with pytest.raises(SystemExit) as stopped:
+        run_main("--app-default", *words)
+    assert stopped.value.code == 2 and f"cannot be used with {'--script' if 'script' in words[0] else '--car'}" in capsys.readouterr().err
 
 
 def test_run_tool_scenario_that_does_not_exist_is_incomplete(run_main, capsys):

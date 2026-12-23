@@ -13,14 +13,19 @@ z の反転と、頂点の順の入れ替えを書くのは、to_cube() の1か�
 の CarLook）で受ける。車体の変換（揺れ。body_transform）と、車輪の変換（位置、舵、回転。wheel_transform）は、どちらも、車の根の変換の下。
 
 場面（Scene）のノード：
-  根 ─ 地面 / 塊ごとに2つのノード（近い版、遠い版） / 景観物ごとに1つのノード / 車の根（車の姿勢）─ 影、車体、車輪4つ、印（検証の口があるときだけ） / 柱（検証の口があるときだけ）
+  根 ─ 地面 / 塊ごとに2つのノード（近い版、遠い版） / 景観物ごとに1つのノード / 柱（検証の口があるときだけ） /
+       車ごとに、車の根（車の姿勢）─ 影、車体、車輪4つ、印（検証の口があるときだけ）
 ノードは、足した順に描かれる。影は、もう描いてある面の色を塗り替える（貼る絵。decal）ので、コースの後、車体と車輪の前に置く。
+車は、いつも1台だけを見せる。見せる車を替えるのは Scene.set_car(車の id)。車1台ぶんの物（SceneCar。車の根、形、半幅、車の色見本の絵、影、車体、車輪、印）は、
+初めて見せるときに作って、覚えておく（多くて、表 cars の台数）。前の車は、根を隠すだけ（ノードを外さない。作り直さない）。車の値は、いつも、いまの1台
+（Scene.car）から引く（ばらばらの属性に写すと、前の車の絵へ尾灯を塗る誤りが、絵にしか出ない）。
 描く口は、1つ（Scene.draw）。ふだんの実描画も、判定用の実描画の4枚も、巡回の3Dの絵も、ここで描く。
   背景を写す（描くものに無ければ、黒で消す）→ カメラと車を置く → 見えない塊と景観物と、描かないものを隠す → 根の draw を1回（背景を消さない設定）
+走行の絵が無い画面（メニュー）の、裏画面を黒で消すのも、ここ（Scene.clear）。呼ぶ側は、消す色を持たない。
 視点は、名で受ける（cp_core/camera.py の VIEWS。後方追従と、バンパー）。描く口と判定に、既定の視点は無い（渡し忘れを、黙って後方追従にしない）。
 視点ごとに、カメラの値、ふだん描くもの（VIEW_LAYERS。バンパーでは、車を描かない）、背景の絵（画角で、1周の幅が違う）を、組むときに作る（View）。
 後方追従では、カメラと車の間に来た景観物を隠す（壁ぎわで大きく横を向くと、カメラが壁の外へ出て、看板や柱が、車を隠すため）。
-深度の記録は、draw の呼び出しごとに消える。3Dは、1回の呼び出しで描く。2D（仮の表示）は、呼ぶ側が、この後に重ねる。
+深度の記録は、draw の呼び出しごとに消える。3Dは、1回の呼び出しで描く。2Dの画面は、呼ぶ側が、この後に重ねる。
 色は、256×256の1枚の色見本の絵（32色の矩形）を、三角形ごとに、矩形の中の1点をUVで指して出す。部品の中は、1色（模様は入れない）。
 絵を貼るのは、景観物（看板の数字と、木）と、車輪の外を向く面だけ。景観物の絵は、色見本の絵の空きに描く（PICTURES）。
 車の色は、別の絵（車の色見本の絵。32×32。車ごとに1枚。make_skin）から出す。面の名ごとの矩形と、車輪の面の絵を持つ。尾灯の矩形は、描くたびに、
@@ -31,11 +36,11 @@ z の反転と、頂点の順の入れ替えを書くのは、to_cube() の1か�
 裏画面とは別の絵へ、同じ描く口で4枚描いて、画素を数える（結果の形は tools/scene_reference.py の頭の注）。
   1枚目  背景と地面。空の役割の色の画素の数
   2枚目  1枚目＋コース（景観物も）。1枚目との、違う画素の数（コースの画素）
-  3枚目  その視点で、ふだん描くもの（後方追従なら、2枚目＋車。バンパーなら、2枚目と同じ）。2枚目との、違う画素の数（車の画素）。
+  3枚目  その視点で、ふだん描くもの（後方追従なら、2枚目＋車。バンパーなら、2枚目と同じ）。2枚目との、違う画素の数（車の画素）と、
+         その中の、車体の色（表 cars の車の paint）ごとの画素の数（選んだ車が、本当に描かれているかを見るため）。
          呼ぶ側が渡した絵（ふだんの実描画の絵）との、違う画素を、2Dの描画命令の矩形の内と外に分ける
   4枚目  柱と印だけ。色ごとの画素の数と、重心の x
 返す値には、受けた視点の名も入れる（合うかを決めるのは、道具の側）。
-呼ぶ側が、描き直す前の絵（アプリは、周期の中の実描画が描いた裏画面）も渡せば、描き直した後の絵との、違う画素の数も返す。
 柱と印（陰影を切った、片面の板）は、build(probes=True) のときだけ作る。ふつうの起動では、柱も、印も、判定用の絵も、作らない。
 判定の後は、柱と印を隠し、コースと車を、見える状態に戻す（途中で例外が出ても戻す）。
 画素は、絵の data_ptr() でまとめて読む（1画素1バイト、左上から行ごと）。
@@ -43,6 +48,7 @@ z の反転と、頂点の順の入れ替えを書くのは、to_cube() の1か�
 """
 import zlib
 from dataclasses import dataclass
+from itertools import compress
 from math import degrees, pi, sin
 
 from cp_core import camera, car_shape, mesh, palette, scenery
@@ -395,6 +401,11 @@ def count_diff(first: bytes, second: bytes) -> int:
     return len(mixed) - mixed.count(0)
 
 
+def changed_pixels(first: bytes, second: bytes) -> bytes:
+    """2枚の絵の、色が違う画素の、2枚目の色だけを、順に並べたもの。"""
+    return bytes(compress(second, _difference(first, second)))
+
+
 def split_diff(first: bytes, second: bytes, width: int, rects) -> tuple:
     """2枚の絵の、色が違う画素を、矩形の内と外に分けて数える。返すのは (内の数, 外の数)。
 
@@ -440,15 +451,38 @@ class View:
     backdrop: object  # 背景の絵（pyxel.Image）。幅は、この視点の画角での、向きの1周ぶん
 
 
+@dataclass(frozen=True)
+class SceneCar:
+    """場面が持つ、車1台ぶんの物。作るのは Scene._build_car()。車ごとに1度だけ作る。"""
+
+    car_id: str  # 車の id
+    shape: car_shape.CarShape  # 車の形。見た目の値（car_look_of）も、これから作る
+    half_width: float  # 車の半幅（m）。車を隠す景観物を決めるため
+    root: object  # 車の根のノード（車の姿勢）。見せない車は、ここを隠す（子も、描かれない）
+    skin: object  # 車の色見本の絵（pyxel.Image）。描くたびに、尾灯を塗る
+    shadow: object  # 影のノード
+    body: object  # 車体のノード
+    wheels: tuple  # 車輪の (ノード, 中心の位置, 前輪か)
+    marks: object  # 判定用の印のノード。検証の口が無ければ None
+
+    @property
+    def nodes(self) -> tuple:
+        """ふだん描くノード（影、車体、車輪）。"""
+        return (self.shadow, self.body, *(node for node, _, _ in self.wheels))
+
+
 class Scene:
     """3Dの場面。作るのは main()。Pyxelの物は、build() で作る（pyxel.init の後に呼ぶ）。"""
 
     def __init__(self, pyxel, data, car_id: str, track_id: str) -> None:
+        """car_id は、始めに見せる車。後から替えるのは set_car()。"""
         self.pyxel = pyxel  # Pyxel（のモジュール）。3Dの口は pyxel.cube
-        self.data = data  # 読み込んだ定義（cp_core.datadefs の GameData）。引くのは、build() の中で1度だけ
-        self.car_id, self.track_id = car_id, track_id
+        self.data = data  # 読み込んだ定義（cp_core.datadefs の GameData）。引くのは、build() の中と、車を初めて見せるときだけ
+        self.first_car_id, self.track_id = car_id, track_id
+        self.cars = {}  # 車の id → 作った車（SceneCar）
+        self.car = None  # いま見せている車（SceneCar）
         self.built = False
-        self.probes = False  # 判定用の柱と印を、作ったか
+        self.probes = False  # 判定用の柱と印を、作るか
         self.stats = {}  # 場面を組んだときの数（三角形の数、塊の数）と、直近に描いた数、描いた三角形の最大。見た目と検証のためのもの。世界へは渡さない
 
     # --- 組む ---
@@ -457,17 +491,17 @@ class Scene:
 
         probes が True のとき（検証の口があるとき）だけ、判定用の柱と印と、判定用の絵を作る。
         clock は、実時間（秒）を返す関数（呼ぶ側が渡す。ここでは、時計を読まない）。あれば、メッシュ用の数値を作る時間と、
-        場面を組む時間（ms）を、stats に入れる（報告のための値）。
+        場面を組む時間と、直近に作った車1台ぶんの時間（ms）を、stats に入れる（報告のための値）。
         """
         if self.built:
             raise RuntimeError("the scene is already built")
         pyxel, cube, data = self.pyxel, self.pyxel.cube, self.data
+        self.probes, self.clock = probes, clock
         started_s = clock() if clock is not None else 0.0
         self.palette = palette.palette_from_entry(data.entry("palettes", palette.EVENING))
-        course, car = data.entry("tracks", self.track_id), data.entry("cars", self.car_id)
+        course = data.entry("tracks", self.track_id)
         self.track = build_track(course)  # 世界と同じ表（同じ中身の項目からは、同じ表が返る）
-        self.shape = car_shape.build_car_shape(car)  # 車の形。見た目の値（car_look_of）も、これから作る
-        self.car_half_width = float(car["body"]["half_width_m"])  # 車の半幅（m）。車を隠す景観物を決めるため
+        self.paints = tuple(dict.fromkeys(data.entry("cars", ident)["shape"]["paint"] for ident in data.ids("cars")))  # 判定で数える、車体の色の役割
         self.shading = apply_palette(pyxel, self.palette)
         self.swatches = make_swatches(pyxel)
         self.views = {name: self._build_view(name) for name in VIEW_LAYERS}  # 視点の名 → 視点1つぶんの物
@@ -491,15 +525,15 @@ class Scene:
             for chunk in chunks
         ]
         self.scenery = [(item, self._add_scenery(item)) for item in items]
-        self._build_car(self.shape)
         self.stats = {
             "chunks": len(chunks), "track_triangles": sum(chunk.triangle_count for chunk in chunks),
             "far_triangles": sum(chunk.far_triangle_count for chunk in chunks),
             "scenery": len(items), "scenery_triangles": sum(item.triangle_count for item in items),
-            "ground_triangles": ground.triangle_count, "car_triangles": self.shape.triangle_count,
+            "ground_triangles": ground.triangle_count,
         }
         if probes:
             self._build_probes()
+        self.set_car(self.first_car_id)  # 車の根は、コースと景観物の後（影が、もう描いてある面を塗り替えるため）
         if clock is not None:
             self.stats["mesh_ms"], self.stats["build_ms"] = round(mesh_s * 1000.0, 3), round((clock() - started_s) * 1000.0, 3)
         self.built = True
@@ -520,24 +554,44 @@ class Scene:
         parent.add_child(node)
         return node
 
-    def _build_car(self, shape: car_shape.CarShape) -> None:
-        """車のノード（模型の座標の形）。車の根（車の姿勢）の下に、影、車体、車輪4つ。車輪は、車体の子にしない（揺れで、浮かない）。
+    def set_car(self, car_id: str) -> None:
+        """見せる車を、car_id の車に替える。build() の後に呼ぶ。初めての車だけ、作る。いま見せている車なら、何も変わらない。無い id は KeyError。
+
+        作った車は、覚えておく。見せない車は、根を隠すだけにする（ノードを外さない。作り直さない）。
+        """
+        if car_id not in self.cars:
+            started_s = self.clock() if self.clock is not None else 0.0
+            self.cars[car_id] = self._build_car(car_id)
+            if self.clock is not None:
+                self.stats["car_ms"] = round((self.clock() - started_s) * 1000.0, 3)
+        self.car = self.cars[car_id]
+        for car in self.cars.values():
+            car.root.visible = car is self.car
+        self.stats["car_triangles"] = self.car.shape.triangle_count
+
+    def _build_car(self, car_id: str) -> SceneCar:
+        """車1台ぶんの物を作って、場面に足す（模型の座標の形）。車の根（車の姿勢）の下に、影、車体、車輪4つ。車輪は、車体の子にしない（揺れで、浮かない）。
 
         影は、最初の子にする（コースの後、車体と車輪の前に描かれる）。後ろに置くと、車輪と裾の下の方にも、影の網目が付く。
+        印（検証の口があるときだけ）は、最後の子。
         """
-        cube = self.pyxel.cube
-        self.skin = make_skin(self.pyxel, shape.paint)
-        self.car_root = cube.Node()
-        self.root.add_child(self.car_root)
-        self.shadow = _shadow_node(cube)
-        self.car_root.add_child(self.shadow)
-        self.car_body = self._add(self.car_root, model_primitive(cube, shape.body, _skin_uvs), BODY_NAME, self.skin)
+        cube, entry = self.pyxel.cube, self.data.entry("cars", car_id)
+        shape = car_shape.build_car_shape(entry)
+        skin = make_skin(self.pyxel, shape.paint)
+        root, shadow, marks = cube.Node(), _shadow_node(cube), None
+        root.add_child(shadow)
+        body = self._add(root, model_primitive(cube, shape.body, _skin_uvs), BODY_NAME, skin)
         wheel = model_primitive(cube, shape.wheel, _skin_uvs)  # 1つの形を、4輪で共有する
-        self.wheels = [
-            (self._add(self.car_root, wheel, WHEEL_NAME, self.skin), center, name.startswith("front"))
-            for name, center in zip(WHEELS, shape.wheel_centers, strict=True)
-        ]
-        self.car_nodes = [self.shadow, self.car_body, *(node for node, _, _ in self.wheels)]
+        wheels = tuple(
+            (self._add(root, wheel, WHEEL_NAME, skin), center, name.startswith("front")) for name, center in zip(WHEELS, shape.wheel_centers, strict=True)
+        )
+        if self.probes:
+            marks = self.plain_node(self.swatches)
+            marks.primitives = [model_primitive(cube, car_shape.mark_parts())]
+            marks.visible = False
+            root.add_child(marks)
+        self.root.add_child(root)
+        return SceneCar(car_id, shape, float(entry["body"]["half_width_m"]), root, skin, shadow, body, wheels, marks)
 
     def _add_scenery(self, item: scenery.Item):
         """景観物1つのノードを作って、根の下に置く。ゲートは、ふつうの形（陰影あり）。看板は、数字が読めるように、木は、向きで色が変わらないように、
@@ -556,17 +610,14 @@ class Scene:
         return node
 
     def _build_probes(self) -> None:
-        """判定用の柱と印と、判定用の絵を作る。検証の口があるときにだけ呼ぶ（ふつうの起動では、作らない）。"""
-        cube, probe_node = self.pyxel.cube, self.plain_node
-        # 印は、模型の座標。車の根の変換の下に置く。柱は、ロジックの座標。根の下に置き、形は、描くたびに、車の姿勢から作り直す。
-        self.marks = probe_node(self.swatches)
-        self.marks.primitives = [model_primitive(cube, car_shape.mark_parts())]
-        self.car_root.add_child(self.marks)
-        self.pillars = probe_node(self.swatches)
+        """判定用の柱と、判定用の絵を作る。検証の口があるときにだけ呼ぶ（ふつうの起動では、作らない）。
+
+        柱は、ロジックの座標。根の下に置き、形は、描くたびに、車の姿勢から作り直す。印は、模型の座標で、車ごとに、車の根の変換の下に置く（_build_car()）。
+        """
+        self.pillars = self.plain_node(self.swatches)
         self.root.add_child(self.pillars)
-        self.marks.visible = self.pillars.visible = False
+        self.pillars.visible = False
         self.scratch = self.pyxel.Image(SCREEN_W, SCREEN_H)  # 判定用の絵。裏画面とは別の、同じ大きさの絵
-        self.probes = True
 
     # --- 描く ---
     def pose(self, view: str, car: camera.CarPose) -> camera.CameraPose:
@@ -575,7 +626,7 @@ class Scene:
 
     def _hides_car(self, item: scenery.Item, view: str, pose: camera.CameraPose, car: camera.CarPose) -> bool:
         """景観物 item が、後方追従のカメラと車の間に来て、車を隠すか。道の上をまたぐ物（ゲートの梁）は、いつも偽。バンパーでは、車を描かないので、いつも偽。"""
-        return view == camera.CHASE and not item.over_road and camera.blocks_car(pose, car, *item.center, item.radius, self.car_half_width)
+        return view == camera.CHASE and not item.over_road and camera.blocks_car(pose, car, *item.center, item.radius, self.car.half_width)
 
     def show(self, layers, view: str, pose: camera.CameraPose, car: camera.CarPose) -> None:
         """描くもの（layers）だけを、見える状態にする。塊は、カメラから見えないものも隠し、見えるものは、距離で、近い版か遠い版の1つだけを見せる。
@@ -599,22 +650,22 @@ class Scene:
                 shown += 1
                 near_shown += near
                 drawn += chunk.triangle_count if near else chunk.far_triangle_count
-        for node in self.car_nodes:
+        for node in self.car.nodes:
             node.visible = CAR in layers
         if CAR in layers:
-            drawn += self.stats["car_triangles"]
+            drawn += self.car.shape.triangle_count
         if self.probes:
-            self.marks.visible = self.pillars.visible = PROBES in layers
+            self.car.marks.visible = self.pillars.visible = PROBES in layers
         self.stats["chunks_drawn"], self.stats["chunks_near"], self.stats["scenery_drawn"] = shown, near_shown, scenery_shown
         self.stats["triangles_drawn"] = drawn
         self.stats["triangles_max"] = max(drawn, self.stats.get("triangles_max", 0))  # 組んでから、いちばん多く描いた数（道具 run が、線と照らす）
 
     def _dress_car(self, look: car_shape.CarLook) -> None:
-        """車の見た目（尾灯、車体の揺れ、車輪の舵と回転）を、ノードと、車の色見本の絵へ写す。毎回、look だけで決める（前の値を持たない）。"""
-        cube = self.pyxel.cube
-        paint_face(self.skin, car_shape.TAIL, car_shape.TAIL_ON_ROLE if look.brake else car_shape.TAIL_OFF_ROLE)
-        self.car_body.transform = body_transform(cube, look, self.shape.wheel_radius)
-        for node, center, front in self.wheels:
+        """車の見た目（尾灯、車体の揺れ、車輪の舵と回転）を、いま見せている車の、ノードと、色見本の絵へ写す。毎回、look だけで決める（前の値を持たない）。"""
+        cube, shown = self.pyxel.cube, self.car
+        paint_face(shown.skin, car_shape.TAIL, car_shape.TAIL_ON_ROLE if look.brake else car_shape.TAIL_OFF_ROLE)
+        shown.body.transform = body_transform(cube, look, shown.shape.wheel_radius)
+        for node, center, front in shown.wheels:
             node.transform = wheel_transform(cube, look, center, front)
 
     def draw(self, target, view: str, car: camera.CarPose, look: car_shape.CarLook, layers=None) -> None:
@@ -640,10 +691,14 @@ class Scene:
         (eye, aim), _ = to_cube((pose.eye, pose.target))
         self.camera.transform = cube.Mat4.look_at(cube.Vec3(*eye), cube.Vec3(*aim))
         self.camera.fov, self.camera.near, self.camera.far = pose.fov_deg, pose.near, pose.far
-        self.car_root.transform = car_transform(cube, car)
+        self.car.root.transform = car_transform(cube, car)
         self._dress_car(look)
         self.show(layers, view, pose, car)
         self.root.draw(0, 0, SCREEN_W, SCREEN_H, target)
+
+    def clear(self, target) -> None:
+        """3Dの絵が無い画面（世界の無い、メニュー）の、描き先を黒で消す。"""
+        target.cls(CLEAR_COL)
 
     def _blit_backdrop(self, target, backdrop, pose: camera.CameraPose) -> None:
         """背景の絵 backdrop（その視点の画角で作ったもの）を写す。地平線より下は、遠い地面の色。背景の絵より上は、空のいちばん上の色。
@@ -660,14 +715,12 @@ class Scene:
             target.blt(left, top, backdrop, 0, 0, period, rows)
 
     # --- 判定用の実描画 ---
-    def judge(self, shown: bytes, rects, view: str, car: camera.CarPose, look: car_shape.CarLook, before=None) -> dict:
+    def judge(self, shown: bytes, rects, view: str, car: camera.CarPose, look: car_shape.CarLook) -> dict:
         """判定用の実描画。返すのは、結果の scene（形は tools/scene_reference.py の頭の注。値は、視点の名のほかは、整数と、整数の並び）。
 
         shown は、ふだんの実描画と同じ道で、同じ視点と車の姿勢と見た目で描いた絵の画素（read_pixels の形。アプリは、3Dと2Dを描いた裏画面）。
         rects は、その絵に重ねた、2Dの描画命令の矩形の並び（重ねていなければ、空）。view は、視点の名（結果の view に、そのまま入れる）。
-        before は、描き直す前の、同じ絵の画素（アプリは、周期の中の実描画が描いた裏画面）。渡せば、shown との違う画素の数を、
-        結果の stale に入れる（渡さなければ、鍵を入れない。巡回の3Dの絵には、周期の中の実描画が無い）。
-        判定の後は、柱と印を隠し、コースと車を、見える状態に戻す（途中で例外が出ても戻す）。
+        車は、いま見せている1台（set_car()）。判定の後は、柱と印を隠し、コースと車を、見える状態に戻す（途中で例外が出ても戻す）。
         """
         if not self.probes:
             raise RuntimeError("the probes were not built (they exist only when a verification switch is on)")
@@ -686,15 +739,15 @@ class Scene:
         for name, role in roles.items():
             pixels, x10 = color_centroid(fourth, SCREEN_W, palette.number(role))
             probes[name] = {"pixels": pixels, "x10": x10}
-        stale = {} if before is None else {"stale": count_diff(before, shown)}
+        car_pixels = changed_pixels(second, third)
         return {
             "view": view,
             "sky": sum(first.count(col) for col in palette.SKY),
             "track": count_diff(first, second),
-            "car": count_diff(second, third),
+            "car": len(car_pixels),
+            "paints": {paint: car_pixels.count(palette.number(paint)) for paint in self.paints},
             "ink_inside": inside,
             "ink_outside": outside,
-            **stale,
             "probes": probes,
             "palette": [int(color) for color in self.pyxel.colors],
             "digest": zlib.crc32(third),

@@ -24,11 +24,12 @@ paths:
 - 左の車輪は、半回転させて置く（外を向く面は、形では +Z だけ）。回転の符号は、左だけ逆になる。
 - 揺れは、車体のノードにだけ、車軸の高さを中心に掛ける。車輪、影、印には掛けない。車輪を、車体の子にしない。
 - 影は、車の根の最初の子（コースの後、車体と車輪の前に描く）。貼る絵は、もう描いてある面を塗り替えるので、後に描くと、車輪と裾に、網目が付く。
+- 見せる車は `Scene.set_car(id)` で替える。車1台ぶん（根、形、色見本の絵、影、車体、車輪、印）は `SceneCar` にまとめ、初めての車だけを作り、覚えておく。見せない車は、根を隠すだけ（ノードを外さない）。描く口も判定も、`Scene.car` から引く（ばらばらの属性に戻すと、前の車の絵へ尾灯を塗る。道具では見えない）。
 - 動かすのは、`from_mesh()` が返したノードの `transform` だけ。`Mesh` へ渡す変換は、いつも動かない変換にする（両方に書くと、二重に掛かる）。
 
 ## 値を読む口
 
-- 形：`build_car_shape()` → `CarShape`（`body`、`wheel`、`wheel_centers`、`wheel_radius`、`sway`、`paint`、三角形の数）。場面では `Scene.shape`
+- 形：`build_car_shape()` → `CarShape`（`body`、`wheel`、`wheel_centers`、`wheel_radius`、`sway`、`paint`、三角形の数）。場面では `Scene.car.shape`（いま見せている車）
 - 見た目：`car_look_of(世界, 車の形)`。止まった車：`REST`。巡回の見本の見た目：`cp_app/tour.py` の `SCENE_LOOKS`
 - 面の名と色：`FACES`、`FACE_ROLES`。面の割り当て：`SEGMENT_FACES`。車輪の面の絵：`WHEEL_DOTS`
 - 描く側：`make_skin()`、`_skin_uvs()`、`body_transform()`、`wheel_transform()`、`Scene._dress_car()`

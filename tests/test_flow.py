@@ -2,7 +2,8 @@
 
 Flow：タイトルから、選択、走行、ポーズ、リザルトまで、入力フレームだけで回す。画面の移り変わりの全部、1押しで2つ起きないこと、離すまで0、
 端で止まるカーソル、世界を進めるtickと進めないtick、出来事、視点、開始の指定。
-仮の表示：画面の名の一覧、表示用の値の型、世界から車の値を作る所、測った値を、表示の桁に収める所。ほかの画面の、表示用の値は tests/test_views.py。
+開発用の重ねる表示 debug の値（cp_core.views）：表示用の値の型、世界から車の値を作る所、測った値を、表示の桁に収める所。ほかの画面の、表示用の値は
+tests/test_views.py。
 既定の開始の指定（default_start）は tests/test_options.py。
 """
 import dataclasses
@@ -13,18 +14,22 @@ import pytest
 import input_reference
 import scripted
 from cp_app.input_pyxel import BRAKE_KEYS, BUTTON_KEYS, THROTTLE_KEYS
-from cp_core import camera, flow, race
-from cp_core.flow import PERF_FIELDS, PERF_NOT_MEASURED, SCREEN_NAMES, START_SCREEN, CarView, Flow, GearEvent, PerfView, PlaceholderView, car_view
+from cp_core import camera, flow, race, views
+from cp_core.flow import SCREEN_NAMES, Flow, GearEvent
 from cp_core.input_frame import BUTTONS, NEUTRAL, InputFrame
 from cp_core.profile import VIEWS, Settings
 from cp_core.storage import NOTICES
 from cp_core.vehicle import REVERSE
-from cp_core.views import PauseView, RaceView, ResultView, SelectView, TitleView
+from cp_core.views import (
+    PERF_FIELDS, PERF_NOT_MEASURED, CarView, DebugView, PauseView, PerfView, RaceView, ResultView, SelectView, TitleView, car_view,
+)
 
 CAR = CarView(speed_kmh=87, gear=3, rpm=5200, x_dm=1234, z_dm=-56, surface="asphalt", abs_active=False, tcs_active=True, counter=False)
 # 処理時間の値。更新1回が平均0.3 ms、最大1.2 ms。実描画1回が平均2.4 ms、最大4.1 ms。毎秒60回と30回。起動に1.2秒。PAGE は、測れていない。
 PERF = PerfView(3, 12, 24, 41, 600, 300, 12, None)
 GAS, BRAKE = InputFrame(throttle_digital=1), InputFrame(brake_digital=1)
+# キー Z（コントローラーの A）と X（B）を、押し続けているとき。ペダルのデジタル値と、メニューのボタンの、両方が立つ。
+Z_KEY, X_KEY = InputFrame(throttle_digital=1, held=frozenset({"confirm"})), InputFrame(brake_digital=1, held=frozenset({"back"}))
 DATA = input_reference.load_data()
 
 
@@ -84,7 +89,8 @@ def test_flow_starts_on_the_title_with_no_world():
     made = make()
     assert (made.screen, made.session, made.events, made.held_ticks, made.pedals) == ("title", None, (), 0, "trigger")
     assert made.view() == (("title", TitleView(cursor="time_attack", notice="")),)
-    assert flow.FLOW_SCREENS == ("title", "select", "race", "pause", "result") and not set(flow.FLOW_SCREENS) & set(SCREEN_NAMES)
+    assert flow.FLOW_SCREENS == ("title", "select", "race", "pause", "result")
+    assert SCREEN_NAMES == (*flow.FLOW_SCREENS, "debug")  # debug は、アプリが重ねる。Flow の画面ではない
 
 
 def test_flow_needs_the_settings_and_the_notice():
@@ -378,14 +384,19 @@ def sent(made: Flow, frame: InputFrame) -> InputFrame:
     return given[0]
 
 
+def stands(frame: InputFrame, **values) -> InputFrame:
+    """離すまで0が掛かって、世界へ渡るはずの入力フレーム（デジタル値だけが違う）。"""
+    return dataclasses.replace(frame, **values)
+
+
 @EVERY_ENTRY
 @pytest.mark.parametrize("name", ["throttle_digital", "brake_digital"])
 def test_flow_a_pedal_held_over_from_the_menu_does_nothing_until_it_is_let_go(entry, name):
-    frame = InputFrame(**{name: 1})
+    frame = {"throttle_digital": Z_KEY, "brake_digital": X_KEY}[name]
     made = entered(entry, frame)
     x, z = made.session.car.x, made.session.car.z
     for _ in range(90):  # 押し続けている間は、進まない（ブレーキなら、0.5秒たっても、後退に入らない）
-        assert sent(made, frame) == NEUTRAL
+        assert sent(made, frame) == stands(frame, **{name: 0})
     assert (made.session.car.x, made.session.car.z, made.session.car.gear) == (x, z, 1)
     made.step(NEUTRAL)
     for _ in range(90):  # 離して踏み直すと、効く
@@ -395,32 +406,54 @@ def test_flow_a_pedal_held_over_from_the_menu_does_nothing_until_it_is_let_go(en
 
 @EVERY_ENTRY
 def test_flow_each_pedal_is_let_go_on_its_own(entry):
-    both = InputFrame(throttle_digital=1, brake_digital=1)
+    both = InputFrame(throttle_digital=1, brake_digital=1, held=Z_KEY.held | X_KEY.held)
     made = entered(entry, both)
-    assert sent(made, both) == NEUTRAL
-    assert sent(made, GAS) == NEUTRAL  # ブレーキだけを離した。アクセルは、まだ
-    assert sent(made, both) == BRAKE  # ブレーキは、踏み直せば効く
-    assert sent(made, BRAKE) == BRAKE and sent(made, both) == both  # アクセルも、離した後は効く
+    assert sent(made, both) == stands(both, throttle_digital=0, brake_digital=0)
+    assert sent(made, Z_KEY) == stands(Z_KEY, throttle_digital=0)  # ブレーキだけを離した。アクセルは、まだ
+    assert sent(made, both) == stands(both, throttle_digital=0)  # ブレーキは、踏み直せば効く
+    assert sent(made, X_KEY) == X_KEY and sent(made, both) == both  # アクセルも、離した後は効く
+
+
+@EVERY_ENTRY
+@pytest.mark.parametrize("name", ["throttle_digital", "brake_digital"])
+def test_flow_a_pedal_is_let_go_when_either_the_value_or_the_menu_button_goes_up(entry, name):
+    # 離したとみなすのは、デジタル値が0になるか、重なっているメニューのボタンが上がるかの、どちらか。
+    frame, value_only = {"throttle_digital": (Z_KEY, GAS), "brake_digital": (X_KEY, BRAKE)}[name]
+    # デジタル値が1のまま下りない機器（ブラウザ版で直読みができず、戻りきらないトリガー）：ボタンが上がったtickから、効く。
+    made = entered(entry, frame)
+    assert sent(made, frame) == stands(frame, **{name: 0})
+    assert sent(made, value_only) is value_only and sent(made, frame) is frame
+    hold(made, value_only, 60)
+    assert made.session.car.speed > 1.0
+    # デジタル値だけが、先に下りる：その次に踏んだtickから、効く。もう一方のペダルのボタンは、数えない。
+    made = entered(entry, frame)
+    other = frozenset({"confirm", "back"}) - frame.held
+    for held in (frame.held, frame.held | other):
+        assert sent(made, stands(frame, held=held)) == stands(frame, held=held, **{name: 0})
+    button_only = InputFrame(held=frame.held)
+    assert sent(made, button_only) is button_only and sent(made, frame) is frame
 
 
 @EVERY_ENTRY
 def test_flow_an_analog_pedal_is_never_held_back(entry):
     # アナログ値（トリガー、右スティック）には、掛けない。戻りが0.12で止まるトリガーでも、入ってすぐ効き、Z も、踏み直せば効く。
-    rest = InputFrame(throttle_analog=0.12)
-    made = entered(entry, InputFrame(throttle_analog=0.12, throttle_digital=1))
-    assert sent(made, InputFrame(throttle_analog=0.12, throttle_digital=1)) == rest
-    assert sent(made, InputFrame(throttle_analog=0.9, brake_analog=0.4, throttle_digital=1)) == InputFrame(throttle_analog=0.9, brake_analog=0.4)
+    rest, pressed = InputFrame(throttle_analog=0.12), stands(Z_KEY, throttle_analog=0.12)
+    made = entered(entry, pressed)
+    assert sent(made, pressed) == stands(pressed, throttle_digital=0)
+    pulled = stands(Z_KEY, throttle_analog=0.9, brake_analog=0.4)
+    assert sent(made, pulled) == stands(pulled, throttle_digital=0)
     assert sent(made, rest) == rest
-    pressed = InputFrame(throttle_analog=0.12, throttle_digital=1)
     assert sent(made, pressed) is pressed  # 直す所が無ければ、受け取ったものを、そのまま渡す
     hold(made, pressed, 60)
     assert made.session.car.speed > 1.0
 
 
 def test_flow_holding_a_pedal_back_changes_nothing_else_and_never_the_frame_it_was_given():
-    frame = InputFrame(steer_analog=-0.4, steer_digital=1, throttle_analog=0.3, throttle_digital=1, brake_analog=0.2, brake_digital=1, held=frozenset({"confirm", "left"}))
+    frame = InputFrame(
+        steer_analog=-0.4, steer_digital=1, throttle_analog=0.3, throttle_digital=1, brake_analog=0.2, brake_digital=1, held=frozenset({"confirm", "back", "left"}),
+    )
     copy = dataclasses.replace(frame)
-    made = entered("select", GAS)
+    made = entered("select", Z_KEY)
     got = sent(made, frame)
     assert got == dataclasses.replace(frame, throttle_digital=0, brake_digital=0) and got is not frame and frame == copy
 
@@ -428,10 +461,10 @@ def test_flow_holding_a_pedal_back_changes_nothing_else_and_never_the_frame_it_w
 def test_flow_a_pedal_is_not_held_back_at_the_start_of_a_given_start():
     # 開始の指定で始めた回の、始まりには掛けない（運転役の走りと指紋を、動かさない）。ポーズから戻ったときは、掛ける。
     made = make(start=input_reference.tool_start())
-    assert sent(made, GAS) is GAS
+    assert sent(made, Z_KEY) is Z_KEY
     tap(made, "pause")
     made.step(pressing("confirm", throttle_digital=1))
-    assert sent(made, GAS) == NEUTRAL
+    assert sent(made, Z_KEY) == stands(Z_KEY, throttle_digital=0)
 
 
 # --- 世界を進めるtickと、進めないtick ---
@@ -601,10 +634,15 @@ def test_flow_view_lists_the_screens_from_the_bottom_up():
 def test_flow_a_race_from_a_given_start_is_the_same_as_the_world_stepped_directly(recipe):
     made = make(Settings(assist=False, transmission="MT", view="bumper"), start=recipe.start)  # 保存した設定は、走らせ方に混ざらない（視点だけ、設定から）
     assert (made.screen, made.viewpoint, made.session.tick) == ("race", "bumper", 0)
-    script = scripted.script_of(recipe)[1]
+    script, world = scripted.script_of(recipe)[1], input_reference.make_sim(start=recipe.start)
     for tick in range(recipe.ticks):
-        made.step(script.frame_at(tick))
-    assert made.held_ticks == 0 and made.session.summary() == input_reference.sim_summary(script, recipe.ticks, start=recipe.start)
+        # キー Z と X で踏んだ形にする（重なるメニューのボタンも立てる）。始まりに、離すまで0を掛けていれば、ここで違いが出る。
+        frame = script.frame_at(tick)
+        keys = [button for name, button in flow.PEDAL_BUTTONS.items() if getattr(frame, name)]
+        frame = dataclasses.replace(frame, held=frame.held.union(keys))
+        made.step(frame)
+        world.step(frame)
+    assert made.held_ticks == 0 and made.session.summary() == world.summary()
 
 
 def test_flow_the_pedals_of_the_adapter_follow_the_world():
@@ -627,27 +665,19 @@ def test_flow_works_with_the_longest_names_of_the_test_pack():
     assert made.session.car_id == "wide_test_car"
 
 
-# --- 仮の表示 ---
-def test_flow_the_placeholder_is_still_the_one_screen_the_app_draws():
-    assert SCREEN_NAMES == ("placeholder",) and START_SCREEN == "placeholder"
-
-
-def test_flow_placeholder_view_holds_tick_renders_the_input_frame_the_notice_the_car_and_the_measured_times():
+# --- 開発用の重ねる表示 debug の値 ---
+def test_flow_debug_view_holds_tick_renders_the_input_frame_the_car_and_the_measured_times():
     frame = InputFrame(steer_analog=0.5, held=frozenset({"up"}))
-    view = PlaceholderView(120, 60, frame, "SAVE DATA UNREADABLE. USING DEFAULTS", CAR, PERF)
-    assert (view.tick, view.renders, view.frame, view.notice, view.car) == (120, 60, frame, "SAVE DATA UNREADABLE. USING DEFAULTS", CAR)
-    assert view.perf == PERF
-    # 処理時間の値は、末尾（車の値の後ろ）。前の項目の並びは、変わらない。
-    assert [field.name for field in dataclasses.fields(PlaceholderView)] == ["tick", "renders", "frame", "notice", "car", "perf"]
-    assert PlaceholderView(0, 0, NEUTRAL, "", CAR, PERF).notice == ""  # 知らせが無ければ、空
+    view = DebugView(120, 60, frame, CAR, PERF)
+    assert (view.tick, view.renders, view.frame, view.car, view.perf) == (120, 60, frame, CAR, PERF)
+    # 知らせの1行は、持たない（タイトル、選択、リザルトが出す）。
+    assert [field.name for field in dataclasses.fields(DebugView)] == ["tick", "renders", "frame", "car", "perf"]
 
 
-def test_flow_placeholder_view_cannot_be_changed():
-    view = PlaceholderView(0, 0, NEUTRAL, "", CAR, PERF)
+def test_flow_debug_view_cannot_be_changed():
+    view = DebugView(0, 0, NEUTRAL, CAR, PERF)
     with pytest.raises(dataclasses.FrozenInstanceError):
         view.renders = 5
-    with pytest.raises(dataclasses.FrozenInstanceError):
-        view.notice = "CHANGED"
     with pytest.raises(dataclasses.FrozenInstanceError):
         view.car = CAR
     with pytest.raises(dataclasses.FrozenInstanceError):
@@ -658,65 +688,46 @@ def test_flow_placeholder_view_cannot_be_changed():
         view.perf.boot_s_x10 = 5
 
 
-def test_flow_placeholder_view_rejects_a_misspelt_field():
-    # 素の辞書だと、項目の打ち間違いは、描く時まで分からない。型なら、作る時に落ちる。
+def test_flow_debug_view_rejects_a_misspelt_field_and_a_missing_one():
+    # 素の辞書だと、項目の打ち間違いは、描く時まで分からない。型なら、作る時に落ちる。車の値と、処理時間の値を渡し忘れても、止まった車や、
+    # 測れていない値で、黙って描かない。
+    values = {"tick": 1, "renders": 2, "frame": NEUTRAL, "car": CAR, "perf": PERF}
+    assert DebugView(**values).renders == 2
     with pytest.raises(TypeError):
-        PlaceholderView(tick=1, render=2, frame=NEUTRAL, notice="", car=CAR, perf=PERF)
-    with pytest.raises(TypeError):
-        PlaceholderView(tick=1, renders=2, notice="", car=CAR, perf=PERF)
-
-
-def test_flow_placeholder_view_needs_the_notice_the_car_and_the_measured_times():
-    # 知らせの1行と、車の値と、処理時間の値は、省けない。アプリが渡し忘れたら、作る時に落ちる（空の知らせや、止まった車や、
-    # 測れていない値で、黙って描かない）。
-    with pytest.raises(TypeError):
-        PlaceholderView(1, 2, NEUTRAL, car=CAR, perf=PERF)
-    with pytest.raises(TypeError):
-        PlaceholderView(tick=1, renders=2, frame=NEUTRAL, car=CAR, perf=PERF)
-    with pytest.raises(TypeError):
-        PlaceholderView(1, 2, NEUTRAL, "", perf=PERF)
-    with pytest.raises(TypeError):
-        PlaceholderView(tick=1, renders=2, frame=NEUTRAL, notice="", perf=PERF)
-    with pytest.raises(TypeError):
-        PlaceholderView(1, 2, NEUTRAL, "", CAR)
-    with pytest.raises(TypeError):
-        PlaceholderView(tick=1, renders=2, frame=NEUTRAL, notice="", car=CAR)
-
-
-@pytest.mark.parametrize("notice", [None, 5, b"SAVE", ["SAVE"], True])
-def test_flow_placeholder_view_rejects_a_notice_that_is_not_text(notice):
-    with pytest.raises(TypeError):
-        PlaceholderView(0, 0, NEUTRAL, notice, CAR, PERF)
+        DebugView(**{("render" if name == "renders" else name): value for name, value in values.items()})
+    for name in values:
+        with pytest.raises(TypeError):
+            DebugView(**{key: value for key, value in values.items() if key != name})
 
 
 @pytest.mark.parametrize("tick, renders", [(1.0, 2), (1, 2.5), (True, 2), (1, False), ("1", 2), (None, 2)])
-def test_flow_placeholder_view_rejects_counts_that_are_not_integers(tick, renders):
+def test_flow_debug_view_rejects_counts_that_are_not_integers(tick, renders):
     with pytest.raises(TypeError):
-        PlaceholderView(tick, renders, NEUTRAL, "", CAR, PERF)
+        DebugView(tick, renders, NEUTRAL, CAR, PERF)
 
 
 @pytest.mark.parametrize("tick, renders", [(-1, 0), (0, -1)])
-def test_flow_placeholder_view_rejects_negative_counts(tick, renders):
+def test_flow_debug_view_rejects_negative_counts(tick, renders):
     with pytest.raises(ValueError):
-        PlaceholderView(tick, renders, NEUTRAL, "", CAR, PERF)
+        DebugView(tick, renders, NEUTRAL, CAR, PERF)
 
 
 @pytest.mark.parametrize("frame", [None, (0, 0, 0), {"steer_analog": 0.0}, "NEUTRAL"])
-def test_flow_placeholder_view_rejects_anything_but_an_input_frame(frame):
+def test_flow_debug_view_rejects_anything_but_an_input_frame(frame):
     with pytest.raises(TypeError):
-        PlaceholderView(0, 0, frame, "", CAR, PERF)
+        DebugView(0, 0, frame, CAR, PERF)
 
 
 @pytest.mark.parametrize("car", [None, (87, 3, 5200, 1234, -56, "asphalt"), dataclasses.asdict(CAR), "CAR"])
-def test_flow_placeholder_view_rejects_anything_but_a_car_view(car):
+def test_flow_debug_view_rejects_anything_but_a_car_view(car):
     with pytest.raises(TypeError):
-        PlaceholderView(0, 0, NEUTRAL, "", car, PERF)
+        DebugView(0, 0, NEUTRAL, car, PERF)
 
 
 @pytest.mark.parametrize("perf", [None, (3, 12, 24, 41, 600, 300, 12, None), dataclasses.asdict(PERF), "PERF"])
-def test_flow_placeholder_view_rejects_anything_but_a_perf_view(perf):
+def test_flow_debug_view_rejects_anything_but_a_perf_view(perf):
     with pytest.raises(TypeError):
-        PlaceholderView(0, 0, NEUTRAL, "", CAR, perf)
+        DebugView(0, 0, NEUTRAL, CAR, perf)
 
 
 # --- 処理時間の値（表示用の値の一部） ---
@@ -759,7 +770,7 @@ def test_flow_car_view_holds_integers_the_surface_name_and_the_three_marks_only(
     assert dataclasses.astuple(CAR) == (87, 3, 5200, 1234, -56, "asphalt", False, True, False)
     assert [type(value) for value in dataclasses.astuple(CAR)] == [int] * 5 + [str] + [bool] * 3
     assert dataclasses.replace(CAR, speed_kmh=0, gear=REVERSE, x_dm=0).gear == -1  # 後退のギアは −1。位置は、負も、0もある
-    assert (flow.KMH_PER_M_S, flow.DM_PER_M) == (3.6, 10)
+    assert (views.KMH_PER_M_S, views.DM_PER_M) == (3.6, 10)
 
 
 @pytest.mark.parametrize("change", [
@@ -846,7 +857,7 @@ def test_flow_car_view_can_be_made_on_every_tick_of_the_wall_script_in_reverse_o
     (59.96, 3, 600), (999.9, 3, 9999), (123.45, 1, 99),
 ])
 def test_flow_capped_tenths_rounds_a_measured_value_to_tenths(value, digits, want):
-    got = flow.capped_tenths(value, digits)
+    got = views.capped_tenths(value, digits)
     assert got == want and type(got) is int
 
 
@@ -855,21 +866,21 @@ def test_flow_capped_tenths_rounds_a_measured_value_to_tenths(value, digits, wan
 ])
 def test_flow_capped_tenths_stops_at_the_widest_value_the_digits_can_show(value, digits, want):
     # 表示の桁を超えた値は、桁いっぱいの値にする。例外にしない（ふつうの起動の、更新か実描画の中で呼ぶ）。
-    got = flow.capped_tenths(value, digits)
+    got = views.capped_tenths(value, digits)
     assert got == want and type(got) is int
 
 
 def test_flow_capped_tenths_keeps_not_measured_apart_from_zero():
-    assert flow.capped_tenths(None, 2) is None  # 測れていない
-    assert flow.capped_tenths(float("nan"), 2) is None  # 数にならなかった値も、測れていない扱い
-    assert flow.capped_tenths(0.0, 2) == 0 and flow.capped_tenths(0, 3) == 0
-    assert flow.capped_tenths(-0.5, 2) == 0 and flow.capped_tenths(float("-inf"), 2) == 0  # 負の値は、0
+    assert views.capped_tenths(None, 2) is None  # 測れていない
+    assert views.capped_tenths(float("nan"), 2) is None  # 数にならなかった値も、測れていない扱い
+    assert views.capped_tenths(0.0, 2) == 0 and views.capped_tenths(0, 3) == 0
+    assert views.capped_tenths(-0.5, 2) == 0 and views.capped_tenths(float("-inf"), 2) == 0  # 負の値は、0
 
 
 def test_flow_capped_tenths_rejects_what_is_not_a_number_and_a_width_below_one():
     for value in ("1.5", True, [1.5], b"1"):
         with pytest.raises(TypeError):
-            flow.capped_tenths(value, 2)
+            views.capped_tenths(value, 2)
     for digits in (0, -1, 2.0, True, None, "2"):
         with pytest.raises(ValueError):
-            flow.capped_tenths(1.5, digits)
+            views.capped_tenths(1.5, digits)
