@@ -163,12 +163,10 @@ Pyxel 3.0の3D機能（Pyxel Cube）で作る、初代PS時代風ローポリゴ
 | 作業記録 | `docs/worklog.md`（頭の状態の表から読む） |
 | 開発計画 | `docs/plan.md` |
 | 実装設計 | `docs/design/overview.md`。段ごとの設計は `docs/design/` に足す |
-| 正本（企画書） | `docs/canon/planning.md` |
-| 改訂案 | `docs/proposals/` |
+| 正本（企画書）と、改訂案 | `docs/canon/planning.md`、`docs/proposals/` |
 | 常設の方針 | `docs/standing-policy.md` |
 | 言葉の表 | `docs/glossary.md` |
 | docsの目次 | `docs/index.md` |
-| 初日のチェックリスト | `docs/day1-checklist.md` |
 | 進捗レポート | `docs/reports/` |
 
 ## 規則ファイルの目次
