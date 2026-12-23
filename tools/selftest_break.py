@@ -12,7 +12,7 @@
 壊さない件（control）は0で通ること。何でも落とす道具になっていないことの確かめ。
 終了コード：0＝全件が期待どおり、1＝期待と違う件がある、2＝壊す所が見つからず回せない件がある・件が0。
 --plant-only は、道具を回さない。複製を1つだけ作り、全部の件の壊し方を順に当てて、1件ごとに、触った所を元へ戻す。当たらない件は、
-全部並べて2（コードを直して、壊す所の文字が古くなったことを、全件（約20分）を回す前に見つけるため）。
+全部並べて2（コードを直して、壊す所の文字が古くなったことを、全件（約1時間）を回す前に見つけるため）。
 期待の語の中の件数（steps=、scenarios=、checks=、commands=）は、数字を直に書かず、道具の側の数から組み立てる（下の「件数」）。
 道具か検査の決まりに触れた区切りと、段の仕上げで回す。新しい検査を足したら、ここに壊す件を足す。
 """
@@ -27,6 +27,7 @@ import sys
 import tempfile
 import time
 import zlib
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -207,14 +208,17 @@ def stale_tour_result() -> str:
     return json.dumps({"shots": shots, "scenes": scenes, "margin": 16, "scale": 2, "wall_s": 0.1}) + "\n"
 
 
-def command_kinds() -> dict:
-    """全部の画面 × 変種の、描画命令の数を、種類ごとに数えたもの（実行の側を壊した件の、問題の数）。"""
+def command_kinds() -> Counter:
+    """全部の画面 × 変種の、描画命令の数を、種類ごとに数えたもの（実行の側を壊した件の、問題の数）。
+
+    1つも無い種類は0。種類を1つ捨てる壊し方をした複製でも、このファイルは読み込まれる（テスト `test_selftest_tool.py`）。引いて例外になると、
+    その件は、狙ったテストでなく、読み込みの失敗で落ちる。
+    """
     screens, variants, build, canvas_type, _ = screen_check.load_ui()
-    counts = {}
+    counts = Counter()
     for screen, variant in screen_check.plan(screens, variants):
         canvas, _ = screen_check.build_canvas(screens, build, canvas_type, screen, variant)
-        for command in canvas.commands if canvas is not None else ():
-            counts[command.kind] = counts.get(command.kind, 0) + 1
+        counts.update(command.kind for command in (canvas.commands if canvas is not None else ()))
     return counts
 
 
@@ -1161,21 +1165,23 @@ CASES = [
         tool("test", "-k", "test_tool and one_bad_group"), {1}, "reason=failed",
     ),
     ("test_tool_takes_a_group_without_a_report_as_passed", [rep(TEST_TOOL_PY, "silent = [group for group in groups if group.counts is None]", "silent = []")], tool("test", "-k", "test_tool and one_bad_group"), {1}, "reason=failed"),
-    ("test_gate_default_drops_the_time_rule", [rep(GATE_PY, "min_interval_ms: float | None = RENDER_MIN_INTERVAL_MS", "min_interval_ms: float | None = None")], TEST, {1}, "reason=failed"),
-    ("test_export_payload_check_disabled", [rep("tools/export.py", "    return bool(payload) and base64.b64decode(payload.group(1)) == pyxapp_bytes\n", "    return True\n")], TEST, {1}, "reason=failed"),
-    ("test_debug_text_not_ascii", [TEXT_NOT_ASCII], TEST, {1}, "reason=failed"),
+    # 出荷するコードと道具を壊す件は、狙ったテストのファイルに絞る。絞らないと、1件で全部のテストを回すうえに、別のテストが落ちても合格になり、
+    # 狙ったテストが効かなくなっても気づけない。絞らないのは、道具 test 自身の数え方（件数の下限、飛ばしたテスト、報告）を見る件。
+    ("test_gate_default_drops_the_time_rule", [rep(GATE_PY, "min_interval_ms: float | None = RENDER_MIN_INTERVAL_MS", "min_interval_ms: float | None = None")], tool("test", "-k", "test_fixed_loop"), {1}, "reason=failed"),
+    ("test_export_payload_check_disabled", [rep("tools/export.py", "    return bool(payload) and base64.b64decode(payload.group(1)) == pyxapp_bytes\n", "    return True\n")], tool("test", "-k", "test_export_inspect"), {1}, "reason=failed"),
+    ("test_debug_text_not_ascii", [TEXT_NOT_ASCII], tool("test", "-k", "test_screens"), {1}, "reason=failed"),
     ("test_count_below_floor", [FEWER_TESTS], TEST, {1}, "reason=below_floor"),
     ("test_floor_file_deleted", [rm("tests/count_floor.txt")], TEST, {1}, "reason=floor_missing"),
     ("test_one_failing", [add("tests/test_zz_fail.py", "def test_zz_fail():\n    assert 1 == 2\n")], TEST, {1}, "reason=failed"),
     ("test_file_fails_to_load", [add("tests/test_zz_load.py", "import no_such_module_xyz\n\n\ndef test_zz_load():\n    pass\n")], TEST, {1}, "reason=collection_error"),
     ("test_process_dies_with_exit_0", [add("tests/test_zz_exit.py", EXIT_0_TEST)], TEST, {2}, "reason=no_report"),
     ("test_pyxel_loaded_in_test_process", [add("tests/test_zz_px.py", "def test_zz_px():\n    import pyxel\n\n    assert pyxel.VERSION\n")], TEST, {1}, "reason=pyxel_loaded"),
-    ("test_exception_only_in_thread", [add("tests/test_zz_thread.py", "import threading\n\n\ndef test_zz_thread():\n    t = threading.Thread(target=lambda: 1 / 0)\n    t.start()\n    t.join()\n")], TEST, {1}, "reason=failed"),
-    ("test_sim_steps_two_ticks", [rep(SIM_PY, "        self.tick += 1\n", "        self.tick += 2\n")], TEST, {1}, "reason=failed"),
-    ("test_gate_thins_too_much", [rep(GATE_PY, "due = self._ticks_since_render >= self.divisor", "due = self._ticks_since_render > self.divisor")], TEST, {1}, "reason=failed"),
-    ("test_gate_redraws_without_new_tick", [rep(GATE_PY, "            and self._ticks_since_render >= 1  #", "            and self._ticks_since_render >= 0  #")], TEST, {1}, "reason=failed"),
-    ("test_canvas_drops_text", [rep(CANVAS_PY, "        self.commands.append(TextCommand(x, y, s, col, self._open[-1]))\n", "        pass\n")], TEST, {1}, "reason=failed"),
-    ("test_canvas_accepts_float", [rep(CANVAS_PY, "        if type(value) is not int:\n", "        if False:\n")], TEST, {1}, "reason=failed"),
+    ("test_exception_only_in_thread", [add("tests/test_zz_thread.py", "import threading\n\n\ndef test_zz_thread():\n    t = threading.Thread(target=lambda: 1 / 0)\n    t.start()\n    t.join()\n")], tool("test", "-k", "zz_thread"), {1}, "reason=failed"),
+    ("test_sim_steps_two_ticks", [rep(SIM_PY, "        self.tick += 1\n", "        self.tick += 2\n")], tool("test", "-k", "test_sim"), {1}, "reason=failed"),
+    ("test_gate_thins_too_much", [rep(GATE_PY, "due = self._ticks_since_render >= self.divisor", "due = self._ticks_since_render > self.divisor")], tool("test", "-k", "test_fixed_loop"), {1}, "reason=failed"),
+    ("test_gate_redraws_without_new_tick", [rep(GATE_PY, "            and self._ticks_since_render >= 1  #", "            and self._ticks_since_render >= 0  #")], tool("test", "-k", "test_fixed_loop"), {1}, "reason=failed"),
+    ("test_canvas_drops_text", [rep(CANVAS_PY, "        self.commands.append(TextCommand(x, y, s, col, self._open[-1]))\n", "        pass\n")], tool("test", "-k", "test_canvas"), {1}, "reason=failed"),
+    ("test_canvas_accepts_float", [rep(CANVAS_PY, "        if type(value) is not int:\n", "        if False:\n")], tool("test", "-k", "test_canvas"), {1}, "reason=failed"),
     # --- run：速い経路 ---
     ("run_exception_in_update", [rep(APP_PY, IN_UPDATE, IN_UPDATE + "        if self.ticks == 5:\n            raise RuntimeError('planted')\n")], RUN, {1}, "reason=app_exit_code"),
     ("run_exception_in_draw", [rep(APP_PY, "        canvas = Canvas()\n", "        canvas = Canvas()\n        if self.renders == 3:\n            raise RuntimeError('planted')\n")], RUN, {1}, "reason=app_exit_code"),
@@ -1347,24 +1353,24 @@ CASES = [
     # 複製は、gitの作業ツリーの根でない（親のリポジトリの下にある）。親の変更を読んで回さない。
     ("verify_touched_outside_a_git_work_tree", [], tool("verify", "--touched"), {2}, "reason=git_failed"),
     # --- test：アプリが実時間を RenderGate へ渡していることの守りのテスト ---
-    ("test_app_drops_real_time_for_the_gate", [rep(APP_PY, IN_DRAW, "        if self.gate.should_render():\n")], TEST, {1}, "reason=failed"),
+    ("test_app_drops_real_time_for_the_gate", [rep(APP_PY, IN_DRAW, "        if self.gate.should_render():\n")], tool("test", "-k", "test_fixed_loop"), {1}, "reason=failed"),
     # --- 入力の土台：test（入力フレーム、台本、入力アダプタ、直読み、入力の跡、世界） ---
-    ("test_sim_accepts_anything_as_a_frame", [rep(SIM_PY, "        if not isinstance(frame, InputFrame):\n", "        if False:\n")], TEST, {1}, "reason=failed"),
-    ("test_frame_rejects_whole_analog_values", [rep(FRAME_PY, INT_TO_FLOAT, "")], TEST, {1}, "reason=failed"),
+    ("test_sim_accepts_anything_as_a_frame", [rep(SIM_PY, "        if not isinstance(frame, InputFrame):\n", "        if False:\n")], tool("test", "-k", "test_sim"), {1}, "reason=failed"),
+    ("test_frame_rejects_whole_analog_values", [rep(FRAME_PY, INT_TO_FLOAT, "")], tool("test", "-k", "test_input_frame"), {1}, "reason=failed"),
     # 台本の「押した瞬間」が、区間の全tickに立つ。アプリと参照が同じ台本の読み方を通るので、run では見えない。テストで拾う。
     (
         "test_script_pressed_on_every_tick_of_a_segment",
         [rep(SCRIPT_PY, "        return self._first[index] if tick == self._starts[index] else self._rest[index]\n", "        return self._first[index]\n")],
-        TEST, {1}, "reason=failed",
+        tool("test", "-k", "test_input_script"), {1}, "reason=failed",
     ),
-    ("test_adapter_keeps_the_steer_axis_sign", [rep(PYXEL_INPUT_PY, STEER_AXIS_READ, STEER_AXIS_READ.replace("-btnv", "btnv"))], TEST, {1}, "reason=failed"),
-    ("test_adapter_reads_the_axis_with_btn", [rep(PYXEL_INPUT_PY, STEER_AXIS_READ, STEER_AXIS_READ.replace("-btnv", "-btn"))], TEST, {1}, "reason=failed"),
+    ("test_adapter_keeps_the_steer_axis_sign", [rep(PYXEL_INPUT_PY, STEER_AXIS_READ, STEER_AXIS_READ.replace("-btnv", "btnv"))], tool("test", "-k", "test_input_pyxel"), {1}, "reason=failed"),
+    ("test_adapter_reads_the_axis_with_btn", [rep(PYXEL_INPUT_PY, STEER_AXIS_READ, STEER_AXIS_READ.replace("-btnv", "-btn"))], tool("test", "-k", "test_input_pyxel"), {1}, "reason=failed"),
     (
         "test_direct_read_looks_past_a_pad_that_is_not_standard",
         [rep(WEB_INPUT_PY, "        if pad.mapping != STANDARD_MAPPING:\n            return None\n", "        if pad.mapping != STANDARD_MAPPING:\n            continue\n")],
-        TEST, {1}, "reason=failed",
+        tool("test", "-k", "test_input_web"), {1}, "reason=failed",
     ),
-    ("test_trace_keeps_every_tick", [rep(TRACE_PY, "        if self.truncated or values == self._last:\n", "        if self.truncated:\n")], TEST, {1}, "reason=failed"),
+    ("test_trace_keeps_every_tick", [rep(TRACE_PY, "        if self.truncated or values == self._last:\n", "        if self.truncated:\n")], tool("test", "-k", "test_input_trace"), {1}, "reason=failed"),
     # debug へ、何も押していない入力フレームを渡す。世界へは正しい入力フレームが届くので、道具は全部通る。守りのテストで拾う。
     (
         "test_app_draws_a_neutral_frame_on_the_debug", [rep(APP_PY, DEBUG_VALUES, DEBUG_VALUES.replace("self.frame,", "NEUTRAL,"))],
@@ -1459,8 +1465,8 @@ CASES = [
     # 画面の組み立てのモジュールが、読み込めない（構文の誤り）。例外で終わらせず（終了コード1）、回り切れない（2）にする。
     ("screen_module_cannot_be_loaded", [SCREENS_SYNTAX_ERROR], SCREEN, {2}, "screens=0/0 violations=0 not_checked=0 reason=cannot_load"),
     # --- 画面の登録と配線：test（突き合わせのテストと、アプリから画面への配線の守りのテスト） ---
-    ("test_screen_registered_without_fixtures", [SCREEN_WITHOUT_FIXTURES], TEST, {1}, "reason=failed"),
-    ("test_logic_screen_without_registration", [rep(FLOW_PY, "SCREEN_NAMES = (*FLOW_SCREENS, SCREEN_DEBUG)", 'SCREEN_NAMES = (*FLOW_SCREENS, SCREEN_DEBUG, "options")')], TEST, {1}, "reason=failed"),
+    ("test_screen_registered_without_fixtures", [SCREEN_WITHOUT_FIXTURES], tool("test", "-k", "test_fixtures"), {1}, "reason=failed"),
+    ("test_logic_screen_without_registration", [rep(FLOW_PY, "SCREEN_NAMES = (*FLOW_SCREENS, SCREEN_DEBUG)", 'SCREEN_NAMES = (*FLOW_SCREENS, SCREEN_DEBUG, "options")')], tool("test", "-k", "test_fixtures"), {1}, "reason=failed"),
     # アプリが、いちばん上の画面だけを描く（ポーズの下の、走行の1行が消える）。debug を、タイトルでも出す。どちらも、run は通る（走行の画面で終わるので）。
     # 守りのテストで拾う。
     (
@@ -1480,19 +1486,20 @@ CASES = [
     ("test_screens_race_line_lies_on_the_debug_band", [rep(SCREENS_PY, "RACE_BOX = (2, 34, 168, 9)", "RACE_BOX = (2, 26, 168, 9)")], tool("test", "-k", "screens and race_line_sits"), {1}, "passed=0 failed=2 "),
     ("test_screens_pause_box_lies_on_the_debug_band", [rep(SCREENS_PY, "PAUSE_BOX = (96, 52, 128, 104)", "PAUSE_BOX = (96, 92, 128, 104)")], tool("test", "-k", "screens and pause_sits"), {1}, "passed=0 failed=5 "),
     # はみ出しの検査が、囲みの外を数えない。
-    ("test_overflow_check_ignores_the_boxes", [rep("clipping_point/cp_ui/check.py", "    if parent != SCREEN_BOX:\n", "    if False:\n")], TEST, {1}, "reason=failed"),
+    ("test_overflow_check_ignores_the_boxes", [rep("clipping_point/cp_ui/check.py", "    if parent != SCREEN_BOX:\n", "    if False:\n")], tool("test", "-k", "test_ui_check"), {1}, "reason=failed"),
     # はみ出しの検査が、開かれなかった囲みを数えない。
-    ("test_overflow_check_ignores_boxes_that_were_not_entered", [rep("clipping_point/cp_ui/check.py", "        if index not in canvas.entered:\n", "        if False:\n")], TEST, {1}, "reason=failed"),
+    ("test_overflow_check_ignores_boxes_that_were_not_entered", [rep("clipping_point/cp_ui/check.py", "        if index not in canvas.entered:\n", "        if False:\n")], tool("test", "-k", "test_ui_check"), {1}, "reason=failed"),
     # 分野「カメラと画面の状態」のテストの絞りが、突き合わせのテストに当たらない（絞りを、カメラと flow だけに戻す）。
     (
         "test_flow_area_does_not_select_the_registry_tests",
-        [rep("tools/verify.py", '"camera or flow or views or options or fixtures or screens or fingerprint"', '"camera or flow"')], TEST, {1}, "reason=failed",
+        [rep("tools/verify.py", '"camera or flow or views or options or fixtures or screens or fingerprint"', '"camera or flow"')],
+        tool("test", "-k", "test_verify"), {1}, "reason=failed",
     ),
     # --- 巡回の口：test（保存する絵の中身。道具 tour は、画像の大きさまでしか見ない） ---
     # 全体の絵を、描く前に消さない。前の件の絵が残る。命令の数も、画面が空でないことも変わらないので、道具は通る。
-    ("test_tour_whole_picture_is_not_cleared", [rep(TOUR_APP_PY, TOUR_CLEAR_WHOLE, "    pass\n")], TEST, {1}, "reason=failed"),
+    ("test_tour_whole_picture_is_not_cleared", [rep(TOUR_APP_PY, TOUR_CLEAR_WHOLE, "    pass\n")], tool("test", "-k", "test_tour"), {1}, "reason=failed"),
     # 見本データの変種を取り違える（どの変種でも、ふつうの値で描く）。極端な値の名の画像が、ふつうの値の絵になる。
-    ("test_tour_draws_the_typical_values_for_every_variant", [rep(TOUR_APP_PY, TOUR_BUILD, 'fixtures.build(screen, "typical")')], TEST, {1}, "reason=failed"),
+    ("test_tour_draws_the_typical_values_for_every_variant", [rep(TOUR_APP_PY, TOUR_BUILD, 'fixtures.build(screen, "typical")')], tool("test", "-k", "test_tour"), {1}, "reason=failed"),
     # --- 巡回：tour（実物の画素と照らす。問題があれば1） ---
     # 文字の幅の計算を小さく間違える。screen_check は通る（control_screen_check_passes_with_text_metrics_too_small）。
     # 全部の画面の、文字の命令の全部。
@@ -1575,31 +1582,31 @@ CASES = [
     ),
     # --- 保存の口と保存する項目：test ---
     # 封筒のチェックサムを見ない。1ビットの違いを、壊れた値にしなくなる。
-    ("test_envelope_checksum_is_not_checked", [rep(STORAGE_PY, CHECKSUM_CHECK, "    if False:\n")], TEST, {1}, "reason=failed"),
+    ("test_envelope_checksum_is_not_checked", [rep(STORAGE_PY, CHECKSUM_CHECK, "    if False:\n")], tool("test", "-k", "test_storage"), {1}, "reason=failed"),
     # ファイルの保存先が、最後の1バイトを落として書く（run の側は run_file_backend_drops_the_last_byte）。
-    ("test_file_backend_drops_the_last_byte", [FILE_DROPS_LAST_BYTE], TEST, {1}, "reason=failed"),
+    ("test_file_backend_drops_the_last_byte", [FILE_DROPS_LAST_BYTE], tool("test", "-k", "test_storage_file"), {1}, "reason=failed"),
     # 設定の項目を1つ、保存の本体から落とす。
-    ("test_settings_item_dropped_from_the_payload", [rep(PROFILE_PY, TO_PLAIN, TO_PLAIN.replace("(Settings)}", '(Settings) if name != "view"}'))], TEST, {1}, "reason=failed"),
+    ("test_settings_item_dropped_from_the_payload", [rep(PROFILE_PY, TO_PLAIN, TO_PLAIN.replace("(Settings)}", '(Settings) if name != "view"}'))], tool("test", "-k", "test_profile"), {1}, "reason=failed"),
     # 設定に項目を足して、保存する項目の一覧の写しを直さない。回すのは、一覧の写しのテスト1件だけ（道具の側は fingerprint_settings_item_added_without_the_snapshot）。
     ("test_settings_item_added_without_the_snapshot", [rep(PROFILE_PY, LAST_SETTING, LAST_SETTING + "    hud_visible: bool = True\n")], TEST_SCHEMA_SNAPSHOT, {1}, "reason=failed"),
     # 保存しない項目の一覧に、無い項目の名を足す。
-    ("test_not_saved_list_names_an_item_that_does_not_exist", [rep(PROFILE_PY, "NOT_SAVED = {}\n", 'NOT_SAVED = {"Settings.no_such_item": "planted: an item that does not exist"}\n')], TEST, {1}, "reason=failed"),
+    ("test_not_saved_list_names_an_item_that_does_not_exist", [rep(PROFILE_PY, "NOT_SAVED = {}\n", 'NOT_SAVED = {"Settings.no_such_item": "planted: an item that does not exist"}\n')], tool("test", "-k", "test_profile"), {1}, "reason=failed"),
     # 新しい形式バージョンの値を、読み込みが退避して、既定値で上書きする。
-    ("test_load_sets_aside_a_newer_format_version", [rep(PROFILE_PY, LOAD_NEWER, "        return _set_aside(store)\n")], TEST, {1}, "reason=failed"),
+    ("test_load_sets_aside_a_newer_format_version", [rep(PROFILE_PY, LOAD_NEWER, "        return _set_aside(store)\n")], tool("test", "-k", "test_profile"), {1}, "reason=failed"),
     # 新しい形式バージョンの値がある鍵へ、put が上書きする（守りを外す）。
-    ("test_put_overwrites_a_newer_format_version", [rep(STORAGE_PY, NEWER_GUARD, "            if False:\n")], TEST, {1}, "reason=failed"),
+    ("test_put_overwrites_a_newer_format_version", [rep(STORAGE_PY, NEWER_GUARD, "            if False:\n")], tool("test", "-k", "test_storage"), {1}, "reason=failed"),
     # 読み込みが、保存先の例外を外へ出す。
-    ("test_load_lets_a_backend_error_out", [rep(PROFILE_PY, LOAD_UNREADABLE, "    except StorageError:\n        raise\n")], TEST, {1}, "reason=failed"),
+    ("test_load_lets_a_backend_error_out", [rep(PROFILE_PY, LOAD_UNREADABLE, "    except StorageError:\n        raise\n")], tool("test", "-k", "test_profile"), {1}, "reason=failed"),
     # 読み込みが、退避の失敗のうち、容量超過（StorageFull）だけを捕まえる。退避の途中の、ほかの失敗（元の鍵の削除、退避のための読み直し）が
     # 外へ出て、起動のたびに止まる。回すのは、その道のテストだけ（ほかのテストは、捕まえる型を狭めても通る）。
     ("test_load_lets_a_set_aside_failure_that_is_not_full_out", SET_ASIDE_CATCHES_ONLY_FULL, TEST_SET_ASIDE_MIDWAY, {1}, "reason=failed"),
     # localStorage の保存先が、base64 として読めない値を例外にする。
-    ("test_web_backend_raises_on_a_value_that_is_not_base64", [rep(WEB_STORAGE_PY, WEB_NOT_BASE64, "            raise\n")], TEST, {1}, "reason=failed"),
+    ("test_web_backend_raises_on_a_value_that_is_not_base64", [rep(WEB_STORAGE_PY, WEB_NOT_BASE64, "            raise\n")], tool("test", "-k", "test_storage_web"), {1}, "reason=failed"),
     # 知らせを、表示用の値へ渡さない。ふつうの起動では知らせが無いので、run も、web-smoke の probe も通る。守りのテストで拾う
     # （ブラウザ版で実際に落ちることは web_blocked_notice_is_not_passed_to_the_view）。
-    ("test_notice_is_not_passed_to_the_view", [NO_NOTICE_IN_VIEW], TEST, {1}, "reason=failed"),
+    ("test_notice_is_not_passed_to_the_view", [NO_NOTICE_IN_VIEW], tool("test", "-k", "test_screens"), {1}, "reason=failed"),
     # 保存する項目の一覧の写しを消す。黙って作り直さない。
-    ("test_schema_snapshot_deleted", [rm(SCHEMA_JSON)], TEST, {1}, "reason=failed"),
+    ("test_schema_snapshot_deleted", [rm(SCHEMA_JSON)], TEST_SCHEMA_SNAPSHOT, {1}, "reason=failed"),
     # 乱数の式を変える。
     ("test_rng_formula_changed", [RNG_FORMULA], tool("test", "-k", "rng"), {1}, "reason=failed"),
     # --- 指紋：test（指紋のテストだけに絞る）、fingerprint、run ---
@@ -1616,7 +1623,7 @@ CASES = [
     # 設定に項目を足して、保存する項目の一覧の写しを直さない。
     ("fingerprint_settings_item_added_without_the_snapshot", [rep(PROFILE_PY, LAST_SETTING, LAST_SETTING + "    hud_visible: bool = True\n")], FINGERPRINT, {1}, "problems=1 failed=schema env="),
     # 指紋の写しを消す。黙って作り直さない。
-    ("test_fingerprint_snapshot_deleted", [rm(FINGERPRINT_JSON)], TEST, {1}, "reason=failed"),
+    ("test_fingerprint_snapshot_deleted", [rm(FINGERPRINT_JSON)], TEST_FINGERPRINT, {1}, "reason=failed"),
     ("fingerprint_snapshot_deleted", [rm(FINGERPRINT_JSON)], FINGERPRINT, {2}, "reason=no_snapshot missing=fingerprint.json"),
     ("run_fingerprint_snapshot_deleted", [rm(FINGERPRINT_JSON)], RUN, {2}, "reason=no_fingerprint_snapshot"),
     ("fingerprint_schema_snapshot_deleted", [rm(SCHEMA_JSON)], FINGERPRINT, {2}, "reason=no_snapshot missing=profile_schema.json"),

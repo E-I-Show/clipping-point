@@ -11,7 +11,7 @@ Pyxel 3.0の3D機能（Pyxel Cube）で作る、初代PS時代風ローポリゴ
 - Claudeのモデル：人が最後に選んだモデルでだけ進める。セッションの情報の `session_context.model` と `last_served_model` が同じことを見る。人の切り替えではなく、枠切れなどで自動で替わっていたら、何も進めずに待機する（未コミットの変更にも触れない。コミットもpushもしない）。見分け方は `docs/worklog.md` の「週の使用率の推移」。
 - 線を見る枠：セッションの情報に `seven_day_overage_included` が出ていればそれ、出ていなければ `seven_day`。90%を超えたら、新しいサブエージェントとワークフローを始めない。95%を超えたら、控えと作業記録を書いてコミットとpushをし、待機する。
 - 始めてよい条件：区切りか重い作業を始めてよいのは、使用率＋見込みが、週の経過の割合＋30ポイント以下で、かつ90%以下のとき。満たさなければ始めず、始められる見込みの時刻を添えて人に知らせる。始めた区切りの途中は、90%と95%の線だけで見る。（2026-12-22 に人の了承をいただいた）
-- 見込み（いまのモデルで、`seven_day` で見た実績。2026-12-22 に測り直した）：100万トークンで約0.3ポイント。実装役1体、レビュー8体、直しは、どれも1ポイント以下。1区切りで約1〜2ポイント。値が整数の%でしか出ないので、区切りごとに確かめる。
+- 見込み（いまのモデルで、`seven_day` で見た実績。2026-12-22 に測り直した）：100万トークンで約0.3ポイント。実装役1体、レビュー8体、直しは、どれも1ポイント以下。1区切りは、レビュー、直し、主の確かめ、次の準備まで入れて約3〜5ポイント（段1の区切り5と6の実績。3回に分けた区切り7は、区切り8〜11の準備も入れて約10ポイント）。値が整数の%でしか出ないので、区切りごとに確かめる。
 - 枠を使い切ったら待機し、人の再開の指示を待つ。自動で再開する予約は置かない。
 - 読んだ値は `python3 tools/claude/usage_row.py` に渡し、出た1行を `docs/worklog.md` の表に足す。
 
@@ -60,7 +60,7 @@ Pyxel 3.0の3D機能（Pyxel Cube）で作る、初代PS時代風ローポリゴ
 
 | すること | コマンド |
 | --- | --- |
-| 全体の検証（約3分。check → test → selftest-break --plant-only → fingerprint → screen-check → run → run --app-default → run --realtime → run --pack extreme → run --scenario（drive_900 → akane_2400 → wall_780 → flow_drive → flow_menu）→ drive → tour → export → web-smoke。`--selftest` を付けると約30分） | `python3 tools/verify.py --all [--selftest]` |
+| 全体の検証（約3分。check → test → selftest-break --plant-only → fingerprint → screen-check → run → run --app-default → run --realtime → run --pack extreme → run --scenario（drive_900 → akane_2400 → wall_780 → flow_drive → flow_menu）→ drive → tour → export → web-smoke。`--selftest` を付けると約1時間） | `python3 tools/verify.py --all [--selftest]` |
 | 変更したファイルから触れた分野を引いて回す（基点の既定は、直近の区切りのコミット） | `python3 tools/verify.py --touched [--base REV]` |
 | 名を挙げた手順だけを回す（途中の確かめ用。区切りの検証には使わない） | `python3 tools/verify.py --steps 名,名` |
 | 分野ごとの組の表を出す | `python3 tools/verify.py --list` |
@@ -75,7 +75,7 @@ Pyxel 3.0の3D機能（Pyxel Cube）で作る、初代PS時代風ローポリゴ
 | 運転役に周回させて、事故とラップを数える（短い回は約6秒。`--long` は段1の通過条件で、約35秒。引数で絞った回は、測れても2） | `python3 tools/drive.py [--long] [--car ID] [--input analog\|digital] [--seed N] [--laps N] [--grip X] [--set 鍵=値]` |
 | 配布物のHTMLを作って検査する | `python3 tools/export.py` |
 | ブラウザ版の煙テスト（約80秒。`drive` は、走行の場面。`play` は、キーで、タイトルから走行まで。画面の絵は `out/web_smoke/` の `drive.png` と `play_….png`） | `python3 tools/web_smoke.py [--only shipped\|probe\|script\|gamepad\|storage_blocked\|drive\|play]` |
-| 道具をわざと壊して確かめる（約28分。時間に頼らない件は、同時に4件ずつ回す） | `python3 tools/selftest_break.py [--only 名前の頭] [--jobs N]` |
+| 道具をわざと壊して確かめる（約1時間。時間に頼らない件は、同時に4件ずつ回す） | `python3 tools/selftest_break.py [--only 名前の頭] [--jobs N]` |
 | 壊す件の、壊す所が当たるかだけを見る（数秒。全体の検証の selftest-plants） | `python3 tools/selftest_break.py --plant-only [--only 名前の頭]` |
 | 環境のセットアップ（新しいコンテナで1度。環境に登録してある） | `bash tools/setup_env.sh` |
 | ランタイムの写しの取得と照合 | `python3 tools/web/fetch_runtime.py [--check]` |

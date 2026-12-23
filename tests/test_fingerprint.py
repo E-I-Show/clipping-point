@@ -30,17 +30,22 @@ AKANE_SCENARIO = fingerprint.scenario_named("akane_2400")  # 運転役が、ア�
 WALL_SCENARIO = fingerprint.scenario_named("wall_780")  # 壁の手順の筋書き
 MANUAL_SCENARIO = fingerprint.scenario_named("manual_650")  # MTの手順の筋書き
 DRIVEN = (DRIVE_SCENARIO, LAP_SCENARIO, AKANE_SCENARIO)  # 運転役が走る筋書き
-HASH_SEEDS = ("0", "1", "12345")
-# 別プロセスで回すコード。筋書きの要約と、文字列の集合（ボタンの名の集合）を回した順と、受け取ったハッシュの種を返す。
+# ハッシュの種。道具の台本が同時に押すボタンの組（変速の上げと下げ）を回した順が、0と1では同じ、2では逆になる。
+HASH_SEEDS = ("0", "1", "2")
+# 別プロセスで回すコード。筋書きの要約と、文字列の集合を回した順（全部のボタンの名と、道具の台本が2個以上を押しているtickの組）と、
+# 受け取ったハッシュの種を返す。
 CHILD_CODE = (
     "import json, os, sys\n"
     "sys.dont_write_bytecode = True\n"
     "sys.path.insert(0, sys.argv[1])\n"
     "import fingerprint\n"
     "from cp_core.input_frame import BUTTONS\n"
+    "script = fingerprint.script_of(fingerprint.scenario_named('script_120'))[1]\n"
+    "held = [script.frame_at(tick).held for tick in range(script.total_ticks)]\n"
     "print(json.dumps({\n"
     "    'hash_seed': os.environ.get('PYTHONHASHSEED'),\n"
     "    'set_order': list(frozenset(BUTTONS)),\n"
+    "    'held_orders': [list(names) for names in held if len(names) > 1],\n"
     "    'summaries': {scenario.name: fingerprint.summary_of(scenario) for scenario in fingerprint.SCENARIOS},\n"
     "}))\n"
 )
@@ -581,6 +586,10 @@ def test_fingerprint_does_not_depend_on_the_hash_seed():
     orders = [tuple(results[seed]["set_order"]) for seed in HASH_SEEDS]
     assert all(sorted(order) == sorted(BUTTONS) for order in orders)
     assert len(set(orders)) == len(HASH_SEEDS), f"集合を回した順が、ハッシュの種を変えても同じ：{orders}"
+    # 台本が実際に押す組でも、順が変わる。全部のボタンの順が違っても、2個の組の順は、種によっては同じになる（そのときも、(3) は何も見ていない）。
+    held_orders = [results[seed]["held_orders"] for seed in HASH_SEEDS]
+    assert all(held_orders), "道具の台本が、ボタンを2個以上、同時に押していない"
+    assert any(order != held_orders[0] for order in held_orders), f"台本が押す組を回した順が、ハッシュの種を変えても同じ：{held_orders[0][:3]}"
     # (3) それでも、世界の要約は同じ。筋書きは、全部（道具の台本はボタンの集合を通り、運転役の台本と壁の手順は、変速、後退、壁、芝を通る）。
     summaries = [results[seed]["summaries"] for seed in HASH_SEEDS]
     assert list(summaries[0]) == [scenario.name for scenario in fingerprint.SCENARIOS]
