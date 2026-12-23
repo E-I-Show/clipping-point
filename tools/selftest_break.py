@@ -600,8 +600,10 @@ SIM_LAPS = "        self.lap_events = self.laps.update(query.s, self.tick)\n"  #
 SIM_VOID_LAP = "        self.laps.void_lap()\n"  # コース中央へ戻した周を、無効にする所
 MESH_BAND = "    return (*((near,) if here_m > MESH_MIN_BAND_M else ()), *((far,) if there_m > MESH_MIN_BAND_M else ()))\n"  # 路肩の帯の、幅が無い断面の扱い
 MESH_BAND_ENDS = "        return kerb, wall if wall - grass <= GRAVEL_MIN_M else grass, wall\n"  # 描く帯の境（芝の端と壁）を決める所
-MESH_STRIPES = "        stripes = [int((k + 0.5) * spacing / self.mesh_kerb_stripe) % 2 for k in range(count)]\n"  # 縁石の色を決める所
-MESH_START_LINE_AT = "        for s in (self.line_s - 0.5 * self.mesh_start_line, self.line_s + 0.5 * self.mesh_start_line):\n"  # スタート線を置く所
+# 縁石と壁の色を決める所。
+MESH_STRIPES = "        stripes = [tuple(int((k + 0.5) * spacing / stripe) % 2 for stripe in (self.mesh_kerb_stripe, self.mesh_wall_stripe)) for k in range(count)]\n"
+MESH_START_LINE_AT = "[self.line_s] if low <= self.line_s < high else []"  # スタート線を置く所
+MESH_SEAMS_AT = "(self.line_s + (k + 0.5) * self.length / seam_count) % self.length"  # 路面の継ぎ目を置く所
 
 
 def loop_lines() -> tuple:
@@ -735,7 +737,7 @@ PILLAR_LEFT_SIDE = "    left_x, left_z = -fz * PILLAR_SIDE_M, fx * PILLAR_SIDE_M
 CHUNK_AHEAD = "    return (dx * fx + dz * fz) / flat > -radius\n"  # 塊が見えるかの判定の、前方への射影
 BACKDROP_SHIFT = "    return int(floor(heading / TWO_PI * period_px)) % period_px\n"  # 背景を、右へずらす量
 MESH_ROAD_QUAD = "                road_triangles += quad(a, a + 1, b + 1, b)\n"  # コースのメッシュの、路面の四角形（上向き）
-MESH_WALL_QUADS = "            wall_triangles += quad(a, b, b + 1, a + 1) + quad(a + 2, a + 3, b + 3, b + 2)\n"  # 同じく、右の壁と左の壁
+MESH_WALL_QUADS = "            wall_triangles[wall_colour].extend(quad(a, b, b + 1, a + 1) + quad(a + 2, a + 3, b + 3, b + 2))\n"  # 同じく、右の壁と左の壁
 MESH_SEAM = "            parts = self._chunk_parts([rows[k % count] for k in range(first, last + 1)], stripes[first:last])\n"  # 最後の断面を、頭の断面へつなぐ所
 BOX_FIRST_FACE = "BOX_FACES = ((1, 2, 6, 5), "  # 箱の面の表の、頭の面（+x）
 MARK_RIGHT_CENTER = "MARK_RIGHT: (0.0, 1.0, 1.5)"  # 判定用の、模型の右の印の中心（模型の座標。右が +Z）
@@ -751,7 +753,10 @@ PALETTE_LAST_COLOR = ", 14836871\n"  # 実物のパレットの、32番目の色
 PALETTE_WHITE = "15848639"  # 実物のパレットの、白
 PALETTE_UNSHADED = '"unshaded": [15, 30]'  # 実物のパレットの、陰影で暗くしない色の番号
 # コースの、メッシュの寸法（どのコースも同じ値。作るのは tools/claude/track_file.py）。
-LOOP_MESH = '  "mesh": {"step_m": 4.0, "road_strips": 4, "line_m": 0.2, "kerb_stripe_m": 4.0, "start_line_m": 2.0, "wall_height_m": 0.9, "chunk_m": 60.0},\n'
+LOOP_MESH = (
+    '  "mesh": {"step_m": 4.0, "road_strips": 4, "line_m": 0.2, "kerb_stripe_m": 4.0, "start_line_m": 2.0, "seam_gap_m": 25.0, "seam_m": 0.6, '
+    '"wall_height_m": 0.9, "wall_stripe_m": 8.0, "chunk_m": 60.0},\n'
+)
 CAR_ROOF_FRONT = '"roof_front_m": 0.42'  # 実物の車の、屋根の箱の前の端
 
 # --- 縦切りの描画（段0 区切り10の後半。3Dの場面、座標の変換、アプリの実描画、判定用の実描画、巡回の3Dの絵、走行の場面の筋書き） ---
@@ -2022,15 +2027,25 @@ CASES = [
         "test_track_mesh_gravel_is_painted_as_grass", [rep(TRACK_PY, MESH_BAND_ENDS, "        return kerb, wall, wall\n")],
         tool("test", "-k", "track_mesh and surface_the_car_feels"), {1}, "reason=failed",
     ),
-    # 縁石の色を、コースに沿った距離でなく、断面の番号で決める（断面の間隔を変えると、模様が変わる）。
+    # 縁石と壁の色を、コースに沿った距離でなく、断面の番号で決める（断面の間隔を変えると、模様が変わる）。
     (
-        "test_track_mesh_kerb_colour_follows_the_segment_number", [rep(TRACK_PY, MESH_STRIPES, "        stripes = [k % 2 for k in range(count)]\n")],
-        tool("test", "-k", "track_mesh and four_metres"), {1}, "reason=failed",
+        "test_track_mesh_stripes_follow_the_segment_number", [rep(TRACK_PY, MESH_STRIPES, "        stripes = [(k % 2, k // 2 % 2) for k in range(count)]\n")],
+        tool("test", "-k", "track_mesh and stripes_change"), {1}, "passed=0 failed=2 ",
+    ),
+    # 壁の縞に、縁石の長さ（4 m）を使う（項目の wall_stripe_m が、効かない）。
+    (
+        "test_track_mesh_walls_take_the_stripe_of_the_kerbs", [rep(TRACK_PY, MESH_STRIPES, MESH_STRIPES.replace("self.mesh_wall_stripe", "self.mesh_kerb_stripe"))],
+        tool("test", "-k", "track_mesh and stripes_change"), {1}, "passed=1 failed=1 ",
     ),
     # スタート線を、表の頭に置く（ラインの所でなく。アカネ・ショートのラインは表の頭なので、仮の周回路で落ちる）。
     (
         "test_track_mesh_start_line_is_not_on_the_line", [rep(TRACK_PY, MESH_START_LINE_AT, MESH_START_LINE_AT.replace("self.line_s", "0.0"))],
-        tool("test", "-k", "track_mesh and start_line"), {1}, "reason=failed",
+        tool("test", "-k", "track_mesh and start_line_lies"), {1}, "reason=failed",
+    ),
+    # 路面の継ぎ目を、半分ずらさない（1本が、スタート線の真下に重なる）。
+    (
+        "test_track_mesh_a_seam_lies_under_the_start_line", [rep(TRACK_PY, MESH_SEAMS_AT, MESH_SEAMS_AT.replace("(k + 0.5)", "k"))],
+        tool("test", "-k", "track_mesh and seams_cross"), {1}, "reason=failed",
     ),
     # 箱の面を1つ、内向きにする（車体、屋根、車輪の箱の、前の面）。
     ("test_mesh_box_face_points_inwards", [rep(MESH_PY, BOX_FIRST_FACE, "BOX_FACES = ((1, 5, 6, 2), ")], tool("test", "-k", "test_mesh or car_shape"), {1}, "reason=failed"),

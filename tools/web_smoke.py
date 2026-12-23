@@ -39,11 +39,11 @@
   storage_blocked  差し込むスクリプト（tools/web/block_storage.js）で、localStorage に触れると例外になるようにして開く。
            見るもの：ブラウザ版であること、回したtick、入力の出どころ、保存先の名が memory（試し書きが通らず、切り替えた）、
            知らせの1行が、メモリへ切り替えた文と同じ（空でない）、メモリの上での保存の往復が通っている。
-  drive    走行の場面（アプリが走るコース）。window.CP_PROBE に、運転役の台本（指紋の筋書き akane_2400 の、頭の1,200 tick。シロガネ、
+  drive    走行の場面（アプリが走るコース）。window.CP_PROBE に、運転役の台本（指紋の筋書き akane_2400 の、頭の1,100 tick。シロガネ、
            アカネ・ショート。tools/scripted.py が、その場で作る）と、慣らしを置いて開く。入力の跡は、取らない。見るもの：ブラウザ版であること、
            回したtick、入力の出どころが台本、世界の要約がデスクトップ版（同じ台本を渡して回した）と合い、参照とも合う（項目ごとの比べ方）、
            走行の下限（切った長さ用。DRIVE_FLOORS）、アプリの間引きの判断、更新と実描画の毎秒の回数、更新1回と実描画1回の時間（95%点）、
-           3Dの絵の確かめ7つ（車が、T2の途中まで走った所。向きは約−0.5 rad、z は約−181 m。向きの符号の誤りと、反転の付け忘れを拾う）。
+           3Dの絵の確かめ7つ（車が、T2の途中まで走った所。向きは約−1.05 rad、z は約−163 m。向きの符号の誤りと、反転の付け忘れを拾う）。
            画面の絵は out/web_smoke/drive.png（目で見る）。
 script、gamepad、storage_blocked は、処理時間と回数の線を見ない（見るのは probe と drive）。慣らしは0。
 開始の指定（車、コース、走らせ方）：probe、script、gamepad、drive は、window.CP_PROBE の start で渡し、世界が実際に使った値（結果の start）が、
@@ -124,9 +124,12 @@ SCENARIOS = ("shipped", "probe", "script", "gamepad", "storage_blocked", "drive"
 # 走行の場面の筋書き（drive）。アプリが走るコースの、指紋の筋書き（tools/fingerprint.py）の台本を、頭の DRIVE_TICKS で切って回す（全部を回すと
 # 35秒かかる）。切った長さ用の、走行の下限を、別に持つ。走る距離が違うので、指紋の筋書きの下限は、そのままでは掛からない。
 DRIVE_SCENARIO = "akane_2400"
-DRIVE_TICKS = 1200
-# 仮の値：およそ9割（いまの値：402.3 m、毎秒29.9 m。T2の途中）。指紋の筋書きの下限と、同じ時に置き直す。
-DRIVE_FLOORS = (("odometer_mm", ">=", 362_000), ("top_speed_mm_s", ">=", 26_900), *fingerprint.NO_ACCIDENT)
+# 終わりのtickは、絵の変わり方の小さい所を選ぶ。ブラウザ版は、結果を書く時の裏画面が、1〜3 tick前の絵のことがあり、変わり方が大きい所で終えると、
+# 正しく描いていても、確かめ back_live（上限は tools/budgets.json の scene_stale_max_px）が落ちうる。1,200 tickでは、3 tick前の絵との違いが、計算で
+# 2,278画素（上限を超える）。1,100 tickなら、4 tick前でも1,751画素。
+DRIVE_TICKS = 1100
+# 仮の値：およそ9割（いまの値：373.0 m、毎秒29.9 m。T2の途中）。指紋の筋書きの下限と、同じ時に置き直す。
+DRIVE_FLOORS = (("odometer_mm", ">=", 335_000), ("top_speed_mm_s", ">=", 26_900), *fingerprint.NO_ACCIDENT)
 DRIVE_SCRIPT_FILE = "drive_script.json"  # その筋書きの台本を、デスクトップ版へ渡すために書く、置き場（WORK）の中のファイルの名
 # 保存の往復が残す値の、localStorage での鍵（clippingpoint/selfcheck.settings）と、ふつうの保存の鍵の頭（clippingpoint/main.）。
 SELFCHECK_STORAGE_KEY = f"{storage_web.PREFIX}{profile.SELFCHECK_NAMESPACE}{storage.NAMESPACE_SEPARATOR}{profile.SETTINGS_KEY}"

@@ -823,7 +823,10 @@ MESH_STEP_M, MESH_STRIPS, MESH_LINE_M, MESH_WALL_HEIGHT_M, MESH_CHUNK_M = 4.0, 4
 MESH_KERB_STRIPE_M, MESH_START_LINE_M = 4.0, 2.0  # 同じく、縁石の1つの色の長さと、スタート線の長さ
 MESH_SEGMENTS, MESH_CHUNKS = 183, 12  # 1周の断面の数（全長÷4 m。断面の間の数も同じ）と、塊の数（全長÷60 m）
 MESH_TRIANGLES_PER_SEGMENT = 2 * (MESH_STRIPS + 2 + 2 + 2)  # 路面4、白線2、芝2、壁2 の四角形（縁石とグラベルの無い所）
-MESH_START_LINE_TRIANGLES = 2  # スタート線の四角形1つ（1周に1本）
+MESH_SEAM_GAP_M, MESH_SEAM_M, MESH_WALL_STRIPE_M = 25.0, 0.6, 8.0  # 同じく、路面の継ぎ目の間隔と長さ、壁の1つの色の長さ
+MESH_SEAMS = 29  # 仮の周回路の、路面の継ぎ目の数（全長÷25 m）
+MESH_BAR_TRIANGLES = 2 * (1 + MESH_SEAMS)  # 路面を横切る帯（スタート線1本と、継ぎ目）の四角形
+WALLS = ("wall", "wall_dark")  # 壁の部品（明るい色と、暗い色）
 
 
 @functools.cache
@@ -846,8 +849,10 @@ def test_track_mesh_sizes_come_from_the_entry():
         MESH_STEP_M, MESH_STRIPS, MESH_LINE_M, MESH_WALL_HEIGHT_M, MESH_CHUNK_M,
     )
     assert (course.mesh_kerb_stripe, course.mesh_start_line) == (MESH_KERB_STRIPE_M, MESH_START_LINE_M)
+    assert (course.mesh_seam_gap, course.mesh_seam, course.mesh_wall_stripe) == (MESH_SEAM_GAP_M, MESH_SEAM_M, MESH_WALL_STRIPE_M)
     assert loop_entry()["mesh"] == {
-        "step_m": 4.0, "road_strips": 4, "line_m": 0.2, "kerb_stripe_m": 4.0, "start_line_m": 2.0, "wall_height_m": 0.9, "chunk_m": 60.0,
+        "step_m": 4.0, "road_strips": 4, "line_m": 0.2, "kerb_stripe_m": 4.0, "start_line_m": 2.0, "seam_gap_m": 25.0, "seam_m": 0.6,
+        "wall_height_m": 0.9, "wall_stripe_m": 8.0, "chunk_m": 60.0,
     }
     with pytest.raises(AttributeError):
         course.mesh_step = 8.0  # 表は、書き換えられない
@@ -857,20 +862,23 @@ def test_track_mesh_of_the_test_loop_has_twelve_chunks_and_about_3600_triangles(
     chunks = loop_mesh()
     assert type(chunks) is tuple and len(chunks) == MESH_CHUNKS and all(type(chunk) is track.MeshChunk for chunk in chunks)
     total = sum(chunk.triangle_count for chunk in chunks)
-    assert total == MESH_SEGMENTS * MESH_TRIANGLES_PER_SEGMENT + MESH_START_LINE_TRIANGLES == 3662 and 3000 <= total <= 4000
-    # 部品は、内から外の順（スタート線は、最後）。色の役割の名は、パレットの役割の名。
+    assert total == MESH_SEGMENTS * MESH_TRIANGLES_PER_SEGMENT + MESH_BAR_TRIANGLES == 3720 and 3000 <= total <= 4000
+    # 部品は、内から外の順（路面を横切る帯は、最後）。色の役割の名は、パレットの役割の名。
     from cp_core import palette
 
-    assert track.MESH_PARTS == ("road", "line", "kerb_red", "kerb_white", "grass", "gravel", "wall", "start_line")
-    assert [track.MESH_ROLES[name] for name in track.MESH_PARTS] == ["asphalt_mid", "white", "red", "white", "grass_mid", "sand_light", "silver", "white"]
+    assert track.MESH_PARTS == ("road", "line", "kerb_red", "kerb_white", "grass", "gravel", "wall", "wall_dark", "seam", "start_line")
+    assert [track.MESH_ROLES[name] for name in track.MESH_PARTS] == [
+        "asphalt_mid", "white", "red", "white", "grass_mid", "sand_light", "silver", "asphalt_light", "asphalt_dark", "white",
+    ]
     for chunk in chunks:
         # 縁石もグラベルも無いコース。スタート線は、ラインのある塊にだけ入る。
         with_line = chunk.s_start <= loop().line_s < chunk.s_end
-        assert [part.name for part in chunk.parts] == ["road", "line", "grass", "wall"] + ["start_line"] * with_line
+        assert [part.name for part in chunk.parts] == ["road", "line", "grass", *WALLS, "seam"] + ["start_line"] * with_line
         assert all(type(part) is track.MeshPart and part.role == track.MESH_ROLES[part.name] for part in chunk.parts)
-        # 隣り合う断面の間1つに、路面の四角形が4つ、白線と芝と壁が、左右に1つずつ。
+        # 隣り合う断面の間1つに、路面の四角形が4つ、白線と芝と壁（2色の合計）が、左右に1つずつ。
         segments = chunk.triangle_count // MESH_TRIANGLES_PER_SEGMENT
-        assert [part.triangle_count for part in chunk.parts][:4] == [segments * 2 * MESH_STRIPS, segments * 4, segments * 4, segments * 4]
+        counts = [part.triangle_count for part in chunk.parts]
+        assert [*counts[:3], counts[3] + counts[4]] == [segments * 2 * MESH_STRIPS, segments * 4, segments * 4, segments * 4]
         assert segments in (15, 16)  # 約60 m
         for part in chunk.parts:
             assert type(part.vertices) is tuple and type(part.triangles) is tuple
@@ -929,7 +937,7 @@ def test_track_mesh_walls_stand_on_the_wall_line_and_face_the_track():
     from cp_core.mesh import face_normal
 
     course, count = loop(), 0
-    for vertices, triangle in mesh_triangles(loop_mesh(), "wall"):
+    for vertices, triangle in (found for name in WALLS for found in mesh_triangles(loop_mesh(), name)):
         nx, ny, nz = face_normal(vertices, triangle)
         assert ny == pytest.approx(0.0, abs=1e-9) and math.hypot(nx, nz) > 0.5  # 立った面
         assert sorted({vertices[index][1] for index in triangle}) == [0.0, MESH_WALL_HEIGHT_M]  # 高さは 0〜0.9 m
@@ -980,10 +988,11 @@ def test_track_mesh_is_the_same_for_the_same_entry_and_follows_the_sizes():
     def triangles(chunks) -> int:
         return sum(chunk.triangle_count for chunk in chunks)
 
-    line = MESH_START_LINE_TRIANGLES
+    line = MESH_BAR_TRIANGLES
     assert triangles(mesh_with(step_m=8.0)) == 92 * MESH_TRIANGLES_PER_SEGMENT + line  # 断面が、約半分
     assert triangles(mesh_with(road_strips=2)) == MESH_SEGMENTS * 2 * (2 + 6) + line
-    assert len(mesh_with(chunk_m=120.0)) == 6 and triangles(mesh_with(chunk_m=120.0)) == 3662
+    assert len(mesh_with(chunk_m=120.0)) == 6 and triangles(mesh_with(chunk_m=120.0)) == 3720
+    assert triangles(mesh_with(seam_gap_m=50.0)) == 3720 - 2 * (MESH_SEAMS - 15)  # 継ぎ目の間隔が、2倍
     assert len(mesh_with(chunk_m=500.0)) == 1  # 塊は、1つ以上
     tall = mesh_with(wall_height_m=2.5)
     assert max(vertex[1] for chunk in tall for part in chunk.parts for vertex in part.vertices) == 2.5
@@ -998,9 +1007,9 @@ def test_track_mesh_is_the_same_for_the_same_entry_and_follows_the_sizes():
 
 def test_track_mesh_leaves_the_grass_out_when_the_walls_stand_on_the_edge_of_the_asphalt():
     chunks = Track(changed(grass_m=0.0)).mesh_chunks()
-    assert all([part.name for part in chunk.parts][:3] == ["road", "line", "wall"] for chunk in chunks)  # つぶれた三角形を出さない
+    assert all([part.name for part in chunk.parts][:4] == ["road", "line", *WALLS] for chunk in chunks)  # つぶれた三角形を出さない
     assert not list(mesh_triangles(chunks, "grass"))
-    assert sum(chunk.triangle_count for chunk in chunks) == MESH_SEGMENTS * (MESH_TRIANGLES_PER_SEGMENT - 4) + MESH_START_LINE_TRIANGLES
+    assert sum(chunk.triangle_count for chunk in chunks) == MESH_SEGMENTS * (MESH_TRIANGLES_PER_SEGMENT - 4) + MESH_BAR_TRIANGLES
 
 
 def assert_no_flat_triangle(chunks) -> None:
@@ -1010,7 +1019,7 @@ def assert_no_flat_triangle(chunks) -> None:
     for name in track.MESH_PARTS:
         for vertices, triangle in mesh_triangles(chunks, name):
             nx, ny, nz = face_normal(vertices, triangle)
-            assert math.sqrt(nx * nx + ny * ny + nz * nz) > 0.01 and (name == "wall" or ny > 0.01), (name, triangle)
+            assert math.sqrt(nx * nx + ny * ny + nz * nz) > 0.01 and (name in WALLS or ny > 0.01), (name, triangle)
 
 
 def test_track_mesh_where_the_grass_ends_has_no_flat_triangle():
@@ -1024,12 +1033,15 @@ def test_track_mesh_where_the_grass_ends_has_no_flat_triangle():
 
 
 def test_track_mesh_of_the_real_course_follows_the_width_and_the_walls():
-    # 幅と壁と路肩が、場所で変わるコース。高さは、まだ描かない（0のまま。スタート線だけ、少し浮く）。
+    # 幅と壁と路肩が、場所で変わるコース。高さは、まだ描かない（0のまま。スタート線と継ぎ目だけ、少し浮く）。
+    lifts = {"start_line": 0.02, "seam": 0.01}
+    assert lifts == {"start_line": track.MESH_START_LINE_LIFT_M, "seam": track.MESH_SEAM_LIFT_M}
     course = akane()
     chunks = course.mesh_chunks()
     assert_no_flat_triangle(chunks)
     counts = {name: len(list(mesh_triangles(chunks, name))) for name in track.MESH_PARTS}
-    assert len(chunks) == 30 and [counts[name] for name in ("road", "line", "grass", "wall")] == [450 * 8, 450 * 4, 450 * 4, 450 * 4]
+    assert len(chunks) == 30 and [counts[name] for name in ("road", "line", "grass")] == [450 * 8, 450 * 4, 450 * 4]
+    assert counts["wall"] + counts["wall_dark"] == 450 * 4 and counts["seam"] == 2 * 72
     assert counts["start_line"] == 2 and 700 < counts["kerb_red"] + counts["kerb_white"] < 1100 and 600 < counts["gravel"] < 900
     for chunk in chunks:
         hint = None
@@ -1038,11 +1050,11 @@ def test_track_mesh_of_the_real_course_follows_the_width_and_the_walls():
                 found = course.query(x, z, hint)
                 hint = found.index
                 side = found.wall_left if found.lateral > 0.0 else found.wall_right
-                if part.name == "wall":
+                if part.name in WALLS:
                     assert abs(found.lateral) == pytest.approx(side, abs=0.05) and height in (0.0, MESH_WALL_HEIGHT_M)
                 else:
-                    inside = found.half_left if part.name in ("road", "line", "start_line") else side
-                    assert height == (track.MESH_START_LINE_LIFT_M if part.name == "start_line" else 0.0) and abs(found.lateral) <= inside + 0.05
+                    inside = {"road": found.half_left, "line": found.half_left, "start_line": found.half_left, "seam": found.half_left - MESH_LINE_M}.get(part.name, side)
+                    assert height == lifts.get(part.name, 0.0) and abs(found.lateral) <= inside + 0.05
 
 
 def test_track_mesh_colours_the_ground_like_the_surface_the_car_feels():
@@ -1066,26 +1078,52 @@ def test_track_mesh_colours_the_ground_like_the_surface_the_car_feels():
     assert all(count > 100 for count in seen.values()), seen
 
 
-def test_track_mesh_kerbs_change_colour_every_four_metres_along_the_course():
-    # 縁石の色は、断面の番号でなく、コースに沿った距離で決まる：0〜4 m が赤、4〜8 m が白、…。左右で、そろう。
+@pytest.mark.parametrize("names, length_m, least", [(("kerb_red", "kerb_white"), MESH_KERB_STRIPE_M, 150), (WALLS, MESH_WALL_STRIPE_M, 225)])
+def test_track_mesh_stripes_change_colour_by_the_distance_along_the_course(names, length_m, least):
+    # 縁石と壁の色は、断面の番号でなく、コースに沿った距離で決まる：0 から1つの長さまでが1色目、次が2色目、…。左右で、そろう。
     def colours(chunks, course) -> dict:
         found = {}
-        for name in ("kerb_red", "kerb_white"):
+        for name in names:
             for vertices, triangle in mesh_triangles(chunks, name):
                 x = sum(vertices[index][0] for index in triangle) / 3.0
                 z = sum(vertices[index][2] for index in triangle) / 3.0
-                found.setdefault(int(course.query(x, z).s / MESH_KERB_STRIPE_M), set()).add(name)
+                found.setdefault(int(course.query(x, z).s / length_m), set()).add(name)
         return found
 
     course = akane()
     found = colours(course.mesh_chunks(), course)
-    assert len(found) > 150
-    assert all(names == {"kerb_red" if stripe % 2 == 0 else "kerb_white"} for stripe, names in found.items())
+    assert len(found) >= least
+    assert all(seen == {names[stripe % 2]} for stripe, seen in found.items())
     # 断面の間隔を半分にしても、同じ所が、同じ色。
     entry = akane_entry()
     entry["mesh"]["step_m"] = 2.0
     fine = Track(entry)
-    assert {stripe: names for stripe, names in colours(fine.mesh_chunks(), fine).items() if stripe in found} == found
+    assert {stripe: seen for stripe, seen in colours(fine.mesh_chunks(), fine).items() if stripe in found} == found
+
+
+def test_track_mesh_patterns_are_long_enough_not_to_run_backwards():
+    # 時速200 kmで、実描画1回（毎秒30回）に進む距離の4倍より、色の組が長いこと。短いと、流れが、逆向きや、止まって見える。
+    step_m = 200.0 / 3.6 / 30.0
+    for course in (akane(), loop()):
+        assert min(2.0 * course.mesh_kerb_stripe, 2.0 * course.mesh_wall_stripe, course.mesh_seam_gap) >= 4.0 * step_m
+
+
+def test_track_mesh_seams_cross_the_asphalt_evenly_and_keep_off_the_start_line():
+    for course, count in ((akane(), 72), (loop(), MESH_SEAMS)):
+        bars = list(mesh_triangles(course.mesh_chunks(), "seam"))
+        assert len(bars) == 2 * count
+        corners = sorted({vertices[index] for vertices, triangle in bars for index in triangle})
+        found = [course.query(x, z) for x, _, z in corners]
+        assert len(corners) == 4 * count and {height for _, height, _ in corners} == {track.MESH_SEAM_LIFT_M}
+        # 白線の内側いっぱい（白線は、隠さない）。
+        assert all(abs(query.lateral) == pytest.approx(query.half_left - MESH_LINE_M, abs=1e-3) for query in found)
+        # ラインから半分ずらして、等しい間隔に並ぶ（スタート線と、重ならない）。
+        gap = course.length / count
+        assert gap == pytest.approx(MESH_SEAM_GAP_M, abs=0.5)
+        for query in found:
+            along = (query.s - course.line_s) % course.length
+            assert min(abs(along % gap - 0.5 * gap - side * 0.5 * MESH_SEAM_M) for side in (-1.0, 1.0)) < 1e-3
+            assert min(along, course.length - along) > 0.5 * MESH_START_LINE_M + 5.0
 
 
 def test_track_mesh_start_line_lies_on_the_line_across_the_asphalt():
@@ -1116,7 +1154,7 @@ def test_track_mesh_of_a_clockwise_loop_faces_the_same_way():
     assert course.turning < 0.0
     chunks = course.mesh_chunks()
     assert all(face_normal(vertices, triangle)[1] > 0.01 for vertices, triangle in mesh_triangles(chunks, "road"))
-    for vertices, triangle in mesh_triangles(chunks, "wall"):
+    for vertices, triangle in (found for name in WALLS for found in mesh_triangles(chunks, name)):
         nx, _, nz = face_normal(vertices, triangle)
         middle_x = sum(vertices[index][0] for index in triangle) / 3.0
         middle_z = sum(vertices[index][2] for index in triangle) / 3.0

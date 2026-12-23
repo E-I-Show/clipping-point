@@ -211,8 +211,8 @@ def test_run_tool_scene_checks_are_those_of_the_scene_reference_in_their_order()
         ({"ink_inside": 0}, ["back_ink"]),  # 2Dの描画命令を、実行していない
         # 周期の中の実描画が、1度も描いていない（裏画面が、黒のまま。段0 区切り10の実測：既定の run で 62,405）。
         ({"stale": 62405}, ["back_live"]),
-        # 最初の1回だけ描いた（スタート位置の絵が、残っている。段0 区切り10の実測。いまの筋書きでは、もっと大きい：drive_900 で 11,547、
-        # wall_780 で 30,694）。
+        # 最初の1回だけ描いた（スタート位置の絵が、残っている。段0 区切り10の実測。いまの筋書きでは、もっと大きい：drive_900 で 12,768、
+        # wall_780 で 30,712）。
         ({"stale": 8094}, ["back_live"]),
         ({"stale": 3147}, ["back_live"]),
     ],
@@ -222,9 +222,9 @@ def test_run_tool_each_broken_picture_fails_under_its_own_name(changes, names):
 
 
 def test_run_tool_result_without_the_count_before_the_redraw_fails_the_live_check():
-    # 描き直す前の裏画面を読んでいない結果（stale が無い）。見ずに通さない。走っている回の値（実測の最大は、ブラウザ版の走行の場面の終わりの 643）は、通る。
+    # 描き直す前の裏画面を読んでいない結果（stale が無い）。見ずに通さない。走っている回の値（終わりの絵の実測の最大は、ブラウザ版の走行の場面の 1,144）は、通る。
     assert scene_failed({key: value for key, value in SCENE.items() if key != "stale"}) == ["back_live"]
-    assert scene_failed({**SCENE, "stale": 643}) == [] and scene_failed({**SCENE, "stale": 0}) == []
+    assert scene_failed({**SCENE, "stale": 1144}) == [] and scene_failed({**SCENE, "stale": 0}) == []
 
 
 def test_run_tool_result_without_a_scene_fails_every_scene_check():

@@ -626,9 +626,9 @@ def test_web_smoke_scene_budgets_are_in_the_tool_values():
     assert web_smoke.scene_reference.missing_budgets(BUDGETS) == []
     # コースの画素の下限は、車だけが描かれた絵（コースの画素が0）を、通さない値。空の画素の下限は、背景を写さない絵（960）を、通さない値。
     assert BUDGETS["scene_track_min_px"] > 0 and BUDGETS["scene_car_min_px"] > 0 and BUDGETS["scene_sky_min_px"] > 960
-    # 描き直す前と後の、裏画面の違う画素の上限は、走っている回の値（実測の最大は 643）を通し、1度も描いていない回（62,043〜）と、
-    # 最初の1回だけ描いて走った回（これまでの実測の最小は、段0 区切り10の 3,147。いまの筋書きでは 11,547 と 30,694）を、通さない値。
-    assert 643 < BUDGETS["scene_stale_max_px"] < 3147
+    # 描き直す前と後の、裏画面の違う画素の上限は、走っている回の終わりの値（実測の最大は 1,144）を通し、1度も描いていない回（62,043〜）と、
+    # 最初の1回だけ描いて走った回（これまでの実測の最小は、段0 区切り10の 3,147。いまの筋書きでは 12,768 と 30,712）を、通さない値。
+    assert 1144 < BUDGETS["scene_stale_max_px"] < 3147
     # 何も渡さずに開く筋書きの、色の数の下限は、3Dを描かない画面（4色）を通さず、3Dの絵（実測は 17〜19色）を通す値。
     assert 4 < BUDGETS["web_shipped_colors_min"] <= 17
 
@@ -1441,8 +1441,8 @@ DRIVE_CYCLES = frame_rate.steady_cycles(WARMUP + 1, DRIVE_TICKS - 1)
 
 
 def drive_result(**changes) -> dict:
-    """問題の無い、走行の場面の筋書きの結果。台本から読み、慣らしの後の1,140 tickを測っている。"""
-    measured = {"updates": DRIVE_TICKS - WARMUP, "renders": (DRIVE_TICKS - WARMUP) // 2, "span_s": 18.98, "updates_per_s": 60.0, "renders_per_s": 29.97, "update_ms_p95": 0.3, "render_ms_p95": 6.0}
+    """問題の無い、走行の場面の筋書きの結果。台本から読み、慣らしの後の1,040 tickを測っている。"""
+    measured = {"updates": DRIVE_TICKS - WARMUP, "renders": (DRIVE_TICKS - WARMUP) // 2, "span_s": 17.32, "updates_per_s": 60.0, "renders_per_s": 29.97, "update_ms_p95": 0.3, "render_ms_p95": 6.0}
     base = result(
         ticks=DRIVE_TICKS, renders=DRIVE_TICKS // 2, sim=dict(DRIVE_SIM),
         perf={**measured, "with_warmup": {**measured, "renders": DRIVE_TICKS // 2}, "cycles": DRIVE_CYCLES},
@@ -1461,10 +1461,10 @@ def test_web_smoke_clean_drive_passes():
 
 
 def test_web_smoke_drive_is_the_head_of_the_fingerprint_scenario_on_the_course_of_the_app():
-    # アプリが走るコースの、指紋の筋書き akane_2400 の、頭の1,200 tick。
+    # アプリが走るコースの、指紋の筋書き akane_2400 の、頭の1,100 tick。
     whole = fingerprint.scenario_named(web_smoke.DRIVE_SCENARIO)
     assert web_smoke.DRIVE_SCENARIO == "akane_2400" and whole.recipe is scripted.AKANE
-    assert DRIVE_TICKS == web_smoke.DRIVE_TICKS == 1200 == DRIVE_SCRIPT.total_ticks < whole.ticks
+    assert DRIVE_TICKS == web_smoke.DRIVE_TICKS == 1100 == DRIVE_SCRIPT.total_ticks < whole.ticks
     assert DRIVE.start == whole.start and DRIVE.start.track == input_reference.APP_TRACK_ID
     # 短く作った台本は、長い台本の頭と、全tickで同じ。
     full = fingerprint.script_of(whole)[1]

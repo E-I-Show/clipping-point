@@ -441,7 +441,7 @@ def test_render_scene_has_the_ground_the_chunks_and_the_car_under_one_root():
     assert [wheel.transform for wheel in wheels] == [FakeMat4.from_translation(center) for center in shape.wheel_centers]
     # どのノードも、同じ色見本の絵を使う。
     assert {id(node.mesh.col_img) for node in [scene.ground, *root.children[1:-1], *scene.car_root.children]} == {id(scene.swatches)}
-    assert scene.stats == {"chunks": 12, "track_triangles": 3662, "ground_triangles": scene.stats["ground_triangles"], "car_triangles": 72}
+    assert scene.stats == {"chunks": 12, "track_triangles": 3720, "ground_triangles": scene.stats["ground_triangles"], "car_triangles": 72}
 
 
 def test_render_course_and_ground_are_flipped_and_the_car_model_is_not():
@@ -453,7 +453,7 @@ def test_render_course_and_ground_are_flipped_and_the_car_model_is_not():
     assert primitive.points()[:count] == [(x, y, -z) for x, y, z in part.vertices]  # ロジックの座標の形は、z を反転
     assert primitive.triangles()[:len(part.triangles)] == [(a, c, b) for a, b, c in part.triangles]  # 頂点の順も、入れ替える
     assert any(z != 0.0 for _, _, z in part.vertices)
-    assert sum(len(primitive.triangles()) for _, node in scene.chunks for primitive in node.mesh.primitives) == 3662
+    assert sum(len(primitive.triangles()) for _, node in scene.chunks for primitive in node.mesh.primitives) == 3720
     ground = scene.ground.mesh.primitives[0]
     assert all(mesh.face_normal(ground.points(), triangle)[1] > 0 for triangle in ground.triangles())  # 反転の後も、上を向く
     # 模型の座標の形（車体と屋根）は、そのまま。
