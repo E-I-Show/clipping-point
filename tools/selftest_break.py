@@ -774,7 +774,7 @@ PALETTE_UNSHADED = '"unshaded": [15, 30]'  # 実物のパレットの、陰影�
 LOOP_MESH = (
     '  "mesh": {"step_m": 4.0, "road_strips": 4, "line_m": 0.2, "kerb_stripe_m": 4.0, "start_line_m": 2.0, "seam_gap_m": 25.0, "seam_m": 0.6, '
     '"wall_height_m": 0.9, "wall_stripe_m": 8.0, "chunk_m": 60.0, '
-    '"far_step_m": 8.0, "far_turn_deg": 12.0, "far_line_m": 0.4, "near_m": 40.0, "slope_ratio": 1.5, "ground_drop_m": 0.05},\n'
+    '"far_step_m": 8.0, "far_turn_deg": 12.0, "far_line_m": 0.4, "near_m": 40.0, "slope_ratio": 1.5, "ground_drop_m": 0.05, "ground_tile_m": 100.0},\n'
 )
 CAR_ROOF_FRONT = '"roof_front_m": 0.42'  # 実物の車の、屋根の箱の前の端
 
@@ -789,11 +789,25 @@ CAR_HEADING = ".rotate_y(degrees(car.heading))"  # 車の姿勢の、向き
 CAR_PITCH, CAR_ROLL = ".rotate_z(degrees(car.pitch))", ".rotate_x(degrees(car.roll))"  # 同じく、前後の傾きと、左右の傾き
 CAR_PLACE = "to_cube(((car.x, car.y, car.z),))"  # 同じく、位置（路面の高さつき）
 CAMERA_FLIP = "        (eye, look), _ = to_cube((pose.eye, pose.target))\n"  # カメラの目と注視点を、座標の変換に通す所
-MODEL_SHAPES = "(part.vertices, part.triangles, palette.number(part.role))"  # 模型の座標の形を、そのまま渡す所
+MODEL_SHAPES = "(part.vertices, part.triangles, _part_uvs(part))"  # 模型の座標の形を、そのまま渡す所
 SHOW_CAR = "            node.visible = CAR in layers\n"  # 描く口が、車を見せるか隠すかを決める所
 SHOW_CHUNK = "            visible = TRACK in layers and camera.chunk_visible(*place, ASPECT)\n"  # 同じく、塊
 SHOW_NEAR = "            near = camera.chunk_near(*place, self.track.mesh_near)\n"  # 塊を、近い版で描くか、遠い版で描くかを決める所
-BLIT_BACKDROP = "            target.blt(left, top, self.backdrop, 0, 0, period, BACKDROP_ROWS)\n"  # 背景の絵を写す所
+BLIT_BACKDROP = "            target.blt(left, top, self.backdrop, 0, 0, period, rows)\n"  # 背景の絵を写す所
+# 景観物（cp_core/scenery.py と、cp_app/render.py の、置く所、見え隠れ、三角形の数え）。
+SCENERY_PY = "clipping_point/cp_core/scenery.py"
+AKANE_TREE = '{"kind": "tree", "s_m": 1735.0, "lateral_m": 16.0, '  # アカネ・ショートの、頭の木
+SCENERY_ROAD = "            found = course.road_at(x, z)\n"  # 置く点が、どこかの道の壁の内かを見る所
+SCENERY_FOUND = "            if found is not None:\n"  # 同じく、内なら、問題にする所
+SCENERY_CHECKS = "    return track.shape_problems(entry) or scenery.scenery_problems(entry, track.build_track(entry))\n"  # 読み込み検査が、コースの2つの検査を呼ぶ所
+SIGN_SPOTS = "BOARD_SPOTS = ((1.0, 1.0), (0.0, 1.0), (0.0, 0.0), (1.0, 0.0))\n"  # 看板の板の4つの角の、絵の中の位置
+SIGN_FACING = "    facing = (-cos(heading), -sin(heading))  # 走ってくる車の側\n"  # 看板の、表の向き
+SIGN_LOW = " + course.mesh_wall_height + SIGN_GAP_M  # 板の下端\n"  # 看板の板の、下端の高さ
+TREE_PLACE = "            (place,), _ = to_cube((item.sprite.position,))\n"  # 木の位置を、座標の変換に通す所
+SPRITE_KEY = ", colkey=palette.BLACK)"  # カメラを向く板を、番号0を抜いて描く所
+SHOW_SCENERY = "            node.visible = TRACK in layers and camera.chunk_visible(pose, item.center[0], item.center[1], item.radius, ASPECT)\n"  # 景観物を見せるか隠すか
+COUNT_SCENERY = "                drawn += item.triangle_count\n"  # 見えている景観物の三角形を、数えに入れる所
+BACKDROP_WAVES = '"waves": 3, '  # 実物のパレットの、遠い尾根の、1周の波の数
 SET_PALETTE = "    pyxel.colors[:] = list(colors.colors)\n"  # パレットを差し替える所
 JUDGE_RESTORE = "        finally:\n            self.show(NORMAL, pose)\n"  # 判定の後に、柱と印を隠して、コースと車を戻す所
 APP_DRAW_SCENE = "        self.scene.draw(self.back, self.scene.chase(car), car)\n"  # アプリの実描画が、3Dを描く所
@@ -832,6 +846,7 @@ COMMANDS = {
     variant: sum(shot["commands"] for shot in json.loads(STALE_TOUR_RESULT)["shots"] if shot["variant"] == variant) for variant in ("typical", "extreme")
 }
 ALL_COMMANDS = sum(COMMANDS.values())
+SCENE_COUNT = len(SCENE_SHOT_NAMES)  # 巡回の、3Dの絵の枚数
 # 道具 run の確かめの数。道具の側に、数の定数は無い（確かめは、回しながら組み立てる）。確かめを足したら、ここだけを直す。
 # どの回にもある確かめが、CHECKS_PACK。指紋の写しと照らす回は、1つ多い。走行の下限のある筋書きの回も、1つ多い。
 CHECKS_PACK = 27  # 試験用データを重ねた回（指紋は照らさない）
@@ -880,12 +895,12 @@ CASES = [
     ("control_selftest_plant_only", [], PLANT_ONLY, {0}, "selftest_break: OK mode=plant_only cases="),
     ("control_screen_check", [], SCREEN, {0}, "screen_check: OK screens=2/2 violations=0 not_checked=0"),
     ("control_screen_check_only_one_screen", [], tool("screen_check", "--only", "placeholder"), {0}, "screen_check: OK screens=2/2 violations=0 not_checked=0"),
-    # 命令の数は、画面と見本データから数える（上の「件数」）。3Dの絵は、3枚。
-    ("control_tour", [], TOUR, {0}, f"tour: OK shots=2/2 commands={ALL_COMMANDS} scenes=3/3 problems=0"),
+    # 命令の数は、画面と見本データから数える（上の「件数」）。3Dの絵の枚数も、見本の表から。
+    ("control_tour", [], TOUR, {0}, f"tour: OK shots=2/2 commands={ALL_COMMANDS} scenes={SCENE_COUNT}/{SCENE_COUNT} problems=0"),
     # 画面を1つだけ回す。3Dの絵は、回さない。
     ("control_tour_only_one_screen", [], tool("tour", "--only", "placeholder"), {0}, f"tour: OK shots=2/2 commands={ALL_COMMANDS} scenes=0/0 problems=0"),
     # 3Dの絵だけを回す。画面は、回さない。
-    ("control_tour_only_the_scenes", [], TOUR_SCENES, {0}, "tour: OK shots=0/0 commands=0 scenes=3/3 problems=0"),
+    ("control_tour_only_the_scenes", [], TOUR_SCENES, {0}, f"tour: OK shots=0/0 commands=0 scenes={SCENE_COUNT}/{SCENE_COUNT} problems=0"),
     # 期待の語は `env=` で止める（下の、世界の式や設定の項目を変える件も同じ）。環境の値（Pythonの版、数学関数の試し値）が、
     # 指紋の写しと違うだけで、この道具を落とさない。env=same になることは、一時の置き場で取り直して照らすテスト（tests/test_fingerprint.py）が見る。
     ("control_fingerprint", [], FINGERPRINT, {0}, f"fingerprint: OK scenarios={SCENARIO_COUNT} fields=6 problems=0 env="),
@@ -1246,23 +1261,23 @@ CASES = [
     # --- 巡回：tour（実物の画素と照らす。問題があれば1） ---
     # 文字の幅の計算を小さく間違える。screen_check は通る（control_screen_check_passes_with_text_metrics_too_small）。
     # 文字の命令は、ふつうの値で9つ、極端な値で13（知らせの1行と、作動の印の3つ）。合わせて22。
-    ("tour_text_metrics_too_small", [FONT_TOO_NARROW], TOUR, {1}, f"shots=2/2 commands={ALL_COMMANDS} scenes=3/3 problems=22 failed=ink_outside"),
+    ("tour_text_metrics_too_small", [FONT_TOO_NARROW], TOUR, {1}, f"shots=2/2 commands={ALL_COMMANDS} scenes={SCENE_COUNT}/{SCENE_COUNT} problems=22 failed=ink_outside"),
     # 実行の側で、縁だけの矩形を、命令より2ピクセル広く描く。
-    ("tour_outline_drawn_wider_than_its_command", [rep(EXECUTE_PY, EXEC_RECTB, EXEC_RECTB.replace("command.w,", "command.w + 2,"))], TOUR, {1}, f"shots=2/2 commands={ALL_COMMANDS} scenes=3/3 problems=2 failed=ink_outside"),
+    ("tour_outline_drawn_wider_than_its_command", [rep(EXECUTE_PY, EXEC_RECTB, EXEC_RECTB.replace("command.w,", "command.w + 2,"))], TOUR, {1}, f"shots=2/2 commands={ALL_COMMANDS} scenes={SCENE_COUNT}/{SCENE_COUNT} problems=2 failed=ink_outside"),
     # 実行の側で、文字の命令を描かない。全体の絵は空にならないので、命令ごとに照らさないと見えない。
-    ("tour_text_commands_not_drawn", [rep(EXECUTE_PY, EXEC_TEXT, "            pass\n")], TOUR, {1}, f"shots=2/2 commands={ALL_COMMANDS} scenes=3/3 problems=22 failed=no_ink"),
+    ("tour_text_commands_not_drawn", [rep(EXECUTE_PY, EXEC_TEXT, "            pass\n")], TOUR, {1}, f"shots=2/2 commands={ALL_COMMANDS} scenes={SCENE_COUNT}/{SCENE_COUNT} problems=22 failed=no_ink"),
     # 実行の側で、線を、命令より1ピクセル下に描く。
     (
         "tour_line_drawn_at_another_place",
         [rep(EXECUTE_PY, EXEC_LINE, EXEC_LINE.replace("command.y1 + oy,", "command.y1 + oy + 1,").replace("command.y2 + oy,", "command.y2 + oy + 1,"))],
-        TOUR, {1}, f"shots=2/2 commands={ALL_COMMANDS} scenes=3/3 problems=4 failed=ink_outside,no_ink",
+        TOUR, {1}, f"shots=2/2 commands={ALL_COMMANDS} scenes={SCENE_COUNT}/{SCENE_COUNT} problems=4 failed=ink_outside,no_ink",
     ),
     # 画面が、余白へ描く（線が、画面の右へ4ピクセル出る）。はみ出しの検査も数える。
     ("tour_screen_draws_into_the_margin", [rep(SCREENS_PY, UNDER_BAR, UNDER_BAR.replace("SCREEN_W - 1", "SCREEN_W + 3"))], TOUR, {1}, "problems=4 failed=margin_ink,violation"),
-    ("tour_overflow_only_in_extreme_variant", [TEXT_TOO_LONG_WHEN_EXTREME], TOUR, {1}, f"shots=2/2 commands={ALL_COMMANDS} scenes=3/3 problems=1 failed=violation"),
+    ("tour_overflow_only_in_extreme_variant", [TEXT_TOO_LONG_WHEN_EXTREME], TOUR, {1}, f"shots=2/2 commands={ALL_COMMANDS} scenes={SCENE_COUNT}/{SCENE_COUNT} problems=1 failed=violation"),
     # --- 巡回：tour（回り切れなければ2。合格にしない） ---
     # ふつうの値を飛ばして、極端な値だけを回す。
-    ("tour_one_variant_skipped", [rep(TOUR_APP_PY, TOUR_VARIANTS, TOUR_VARIANTS.replace("VARIANTS:", "VARIANTS[1:]:"))], TOUR, {2}, f"shots=1/2 commands={COMMANDS['extreme']} scenes=3/3 problems=0 incomplete=missing_shot"),
+    ("tour_one_variant_skipped", [rep(TOUR_APP_PY, TOUR_VARIANTS, TOUR_VARIANTS.replace("VARIANTS:", "VARIANTS[1:]:"))], TOUR, {2}, f"shots=1/2 commands={COMMANDS['extreme']} scenes={SCENE_COUNT}/{SCENE_COUNT} problems=0 incomplete=missing_shot"),
     (
         "tour_exception_midway",
         [rep(TOUR_APP_PY, TOUR_VARIANTS, TOUR_VARIANTS + "            if variant == 'extreme':\n                raise RuntimeError('planted')\n")],
@@ -1270,7 +1285,7 @@ CASES = [
     ),
     ("tour_only_unknown_name", [], tool("tour", "--only", "nosuch"), {2}, "reason=unknown_screen"),
     # 見本データの変種が無い。画面の予定が0件（3Dの絵の予定はあっても、合格にしない）。
-    ("tour_no_variants", [NO_VARIANTS], TOUR, {2}, "shots=0/0 commands=0 scenes=0/3 problems=0 reason=nothing_planned"),
+    ("tour_no_variants", [NO_VARIANTS], TOUR, {2}, f"shots=0/0 commands=0 scenes=0/{SCENE_COUNT} problems=0 reason=nothing_planned"),
     ("tour_screen_registered_without_fixtures", [SCREEN_WITHOUT_FIXTURES], TOUR, {2}, "reason=cannot_build"),
     # 画面の組み立てのモジュールが、読み込めない（構文の誤り）。アプリを回す前に、道具が止まる。
     ("tour_screen_module_cannot_be_loaded", [SCREENS_SYNTAX_ERROR], TOUR, {2}, "shots=0/0 commands=0 scenes=0/0 problems=0 reason=cannot_load"),
@@ -1279,8 +1294,8 @@ CASES = [
     # 巡回の口が、結果ファイルに、JSONでない字を書く。
     ("tour_result_file_is_not_json", [rep(TOUR_APP_PY, TOUR_WRITE_RESULT, "        f.write('not json')\n")], TOUR, {2}, "reason=result_unreadable"),
     # 巡回が、命令ごとの照合を飛ばす（1つ飛ばす。全部飛ばす）。照らした命令の数が、道具が組み立てた命令の数と合わない。
-    ("tour_one_command_not_checked", [rep(TOUR_APP_PY, TOUR_COMMANDS, TOUR_COMMANDS.replace("(commands)", "(commands[1:])"))], TOUR, {2}, "shots=0/2 commands=0 scenes=3/3 problems=0 incomplete=commands_checked"),
-    ("tour_no_command_checked", [rep(TOUR_APP_PY, TOUR_COMMANDS, TOUR_COMMANDS.replace("(commands)", "(commands[:0])"))], TOUR, {2}, "shots=0/2 commands=0 scenes=3/3 problems=0 incomplete=commands_checked"),
+    ("tour_one_command_not_checked", [rep(TOUR_APP_PY, TOUR_COMMANDS, TOUR_COMMANDS.replace("(commands)", "(commands[1:])"))], TOUR, {2}, f"shots=0/2 commands=0 scenes={SCENE_COUNT}/{SCENE_COUNT} problems=0 incomplete=commands_checked"),
+    ("tour_no_command_checked", [rep(TOUR_APP_PY, TOUR_COMMANDS, TOUR_COMMANDS.replace("(commands)", "(commands[:0])"))], TOUR, {2}, f"shots=0/2 commands=0 scenes={SCENE_COUNT}/{SCENE_COUNT} problems=0 incomplete=commands_checked"),
     # 巡回が、全体の絵でない絵を保存する（余白ごとの大きさ）。画像を保存しない。全体の絵を描かない（画面が空）。
     ("tour_saves_the_picture_with_its_margin", [rep(TOUR_APP_PY, TOUR_SAVE, "    whole.save(path, SHOT_SCALE)\n")], TOUR, {2}, "incomplete=image_size"),
     ("tour_saves_no_picture", [rep(TOUR_APP_PY, TOUR_SAVE, "    pass\n")], TOUR, {2}, "incomplete=no_image"),
@@ -1312,7 +1327,7 @@ CASES = [
     (
         "control_tour_both_app_switches_pass_without_the_check",
         [TOUR_BOTH_SWITCHES, rep(TOUR_APP_PY, '    if env.get("CP_SMOKE", ""):\n', "    if False:\n")],
-        TOUR, {0}, f"tour: OK shots=2/2 commands={ALL_COMMANDS} scenes=3/3 problems=0",
+        TOUR, {0}, f"tour: OK shots=2/2 commands={ALL_COMMANDS} scenes={SCENE_COUNT}/{SCENE_COUNT} problems=0",
     ),
     # --- 保存の口と保存する項目：test ---
     # 封筒のチェックサムを見ない。1ビットの違いを、壊れた値にしなくなる。
@@ -2198,6 +2213,14 @@ CASES = [
         "check_data_track_mesh_far_step_is_not_a_multiple", [rep(LOOP_JSON, LOOP_MESH, LOOP_MESH.replace('"far_step_m": 8.0', '"far_step_m": 6.0'))],
         CHECK_DATA, {1}, "check: FAILED data=2 problems=1 failed=data",
     ),
+    # 景観物が、自分の道の壁の内にある。向かいの道（ヘアピンの反対側）の上にある。
+    ("check_data_track_scenery_inside_the_walls", [rep(AKANE_JSON, AKANE_TREE, AKANE_TREE.replace("16.0", "9.0"))], CHECK_DATA, {1}, "check: FAILED data=2 problems=1 failed=data"),
+    (
+        "check_data_track_scenery_on_the_road_across", [rep(AKANE_JSON, AKANE_TREE, AKANE_TREE.replace("1735.0", "560.0").replace("16.0", "-19.25"))],
+        CHECK_DATA, {1}, "check: FAILED data=2 problems=1 failed=data",
+    ),
+    # 背景の山並みの、波の数が、整数でない（1周で、継ぎ目がつながらない）。
+    ("check_data_palette_ridge_with_half_a_wave", [rep(PALETTES_JSON, BACKDROP_WAVES, '"waves": 3.5, ')], CHECK_DATA, {1}, "check: FAILED data=2 problems=1 failed=data"),
     ("check_data_test_pack_track_leaves_the_mesh_out", [rep(PACK_LOOP_JSON, LOOP_MESH, "")], CHECK_DATA, {1}, "check: FAILED data=2 problems=1 failed=data"),
     # パレットの色の数が違えば、起動時にも、例外で止まる。出荷物にも、パレットのファイルが要る。
     ("run_data_palette_has_31_colors", [rep(PALETTES_JSON, PALETTE_LAST_COLOR, "\n")], RUN, {1}, "reason=app_exit_code"),
@@ -2219,14 +2242,15 @@ CASES = [
     # 模型の座標の形（車と印）にも、頂点の順の入れ替えを掛ける。箱の輪郭は変わらない（車の画素は、下限を超える）。片面の印が、写らなくなる。
     (
         "run_scene_model_vertex_order_is_swapped",
-        [rep(RENDER_PY, MODEL_SHAPES, "(part.vertices, tuple((a, c, b) for a, b, c in part.triangles), palette.number(part.role))")],
+        [rep(RENDER_PY, MODEL_SHAPES, "(part.vertices, tuple((a, c, b) for a, b, c in part.triangles), _part_uvs(part))")],
         RUN, {1}, "problems=1 failed=mirror not_yet=",
     ),
     # 車の向きの符号が、逆。既定の run（車は、スタート位置の近く。向きは、ほぼ0）は、通る。走る筋書きの回（drive_900 の終わりの向きは、約2.14 rad）と、
     # 巡回（コーナーの途中と、壁の近く）が、模型の印の位置で拾う。
     ("control_run_passes_with_the_heading_sign_flipped", [HEADING_SIGN_FLIPPED], RUN, {0}, "run: OK driver=flip input=script"),
     ("run_drive_heading_sign_flipped", [HEADING_SIGN_FLIPPED], RUN_DRIVE, {1}, "problems=1 failed=mirror not_yet="),
-    ("tour_heading_sign_flipped", [HEADING_SIGN_FLIPPED], TOUR, {1}, f"shots=2/2 commands={ALL_COMMANDS} scenes=3/3 problems=2 failed=mirror"),
+    # 巡回では、向き0の1枚（スタート線の手前）のほかの、全部の絵。
+    ("tour_heading_sign_flipped", [HEADING_SIGN_FLIPPED], TOUR, {1}, f"shots=2/2 commands={ALL_COMMANDS} scenes={SCENE_COUNT}/{SCENE_COUNT} problems={SCENE_COUNT - 1} failed=mirror"),
     # カメラの目と注視点だけ、z を反転しない。既定の run（z は、ほぼ0）は、通る。走る筋書きの回（drive_900 の終わりの z は、約66 m）は、カメラが、別の所を見る。
     ("control_run_passes_when_the_camera_is_not_flipped", [CAMERA_NOT_FLIPPED], RUN, {0}, "run: OK driver=flip input=script"),
     ("run_drive_camera_is_not_flipped", [CAMERA_NOT_FLIPPED], RUN_DRIVE, {1}, "failed=scene3d,mirror not_yet="),
@@ -2302,19 +2326,19 @@ CASES = [
     ("tour_scene_budget_left_out", [rep(BUDGETS_JSON, SCENE_CAR_BUDGET, "")], TOUR, {2}, "reason=no_scene_budgets"),
     ("web_scene_budget_left_out", [rep(BUDGETS_JSON, SCENE_CAR_BUDGET, "")], WEB_DRIVE, {2}, "scenarios=0 reason=no_scene_budgets"),
     # --- 縦切りの描画：tour（3Dの絵） ---
-    # 車を描かない。3枚とも、車の画素が0。
-    ("tour_scene_car_is_not_drawn", [CAR_NEVER_SHOWN], TOUR, {1}, f"shots=2/2 commands={ALL_COMMANDS} scenes=3/3 problems=3 failed=scene3d"),
+    # 車を描かない。どの絵も、車の画素が0。
+    ("tour_scene_car_is_not_drawn", [CAR_NEVER_SHOWN], TOUR, {1}, f"shots=2/2 commands={ALL_COMMANDS} scenes={SCENE_COUNT}/{SCENE_COUNT} problems={SCENE_COUNT} failed=scene3d"),
     # 3Dの絵を、1枚飛ばす。3Dの絵を、保存しない。
     (
         "tour_scene_one_is_skipped", [rep(TOUR_APP_PY, TOUR_SCENE_LOOP, TOUR_SCENE_LOOP.replace("track_id]:", "track_id][1:]:"))],
-        TOUR, {2}, f"shots=2/2 commands={ALL_COMMANDS} scenes=2/3 problems=0 incomplete=missing_shot",
+        TOUR, {2}, f"shots=2/2 commands={ALL_COMMANDS} scenes={SCENE_COUNT - 1}/{SCENE_COUNT} problems=0 incomplete=missing_shot",
     ),
     # アプリの既定のコースを、仮の周回路に戻す。撮った見本が、道具の期待するコースのものでない。
     (
         "tour_scene_shoots_another_course", [rep(APP_PY, APP_TRACK_ID, 'TRACK_ID = "test_loop"\n')],
-        TOUR, {2}, f"shots=2/2 commands={ALL_COMMANDS} scenes=0/3 problems=0 incomplete=missing_shot",
+        TOUR, {2}, f"shots=2/2 commands={ALL_COMMANDS} scenes=0/{SCENE_COUNT} problems=0 incomplete=missing_shot",
     ),
-    ("tour_scene_picture_is_not_saved", [rep(TOUR_APP_PY, TOUR_SCENE_SAVE, "    pass\n")], TOUR, {2}, "scenes=0/3 problems=0 incomplete=no_image"),
+    ("tour_scene_picture_is_not_saved", [rep(TOUR_APP_PY, TOUR_SCENE_SAVE, "    pass\n")], TOUR, {2}, f"scenes=0/{SCENE_COUNT} problems=0 incomplete=no_image"),
     # --- 縦切りの描画：test（偽の Pyxel で回すテストと、守りのテスト。狙ったテストに絞る） ---
     # 判定の後に、柱と印を隠さない（コースと車も、隠れたまま）。ブラウザ版は、結果を出した後も動き続ける。
     ("test_render_judge_does_not_restore_the_scene", [rep(RENDER_PY, JUDGE_RESTORE, "        finally:\n            pass\n")], tool("test", "-k", "render and judge"), {1}, "reason=failed"),
@@ -2329,6 +2353,38 @@ CASES = [
         "test_render_z_flipped_in_a_second_place", [rep(CAMERA_PY, CAR_POSE_OF, CAR_POSE_OF.replace("car.z,", "-car.z,"))],
         tool("test", "-k", "render and flipped_in_one"), {1}, "reason=failed",
     ),
+    # --- 景観物（看板、ゲート、木）：test ---
+    # 置き場所の検査が、道の上の物を通す（どの点も、壁の外とみなす）。
+    ("test_scenery_inside_the_walls_is_let_through", [rep(SCENERY_PY, SCENERY_FOUND, "            if False:\n")], tool("test", "-k", "scenery_problem"), {1}, "reason=failed"),
+    # 自分の道の壁だけを見る。向かいの道の上の物を通す。
+    (
+        "test_scenery_on_the_road_across_is_let_through",
+        [rep(SCENERY_PY, SCENERY_ROAD, '            found = s if abs(at) < course.side_at(s, "L" if at > 0.0 else "R")[2] else None\n')],
+        tool("test", "-k", "scenery_problem and road_across"), {1}, "reason=failed",
+    ),
+    # 読み込み検査が、置き場所の検査を呼ばない。
+    (
+        "test_data_scenery_check_is_not_called", [rep(DATADEFS_PY, SCENERY_CHECKS, "    return track.shape_problems(entry)\n")],
+        tool("test", "-k", "datadefs and broken_shipped"), {1}, "reason=failed",
+    ),
+    # 看板の数字が、左右逆（板の角に、絵の左右を逆に当てる）。絵の判定は、柱と印だけを見るので、道具は通る。
+    (
+        "test_render_sign_digits_are_mirrored", [rep(SCENERY_PY, SIGN_SPOTS, "BOARD_SPOTS = ((0.0, 1.0), (1.0, 1.0), (1.0, 0.0), (0.0, 0.0))\n")],
+        tool("test", "-k", "render and right_way_round"), {1}, "reason=failed",
+    ),
+    # 看板の表が、逆向き（走ってくる車からは、裏の面で、描かれない）。
+    ("test_scenery_sign_faces_away", [rep(SCENERY_PY, SIGN_FACING, "    facing = (cos(heading), sin(heading))\n")], tool("test", "-k", "scenery and oncoming"), {1}, "reason=failed"),
+    # 板の下端を、壁の下端に置く（後方追従の目からは、板の下が、壁に隠れる）。
+    ("test_scenery_sign_hides_behind_the_wall", [rep(SCENERY_PY, SIGN_LOW, "\n")], tool("test", "-k", "scenery and over_the_walls"), {1}, "reason=failed"),
+    # 木の位置の z を、反転し忘れる（木だけが、鏡写しの所に立つ）。
+    ("test_render_tree_is_not_flipped", [rep(RENDER_PY, TREE_PLACE, "            place = item.sprite.position\n")], tool("test", "-k", "render and scenery_nodes"), {1}, "reason=failed"),
+    # 木の絵の、まわりの色（番号0）を抜かない（黒い四角が立つ）。
+    ("test_render_tree_is_a_black_box", [rep(RENDER_PY, SPRITE_KEY, ")")], tool("test", "-k", "render and scenery_nodes"), {1}, "reason=failed"),
+    # 景観物を、いつも隠す。逆に、画面の外の物も、隠さない。
+    ("test_render_scenery_is_always_hidden", [rep(RENDER_PY, SHOW_SCENERY, "            node.visible = False\n")], tool("test", "-k", "render and scenery_hides"), {1}, "reason=failed"),
+    ("test_render_no_scenery_is_hidden", [rep(RENDER_PY, SHOW_SCENERY, "            node.visible = TRACK in layers\n")], tool("test", "-k", "render and scenery_hides"), {1}, "reason=failed"),
+    # 見えている景観物の三角形を、数えに入れない（線と照らす数が、少なく出る）。
+    ("test_render_scenery_is_not_counted", [rep(RENDER_PY, COUNT_SCENERY, "")], tool("test", "-k", "render and scenery_hides"), {1}, "reason=failed"),
     # 仮の表示に、処理時間の2行を出さない。はみ出しの検査は通る（文字が減るだけ）。画面の組み立てのテストで拾う。
     ("test_placeholder_measured_times_are_not_shown", [rep(SCREENS_PY, PERF_TEXTS, "        len(times + rates)\n")], tool("test", "-k", "screens and measured_times"), {1}, "reason=failed"),
     ("control_screen_check_passes_when_the_measured_times_are_not_shown", [rep(SCREENS_PY, PERF_TEXTS, "        len(times + rates)\n")], SCREEN, {0}, "screen_check: OK screens=2/2 violations=0 not_checked=0"),

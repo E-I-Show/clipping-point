@@ -331,7 +331,8 @@ def test_tour_tool_kinds_are_listed_once_in_the_order_they_appear():
 
 
 # --- tour：3Dの絵の判定 ---
-SCENE_NAMES = ["start_line", "t4_entry", "t1_wall"]  # アプリの既定のコース（アカネ・ショート）の見本
+SCENE_NAMES = ["start_line", "t4_entry", "t1_wall", "t9_valley", "t4_edge"]  # アプリの既定のコース（アカネ・ショート）の見本
+SCENES = len(SCENE_NAMES)
 SCENE_SIZES = {name: (640, 480) for name in SCENE_NAMES}
 TOOL_BUDGETS = _common.load_budgets()
 PALETTE = tour_tool.scene_reference.expected_palette()[0]
@@ -355,6 +356,12 @@ def scene_result(*entries) -> dict:
     return {"shots": [], "scenes": list(entries) if entries else [scene_entry(name) for name in SCENE_NAMES]}
 
 
+def scenes_with(**changed) -> dict:
+    """見本の全部の件を並べた結果。changed は {見本の名: その件（None なら、抜く）}。"""
+    entries = [changed.get(name, scene_entry(name)) for name in SCENE_NAMES]
+    return scene_result(*(entry for entry in entries if entry is not None))
+
+
 def judge_scenes(data, planned=SCENE_NAMES, sizes=SCENE_SIZES, want_palette=PALETTE) -> tuple:
     return tour_tool.judge_scenes(planned, data, sizes, TOOL_BUDGETS, want_palette)
 
@@ -375,7 +382,7 @@ def test_tour_tool_scene_shots_skip_only_the_check_that_needs_2d_commands():
 
 
 def test_tour_tool_clean_scenes_pass():
-    assert judge_scenes(scene_result()) == ([], [], 3)
+    assert judge_scenes(scene_result()) == ([], [], SCENES) and SCENES == 5
     assert judge_scenes(scene_result(), planned=[]) == ([], [], 0)
 
 
@@ -392,18 +399,18 @@ def test_tour_tool_clean_scenes_pass():
     ],
 )
 def test_tour_tool_a_broken_scene_is_a_problem_under_the_name_of_its_check(changes, kind):
-    incomplete, problems, done = judge_scenes(scene_result(scene_entry("start_line"), scene_entry("t4_entry", **changes), scene_entry("t1_wall")))
-    assert incomplete == [] and kinds(problems) == [kind] and done == 3
+    incomplete, problems, done = judge_scenes(scenes_with(t4_entry=scene_entry("t4_entry", **changes)))
+    assert incomplete == [] and kinds(problems) == [kind] and done == SCENES
     assert problems[0][1].startswith("scene/t4_entry: ")
 
 
 def test_tour_tool_scene_without_2d_commands_does_not_fail_on_the_ink_inside():
-    assert judge_scenes(scene_result(*(scene_entry(name, ink_inside=0) for name in SCENE_NAMES))) == ([], [], 3)
+    assert judge_scenes(scene_result(*(scene_entry(name, ink_inside=0) for name in SCENE_NAMES))) == ([], [], SCENES)
 
 
 def test_tour_tool_planned_scene_missing_from_the_result_is_incomplete():
-    incomplete, problems, done = judge_scenes(scene_result(scene_entry("start_line"), scene_entry("t1_wall")))
-    assert kinds(incomplete) == ["missing_shot"] and problems == [] and done == 2
+    incomplete, problems, done = judge_scenes(scenes_with(t4_entry=None))
+    assert kinds(incomplete) == ["missing_shot"] and problems == [] and done == SCENES - 1
     assert "scene/t4_entry" in incomplete[0][1]
 
 
@@ -418,28 +425,28 @@ def test_tour_tool_result_without_a_list_of_scenes_is_incomplete(data):
 @pytest.mark.parametrize("scene", [None, [], "scene", 5])
 def test_tour_tool_scene_entry_without_the_judged_values_is_incomplete(scene):
     broken = {**scene_entry("t4_entry"), "scene": scene}
-    incomplete, problems, done = judge_scenes(scene_result(scene_entry("start_line"), broken, scene_entry("t1_wall")))
-    assert kinds(incomplete) == ["result_shape"] and problems == [] and done == 2
+    incomplete, problems, done = judge_scenes(scenes_with(t4_entry=broken))
+    assert kinds(incomplete) == ["result_shape"] and problems == [] and done == SCENES - 1
 
 
 def test_tour_tool_scene_image_that_is_missing_or_of_another_size_is_incomplete():
     incomplete, problems, done = judge_scenes(scene_result(), sizes={**SCENE_SIZES, "t4_entry": None})
-    assert kinds(incomplete) == ["no_image"] and problems == [] and done == 2
+    assert kinds(incomplete) == ["no_image"] and problems == [] and done == SCENES - 1
     incomplete, _, done = judge_scenes(scene_result(), sizes={**SCENE_SIZES, "t1_wall": (704, 544)})
-    assert kinds(incomplete) == ["image_size"] and done == 2
+    assert kinds(incomplete) == ["image_size"] and done == SCENES - 1
     # 画像が欠けていても、その絵の問題は、並べる。
-    incomplete, problems, done = judge_scenes(scene_result(scene_entry("start_line", track=0), scene_entry("t4_entry"), scene_entry("t1_wall")), sizes={**SCENE_SIZES, "start_line": None})
-    assert kinds(incomplete) == ["no_image"] and kinds(problems) == ["scene3d"] and done == 2
+    incomplete, problems, done = judge_scenes(scenes_with(start_line=scene_entry("start_line", track=0)), sizes={**SCENE_SIZES, "start_line": None})
+    assert kinds(incomplete) == ["no_image"] and kinds(problems) == ["scene3d"] and done == SCENES - 1
 
 
 def test_tour_tool_palette_that_the_tool_could_not_read_fails_every_scene():
     incomplete, problems, done = judge_scenes(scene_result(), want_palette=None)
-    assert incomplete == [] and kinds(problems) == ["palette"] * 3 and done == 3
+    assert incomplete == [] and kinds(problems) == ["palette"] * SCENES and done == SCENES
 
 
 def test_tour_tool_scenes_that_were_not_planned_are_ignored():
     extra = scene_entry("somewhere_else", track=0)
-    assert judge_scenes(scene_result(*(scene_entry(name) for name in SCENE_NAMES), extra)) == ([], [], 3)
+    assert judge_scenes(scene_result(*(scene_entry(name) for name in SCENE_NAMES), extra)) == ([], [], SCENES)
 
 
 # --- 子プロセスの環境 ---

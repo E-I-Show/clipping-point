@@ -31,10 +31,10 @@ FULL_STEPS = [
 ]
 UI_WORDS = "canvas or screens or ui_check or fixtures or tour or digits"
 FLOW_WORDS = "camera or flow or fixtures or screens or fingerprint"
-RENDER_WORDS = "palette or mesh or car_shape or camera or render or canvas or screens or ui_check or fixtures or tour or digits"
+RENDER_WORDS = "palette or mesh or car_shape or scenery or camera or render or canvas or screens or ui_check or fixtures or tour or digits"
 INPUT_WORDS = "input_frame or input_script or input_pyxel or input_trace or controls or control_scenes or options or profile"
 VEHICLE_WORDS = "vehicle or sim or fingerprint or control_scenes"
-TRACK_WORDS = "track or ideal_line or sim or fingerprint or datadefs or data_files"
+TRACK_WORDS = "track or scenery or ideal_line or sim or fingerprint or datadefs or data_files"
 RACE, RACE_WORDS = "レース進行", "test_race or sim or fingerprint"
 WEB_WORDS = "web_bridge or input_web or storage or profile"
 # どの分野にも当たらない見本。設計のモジュールの表に出てこない名前にする（本物のファイルと重ならないように）。
@@ -113,11 +113,11 @@ def test_verify_flow_files_map_to_the_camera_and_screen_state_area():
 
 
 def test_verify_palette_mesh_and_car_shape_files_map_to_the_render_area():
-    # 計画の表の「描画」：色の役割、メッシュ用の数値の型と面の向きの決まり、車の仮の形、Pyxelの3Dに触れる所（3Dの場面）。
+    # 計画の表の「描画」：色の役割、メッシュ用の数値の型と面の向きの決まり、車の仮の形、景観物、Pyxelの3Dに触れる所（3Dの場面）。
     for path in (
         "clipping_point/cp_core/palette.py", "clipping_point/cp_core/mesh.py", "clipping_point/cp_core/car_shape.py",
-        "clipping_point/cp_app/render.py",
-        "tests/test_palette.py", "tests/test_mesh.py", "tests/test_car_shape.py", "tests/test_render.py",
+        "clipping_point/cp_core/scenery.py", "clipping_point/cp_app/render.py",
+        "tests/test_palette.py", "tests/test_mesh.py", "tests/test_car_shape.py", "tests/test_scenery.py", "tests/test_render.py",
     ):
         assert names_of(path) == [RENDER], path
     # 足す手順は、計画の表のとおり：run、tour、web-smoke。テストの絞りは、画面（2D）の語に、描画とカメラのテストを足したもの。
@@ -218,7 +218,7 @@ def test_verify_vehicle_and_track_files_map_to_their_areas_and_follow_the_plan_t
     plan, kind, not_yet = verify.plan_for([area(VEHICLE)], [], focused=True)
     assert kind == "focused" and step_names(plan) == ["check", "test", "run", "run-drive", "run-akane", "run-wall", "drive"] and not_yet == []
     assert plan[1][1][-2:] == ["-k", VEHICLE_WORDS]
-    # 計画の表の「コース」：テストの絞りは、コース、世界、指紋、データ。足す手順は run、tour、drive（と、run-drive、run-akane、run-wall）。
+    # 計画の表の「コース」：テストの絞りは、コース（景観物の置き場所も。コースの表の高さと壁を使う）、世界、指紋、データ。足す手順は run、tour、drive（と、run-drive、run-akane、run-wall）。
     for path in ("clipping_point/cp_core/track.py", "tests/test_track.py", "clipping_point/cp_core/ideal_line.py", "tests/test_ideal_line.py"):
         assert names_of(path) == [TRACK], path
     plan, kind, not_yet = verify.plan_for([area(TRACK)], [], focused=True)

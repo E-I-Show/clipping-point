@@ -13,7 +13,7 @@ import pytest
 from conftest import ROOT
 from cp_app import data_files
 from cp_core import palette
-from cp_core.palette import Palette
+from cp_core.palette import Palette, Ridge
 
 # 設計の表の、番号と役割。
 DESIGN = {
@@ -123,8 +123,19 @@ def test_palette_evening_does_not_shade_the_lamps():
 
 
 def test_palette_is_built_from_an_entry_as_tuples():
-    made = palette.palette_from_entry({"id": "noon", "colors": list(range(32)), "unshaded": [30]})
-    assert made == Palette("noon", tuple(range(32)), (30,)) and type(made.colors) is tuple and type(made.unshaded) is tuple
+    ridges = [{"low_px": 9, "span_px": 7, "waves": 2, "phases_rad": [0.1, 0.2, 0.3]}, {"low_px": 4, "span_px": 3, "waves": 5, "phases_rad": [1.0, 2.0, 3.0]}]
+    made = palette.palette_from_entry({"id": "noon", "colors": list(range(32)), "unshaded": [30], "backdrop": {"rows_px": 80, "ridges": ridges}})
+    assert made == Palette("noon", tuple(range(32)), (30,), 80, (Ridge(9, 7, 2, (0.1, 0.2, 0.3)), Ridge(4, 3, 5, (1.0, 2.0, 3.0))))
+    assert type(made.colors) is tuple and type(made.unshaded) is tuple and type(made.ridges) is tuple and type(made.ridges[0].phases) is tuple
+
+
+def test_palette_backdrop_keeps_the_lowest_band_of_the_sky_in_sight():
+    # 山並みは、色の役割（MOUNTAINS）と同じ数で、遠い尾根の方が高い。尾根の低い所の上に、空のいちばん下の帯（絵の高さの、帯の数分の1）が見える。
+    colors = evening()
+    assert len(colors.ridges) == len(palette.MOUNTAINS) == 2
+    far, near = colors.ridges
+    assert far.low > near.low and far.low + far.span > near.low + near.span
+    assert far.low < colors.backdrop_rows // len(palette.SKY) and all(ridge.low + ridge.span < colors.backdrop_rows for ridge in colors.ridges)
 
 
 # --- 夕方の色を、試作の昼の32色から作る補助（tools/claude/make_palette.py） ---

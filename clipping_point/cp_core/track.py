@@ -45,8 +45,8 @@
   頂点は、ロジックの座標 (x, y, z)。面の向きは、(b−a)×(c−a) が外向き（地面の帯は上、壁はコースの側。決まりは cp_core/mesh.py）。
   寸法は、コースの項目の mesh。部品ごとの色の役割の名は MESH_ROLES（模様は入れない。単色）。
 ほかの置き場：周回判定とラップは cp_core/race.py、理想ラインの読みと目標速度は cp_core/ideal_line.py（どちらも、ここの表を使う）。
+景観物（コースの項目の scenery）の、形と置き場所の検査は cp_core/scenery.py。ここは、足元の高さ（outside_height）と、道の上かを見る口（road_at）だけ。
 入れていないもの：
-  段1の「コースの描画」の2回目          景観物（看板、ゲート、木）
   段4の数値合わせ                      壁に当たって回り込む動き（push_out の注）
   段2と段3                            カメラ（段2の「TVカメラとヘリ」）、グリッドからのスタート（段3の「レース進行」）、車同士の当たり（段3の「車同士の接触」）
 """
@@ -71,6 +71,9 @@ TWO_PI = 2.0 * pi
 # 照会が、前回の区間から歩く点の数の上限。1 tickに車が動くのは、2 m刻みの表で1〜2点。試作で、ヘアピンでも隣の道へ飛ばないことを
 # 確かめた値（届かなければ、全部を探して取り直すので、答えは変わらない。変わるのは、取り直しの回数だけ）。
 QUERY_MAX_WALK = 16
+# 位置が道の上かを見る所（road_at）が、表の点1つの前後に見る幅（表の刻みの倍数）。曲がりの外側では、隣の点の法線との間が、壁の所で、刻みの
+# 約2.1倍に広がる（いちばんきついT7で、半径15 mに、外側の壁まで約16 m）。その半分より広くして、すき間を作らない。
+ROAD_AT_REACH = 1.5
 MIN_SAMPLES = 8  # 表の点の数の下限
 BUILT_MAX = 4  # 覚えておく表の数（直近に使ったものから）。同じコースを、検査と世界で2度作らないための数で、多くは要らない
 # --- 形の検査の決まり（読み込み検査の、範囲の規則と同じ役目。データの外に置く） ---
@@ -341,7 +344,7 @@ class Track:
         "line_s", "checkpoints", "grid_slots", "grid_first_gap", "grid_slot_gap", "grid_lateral",
         "mesh_step", "mesh_strips", "mesh_line", "mesh_kerb_stripe", "mesh_start_line", "mesh_seam_gap", "mesh_seam",
         "mesh_wall_height", "mesh_wall_stripe", "mesh_chunk",
-        "mesh_far_step", "mesh_far_turn", "mesh_far_line", "mesh_near", "mesh_slope_ratio", "mesh_ground_drop",
+        "mesh_far_step", "mesh_far_turn", "mesh_far_line", "mesh_near", "mesh_slope_ratio", "mesh_ground_drop", "mesh_ground_tile",
         "_surfaces", "_x", "_z", "_y", "_tx", "_tz", "_h", "_k", "_grade", "_bank", "_half",
         "_kerb_l", "_grass_l", "_wall_l", "_kerb_r", "_grass_r", "_wall_r",
         "_dh", "_dk", "_dy", "_dgrade", "_dbank", "_bank_rate", "_dxs", "_dzs", "_qa", "_built",
@@ -447,6 +450,7 @@ class Track:
         self.mesh_near = float(entry["mesh"]["near_m"])  # カメラから、塊の円の端までが、これ（m）より近い塊を、近い版で描く。使うのは、描く側
         self.mesh_slope_ratio = float(entry["mesh"]["slope_ratio"])  # 法面の傾き。高さ1に対する、横の長さ
         self.mesh_ground_drop = float(entry["mesh"]["ground_drop_m"])  # 遠い地面の板を、コースのいちばん低い所より、下げる量（m）
+        self.mesh_ground_tile = float(entry["mesh"]["ground_tile_m"])  # 遠い地面の板を割る、四角の大きさの上限（m）。使うのは、描く側
         self._x = tuple(xs)
         self._z = tuple(zs)
         self._y = tuple(ys)
@@ -764,6 +768,28 @@ class Track:
         # 断面1つの中は、高さが横のずれに比例する直線なので、いちばん低いのは、両端（左右の壁の下端）のどちらか。
         rows = self._mesh_rows()[0] if rows is None else rows
         return min(min(row.height(row.left[2]), row.height(-row.right[2])) for row in rows) - self.mesh_ground_drop
+
+    def outside_height(self, s: float, lateral: float, ground_y: float) -> float:
+        """壁の外の、法面か、遠い地面の高さ（m）。コースに沿った距離 s（m）と、横のずれ lateral（m。左が正。壁の外）の所。景観物の足元に使う。
+
+        ground_y は、遠い地面の板の高さ（mesh_ground_y()）。壁の内なら、壁の下端の高さ。
+        """
+        # 割り切り：見るのは、この区間の道の法面だけ。向かいの道の法面が重なる所（ヘアピンの前後の、2本の道の間）では、足元が、その法面に埋まる。見直す時：道と道の間に、景観物を置くとき。
+        wall = self.side_at(s, SIDE_LEFT if lateral > 0.0 else SIDE_RIGHT)[2]
+        foot = self.height_at(s, wall if lateral > 0.0 else -wall)
+        return max(ground_y, foot - max(0.0, abs(lateral) - wall) / self.mesh_slope_ratio)
+
+    def road_at(self, x: float, z: float):
+        """位置 (x, z) が、どこかの区間の、壁の内（舗装か路肩）にあれば、そのコースに沿った距離（m）。どこでも壁の外なら None。
+
+        照会（query）は、いちばん近い中心線の道だけを答える。ここは、全部の区間を見る（近い道の壁の外でも、向かいの道の広い路肩の内のことがある）。
+        """
+        for i in range(self.n):
+            dx, dz = x - self._x[i], z - self._z[i]
+            tx, tz = self._tx[i], self._tz[i]
+            if abs(dx * tx + dz * tz) <= ROAD_AT_REACH * self.ds and -self._wall_r[i] < dz * tx - dx * tz < self._wall_l[i]:
+                return i * self.ds
+        return None
 
     def _band_ends(self, s: float, side: str) -> tuple:
         """側 side の、描く帯の境 (縁石の端, 芝の端, 壁)。中心線からの距離（m）。路面の種類の境（_run_off_surface）と同じ所にする。

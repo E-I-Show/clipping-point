@@ -34,7 +34,7 @@ import json
 import math
 from dataclasses import dataclass
 
-from cp_core import car_shape, controls, options, palette, storage, track, vehicle
+from cp_core import car_shape, controls, options, palette, scenery, storage, track, vehicle
 from cp_core.input_frame import MASK_32
 
 NAME_MAX = 14  # 表示名（車名、コース名）の字数の上限。変えるときは、画面と一緒に変える
@@ -263,8 +263,10 @@ TRACK_FIELDS = {
         "seam_gap_m": Num(5.0, 200.0), "seam_m": Num(0.1, 3.0), "wall_height_m": Num(0.1, 5.0), "wall_stripe_m": Num(0.5, 50.0), "chunk_m": Num(10.0, 500.0),
         # 遠い版、近い版へ替える距離、法面、遠い地面の板。far_step_m が step_m の整数倍であることは、形の検査が見る。
         "far_step_m": Num(1.0, 50.0), "far_turn_deg": Num(1.0, 90.0), "far_line_m": Num(0.05, 1.0), "near_m": Num(0.0, 500.0),
-        "slope_ratio": Num(0.1, 5.0), "ground_drop_m": Num(0.01, 1.0),
+        "slope_ratio": Num(0.1, 5.0), "ground_drop_m": Num(0.01, 1.0), "ground_tile_m": Num(10.0, 1000.0),
     }),
+    # 景観物（描くだけの物）。空でよい。意味は cp_core/scenery.py。壁の外にあることは、項目をまたぐ検査が見る。大きさの範囲は、どの種類も同じ。
+    "scenery": ListOf(Obj({"kind": Enum(*scenery.KINDS), "s_m": ALONG, "lateral_m": Num(-100.0, 100.0), "size_m": Num(0.5, 20.0)}), 0, 100),
     # 理想ライン。計算して焼いた、横のずれ（左が正）。1周を等しく割った点の並び。焼くのは tools/claude/ideal_bake.py。手で書き換えない。
     # margin_m は、焼いた時の、舗装の端からの余裕。shape_digest は、焼いた時の、平面の形の要約値（cp_core/track.py の shape_digest()）。
     "ideal": Obj({"margin_m": Num(0.0, 5.0), "shape_digest": Int(0, MASK_32), "offsets_m": ListOf(Num(-30.0, 30.0), 8, 4000)}),
@@ -337,6 +339,14 @@ PALETTE_FIELDS = {
     ID_KEY: Ident(),
     "colors": ListOf(Int(0, palette.COLOR_MAX), palette.COLOR_COUNT, palette.COLOR_COUNT),
     "unshaded": ListOf(Int(0, palette.COLOR_COUNT - 1), 1, palette.COLOR_COUNT),
+    # 背景の絵の寸法（画素）。山並みは、遠い尾根、近い尾根の順。波の数は整数（1周で、継ぎ目がつながる）。
+    "backdrop": Obj({
+        "rows_px": Int(8, 240),
+        "ridges": ListOf(
+            Obj({"low_px": Int(0, 120), "span_px": Int(0, 120), "waves": Int(1, 50), "phases_rad": ListOf(Num(-10.0, 10.0), 3, 3)}),
+            len(palette.MOUNTAINS), len(palette.MOUNTAINS),
+        ),
+    }),
 }
 
 
@@ -345,10 +355,18 @@ def car_problems(entry: dict) -> list:
     return vehicle.spec_problems(entry) + car_shape.shape_problems(entry)
 
 
+def track_problems(entry: dict) -> list:
+    """コースの項目をまたぐ検査。形の検査（cp_core/track.py）と、景観物の置き場所の検査（cp_core/scenery.py）。
+
+    景観物は、形の問題が1件も無いときだけ見る（コースの表が無いと、見られない。形を直すと、置き場所も動くので、原因と違う行を混ぜない）。
+    """
+    return track.shape_problems(entry) or scenery.scenery_problems(entry, track.build_track(entry))
+
+
 # 実物の表の定義。表を足す、項目を足すときは、実物のファイルと、壊した場合のテスト（tests/test_datadefs.py）も足す。
 TABLES = {
     "cars": TableDef(ONE_TABLE, CAR_FIELDS, car_problems),
-    "tracks": TableDef(ONE_ENTRY, TRACK_FIELDS, track.shape_problems),
+    "tracks": TableDef(ONE_ENTRY, TRACK_FIELDS, track_problems),
     "assists": TableDef(ONE_TABLE, ASSIST_FIELDS, controls.assist_problems),
     "cameras": TableDef(ONE_TABLE, CAMERA_FIELDS),
     "palettes": TableDef(ONE_TABLE, PALETTE_FIELDS),

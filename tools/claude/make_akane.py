@@ -65,6 +65,17 @@ PARTS = (
     Part("T9", 11.5, radius=72.0, angle=-140.0, bank=2.0, gravel=8.0),
     Part("A2", 12.0, length=120.0),  # T9の出口から、スタートラインまで
 )
+# 看板（ブレーキの目印）：(コーナー, その何 m 手前か, 横のずれ m（左が正）)。速さをいちばん落とす4つのコーナー。曲がる側と逆の、見えやすい側に置く
+# （T1、T4、T6は右コーナーなので左、T7は左コーナーなので右）。横のずれは、板（幅4 m）の内側の端が、壁の約0.3 m外に出る所。
+SIGNS = (("T1", 100, 12.3), ("T1", 50, 12.3), ("T4", 50, 16.1), ("T6", 100, 11.8), ("T6", 50, 11.8), ("T7", 50, -11.5))
+SIGN_SIZE_M = 2.5  # 看板の板の高さ。数字が、50 m手前（後方追従の視点）から読める大きさ
+GATE_SIZE_M = 5.0  # スタートのゲートの、路面から梁の下まで
+# 木：(コースに沿った距離 m, 横のずれ m, 高さ m)。近くに何も無い直線の、左の壁の外。隣どうしで、壁からの距離と高さを変える。看板の、すぐ手前には
+# 置かない（板を隠す）。
+TREES = (
+    (1735.0, 16.0, 12.0), (1775.0, 18.0, 14.0), (25.0, 17.0, 11.0), (80.0, 19.0, 13.0), (345.0, 15.2, 10.0), (430.0, 17.2, 13.0),
+    (800.0, 16.5, 12.0), (850.0, 18.5, 14.0), (930.0, 15.5, 11.0), (985.0, 20.9, 13.0), (1500.0, 22.2, 10.0), (1600.0, 24.2, 11.0),
+)
 NOTES = {
     "akane_short": "仮の値：アカネ・ショート。右回り、全長約1,800 m、9つのコーナー。このファイルは、手で書き換えない（python3 tools/claude/make_akane.py --write で作る。--check で照らす）。寸法は、設計時の試作（spikes/track/design_akane.py）の値。段4で合わせる。",
     "control_points": "仮の値：制御点。部品（直線と、緩和区間つきの円弧）の並びから作った135点。x_m と z_m は平面、y_m は高さ（1周で2つの波の式）、width_m は舗装の幅、bank_deg はバンク（左の縁が高いとき正。右コーナーで正）。頭の点は、スタートラインの上。頭の点を、末尾に繰り返さない。段4で合わせる。",
@@ -262,6 +273,13 @@ def side_runs(placed: list, total: float) -> list:
     return runs
 
 
+def scenery_rows(span: dict) -> list:
+    """景観物の並び。看板（コーナーの手前）、ゲート（スタートラインの上）、木。span は、部品の {名: (始まり, 終わり)}（m）。"""
+    signs = [{"kind": f"sign_{before}", "s_m": round(span[corner][0] - before, 1), "lateral_m": lateral, "size_m": SIGN_SIZE_M} for corner, before, lateral in SIGNS]
+    gate = {"kind": "gate", "s_m": 0.0, "lateral_m": 0.0, "size_m": GATE_SIZE_M}
+    return [*signs, gate, *({"kind": "tree", "s_m": s, "lateral_m": lateral, "size_m": size} for s, lateral, size in TREES)]
+
+
 def akane_entry() -> dict:
     """アカネ・ショートの、コースの項目（頭に注）。"""
     placed, _, _, _, total = walk(close_lengths())
@@ -272,7 +290,7 @@ def akane_entry() -> dict:
         checkpoints=[round(span["T4"][1] + 30.0, 1), round(0.5 * sum(span["B"]), 1), round(span["T7"][1] + 30.0, 1)],
         sides_default={"kerb_m": 0.0, "grass_m": 4.0, "gravel_m": 0.0}, sides=side_runs(placed, total),
         corners=[{"name": part.name, "from_s_m": round(start, 1), "to_s_m": round(start + length, 1)} for part, start, length, *_ in placed if part.radius],
-        points=control_points(placed, total),
+        scenery=scenery_rows(span), points=control_points(placed, total),
     )
 
 

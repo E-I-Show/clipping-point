@@ -439,7 +439,7 @@ def test_tour_run_can_be_limited_to_the_scenes_or_to_one_screen(tmp_path):
     # 別のコースの場面なら、そのコースの見本。
     akane = FakeScene(track_id="akane_short")
     _, result = run_tour(tmp_path, only=tour.SCENE_ONLY, scene=akane)
-    assert [entry["name"] for entry in result["scenes"]] == ["start_line", "t4_entry", "t1_wall"]
+    assert [entry["name"] for entry in result["scenes"]] == ["start_line", "t4_entry", "t1_wall", "t9_valley", "t4_edge"]
     scene = FakeScene()
     _, result = run_tour(tmp_path, only="placeholder", scene=scene)
     assert len(result["shots"]) == 2 and result["scenes"] == []
@@ -477,10 +477,10 @@ def sample_poses(track_id: str) -> tuple:
 def test_tour_scene_samples_belong_to_the_shipped_courses_and_their_names_never_repeat():
     assert set(tour.SCENE_SHOTS) == set(input_reference.load_data().ids("tracks"))
     names = [sample[0] for samples in tour.SCENE_SHOTS.values() for sample in samples]
-    assert len(names) == len(set(names)) == 3 * len(tour.SCENE_SHOTS)  # 別のコースの絵を、同じ名で取り違えない
+    assert len(names) == len(set(names)) == 5 + 3  # アカネ・ショートと、仮の周回路。別のコースの絵を、同じ名で取り違えない
 
 
-def test_tour_scene_samples_of_akane_show_the_start_line_a_kerb_with_gravel_and_the_wall():
+def test_tour_scene_samples_of_akane_show_the_start_line_a_kerb_with_gravel_the_wall_and_the_sloping_road():
     # アプリが走るコースの見本。コースが変わって、狙った所から外れたら、ここで落ちる。
     track, poses, queries = sample_poses("akane_short")
     # スタート線の手前10〜20 m。向き0、z=0。
@@ -495,8 +495,18 @@ def test_tour_scene_samples_of_akane_show_the_start_line_a_kerb_with_gravel_and_
     x, z, heading = poses["t1_wall"]
     assert queries["t1_wall"].surface == "gravel" and 0.0 < queries["t1_wall"].to_wall_left < 5.0
     assert (heading - queries["t1_wall"].heading + math.pi) % (2.0 * math.pi) - math.pi > 0.3
-    # 直線のほかの2枚は、z が0でなく、向きが、0、±π/2、π のどれからも、0.3 rad以上離れている（向きの符号の誤りと、反転の付け忘れが、絵に出る）。
-    for name in ("t4_entry", "t1_wall"):
+    # T9の谷。中心線の高さが、コースのいちばん低い所の近く。舗装の上の、右寄り。左が高い。
+    cars = {sample[0]: tour.scene_pose(track, sample) for sample in tour.SCENE_SHOTS["akane_short"]}
+    lowest = min(track.height_at(float(s)) for s in range(0, int(track.length), 5))
+    assert track.height_at(queries["t9_valley"].s) - lowest < 0.05 and queries["t9_valley"].surface == "asphalt"
+    assert queries["t9_valley"].lateral < -3.0 and math.degrees(cars["t9_valley"].roll) > 1.5
+    # T4の入口の、右の舗装の端（端まで1.5 m以内）。バンクが付き始める途中で、左右にも前後にも、1度以上傾く。
+    s = queries["t4_edge"].s
+    assert queries["t4_edge"].surface == "asphalt" and 0.0 < queries["t4_edge"].half_right + queries["t4_edge"].lateral < 1.5
+    assert track.height_at(s - 5.0, 4.0) - track.height_at(s - 5.0, -4.0) < 0.05 < 0.4 < track.height_at(s + 5.0, 4.0) - track.height_at(s + 5.0, -4.0)
+    assert math.degrees(cars["t4_edge"].roll) > 1.0 and math.degrees(cars["t4_edge"].pitch) < -1.0
+    # 直線のほかは、z が0でなく、向きが、0、±π/2、π のどれからも、0.3 rad以上離れている（向きの符号の誤りと、反転の付け忘れが、絵に出る）。
+    for name in set(poses) - {"start_line"}:
         assert abs(poses[name][1]) > 10.0 and all(distance_from(poses[name][2], angle) >= 0.3 for angle in (0.0, math.pi / 2, math.pi, -math.pi / 2)), name
 
 

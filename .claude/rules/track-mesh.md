@@ -1,11 +1,13 @@
 ---
 paths:
   - "clipping_point/cp_core/track.py"
+  - "clipping_point/cp_core/scenery.py"
   - "tests/test_track.py"
+  - "tests/test_scenery.py"
   - "tools/claude/track_file.py"
 ---
 
-# コースのメッシュ（cp_core/track.py の、メッシュ用の数値。断面、帯、法面、近い版と遠い版、遠い地面の高さ）
+# コースのメッシュ（cp_core/track.py の、メッシュ用の数値。断面、帯、法面、近い版と遠い版、遠い地面の高さ）と、景観物の形（cp_core/scenery.py）
 
 コースの表、照会、壁の押し戻しは `.claude/rules/track.md`。描く側（見え隠れ、版の選び方、座標の変換）は `render.md`、三角形の線は `scene-judge.md`。
 
@@ -24,10 +26,18 @@ paths:
 - 遠い版は、路面を横に割らず、白線の幅が `far_line_m`、縁石は赤1色、継ぎ目は無し。スタート線は、2つの版で、同じ部品。
 - 塊の両端の外形（舗装の端、縁石の端、芝の端、壁の下と上、法面の下）は、2つの版と、隣の塊で、同じ点。路肩の点は、断面ごとに1度だけ作り（`_outline()`）、どの版も、それを使う。
 
+景観物（看板、スタートのゲート、木。`scenery.place()`）：
+
+- 形は、ロジックの座標。描くだけで、車は当たらない。足元は、その場所の法面か地面の高さ（`Track.outside_height()`）。置き場所と検査は `track-data.md`。
+- 看板は、走ってくる車の側だけに表がある。板の下端は、壁の上端より0.4 m上（低いと、後方追従の目からは、壁に隠れる）。支柱は2本。
+- 数字は、点の表（`SIGN_DOTS`）を絵にして、板に貼る。絵を貼る部品は `MeshPart.picture` と `spots`（頂点ごとの、絵の中の位置）。`mesh.board()` の頂点0は、ロジックの座標では、見る人の右下（模型の座標では左下）。取り違えると、数字が鏡写しになる。
+- 三角形は、全部で130以下（いまは96）。
+
 ## 値を読む口
 
 - 部品の名と色の役割の名：`MESH_PARTS`、`MESH_ROLES`。寸法は、コースの項目の `mesh`（`Track.mesh_step` など）。近い版へ替える距離は `Track.mesh_near`（使うのは描く側）
 - 三角形の数：`MeshChunk.triangle_count`（近い版）、`far_triangle_count`
+- 壁の外の高さ（法面か、遠い地面。景観物の足元）：`Track.outside_height()`。自分の道の法面だけを見る（ヘアピンの前後の、2本の道の間では、向かいの法面に埋まる）
 
 ## Xを足したらYも
 
@@ -38,10 +48,12 @@ paths:
 ## テストと道具
 
 - テスト `tests/test_track.py` の `test_track_mesh_` で始まるもの。
-- 道具 selftest-break の `test_track_mesh_`、`check_data_track_mesh_` で始まる件。
+- テスト `tests/test_scenery.py`：景観物の形、足元、看板が後方追従の目から壁の上に見えること、数字の左右と、点の大きさ。貼る絵と、見え隠れは `tests/test_render.py`。
+- 道具 selftest-break の `test_track_mesh_`、`check_data_track_mesh_`、`test_scenery_`、`check_data_track_scenery_` で始まる件。
 
 ## 落とし穴
 
 - 法面は、曲がりの内側で、中心へ届くと裏返る。1:1.5では届かない（T4で、残り約0.4 m）。傾きをゆるくするか、内側の壁を遠ざけたら、`test_track_mesh_slopes_run_from_the_walls_outwards_down_to_the_ground` を見る。
 - 仮の周回路は平らなので、高さと傾きの誤りは、アカネ・ショートのテストでしか出ない。
+- 看板の数字の点は、50 m手前の車の目（約55〜60 m先）から、約1.3〜1.7画素。`size_m` を下げるか、点の表を細かくすると、読めなくなる。大きさか置き場所を変えたら、近づく続き絵を描いて、目で見る。
 - 断面の間は、弦で結ぶ。ヘアピンの外側では、照会の壁と、描いた壁が、約0.25 m 違う。

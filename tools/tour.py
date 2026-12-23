@@ -4,7 +4,7 @@
 
 予定は、2つ。--only に画面の名を渡すと、その画面だけ。scene を渡すと、3Dの絵だけ。
   画面    画面の登録（cp_ui.screens の SCREENS）の全部の画面 × 見本データ（cp_ui.fixtures）の全部の変種
-  3Dの絵  巡回の口の見本（clipping_point/cp_app/tour.py の SCENE_SHOTS のうち、アプリの既定のコースの3枚。決めた車の位置と向き）
+  3Dの絵  巡回の口の見本（clipping_point/cp_app/tour.py の SCENE_SHOTS のうち、アプリの既定のコースの全部。決めた車の位置と向き）
 out/tour/ を消して作り直し、アプリの巡回の口（clipping_point/cp_app/tour.py。環境変数 CP_TOUR、CP_TOUR_DIR、CP_TOUR_ONLY）を回す。
 アプリは、画面 × 変種ごとに、画像（out/tour/<画面の名>_<変種>.png。画面の2倍）を保存し、数えた値を結果ファイルに書く。
 3Dの絵は、見本ごとに、画像（out/tour/scene_<見本の名>.png）を保存し、判定用の実描画の値（結果の scenes の scene）を書く。

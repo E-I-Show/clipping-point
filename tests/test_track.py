@@ -745,9 +745,9 @@ def test_track_files_are_the_ones_the_helpers_write():
         assert (ROOT / path).read_text(encoding="utf-8") == text, path
         assert json.loads(text) == made
         assert not re.search(r"-0\.0(?!\d)", text)  # −0.0 を書かない
-        # 書く形：上の鍵は1行に1つ。制御点、路肩の区間、コーナーは、1行に1件。横のずれは、1行に20個。
+        # 書く形：上の鍵は1行に1つ。制御点、路肩の区間、コーナー、景観物は、1行に1件。横のずれは、1行に20個。
         lines = text.splitlines()
-        assert sum(line.startswith("    {") for line in lines) == len(made["control_points"]) + len(made["sides"]) + len(made["corners"])
+        assert sum(line.startswith("    {") for line in lines) == sum(len(made[key]) for key in ("control_points", "sides", "corners", "scenery"))
         assert [line.split('"')[1] for line in lines if line.startswith('  "')] == list(made)
         rows = lines[next(index for index, line in enumerate(lines) if '"offsets_m": [' in line) + 1:lines.index("  ]},")]
         counts = [len(row.strip().rstrip(",").split(", ")) for row in rows]
@@ -865,11 +865,11 @@ def test_track_mesh_sizes_come_from_the_entry():
     assert (course.mesh_far_step, course.mesh_far_turn, course.mesh_far_line, course.mesh_near) == (
         MESH_FAR_STEP_M, math.radians(MESH_FAR_TURN_DEG), MESH_FAR_LINE_M, 40.0,
     )
-    assert (course.mesh_slope_ratio, course.mesh_ground_drop) == (MESH_SLOPE_RATIO, MESH_GROUND_DROP_M)
+    assert (course.mesh_slope_ratio, course.mesh_ground_drop, course.mesh_ground_tile) == (MESH_SLOPE_RATIO, MESH_GROUND_DROP_M, 100.0)
     assert loop_entry()["mesh"] == akane_entry()["mesh"] == {
         "step_m": 4.0, "road_strips": 4, "line_m": 0.2, "kerb_stripe_m": 4.0, "start_line_m": 2.0, "seam_gap_m": 25.0, "seam_m": 0.6,
         "wall_height_m": 0.9, "wall_stripe_m": 8.0, "chunk_m": 60.0,
-        "far_step_m": 8.0, "far_turn_deg": 12.0, "far_line_m": 0.4, "near_m": 40.0, "slope_ratio": 1.5, "ground_drop_m": 0.05,
+        "far_step_m": 8.0, "far_turn_deg": 12.0, "far_line_m": 0.4, "near_m": 40.0, "slope_ratio": 1.5, "ground_drop_m": 0.05, "ground_tile_m": 100.0,
     }
     with pytest.raises(AttributeError):
         course.mesh_step = 8.0  # 表は、書き換えられない
@@ -1370,6 +1370,57 @@ def test_track_mesh_start_line_lies_on_the_line_across_the_asphalt():
         holder = next(chunk for chunk in course.mesh_chunks() if chunk.parts[-1].name == "start_line")
         assert holder.s_start <= course.line_s < holder.s_end
         assert all(math.hypot(x - holder.center[0], z - holder.center[1]) <= holder.radius + 1e-9 for x, _, z in vertices)
+
+
+def test_track_height_outside_the_walls_is_the_drawn_slope_or_the_ground_plate():
+    # 景観物の足元の高さは、描いた法面の面と同じ。法面の下端より先は、遠い地面の板の高さ。向かいの道が近い側は、見ない（その道の法面が、重なる。
+    # 足元の高さは、自分の道だけから決める）。
+    course = akane()
+    ground_y = course.mesh_ground_y()
+    slopes = [tuple(vertices[index] for index in triangle) for vertices, triangle in mesh_triangles(akane_mesh(), "slope")]
+    on_slope = on_ground = 0
+    for s in range(0, 1800, 40):
+        for side in (1.0, -1.0):
+            wall = course.side_at(float(s), "L" if side > 0.0 else "R")[2]
+            if any(course.road_at(*course.pose_at(float(s), side * (wall + 3.0 * step))[:2]) is not None for step in range(1, 14)):
+                continue
+            for beyond in (0.3, 1.5, 4.0, 12.0):
+                lateral = side * (wall + beyond)
+                got = course.outside_height(float(s), lateral, ground_y)
+                x, z, _ = course.pose_at(float(s), lateral)
+                near = [triangle for triangle in slopes if math.hypot(triangle[0][0] - x, triangle[0][2] - z) < 25.0]
+                drawn = surface_height(near, x, z)
+                if drawn is not None and drawn > ground_y + 0.1:
+                    # 断面の間は弦で結ぶので、曲がりの外では、壁の位置が約0.25 m 違う（高さでは、その1.5分の1まで）。
+                    assert got == pytest.approx(drawn, abs=0.2), (s, lateral)
+                    on_slope += 1
+                elif drawn is None:
+                    assert got == pytest.approx(ground_y, abs=0.2), (s, lateral)
+                    on_ground += 1
+    assert on_slope > 100 and on_ground > 50
+    # 壁の内を渡しても、壁の下端の高さ（路面より下へは、行かない）。
+    assert course.outside_height(400.0, 3.0, ground_y) == pytest.approx(course.height_at(400.0, course.side_at(400.0, "L")[2]))
+
+
+def test_track_road_at_finds_every_road_whose_walls_hold_the_point():
+    course = akane()
+    for s in range(0, 1800, 30):
+        left, right = course.side_at(float(s), "L")[2], course.side_at(float(s), "R")[2]
+        for lateral in (0.0, left - 0.5, 0.5 - right):
+            found = course.road_at(*course.pose_at(float(s), lateral)[:2])
+            assert found is not None and min(abs(found - s), course.length - abs(found - s)) < 8.0, (s, lateral)
+        assert course.road_at(*course.pose_at(float(s), left + 0.6)[:2]) is None or s in range(1090, 1370)
+    # T4の手前の右は、向かいの道（T5の先）の路肩。自分の道の壁の外でも、道の上。
+    x, z, _ = course.pose_at(560.0, -19.25)
+    assert course.side_at(560.0, "R")[2] < 19.0 and course.road_at(x, z) == pytest.approx(678.0, abs=4.0)
+    # いちばん近い道の壁の外でも、向かいの道の、広い路肩の内なら、道の上（照会は、近い方の道だけを答える）。
+    entry = akane_entry()
+    entry["sides"].append({"side": "R", "from_s_m": 600.0, "to_s_m": 760.0, "kerb_m": 0.0, "grass_m": 20.0, "gravel_m": 0.0})
+    wide = Track(entry)
+    x, z, _ = wide.pose_at(560.0, -12.0)
+    near = wide.query(x, z)
+    assert near.s == pytest.approx(560.0, abs=0.1) and near.to_wall_right < -2.0
+    assert course.road_at(x, z) is None and wide.road_at(x, z) == pytest.approx(678.0, abs=6.0)
 
 
 def test_track_mesh_of_a_clockwise_loop_faces_the_same_way():

@@ -120,6 +120,7 @@ def loop_entry() -> dict:
             {"name": name, "from_s_m": round(start, 1), "to_s_m": round(start + arc, 1)}
             for name, start in (("C1", STRAIGHT_M), ("C2", 2.0 * STRAIGHT_M + arc))
         ],
+        scenery=[],  # テストと指紋の土台なので、置かない（3Dの絵の判定も、コースだけで見る）
         points=control_points()[0],
     )
 

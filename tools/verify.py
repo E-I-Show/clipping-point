@@ -121,7 +121,7 @@ AREAS = (
             "tests/test_track.py", "tests/test_ideal_line.py", "tests/reference_cars.py",
         ),
         # 計画の表のテストの絞りは「コース、世界、指紋、データ」。データは、読み込み検査（datadefs）と、ファイルを読む所（data_files）。
-        "track or ideal_line or sim or fingerprint or datadefs or data_files",
+        "track or scenery or ideal_line or sim or fingerprint or datadefs or data_files",
         # 計画の表は run、tour、drive。run-drive、run-akane、run-wall を足した（上の「車両」と同じ理由。アカネ・ショートをアプリに通すのは、run-akane）。
         ("run", "run-drive", "run-akane", "run-wall", "tour", "drive"),
     ),
@@ -155,18 +155,18 @@ AREAS = (
     ),
     Area(
         # 計画の表の「描画」（段0 区切り10）。色の役割（cp_core/palette.py）、メッシュ用の数値の型と面の向きの決まり（cp_core/mesh.py）、
-        # 車の仮の形（cp_core/car_shape.py）、Pyxelの3Dに触れる所（cp_app/render.py。3Dの場面、座標の変換、描く口、判定用の実描画）。
+        # 車の仮の形（cp_core/car_shape.py）、景観物の形と置き場所の検査（cp_core/scenery.py）、Pyxelの3Dに触れる所（cp_app/render.py。3Dの場面、座標の変換、描く口、判定用の実描画）。
         # コースのメッシュ用の数値は、上の「コース」（cp_core/track.py）、カメラは、下の「カメラと画面の状態」。
         # パレットとカメラの値（clipping_point/data/ の下）は、下の「メインループと世界の状態」に並べてある（全部を回す）。
         "描画",
         (
             "clipping_point/cp_core/palette.py", "clipping_point/cp_core/mesh.py", "clipping_point/cp_core/car_shape.py",
-            "clipping_point/cp_app/render.py",
-            "tests/test_palette.py", "tests/test_mesh.py", "tests/test_car_shape.py", "tests/test_render.py",
+            "clipping_point/cp_core/scenery.py", "clipping_point/cp_app/render.py",
+            "tests/test_palette.py", "tests/test_mesh.py", "tests/test_car_shape.py", "tests/test_scenery.py", "tests/test_render.py",
         ),
         # 計画の表のテストの絞りは「画面」。画面（2D）の語に、ここのテスト（色の役割、面の向き、車の仮の形、3Dの場面）と、
         # メッシュ用の数値とカメラ（どちらも、面の向きの決まりと、色の役割の名を使う）を足した。
-        "palette or mesh or car_shape or camera or render or canvas or screens or ui_check or fixtures or tour or digits",
+        "palette or mesh or car_shape or scenery or camera or render or canvas or screens or ui_check or fixtures or tour or digits",
         # 計画の表のとおり。
         ("run", "tour", "web-smoke"),
     ),

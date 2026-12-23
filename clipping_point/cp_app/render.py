@@ -2,27 +2,28 @@
 
 このモジュール自身は pyxel をimportしない。Pyxel（のモジュール）は、Scene の引数で受ける（cp_app/canvas_pyxel.py、cp_app/tour.py と同じ形）。
 Pyxelの型に頼る物（ノードの子クラス）は、関数の中で作る。偽の Pyxel を渡して、テストできる（tests/test_render.py）。
-形（頂点、三角形、色の役割の名）は、純Pythonの層が、数値として作る（cp_core の track、car_shape、camera）。ここは、それを Pyxel の物にするだけ。
+形（頂点、三角形、色の役割の名）は、純Pythonの層が、数値として作る（cp_core の track、scenery、car_shape、camera）。ここは、それを Pyxel の物にするだけ。
 
 座標の決まりは、2つある（cp_core/mesh.py の頭の注）。
-  ロジックの座標  コース、地面、カメラの目と注視点、車の位置、判定用の柱。to_cube() を通す（z の符号を反転し、三角形は頂点の順も入れ替える）
+  ロジックの座標  コース、地面、景観物（木の板の位置も）、カメラの目と注視点、車の位置、判定用の柱。to_cube() を通す（z の符号を反転し、三角形は頂点の順も入れ替える）
   模型の座標      車の模型と、模型に付ける印。そのまま渡す（反転も、入れ替えも、しない）。車の根のノードの変換の下に置く
 z の反転と、頂点の順の入れ替えを書くのは、to_cube() の1か所だけ（ほかの所に書くと、打ち消し合って、鏡写しの絵が通る）。
 車の姿勢は、描く口が、1つの値（cp_core/camera.py の CarPose）で受ける。車の根の変換は、位置（路面の高さつき）、向き、前後の傾き、左右の傾きの順
 （car_transform）。傾きは、車の下の路面のもの。車体の揺れは、段1の「走行画面」の区切り。
 
 場面（Scene）のノード：
-  根 ─ 地面 / 塊ごとに2つのノード（近い版、遠い版） / 車の根（車の姿勢）─ 車体と屋根、車輪4つ、印（検証の口があるときだけ） / 柱（検証の口があるときだけ）
+  根 ─ 地面 / 塊ごとに2つのノード（近い版、遠い版） / 景観物ごとに1つのノード / 車の根（車の姿勢）─ 車体と屋根、車輪4つ、印（検証の口があるときだけ） / 柱（検証の口があるときだけ）
 描く口は、1つ（Scene.draw）。ふだんの実描画も、判定用の実描画の4枚も、巡回の3Dの絵も、ここで描く。
-  背景を写す（描くものに無ければ、黒で消す）→ カメラと車を置く → 見えない塊と、描かないものを隠す → 根の draw を1回（背景を消さない設定）
+  背景を写す（描くものに無ければ、黒で消す）→ カメラと車を置く → 見えない塊と景観物と、描かないものを隠す → 根の draw を1回（背景を消さない設定）
 深度の記録は、draw の呼び出しごとに消える。3Dは、1回の呼び出しで描く。2D（仮の表示）は、呼ぶ側が、この後に重ねる。
 色は、256×256の1枚の色見本の絵（32色の矩形）を、三角形ごとに、矩形の中の1点をUVで指して出す。部品の中は、1色（模様は入れない）。
+絵を貼るのは、景観物だけ（看板の数字と、木）。その絵は、色見本の絵の空きに描く（PICTURES）。
 パレットを当てる所は apply_palette() の1か所（パレットの差し替え、陰影の表の作り直し、灯火の手直し）。巡回の口も、Scene.build() を通して、ここで当てる。
 
 判定用の実描画（Scene.judge）は、検証の口（画面なしで回す口、巡回の口、ブラウザ版の外から渡す値）があるときだけ、結果を書く直前に呼ぶ。
 裏画面とは別の絵へ、同じ描く口で4枚描いて、画素を数える（結果の形は tools/scene_reference.py の頭の注）。
   1枚目  背景と地面。空の役割の色の画素の数
-  2枚目  1枚目＋コース。1枚目との、違う画素の数（コースの画素）
+  2枚目  1枚目＋コース（景観物も）。1枚目との、違う画素の数（コースの画素）
   3枚目  2枚目＋車。2枚目との、違う画素の数（車の画素）。呼ぶ側が渡した絵（ふだんの実描画の絵）との、違う画素を、2Dの描画命令の矩形の内と外に分ける
   4枚目  柱と印だけ。色ごとの画素の数と、重心の x
 呼ぶ側が、描き直す前の絵（アプリは、周期の中の実描画が描いた裏画面）も渡せば、描き直した後の絵との、違う画素の数も返す。
@@ -34,7 +35,7 @@ z の反転と、頂点の順の入れ替えを書くのは、to_cube() の1か�
 import zlib
 from math import degrees, pi, sin
 
-from cp_core import camera, car_shape, mesh, palette
+from cp_core import camera, car_shape, mesh, palette, scenery
 from cp_core.track import build_track
 from cp_ui.canvas import SCREEN_H, SCREEN_W
 
@@ -52,16 +53,28 @@ NEAR_NAME, FAR_NAME = "chunk", "chunk_far"  # 塊のノードの名。近い版�
 # 地面（コースの外の、遠い地面の色の板）。高さは、コースの表が決める（Track.mesh_ground_y。コースのいちばん低い所より、少し低い）。
 # 試作の実測では、0.02〜0.2 m 低い板と、コースの間に、深度の競り合いは出ない。
 GROUND_NAME = "ground"
-# 割り切り：地面は、コースを囲む範囲（塊の外接の箱に、カメラの奥を足した範囲）を、この大きさの四角に割った板。視点から遠い所も、同じ大きさ。
-# 寸法を定義データへ出す、段1の「コースの描画」の2回目で、見直す。
-GROUND_TILE_M = 100.0
-# 割り切り：背景は、空の4色の帯（等しい高さ）と、式で作った山並み2本だけの、仮の絵（雲も、時間帯ごとの違いも、景色の形も無い）。
-# 絵の高さ、山並みの高さと波の数、波の重ね方の係数（ridge_heights）は、この絵の作り方の一部。遠景を作り込む段1の「コースの描画」の
-# 区切りで、時間帯ごとの背景の作り方と一緒に、作り直す（そのときに、寸法を、定義データへ出す）。
-BACKDROP_ROWS = 96  # 背景の絵の高さ（画素）。下の端が、地平線。これより上は、空のいちばん上の色で埋める
-# 山並み（遠い尾根、近い尾根の順。色は palette.MOUNTAINS の順）。(低い所の高さ, 高い所との差, 1周の波の数, 波の始まりの角度3つ)。高さは画素。
-# 遠い尾根は、いつも、近い尾根より高い（隠れない）。空のいちばん下の帯（24画素）が、尾根の上に、見える高さにする。
-BACKDROP_RIDGES = ((14, 16, 3, (0.4, 2.1, 4.4)), (5, 8, 7, (1.3, 5.2, 3.0)))
+# 割り切り：地面は、コースを囲む範囲（塊の外接の箱に、カメラの奥を足した範囲）を、同じ大きさの四角（コースの mesh の ground_tile_m）に割った板。
+# 視点から遠い所も、同じ大きさ。見直す時：三角形の線（tools/budgets.json の scene_triangles_max）に、余りが無くなったとき。
+
+# 色見本の絵の下半分の空きに描く、景観物の絵。{名: (左, 上, 幅, 高さ)}（画素）。名は cp_core/scenery.py の kind。絵どうしは、離して置く。
+SIGN_DOT_PX = 4  # 看板の数字の、点1つの大きさ（画素）
+PICTURES = {
+    **{
+        kind: (left, SWATCH_IMAGE_PX // 2, (len(rows[0]) + 2) * SIGN_DOT_PX, (len(rows) + 2) * SIGN_DOT_PX)
+        for left, (kind, rows) in zip((0, 48), scenery.SIGN_DOTS.items())
+    },
+    scenery.TREE: (96, SWATCH_IMAGE_PX // 2, 32, 48),
+}
+# 木（針葉樹）の絵。幹と、枝葉（TREE_ROW_PX 画素ごとの行の、幅の半分。3行ごとに、1段）。枝葉は暗い緑で、各段の下の2行だけ、左の端に、明るい緑を重ねる。
+TREE_ROW_PX = 3
+TREE_CROWN = (2, 4, 6, 8, 5, 8, 11, 7, 10, 13, 9, 12, 15)
+TREE_LIT_ROWS = (2, 3, 5, 6, 8, 9, 11, 12)
+TREE_RECTS = (
+    (14, 38, 4, 10, palette.TRUNK),
+    *((16 - half, TREE_ROW_PX * row, 2 * half, TREE_ROW_PX, palette.LEAF_DARK) for row, half in enumerate(TREE_CROWN)),
+    *((16 - TREE_CROWN[row], TREE_ROW_PX * row, TREE_CROWN[row] // 2, TREE_ROW_PX, palette.GRASS_MID) for row in TREE_LIT_ROWS),
+)
+SPRITE_SPOTS = ((0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0))  # カメラを向く板の、4隅の、絵の中の位置（左上、右上、左下、右下の順。Pyxelの3Dの決まり）
 TWO_PI = 2.0 * pi
 NONZERO_TO_ONE = bytes([0] + [1] * 255)  # 色の番号の差（0は同じ）を、「違う＝1」に直す表
 
@@ -112,17 +125,45 @@ def swatch_uv(col: int) -> tuple:
 
 
 def make_swatches(pyxel):
-    """色見本の絵。32色の矩形を並べた、256×256の1枚。"""
+    """色見本の絵。256×256の1枚。上半分に、32色の矩形。下半分の空きに、景観物の絵（PICTURES）。"""
     image = pyxel.Image(SWATCH_IMAGE_PX, SWATCH_IMAGE_PX)
     image.cls(palette.BLACK)
     for col in range(palette.COLOR_COUNT):
         image.rect(col % SWATCH_COLUMNS * SWATCH_PX, col // SWATCH_COLUMNS * SWATCH_PX, SWATCH_PX, SWATCH_PX, col)
+    paint_pictures(image)
     return image
 
 
+# --- 色見本の絵の空き（下半分）に描く、景観物の絵 ---
+def picture_uv(name: str, spots) -> tuple:
+    """絵 name（PICTURES の鍵）の中の位置の並び（横と縦。0〜1。左上が (0, 0)）の、UV。((u, v), …)。
+
+    絵の端では、いちばん外の画素の中心を指す（隣の絵の色を、拾わない）。
+    """
+    x, y, w, h = PICTURES[name]
+    return tuple(((x + 0.5 + across * (w - 1)) / SWATCH_IMAGE_PX, (y + 0.5 + down * (h - 1)) / SWATCH_IMAGE_PX) for across, down in spots)
+
+
+def paint_pictures(image) -> None:
+    """看板の数字と、木を、色見本の絵の空きに描く。木のまわりは、番号0（黒）のまま（描くときに、抜く色）。"""
+    back, ink = palette.number(scenery.SIGN_BACK_ROLE), palette.number(scenery.SIGN_INK_ROLE)
+    for kind, rows in scenery.SIGN_DOTS.items():
+        left, top, width, height = PICTURES[kind]
+        image.rect(left, top, width, height, back)
+        for down, row in enumerate(rows, start=1):  # まわりの1マスは、余白
+            for across, dot in enumerate(row, start=1):
+                if dot == "#":
+                    image.rect(left + across * SIGN_DOT_PX, top + down * SIGN_DOT_PX, SIGN_DOT_PX, SIGN_DOT_PX, ink)
+    left, top, _, _ = PICTURES[scenery.TREE]
+    for x, y, w, h, col in TREE_RECTS:
+        image.rect(left + x, top + y, w, h, col)
+
+
 # --- 背景 ---
-def ridge_heights(period_px: int, ridge) -> list:
-    """山並み1本の、列ごとの高さ（画素）。幅 period_px で、ちょうど1周する（継ぎ目が、つながる）。"""
+# 割り切り：背景は、空の4色の帯（等しい高さ）と、式で作った山並み2本だけの、仮の絵（雲も、景色の形も無い）。絵の高さと、山並みの値は、パレットの
+# 項目が持つ（時間帯と一緒に変わる）。波の重ね方の係数だけは、この絵の作り方の一部として、ここに置く。見直す時：時間帯を足すとき（昼と薄曇り）。
+def ridge_heights(period_px: int, ridge: palette.Ridge) -> list:
+    """山並み1本の、列ごとの高さ（画素）。幅 period_px で、ちょうど1周する（波の数が整数なので、継ぎ目が、つながる）。"""
     low, span, waves, (first, second, third) = ridge
     heights = []
     for x in range(period_px):
@@ -132,35 +173,40 @@ def ridge_heights(period_px: int, ridge) -> list:
     return heights
 
 
-def make_backdrop(pyxel, period_px: int):
-    """背景の絵（空の4色の帯と、山並み2本）。幅は、向きの1周ぶん（period_px）。高さは BACKDROP_ROWS で、下の端が、地平線。
+def make_backdrop(pyxel, period_px: int, colors: palette.Palette):
+    """背景の絵（空の4色の帯と、山並み2本）。幅は、向きの1周ぶん（period_px）。高さと山並みは、パレットの項目の値で、下の端が、地平線。
 
     起動時に1度作る。写すときに、カメラの向きで、横にずらす（Scene.draw）。
     """
-    image = pyxel.Image(period_px, BACKDROP_ROWS)
+    rows = colors.backdrop_rows
+    image = pyxel.Image(period_px, rows)
     bands = len(palette.SKY)
     for index, col in enumerate(palette.SKY):  # 上（天頂の側）から、下（地平線の側）へ
-        top, bottom = BACKDROP_ROWS * index // bands, BACKDROP_ROWS * (index + 1) // bands
+        top, bottom = rows * index // bands, rows * (index + 1) // bands
         image.rect(0, top, period_px, bottom - top, col)
-    for col, ridge in zip(palette.MOUNTAINS, BACKDROP_RIDGES):  # 遠い尾根、近い尾根の順
+    for col, ridge in zip(palette.MOUNTAINS, colors.ridges):  # 遠い尾根、近い尾根の順
         for x, height in enumerate(ridge_heights(period_px, ridge)):
-            image.rect(x, BACKDROP_ROWS - height, 1, height, col)
+            image.rect(x, rows - height, 1, height, col)
     return image
 
 
 # --- 形（数値）を、Pyxelの3Dの物にする ---
-def _primitive(cube, shapes):
-    """形の並び [(頂点, 三角形, 色の番号), …]（Pyxelの3Dの座標）を、1つの Primitive にする。裏の面は、捨てる。
+def _part_uvs(part: mesh.MeshPart) -> tuple:
+    """部品の、頂点ごとの UV。絵を貼る部品（picture がある）は、絵の中の位置。ほかは、どの頂点も、色の矩形の中心（部品の中は、1色）。"""
+    return picture_uv(part.picture, part.spots) if part.picture else (swatch_uv(palette.number(part.role)),) * len(part.vertices)
 
-    頂点は、形ごとに共有する。UV は、頂点ごとに、その形の色の矩形の中心（形の中は、1色）。法線は、面ごと。
+
+def _primitive(cube, shapes):
+    """形の並び [(頂点, 三角形, 頂点ごとの UV), …]（Pyxelの3Dの座標）を、1つの Primitive にする。裏の面は、捨てる。
+
+    頂点は、形ごとに共有する。法線は、面ごと。
     """
     positions, indices, uvs = [], [], []
-    for vertices, triangles, col in shapes:
+    for vertices, triangles, spots in shapes:
         base = len(positions) // 3
-        u, v = swatch_uv(col)
-        for x, y, z in vertices:
-            positions += (x, y, z)
-            uvs += (u, v)
+        for vertex, spot in zip(vertices, spots, strict=True):
+            positions += vertex
+            uvs += spot
         for a, b, c in triangles:
             indices += (base + a, base + b, base + c)
     primitive = cube.Primitive(cube.Primitive.MODE_TRIANGLES, positions, indices, uvs=uvs, cull=cube.Primitive.CULL_BACK)
@@ -169,23 +215,23 @@ def _primitive(cube, shapes):
 
 
 def logic_primitive(cube, parts):
-    """ロジックの座標の部品（cp_core.mesh の MeshPart。コース、地面、柱）を、Primitive にする。to_cube() を通す。"""
-    return _primitive(cube, [(*to_cube(part.vertices, part.triangles), palette.number(part.role)) for part in parts])
+    """ロジックの座標の部品（cp_core.mesh の MeshPart。コース、地面、景観物、柱）を、Primitive にする。to_cube() を通す。"""
+    return _primitive(cube, [(*to_cube(part.vertices, part.triangles), _part_uvs(part)) for part in parts])
 
 
 def model_primitive(cube, parts):
     """模型の座標の部品（車の模型と、模型に付ける印）を、Primitive にする。そのまま渡す（反転も、頂点の順の入れ替えも、しない）。"""
-    return _primitive(cube, [(part.vertices, part.triangles, palette.number(part.role)) for part in parts])
+    return _primitive(cube, [(part.vertices, part.triangles, _part_uvs(part)) for part in parts])
 
 
-def ground_part(chunks, margin_m: float, height_m: float) -> mesh.MeshPart:
-    """地面の板。塊の外接の箱に、margin_m（カメラの奥）を足した範囲を、GROUND_TILE_M の四角に割る。高さは height_m。ロジックの座標。上を向く。"""
+def ground_part(chunks, margin_m: float, height_m: float, tile_m: float) -> mesh.MeshPart:
+    """地面の板。塊の外接の箱に、margin_m（カメラの奥）を足した範囲を、tile_m までの四角に割る。高さは height_m。ロジックの座標。上を向く。"""
     low_x = min(chunk.center[0] - chunk.radius for chunk in chunks) - margin_m
     high_x = max(chunk.center[0] + chunk.radius for chunk in chunks) + margin_m
     low_z = min(chunk.center[1] - chunk.radius for chunk in chunks) - margin_m
     high_z = max(chunk.center[1] + chunk.radius for chunk in chunks) + margin_m
-    columns = max(1, int((high_x - low_x) / GROUND_TILE_M + 0.999))
-    rows = max(1, int((high_z - low_z) / GROUND_TILE_M + 0.999))
+    columns = max(1, int((high_x - low_x) / tile_m + 0.999))
+    rows = max(1, int((high_z - low_z) / tile_m + 0.999))
     step_x, step_z = (high_x - low_x) / columns, (high_z - low_z) / rows
     vertices = [(low_x + step_x * i, height_m, low_z + step_z * k) for k in range(rows + 1) for i in range(columns + 1)]
     triangles = []
@@ -197,23 +243,26 @@ def ground_part(chunks, margin_m: float, height_m: float) -> mesh.MeshPart:
     return mesh.MeshPart(GROUND_NAME, palette.ROLES[palette.FAR_GROUND], tuple(vertices), tuple(triangles))
 
 
-def _probe_node_type(cube):
-    """柱と印を描くノードの型。Pyxelの型（Node）に頼るので、関数の中で作る。"""
+def _plain_node_type(cube):
+    """陰影を切って描くノードの型（柱と印、看板、木）。Pyxelの型（Node）に頼るので、関数の中で作る。"""
 
-    class ProbeNode(cube.Node):
-        """持っている形を、陰影を切って、そのつど描く。変換は、親のノードの変換の下（自分の変換は、動かさない）。"""
+    class PlainNode(cube.Node):
+        """持っている形と、カメラを向く板を、陰影を切って、そのつど描く。変換は、親のノードの変換の下（自分の変換は、動かさない）。"""
 
         def __init__(self, swatches) -> None:
             super().__init__()
             self.swatches = swatches
             self.primitives = []  # 描く形（Primitive）。柱は、描くたびに作り直す
+            self.sprites = []  # カメラを向く板 (真ん中の位置, 4隅の UV（左上、右上、左下、右下）, 幅, 高さ)。位置は、Pyxelの3Dの座標
 
         def on_draw(self) -> None:
             self.shaded(False)
             for primitive in self.primitives:
                 self.prim(cube.Mat4.IDENTITY, primitive, self.swatches)
+            for position, uvs, width, height in self.sprites:
+                self.sprite(position, self.swatches, uvs, width, height, colkey=palette.BLACK)
 
-    return ProbeNode
+    return PlainNode
 
 
 # --- 画素を数える計算。Pyxelに触れない ---
@@ -299,22 +348,25 @@ class Scene:
         started_s = clock() if clock is not None else 0.0
         self.palette = palette.palette_from_entry(data.entry("palettes", palette.EVENING))
         self.camera_spec = camera.spec_from_entry(data.entry("cameras", camera.CHASE))
-        self.track = build_track(data.entry("tracks", self.track_id))  # 世界と同じ表（同じ中身の項目からは、同じ表が返る）
+        course = data.entry("tracks", self.track_id)
+        self.track = build_track(course)  # 世界と同じ表（同じ中身の項目からは、同じ表が返る）
         shape = car_shape.build_car_shape(data.entry("cars", self.car_id))
         self.shading = apply_palette(pyxel, self.palette)
         self.swatches = make_swatches(pyxel)
         self.backdrop_period = camera.backdrop_period_px(self.camera_spec.fov_deg, SCREEN_H)
-        self.backdrop = make_backdrop(pyxel, self.backdrop_period)
+        self.backdrop = make_backdrop(pyxel, self.backdrop_period, self.palette)
         # 根。陰影の表と、カメラを持つ。カメラは、描き先を消さない（先に写した背景が、残る）。
         self.root = cube.Node()
         self.root.shading = self.shading
         self.camera = cube.Camera()
         self.camera.clear_color = None
         self.root.camera = self.camera
-        # 地面と、塊ごとのノード（ロジックの座標の形）。
+        self.plain_node = _plain_node_type(cube)  # 陰影を切って描くノードの型
+        # 地面と、塊ごとのノードと、景観物（ロジックの座標の形）。
         mesh_started_s = clock() if clock is not None else 0.0
-        chunks = self.track.mesh_chunks()
-        ground = ground_part(chunks, self.camera_spec.far, self.track.mesh_ground_y())
+        chunks, ground_y = self.track.mesh_chunks(), self.track.mesh_ground_y()
+        ground = ground_part(chunks, self.camera_spec.far, ground_y, self.track.mesh_ground_tile)
+        items = scenery.place(course["scenery"], self.track, ground_y)
         mesh_s = clock() - mesh_started_s if clock is not None else 0.0
         self.ground = self._add(self.root, logic_primitive(cube, [ground]), GROUND_NAME)
         # 塊ごとに、近い版と遠い版の、2つのノード。描くたびに、多くて、どちらか1つを見せる（show）。
@@ -322,7 +374,8 @@ class Scene:
             (chunk, self._add(self.root, logic_primitive(cube, chunk.parts), NEAR_NAME), self._add(self.root, logic_primitive(cube, chunk.far_parts), FAR_NAME))
             for chunk in chunks
         ]
-        # 車（模型の座標の形）。車の根（位置と向き）の下に、車体と屋根。車輪は、車体の子にしない（車の根の下に置く）。
+        self.scenery = [(item, self._add_scenery(item)) for item in items]
+        # 車（模型の座標の形）。車の根（車の姿勢）の下に、車体と屋根。車輪は、車体の子にしない（車の根の下に置く）。
         self.car_root = cube.Node()
         self.root.add_child(self.car_root)
         wheel = model_primitive(cube, [shape.wheel])
@@ -332,6 +385,7 @@ class Scene:
         self.stats = {
             "chunks": len(chunks), "track_triangles": sum(chunk.triangle_count for chunk in chunks),
             "far_triangles": sum(chunk.far_triangle_count for chunk in chunks),
+            "scenery": len(items), "scenery_triangles": sum(item.triangle_count for item in items),
             "ground_triangles": ground.triangle_count, "car_triangles": shape.triangle_count,
         }
         if probes:
@@ -347,10 +401,25 @@ class Scene:
         parent.add_child(node)
         return node
 
+    def _add_scenery(self, item: scenery.Item):
+        """景観物1つのノードを作って、根の下に置く。ゲートは、ふつうの形（陰影あり）。看板は、数字が読めるように、木は、向きで色が変わらないように、
+        陰影を切って描く。木は、いつもカメラを向く板。位置は、ロジックの座標なので、どれも to_cube() を通す。"""
+        cube = self.pyxel.cube
+        if item.kind == scenery.GATE:
+            return self._add(self.root, logic_primitive(cube, item.parts), item.kind)
+        node = self.plain_node(self.swatches)
+        node.name = item.kind
+        if item.parts:
+            node.primitives = [logic_primitive(cube, item.parts)]
+        if item.sprite is not None:
+            (place,), _ = to_cube((item.sprite.position,))
+            node.sprites = [(cube.Vec3(*place), picture_uv(item.sprite.picture, SPRITE_SPOTS), item.sprite.width, item.sprite.height)]
+        self.root.add_child(node)
+        return node
+
     def _build_probes(self) -> None:
         """判定用の柱と印と、判定用の絵を作る。検証の口があるときにだけ呼ぶ（ふつうの起動では、作らない）。"""
-        cube = self.pyxel.cube
-        probe_node = _probe_node_type(cube)
+        cube, probe_node = self.pyxel.cube, self.plain_node
         # 印は、模型の座標。車の根の変換の下に置く。柱は、ロジックの座標。根の下に置き、形は、描くたびに、車の姿勢から作り直す。
         self.marks = probe_node(self.swatches)
         self.marks.primitives = [model_primitive(cube, car_shape.mark_parts())]
@@ -367,10 +436,16 @@ class Scene:
         return camera.chase_pose(self.camera_spec, car)
 
     def show(self, layers, pose: camera.CameraPose) -> None:
-        """描くもの（layers）だけを、見える状態にする。塊は、カメラから見えないものも隠し、見えるものは、距離で、近い版か遠い版の1つだけを見せる。"""
+        """描くもの（layers）だけを、見える状態にする。塊は、カメラから見えないものも隠し、見えるものは、距離で、近い版か遠い版の1つだけを見せる。
+        景観物は、コースの層に入る（判定の2枚目にも描かれ、車の画素に混ざらない）。塊と同じ決まりで、見えないものを隠す。"""
         self.ground.visible = GROUND in layers
         drawn = self.stats["ground_triangles"] if GROUND in layers else 0
-        shown = near_shown = 0
+        shown = near_shown = scenery_shown = 0
+        for item, node in self.scenery:
+            node.visible = TRACK in layers and camera.chunk_visible(pose, item.center[0], item.center[1], item.radius, ASPECT)
+            if node.visible:
+                scenery_shown += 1
+                drawn += item.triangle_count
         for chunk, near_node, far_node in self.chunks:
             place = (pose, chunk.center[0], chunk.center[1], chunk.radius)
             visible = TRACK in layers and camera.chunk_visible(*place, ASPECT)
@@ -386,7 +461,8 @@ class Scene:
             drawn += self.stats["car_triangles"]
         if self.probes:
             self.marks.visible = self.pillars.visible = PROBES in layers
-        self.stats["chunks_drawn"], self.stats["chunks_near"], self.stats["triangles_drawn"] = shown, near_shown, drawn
+        self.stats["chunks_drawn"], self.stats["chunks_near"], self.stats["scenery_drawn"] = shown, near_shown, scenery_shown
+        self.stats["triangles_drawn"] = drawn
         self.stats["triangles_max"] = max(drawn, self.stats.get("triangles_max", 0))  # 組んでから、いちばん多く描いた数（道具 run が、線と照らす）
 
     def draw(self, target, pose: camera.CameraPose, car: camera.CarPose, layers=NORMAL) -> None:
@@ -417,14 +493,15 @@ class Scene:
     def _blit_backdrop(self, target, pose: camera.CameraPose) -> None:
         """背景を写す。地平線より下は、遠い地面の色。背景の絵より上は、空のいちばん上の色。横は、カメラの向きでずらす。"""
         horizon = camera.horizon_row(pose, SCREEN_H)
-        top = horizon - BACKDROP_ROWS
+        rows = self.palette.backdrop_rows
+        top = horizon - rows
         target.cls(palette.FAR_GROUND)
         if top > 0:
             target.rect(0, 0, SCREEN_W, top, palette.SKY[0])
         period = self.backdrop_period
         shift = camera.backdrop_shift_px(pose.heading, period)
         for left in (shift - period, shift):  # 絵は、幅 period で、横に繰り返す
-            target.blt(left, top, self.backdrop, 0, 0, period, BACKDROP_ROWS)
+            target.blt(left, top, self.backdrop, 0, 0, period, rows)
 
     # --- 判定用の実描画 ---
     def judge(self, shown: bytes, rects, car: camera.CarPose, before=None) -> dict:

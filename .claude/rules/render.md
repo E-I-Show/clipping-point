@@ -35,7 +35,9 @@ paths:
 - 描く口は `Scene.draw()` の1つ。ふだんの実描画、判定用の4枚、巡回の3Dの絵が、ここを通る。描くものは `layers`。
 - 塊は、画面の外（前後、左右、奥）を隠し、見えるものは、近い版か遠い版の1つだけを見せる（`Scene.show()`）。どちらも、毎回、カメラの位置と向きだけで決める（状態を持たない）。
 - パレットを当てるのは `apply_palette()` の1か所。色の番号は、役割の名（`cp_core/palette.py`）で引く。部品の中は、1色。
-- 寸法と値は、定義データ：表 `cameras`、表 `palettes`、車の `shape`、コースの `mesh`。仮の絵の背景と、地面の四角の大きさだけは `render.py` の定数（割り切りの印つき。段1の「コースの描画」の2回目で出す）。
+- 寸法と値は、定義データ：表 `cameras`、表 `palettes`（背景の絵の高さと山並みも、`backdrop`）、車の `shape`、コースの `mesh`（地面の四角の大きさも）。`render.py` に、寸法の定数を戻さない。
+- 景観物（形は `track-mesh.md`）は、1つにつき1つのノードで、`to_cube()` を通す（木の板の位置も）。コースの層（`TRACK`）に入れ（車の画素に混ざらない）、塊と同じ `chunk_visible()` で隠し、三角形を数えに入れる。
+- 看板と木は、陰影を切る。その絵は、色見本の絵の下半分の空き（`PICTURES`）に、起動時に描く。木は、番号0を抜く。
 - 車輪は、車体の子にしない（車の根の下）。
 - 描いた結果は、世界へ戻さない。
 
@@ -46,7 +48,7 @@ paths:
 - カメラ：`CameraSpec`、`spec_from_entry()`、`chase_pose()` → `CameraPose`（`eye`、`target`、`heading`、`pitch`）。使う項目の id：`CHASE`
 - 塊が見えるか：`chunk_visible()`（画面の縦横比を渡す）。近い版で描くか：`chunk_near()`。背景：`focal_px()`、`backdrop_period_px()`、`backdrop_shift_px()`、`horizon_row()`
 - 形：`mesh.box()`、`board()`、`quad()`、`car_shape.build_car_shape()` → `CarShape`（`body`、`wheel`、`wheel_centers`）
-- 場面：`Scene.chase()`、`draw()`、`stats`（三角形の数と、その最大、塊の数、組む時間）。描くもの：`LAYERS`、`NORMAL`
+- 場面：`Scene.chase()`、`draw()`、`stats`（三角形の数と、その最大、塊と景観物の数、組む時間）。描くもの：`LAYERS`、`NORMAL`
 
 ## Xを足したらYも
 
@@ -70,3 +72,4 @@ paths:
 - 陰影は、パレットの近い暗色を選ぶ。主要な色には、1段暗い兄弟色が要る。灯火は `unshaded`。
 - 手前の切り取り面は、1.0 を超えると足元が欠ける。背景をずらす量は、画面の高さから。
 - パレットは `pyxel.init` の後に当てる。
+- 壁ぎわで大きく横を向くと、カメラは壁の外へ出る。そこに景観物があると、車が隠れる（ゲートの柱の横で、車の画素が0）。

@@ -11,19 +11,20 @@
 数、入れ子の項目、並びの鍵の、壊した場合は、鍵の道から作る（GENERATED）。並ぶはずの行は、鍵の道と、決まった文から組み立てる
 （読み込み検査の出力からは、作らない）。
 項目をまたぐ検査（車の値の矛盾、コースの形の誤り、操作補正の段階の並びと対の順）は、読み込み検査を通して、問題の行の形と、呼ばれる条件を見る。
-検査の中身は tests/test_vehicle.py、tests/test_track.py、tests/test_controls.py。
+検査の中身は tests/test_vehicle.py、tests/test_track.py、tests/test_scenery.py、tests/test_controls.py。
 ファイルを読む所は tests/test_data_files.py、道具 check の data の節は tests/test_check_tool.py。
 """
 import functools
 import json
 import math
 import re
+from collections import Counter
 
 import pytest
 
 import input_reference
 from conftest import ROOT
-from cp_core import camera, car_shape, controls, datadefs, palette, profile, storage, track, vehicle
+from cp_core import camera, car_shape, controls, datadefs, palette, profile, scenery, storage, track, vehicle
 from cp_core.datadefs import (
     ONE_ENTRY,
     ONE_TABLE,
@@ -152,7 +153,15 @@ def test_datadefs_shipped_data_loads_with_no_warnings():
     assert loop["mesh"] == {
         "step_m": 4.0, "road_strips": 4, "line_m": 0.2, "kerb_stripe_m": 4.0, "start_line_m": 2.0, "seam_gap_m": 25.0, "seam_m": 0.6,
         "wall_height_m": 0.9, "wall_stripe_m": 8.0, "chunk_m": 60.0,
-        "far_step_m": 8.0, "far_turn_deg": 12.0, "far_line_m": 0.4, "near_m": 40.0, "slope_ratio": 1.5, "ground_drop_m": 0.05,
+        "far_step_m": 8.0, "far_turn_deg": 12.0, "far_line_m": 0.4, "near_m": 40.0, "slope_ratio": 1.5, "ground_drop_m": 0.05, "ground_tile_m": 100.0,
+    }
+    # 景観物。仮の周回路には、置かない（指紋とテストの土台）。
+    assert loop["scenery"] == [] and Counter(row["kind"] for row in akane["scenery"]) == {"sign_100": 2, "sign_50": 4, "gate": 1, "tree": 12}
+    assert evening["backdrop"] == {
+        "rows_px": 96,
+        "ridges": [
+            {"low_px": 14, "span_px": 16, "waves": 3, "phases_rad": [0.4, 2.1, 4.4]}, {"low_px": 5, "span_px": 8, "waves": 7, "phases_rad": [1.3, 5.2, 3.0]},
+        ],
     }
     assert chase == {"id": "chase", "back_m": 6.2, "height_m": 2.1, "look_ahead_m": 6.0, "look_height_m": 0.9, "fov_deg": 58.0, "near_m": 0.3, "far_m": 300.0}
     assert len(evening["colors"]) == 32 and evening["colors"][0] == 0x16111D and evening["colors"][31] == 0xE26487 and evening["unshaded"] == [15, 30]
@@ -223,9 +232,9 @@ def test_datadefs_real_table_definitions_are_cars_tracks_assists_cameras_and_pal
         assert (table.fields["data_version"].low, table.fields["data_version"].high) == (1, None)  # データの版は、1以上の整数
     assert list(TABLES["cars"].fields)[3:] == ["body", "steering", "engine", "drivetrain", "lsd", "pace", "tires", "suspension", "brakes", "aero", "rest", "outputs", "shape"]
     assert list(TABLES["tracks"].fields)[3:] == [
-        "layout", "table", "surfaces", "wall", "line", "grid", "checkpoints_s_m", "sides_default", "sides", "corners", "mesh", "ideal", "control_points",
+        "layout", "table", "surfaces", "wall", "line", "grid", "checkpoints_s_m", "sides_default", "sides", "corners", "mesh", "scenery", "ideal", "control_points",
     ]
-    # コースの項目の、範囲と、並びの長さ（設計の「コースの項目の形」）。どの鍵も必須。空でよい並びは、路肩の区間だけ。
+    # コースの項目の、範囲と、並びの長さ（設計の「コースの項目の形」）。どの鍵も必須。空でよい並びは、路肩の区間と、景観物だけ。
     fields = TABLES["tracks"].fields
     assert fields["layout"].choices == ("forward",) and fields["grid"].fields["pole_side"].choices == ("L", "R") == fields["sides"].item.fields["side"].choices
     ranges = {
@@ -239,7 +248,7 @@ def test_datadefs_real_table_definitions_are_cars_tracks_assists_cameras_and_pal
         assert (rule.low, rule.high) == want, path
     lists = {path: rules_along(fields, path)[-1][1] for path in key_paths(fields) if type(rules_along(fields, path)[-1][1]) is ListOf}
     assert {path: (rule.min_len, rule.max_len) for path, rule in lists.items()} == {
-        "checkpoints_s_m": (2, 8), "sides": (0, 200), "corners": (1, 40), "ideal.offsets_m": (8, 4000), "control_points": (4, 2000),
+        "checkpoints_s_m": (2, 8), "sides": (0, 200), "corners": (1, 40), "scenery": (0, 100), "ideal.offsets_m": (8, 4000), "control_points": (4, 2000),
     }
     assert (lists["ideal.offsets_m"].item.low, lists["ideal.offsets_m"].item.high) == (-30.0, 30.0)
     groups = [fields, *(rule.fields for rule in fields.values() if type(rule) is Obj), *(rule.item.fields for rule in lists.values() if type(rule.item) is Obj)]
@@ -257,20 +266,32 @@ def test_datadefs_real_table_definitions_are_cars_tracks_assists_cameras_and_pal
     groups = [assist, *(rule.fields for rule in assist.values() if type(rule) is Obj), *(item.fields for item in assist["items"].fields.values())]
     assert all(type(rule) is not Opt for group in groups for rule in group.values())  # 省ける鍵は、無い
     assert list(TABLES["cameras"].fields) == ["id", "back_m", "height_m", "look_ahead_m", "look_height_m", "fov_deg", "near_m", "far_m"]
-    assert list(TABLES["palettes"].fields) == ["id", "colors", "unshaded"]
+    assert list(TABLES["palettes"].fields) == ["id", "colors", "unshaded", "backdrop"]
     assert type(TABLES["cameras"].fields["id"]) is Ident and type(TABLES["palettes"].fields["id"]) is Ident
     assert list(TABLES["cars"].fields["shape"].fields) == ["height_m", "body_top_m", "roof_front_m", "roof_rear_m", "roof_inset_m", "ground_clearance_m", "tire_width_m"]
     assert list(TABLES["tracks"].fields["mesh"].fields) == [
         "step_m", "road_strips", "line_m", "kerb_stripe_m", "start_line_m", "seam_gap_m", "seam_m", "wall_height_m", "wall_stripe_m", "chunk_m",
-        "far_step_m", "far_turn_deg", "far_line_m", "near_m", "slope_ratio", "ground_drop_m",
+        "far_step_m", "far_turn_deg", "far_line_m", "near_m", "slope_ratio", "ground_drop_m", "ground_tile_m",
     ]
+    # 景観物。種類は、決めた4つ。空でよい。
+    rows = TABLES["tracks"].fields["scenery"]
+    assert type(rows) is ListOf and rows.min_len == 0 and list(rows.item.fields) == ["kind", "s_m", "lateral_m", "size_m"]
+    assert rows.item.fields["kind"].choices == ("sign_100", "sign_50", "gate", "tree") == scenery.KINDS
+    # 背景の山並みは、遠い尾根と近い尾根の、ちょうど2本。波の数は、1以上の整数（1周で、継ぎ目がつながる）。重ねる波は、3つ。
+    backdrop = TABLES["palettes"].fields["backdrop"].fields
+    ridges = backdrop["ridges"]
+    assert list(backdrop) == ["rows_px", "ridges"] and (ridges.min_len, ridges.max_len) == (2, 2) and backdrop["rows_px"].low >= 1
+    assert list(ridges.item.fields) == ["low_px", "span_px", "waves", "phases_rad"]
+    assert type(ridges.item.fields["waves"]) is Int and ridges.item.fields["waves"].low == 1
+    assert (ridges.item.fields["phases_rad"].min_len, ridges.item.fields["phases_rad"].max_len) == (3, 3)
     # パレットの色は、ちょうど32個（0〜16,777,215 の整数）。陰影で暗くしない色の番号は、0〜31 が、1個以上。
     colors, unshaded = TABLES["palettes"].fields["colors"], TABLES["palettes"].fields["unshaded"]
     assert type(colors) is ListOf and (colors.min_len, colors.max_len) == (32, 32) and type(colors.item) is Int and (colors.item.low, colors.item.high) == (0, 16777215)
     assert type(unshaded) is ListOf and (unshaded.min_len, unshaded.max_len) == (1, 32) and type(unshaded.item) is Int and (unshaded.item.low, unshaded.item.high) == (0, 31)
     # 項目をまたぐ検査は、車とコースが持つ。検査の関数は、使う側のモジュールに置く（datadefs が読み込む向き）。
     # 車は、車の値の矛盾（vehicle）と、仮の形の寸法の矛盾（car_shape）を、続けて並べる。
-    assert TABLES["cars"].check is datadefs.car_problems and TABLES["tracks"].check is track.shape_problems
+    # コースは、形（track）を見て、問題が1件も無いときだけ、景観物の置き場所（scenery）を見る。
+    assert TABLES["cars"].check is datadefs.car_problems and TABLES["tracks"].check is datadefs.track_problems
     assert TABLES["assists"].check is controls.assist_problems and TABLES["cameras"].check is None and TABLES["palettes"].check is None
     entry = real_car()
     entry["drivetrain"]["gears"] = [1.0, 2.0]
@@ -278,6 +299,12 @@ def test_datadefs_real_table_definitions_are_cars_tracks_assists_cameras_and_pal
     assert datadefs.car_problems(entry) == vehicle.spec_problems(entry) + car_shape.shape_problems(entry)
     assert [path for path, _ in datadefs.car_problems(entry)] == [("drivetrain", "gears", 1), ("shape", "roof_inset_m")]
     assert datadefs.car_problems(real_car()) == []
+    course = real_akane()
+    course["scenery"][0]["lateral_m"] = 0.0
+    assert datadefs.track_problems(course) == scenery.scenery_problems(course, track.build_track(course)) and len(datadefs.track_problems(course)) == 1
+    course["line"]["s_m"] = 1801.0
+    assert datadefs.track_problems(course) == track.shape_problems(course) and [path for path, _ in datadefs.track_problems(course)] == [("line", "s_m")]
+    assert datadefs.track_problems(real_akane()) == [] == datadefs.track_problems(real_loop())
     assert TableDef(ONE_TABLE, {"id": Ident()}).check is None  # 省けば、無い
 
 
@@ -331,6 +358,8 @@ def test_datadefs_values_that_would_divide_by_zero_cannot_be_zero():
     assert 2.0 * mesh["line_m"].high < width.low and 2.0 * mesh["far_line_m"].high < width.low  # 白線2本は、舗装の幅の下限に収まる（路面の幅が、0にならない）
     # 遠い版の断面の間隔、法面の傾き、地面の板を下げる量。0だと、断面が選べない、法面がつぶれる、板と舗装が同じ高さで競り合う。
     assert all(zero_is_outside(mesh[key]) for key in ("far_step_m", "far_turn_deg", "far_line_m", "slope_ratio", "ground_drop_m"))
+    # 地面の板を割る四角の大きさ（割り算に使う）と、景観物の大きさ（0だと、つぶれた三角形になる）。
+    assert zero_is_outside(mesh["ground_tile_m"]) and zero_is_outside(loop["scenery"].item.fields["size_m"])
     assert zero_is_outside(car["shape"].fields["tire_width_m"]) and zero_is_outside(car["shape"].fields["height_m"])
     lens = TABLES["cameras"].fields
     assert zero_is_outside(lens["fov_deg"]) and lens["fov_deg"].high < 180.0 and zero_is_outside(lens["back_m"]) and zero_is_outside(lens["near_m"])
@@ -383,6 +412,11 @@ def evening_palette(**values):
 def evening_colors(change):
     """実物のパレットの、色の並びを、change で書き換えたもの。"""
     return edited(PALETTES, lambda doc: change(doc["palettes"][0]["colors"]))
+
+
+def backdrop(change):
+    """実物のパレットの、背景の寸法を、change で書き換えたもの。"""
+    return edited(PALETTES, lambda doc: change(doc["palettes"][0]["backdrop"]))
 
 
 def key_paths(fields: dict, prefix: str = "") -> list:
@@ -591,6 +625,21 @@ BROKEN = {
         "tracks", "mesh.far_step_m", loop_group("mesh", far_step_m=2.0),
         ["tracks/test_loop.json:mesh.far_step_m: 2.0 is not a whole multiple of step_m (4.0): the far version picks its cross-sections from the near one"],
     ),
+    # 景観物の置き場所（項目をまたぐ検査。cp_core/scenery.py。決まりの1つずつは tests/test_scenery.py）。
+    "tracks scenery inside the walls": (
+        "tracks", "scenery", akane(lambda doc: doc["scenery"][7].update(lateral_m=9.0)),
+        ["tracks/akane_short.json:scenery[7]: tree at s=1735.0 reaches 9.0 m from the centre line, which is inside the walls of the road at s=1734 m"],
+    ),
+    "tracks scenery beyond the lap": (
+        "tracks", "scenery.s_m", akane(lambda doc: doc["scenery"][0].update(s_m=1801.0)), ["tracks/akane_short.json:scenery[0].s_m: 1801.0 is beyond the lap length 1800.0 m"],
+    ),
+    "tracks scenery gate off the centre": (
+        "tracks", "scenery.lateral_m", akane(lambda doc: doc["scenery"][6].update(lateral_m=2.0)),
+        ["tracks/akane_short.json:scenery[6].lateral_m: 2.0 must be 0: a gate spans the road (its pillars go outside both walls)"],
+    ),
+    "tracks scenery unknown key": (
+        "tracks", None, akane(lambda doc: doc["scenery"][0].update(colour="red")), ["tracks/akane_short.json:scenery[0].colour: unknown key"],
+    ),
     "tracks mesh with no strips": ("tracks", "mesh.road_strips", loop_group("mesh", road_strips=0), ["tracks/test_loop.json:mesh.road_strips: 0 is outside 1..16"]),
     # 車の仮の形の、寸法の矛盾（項目をまたぐ検査。cp_core/car_shape.py）。
     "cars shape body box below the ground clearance": (
@@ -640,6 +689,26 @@ BROKEN = {
     ),
     "palettes unshaded number beyond 31": (
         "palettes", "unshaded", evening_palette(unshaded=[15, 32]), ["palettes.json:palettes[0].unshaded[1]: 32 is outside 0..31"],
+    ),
+    # 背景の寸法の、整数の鍵。山並みは、ちょうど2本。
+    "palettes backdrop with half a row": (
+        "palettes", "backdrop.rows_px", backdrop(lambda doc: doc.update(rows_px=96.5)), ["palettes.json:palettes[0].backdrop.rows_px: expected an integer, got float"],
+    ),
+    "palettes ridge with half a wave": (
+        "palettes", "backdrop.ridges.waves", backdrop(lambda doc: doc["ridges"][1].update(waves=7.5)),
+        ["palettes.json:palettes[0].backdrop.ridges[1].waves: expected an integer, got float"],
+    ),
+    "palettes ridge below the horizon": (
+        "palettes", "backdrop.ridges.low_px", backdrop(lambda doc: doc["ridges"][0].update(low_px=-1)),
+        ["palettes.json:palettes[0].backdrop.ridges[0].low_px: -1 is outside 0..120"],
+    ),
+    "palettes ridge that is too tall": (
+        "palettes", "backdrop.ridges.span_px", backdrop(lambda doc: doc["ridges"][0].update(span_px=121)),
+        ["palettes.json:palettes[0].backdrop.ridges[0].span_px: 121 is outside 0..120"],
+    ),
+    "palettes three ridges": (
+        "palettes", "backdrop.ridges", backdrop(lambda doc: doc["ridges"].append(doc["ridges"][0])),
+        ["palettes.json:palettes[0].backdrop.ridges: expected a list of 2..2 items, got 3"],
     ),
 }
 
@@ -889,7 +958,7 @@ LOOP_KEYS_MISSING = [
     f"tracks/test_loop.json:{key}: missing"
     for key in (
         "name", "data_version", "layout", "table", "surfaces", "wall", "line", "grid", "checkpoints_s_m", "sides_default", "sides", "corners",
-        "mesh", "ideal", "control_points",
+        "mesh", "scenery", "ideal", "control_points",
     )
 ]
 
@@ -1559,13 +1628,13 @@ def test_datadefs_generated_broken_cases_are_built_from_the_key_paths_and_fixed_
             rule = rules_along(definition.fields, path)[-1][1]
             want = {"missing"} | ({"wrong type", "out of range"} if type(rule) is Num else {"unknown choice"} if type(rule) is Enum else set())
             want |= {"wrong type"} if type(rule) in (Obj, ListOf) else set()
-            want |= {"empty"} if type(rule) is ListOf and path != "sides" else set()
+            want |= {"empty"} if type(rule) is ListOf and path not in ("sides", "scenery") else set()
             assert {name.rsplit(f" {path} ", 1)[1] for name in GENERATED if name.startswith(f"{table} {path} ")} == want, (table, path)
     # 実物の表の定義の、数の鍵の数（足したら、ここも変える。鍵が、規則ごと消えていないこと）。
     numbers = [path for table in TABLES.values() for path in key_paths(table.fields) if type(rules_along(table.fields, path)[-1][1]) is Num]
-    # 車の71（うち仮の形の7、目標速度の限界の3、ターボの5。変速の長さは、整数）、操作補正の42（固定の値の39と、後退の条件の3）、カメラの7。コースの52は、表の刻み2と壁の寄り方1、路面の種類12、壁2、ライン1、スタートの枠3、路肩の既定3と区間5、
-    # コーナー2、メッシュ15（路面を割る数は、整数。遠い版と法面と地面の6を足した）、理想ライン1、制御点5。
-    assert len(numbers) == 71 + 52 + 42 + 7
+    # 車の71（うち仮の形の7、目標速度の限界の3、ターボの5。変速の長さは、整数）、操作補正の42（固定の値の39と、後退の条件の3）、カメラの7。パレットには無い（背景の寸法は整数で、波の始まりの角度は並び）。コースの56は、表の刻み2と壁の寄り方1、路面の種類12、壁2、ライン1、スタートの枠3、路肩の既定3と区間5、
+    # コーナー2、メッシュ16（路面を割る数は、整数。遠い版と法面と地面の7を含む）、景観物3、理想ライン1、制御点5。
+    assert len(numbers) == 71 + 56 + 42 + 7
     # 段階の値の並び（調整項目の17）は、並びとして壊す（中の値の件は、上の BROKEN に、手で書いてある）。
     assert len([path for path in key_paths(TABLES["assists"].fields) if type(rules_along(TABLES["assists"].fields, path)[-1][1]) is ListOf]) == 17
 
@@ -1750,12 +1819,16 @@ def test_datadefs_broken_case_guard_collects_the_key_paths_down_to_the_nested_ke
         "corners", "corners.name", "corners.from_s_m", "corners.to_s_m",
         "mesh", "mesh.step_m", "mesh.road_strips", "mesh.line_m", "mesh.kerb_stripe_m", "mesh.start_line_m", "mesh.seam_gap_m", "mesh.seam_m",
         "mesh.wall_height_m", "mesh.wall_stripe_m", "mesh.chunk_m",
-        "mesh.far_step_m", "mesh.far_turn_deg", "mesh.far_line_m", "mesh.near_m", "mesh.slope_ratio", "mesh.ground_drop_m",
+        "mesh.far_step_m", "mesh.far_turn_deg", "mesh.far_line_m", "mesh.near_m", "mesh.slope_ratio", "mesh.ground_drop_m", "mesh.ground_tile_m",
+        "scenery", "scenery.kind", "scenery.s_m", "scenery.lateral_m", "scenery.size_m",
         "ideal", "ideal.margin_m", "ideal.shape_digest", "ideal.offsets_m",
         "control_points", "control_points.x_m", "control_points.z_m", "control_points.y_m", "control_points.width_m", "control_points.bank_deg",
     ]
     assert key_paths(TABLES["cameras"].fields) == ["id", "back_m", "height_m", "look_ahead_m", "look_height_m", "fov_deg", "near_m", "far_m"]
-    assert key_paths(TABLES["palettes"].fields) == ["id", "colors", "unshaded"]  # 並びの中が、数だけなら、鍵の道は、並びまで
+    assert key_paths(TABLES["palettes"].fields) == [  # 並びの中が、数だけなら、鍵の道は、並びまで
+        "id", "colors", "unshaded", "backdrop", "backdrop.rows_px",
+        "backdrop.ridges", "backdrop.ridges.low_px", "backdrop.ridges.span_px", "backdrop.ridges.waves", "backdrop.ridges.phases_rad",
+    ]
     assert key_paths(TABLES["assists"].fields) == [
         "id", "items",
         *(

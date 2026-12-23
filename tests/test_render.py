@@ -22,7 +22,7 @@ import input_reference
 from _common import load_budgets
 from conftest import ROOT
 from cp_app import render
-from cp_core import camera, car_shape, mesh, palette
+from cp_core import camera, car_shape, mesh, palette, scenery
 from cp_ui.canvas import SCREEN_H, SCREEN_W
 from test_screens import APP_PY, app_method, is_attribute_of, is_self_attribute, self_attribute_values
 
@@ -218,6 +218,9 @@ class FakeNode:
     def prim(self, mat, primitive, col_img) -> None:
         self.states.append(("prim", mat, primitive, col_img))
 
+    def sprite(self, pos, img, uvs, w, h, colkey=None) -> None:
+        self.states.append(("sprite", tuple(pos), img, uvs, w, h, colkey))
+
     def walk(self):
         """見えているノードを、深さ優先で並べる。"""
         if not self.visible:
@@ -234,6 +237,9 @@ class FakeNode:
                 painted.append(node.name)
             node.states = []
             node.on_draw()
+            if node.name in scenery.KINDS:  # 景観物は、名を残すだけ（色は、塗らない）
+                painted.append(node.name)
+                continue
             for state in node.states:
                 if state[0] != "prim":
                     continue
@@ -384,6 +390,37 @@ def test_render_swatches_hold_every_color_and_the_uv_points_into_its_rectangle()
     assert len({render.swatch_uv(col) for col in range(palette.COLOR_COUNT)}) == palette.COLOR_COUNT
 
 
+def test_render_pictures_sit_apart_in_the_lower_half_of_the_swatches():
+    # 景観物の絵（看板の数字と、木）は、色の矩形の下の、空き（下半分）に、離して置く。
+    image = render.make_swatches(FakePyxel())
+    assert set(render.PICTURES) == {*scenery.SIGNS, scenery.TREE}
+    taken = set()
+    for name, (x, y, w, h) in render.PICTURES.items():
+        assert y >= image.height // 2 and x >= 0 and x + w <= image.width and y + h <= image.height, name
+        cells = {(column, row) for column in range(x - 1, x + w + 1) for row in range(y - 1, y + h + 1)}  # まわりの1画素も入れる
+        assert not cells & taken, name
+        taken |= cells
+        # UV は、いちばん外の画素の中心まで。4隅を読んでも、絵の外の色を拾わない。
+        corners = render.picture_uv(name, render.SPRITE_SPOTS)
+        assert [(int(u * image.width), int(v * image.height)) for u, v in corners] == [(x, y), (x + w - 1, y), (x, y + h - 1), (x + w - 1, y + h - 1)]
+    # 看板は、点の表のとおり（まわりに、1マスの余白）。
+    back, ink = palette.number(scenery.SIGN_BACK_ROLE), palette.number(scenery.SIGN_INK_ROLE)
+    for kind, rows in scenery.SIGN_DOTS.items():
+        x, y, w, h = render.PICTURES[kind]
+        size = render.SIGN_DOT_PX
+        framed = ["." * (len(rows[0]) + 2), *(f".{row}." for row in rows), "." * (len(rows[0]) + 2)]
+        assert (w, h) == (len(framed[0]) * size, len(framed) * size)
+        for down in range(h):
+            for across in range(w):
+                assert image.pget(x + across, y + down) == (ink if framed[down // size][across // size] == "#" else back), (kind, across, down)
+    # 木は、幹と、枝葉の2色。まわりは、番号0（描くときに、抜く色）で、いちばん下の行（足元）は、幹。縦横の比は、板と同じ。
+    x, y, w, h = render.PICTURES[scenery.TREE]
+    tree = [[image.pget(x + across, y + down) for across in range(w)] for down in range(h)]
+    assert {col for row in tree for col in row} == {palette.BLACK, palette.TRUNK, palette.LEAF_DARK, palette.GRASS_MID}
+    assert set(tree[-1]) == {palette.BLACK, palette.TRUNK} and tree[0][0] == tree[0][-1] == palette.BLACK
+    assert w / h == pytest.approx(scenery.TREE_WIDTH_RATIO, abs=0.01)
+
+
 # --- パレット ---
 def test_render_apply_palette_replaces_the_colors_rebuilds_the_shading_and_keeps_the_lamps_bright():
     pyxel = FakePyxel()
@@ -401,8 +438,11 @@ def test_render_apply_palette_replaces_the_colors_rebuilds_the_shading_and_keeps
 def test_render_backdrop_holds_the_sky_bands_from_the_top_and_two_ridges_at_the_horizon():
     pyxel = FakePyxel()
     period = camera.backdrop_period_px(58.0, SCREEN_H)
-    image = render.make_backdrop(pyxel, period)
-    assert (image.width, image.height) == (period, render.BACKDROP_ROWS) == (1360, 96)
+    colors = palette.palette_from_entry(DATA.entry("palettes", palette.EVENING))
+    image = render.make_backdrop(pyxel, period, colors)
+    assert (image.width, image.height) == (period, colors.backdrop_rows) == (1360, 96)
+    # 絵の全部の画素の要約値。寸法をパレットの項目へ出す前（render.py の定数だったとき）の絵と、同じ。
+    assert zlib.crc32(bytes(image.data)) == 1471044135
     for x in (0, period // 3, period - 1):
         column = [image.pget(x, y) for y in range(image.height)]
         sky = [col for col in column if col in palette.SKY]
@@ -415,20 +455,23 @@ def test_render_backdrop_holds_the_sky_bands_from_the_top_and_two_ridges_at_the_
 
 
 def test_render_ridges_close_up_after_one_turn_and_stay_below_the_picture():
-    for ridge in render.BACKDROP_RIDGES:
+    colors = palette.palette_from_entry(DATA.entry("palettes", palette.EVENING))
+    for ridge in colors.ridges:
         heights = render.ridge_heights(1360, ridge)
-        assert len(heights) == 1360 and 1 <= min(heights) and max(heights) < render.BACKDROP_ROWS
+        assert len(heights) == 1360 and 1 <= min(heights) and max(heights) < colors.backdrop_rows
         assert abs(heights[0] - heights[-1]) <= 1  # 継ぎ目が、つながる（1周で、元の高さへ戻る）
         assert max(heights) - min(heights) >= 5  # 平らでない
-    far, near = (render.ridge_heights(1360, ridge) for ridge in render.BACKDROP_RIDGES)
+    far, near = (render.ridge_heights(1360, ridge) for ridge in colors.ridges)
     assert all(a > b for a, b in zip(far, near))  # 遠い尾根は、いつも、近い尾根より高い（隠れない）
 
 
 # --- 地面 ---
-def test_render_ground_is_one_part_that_faces_up_below_the_road_and_reaches_past_the_far_plane():
+@pytest.mark.parametrize("tile_m", [100.0, 60.0])
+def test_render_ground_is_one_part_that_faces_up_below_the_road_and_reaches_past_the_far_plane(tile_m):
     track = input_reference.make_sim().track
+    assert track.mesh_ground_tile == 100.0  # 場面が渡す値
     chunks = track.mesh_chunks()
-    ground = render.ground_part(chunks, 300.0, -0.25)
+    ground = render.ground_part(chunks, 300.0, -0.25, tile_m)
     assert ground.name == render.GROUND_NAME and ground.role == palette.ROLES[palette.FAR_GROUND]
     assert {vertex[1] for vertex in ground.vertices} == {-0.25}  # 高さは、渡した値
     assert all(mesh.face_normal(ground.vertices, triangle)[1] > 0 for triangle in ground.triangles)  # ロジックの座標で、上を向く
@@ -436,10 +479,10 @@ def test_render_ground_is_one_part_that_faces_up_below_the_road_and_reaches_past
     for chunk in chunks:  # どの塊からも、奥の切り取り面より先まで、地面がある
         assert min(xs) <= chunk.center[0] - chunk.radius - 300.0 and max(xs) >= chunk.center[0] + chunk.radius + 300.0
         assert min(zs) <= chunk.center[1] - chunk.radius - 300.0 and max(zs) >= chunk.center[1] + chunk.radius + 300.0
-    # 四角は、決めた大きさより、大きくない。三角形は、四角の2倍。
+    # 四角は、渡した大きさより、大きくない（割り過ぎてもいない）。三角形は、四角の2倍。
     columns = len({round(x, 6) for x in xs}) - 1
     rows = len({round(z, 6) for z in zs}) - 1
-    assert (max(xs) - min(xs)) / columns <= render.GROUND_TILE_M and (max(zs) - min(zs)) / rows <= render.GROUND_TILE_M
+    assert 0.8 * tile_m < (max(xs) - min(xs)) / columns <= tile_m and 0.8 * tile_m < (max(zs) - min(zs)) / rows <= tile_m
     assert ground.triangle_count == 2 * columns * rows
 
 
@@ -474,7 +517,8 @@ def test_render_scene_has_the_ground_the_chunks_and_the_car_under_one_root():
     # どのノードも、同じ色見本の絵を使う。
     assert {id(node.mesh.col_img) for node in [scene.ground, *root.children[1:-1], *scene.car_root.children]} == {id(scene.swatches)}
     assert scene.stats == {
-        "chunks": 12, "track_triangles": LOOP_TRIANGLES, "far_triangles": LOOP_FAR_TRIANGLES, "ground_triangles": scene.stats["ground_triangles"], "car_triangles": 72,
+        "chunks": 12, "track_triangles": LOOP_TRIANGLES, "far_triangles": LOOP_FAR_TRIANGLES, "scenery": 0, "scenery_triangles": 0,
+        "ground_triangles": triangles_of(scene.ground), "car_triangles": 72,
     }
     # 地面の板の高さは、コースの表が決めた値。
     assert {y for _, y, _ in scene.ground.mesh.primitives[0].points()} == {scene.track.mesh_ground_y()} == {-0.05}
@@ -533,13 +577,14 @@ def test_render_draw_blits_the_backdrop_then_calls_the_root_draw_once():
     scene.draw(target, pose, car)
     # 背景：遠い地面の色で消し、背景の絵より上を、空のいちばん上の色で埋め、絵を、横に2枚並べて写す。
     horizon = camera.horizon_row(pose, SCREEN_H)
-    top = horizon - render.BACKDROP_ROWS
+    rows = scene.palette.backdrop_rows
+    top = horizon - rows
     shift = camera.backdrop_shift_px(pose.heading, scene.backdrop_period)
     assert (horizon, top) == (99, 3)
     assert target.calls[:4] == [
         ("cls", palette.FAR_GROUND), ("rect", 0, 0, SCREEN_W, top, palette.SKY[0]),
-        ("blt", shift - scene.backdrop_period, top, scene.backdrop, 0, 0, scene.backdrop_period, render.BACKDROP_ROWS),
-        ("blt", shift, top, scene.backdrop, 0, 0, scene.backdrop_period, render.BACKDROP_ROWS),
+        ("blt", shift - scene.backdrop_period, top, scene.backdrop, 0, 0, scene.backdrop_period, rows),
+        ("blt", shift, top, scene.backdrop, 0, 0, scene.backdrop_period, rows),
     ]
     # 3Dは、根の draw を1回（深度の記録は、呼び出しごとに消える）。画面の全体へ、同じ描き先へ。
     assert len(scene.root.draws) == 1
@@ -597,8 +642,9 @@ def test_render_the_car_stands_flat_on_the_sloping_road(s, lateral, turn):
 
 
 def triangles_of(node) -> int:
-    """ノードの形の、三角形の数（偽の形から数える）。"""
-    return sum(len(primitive.triangles()) for primitive in node.mesh.primitives)
+    """ノードの形の、三角形の数（偽の形から数える）。そのつど描くノード（看板と木）は、持っている形と、カメラを向く板（1枚で2つ）から。"""
+    primitives = node.mesh.primitives if node.mesh is not None else node.primitives
+    return sum(len(primitive.triangles()) for primitive in primitives) + 2 * len(getattr(node, "sprites", ()))
 
 
 def test_render_draw_hides_the_chunks_the_camera_cannot_see():
@@ -663,6 +709,102 @@ def test_render_triangles_stay_under_the_line_all_the_way_round_the_course_of_th
 def painted(scene) -> set:
     """直近の根の draw で、塗られたノードの名。"""
     return set(scene.root.draws[-1][5])
+
+
+# --- 景観物 ---
+def test_render_scenery_nodes_sit_under_the_root_and_go_through_the_flip():
+    scene, _ = built(track_id=input_reference.APP_TRACK_ID)
+    items = scenery.place(DATA.entry("tracks", input_reference.APP_TRACK_ID)["scenery"], scene.track, scene.track.mesh_ground_y())
+    assert [item for item, _ in scene.scenery] == list(items) and scene.stats["scenery"] == len(items) == 19
+    assert [node for _, node in scene.scenery] == scene.root.children[-1 - len(items):-1] and scene.root.children[-1] is scene.car_root
+    assert [node.name for _, node in scene.scenery] == [item.kind for item in items]
+    for item, node in scene.scenery:
+        node.on_draw()
+        if item.kind == scenery.GATE:  # ふつうの形（陰影は、付けたまま）
+            assert node.states == [] and node.mesh.col_img is scene.swatches
+            (primitive,) = node.mesh.primitives
+        elif item.kind == scenery.TREE:  # カメラを向く板。陰影を切り、番号0を抜いて描く
+            assert node.mesh is None and node.primitives == []
+            x, y, z = item.sprite.position
+            assert abs(z) > 0.5  # z の反転が、位置に出る
+            assert node.states == [
+                ("shaded", False),
+                ("sprite", (x, y, -z), scene.swatches, render.picture_uv("tree", ((0, 0), (1, 0), (0, 1), (1, 1))), item.sprite.width, item.sprite.height, 0),
+            ]
+            continue
+        else:  # 看板。陰影を切って描く
+            assert node.mesh is None and node.sprites == [] and node.states[0] == ("shaded", False)
+            (_, (_, _, primitive, picture)) = node.states
+            assert picture is scene.swatches
+        assert primitive.points() == [(x, y, -z) for part in item.parts for x, y, z in part.vertices]
+        assert len(primitive.triangles()) == item.triangle_count == triangles_of(node)
+
+
+def test_render_signs_read_the_right_way_round_for_the_driver():
+    # 看板の板を、走ってくる車の側から見て、左上から右へ、上から下へ、点の表と同じ並びに見えること。板の UV で、色見本の絵を読む（鏡写しと、天地の逆を拾う）。
+    scene, _ = built(track_id=input_reference.APP_TRACK_ID)
+    ink = palette.number(scenery.SIGN_INK_ROLE)
+    signs = [(row, node) for row, (_, node) in zip(DATA.entry("tracks", input_reference.APP_TRACK_ID)["scenery"], scene.scenery) if row["kind"] in scenery.SIGNS]
+    assert len(signs) == 6
+    for row, node in signs:
+        (primitive,) = node.primitives
+        corners = [(x, y, -z) for x, y, z in primitive.points()[:4]]  # 板の4つの角（ロジックの座標へ戻す）
+        spots = [tuple(primitive.uvs[2 * k:2 * k + 2]) for k in range(4)]
+        _, _, heading = scene.track.pose_at(row["s_m"])
+        across = [-x * math.sin(heading) + z * math.cos(heading) for x, _, z in corners]  # コースの左向きの座標（走る車から見て、左が大きい）
+        top_left = max(range(4), key=lambda k: across[k] + corners[k][1])
+        top_right = max(range(4), key=lambda k: -across[k] + corners[k][1])
+        low_left = max(range(4), key=lambda k: across[k] - corners[k][1])
+        u0, v0 = spots[top_left]
+        right, down = (spots[top_right][0] - u0, spots[top_right][1] - v0), (spots[low_left][0] - u0, spots[low_left][1] - v0)
+        dots = scenery.SIGN_DOTS[row["kind"]]
+        columns, rows = len(dots[0]) + 2, len(dots) + 2
+        seen = []
+        for k in range(1, rows - 1):
+            line = ""
+            for i in range(1, columns - 1):
+                a, b = (i + 0.5) / columns, (k + 0.5) / rows
+                u, v = u0 + a * right[0] + b * down[0], v0 + a * right[1] + b * down[1]
+                line += "#" if scene.swatches.pget(int(u * scene.swatches.width), int(v * scene.swatches.height)) == ink else "."
+            seen.append(line)
+        assert tuple(seen) == dots, (row, seen)
+
+
+def test_render_scenery_hides_with_the_course_and_counts_into_the_triangles():
+    # 景観物は、コースの層に入る。塊と同じ決まりで、遠い物と、画面の外の物を隠す。三角形は、見えているノードの形から数えた数（遠い版の塊も）と、同じ。
+    scene, _ = built(track_id=input_reference.APP_TRACK_ID)
+    aspect = SCREEN_W / SCREEN_H
+    seen_kinds, counts, far_seen = set(), set(), 0
+    for s in range(0, 1800, 25):
+        for turn in (0.0, 1.6, math.pi):
+            x, z, heading = scene.track.pose_at(float(s))
+            pose = scene.chase(camera.car_pose_at(scene.track, x, z, heading + turn))
+            scene.show(render.NORMAL, pose)
+            want = [camera.chunk_visible(pose, *item.center, item.radius, aspect) for item, _ in scene.scenery]
+            assert [node.visible for _, node in scene.scenery] == want
+            assert scene.stats["scenery_drawn"] == sum(want)
+            nodes = [scene.ground, *(node for _, *nodes in scene.chunks for node in nodes), *(node for _, node in scene.scenery), *scene.car_nodes]
+            assert scene.stats["triangles_drawn"] == sum(triangles_of(node) for node in nodes if node.visible), (s, turn)
+            seen_kinds |= {item.kind for (item, _), visible in zip(scene.scenery, want) if visible}
+            counts.add(sum(want))
+            far_seen += sum(far.visible for _, _, far in scene.chunks)
+            scene.show((render.BACKDROP, render.GROUND, render.CAR, render.PROBES), pose)
+            assert not any(node.visible for _, node in scene.scenery) and scene.stats["scenery_drawn"] == 0
+    assert seen_kinds == set(scenery.KINDS) and len(counts) > 3 and far_seen > 200
+
+
+def test_render_judge_counts_the_scenery_as_a_part_of_the_course():
+    # 判定の2枚目（コース）にも、3枚目（＋車）にも、描く（車の画素に、混ざらない）。1枚目と4枚目には、描かない。判定の後は、元へ戻る。
+    scene, _ = built(probes=True, track_id=input_reference.APP_TRACK_ID)
+    car = camera.car_pose_at(scene.track, *scene.track.pose_at(20.0))
+    pose = scene.chase(car)
+    scene.draw(FakeImage(SCREEN_W, SCREEN_H), pose, car)
+    before = [node.visible for _, node in scene.scenery]
+    shown = set(scenery.KINDS) & painted(scene)
+    assert shown == {"sign_100", "sign_50", "tree"} and any(before)
+    scene.judge(bytes(SCREEN_W * SCREEN_H), (), car)
+    assert [set(scenery.KINDS) & set(entry[5]) for entry in scene.root.draws[-4:]] == [set(), shown, shown, set()]
+    assert [node.visible for _, node in scene.scenery] == before
 
 
 def test_render_draw_shows_only_the_layers_it_is_given():

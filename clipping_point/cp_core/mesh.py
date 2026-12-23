@@ -21,6 +21,9 @@ class MeshPart:
     role: str  # 色の役割の名（cp_core/palette.py の ROLES のどれか）。部品の中は、1色
     vertices: tuple  # 頂点 ((x, y, z), …)。単位は m
     triangles: tuple  # 三角形 ((a, b, c), …)。頂点の番号の3つ組。(b−a)×(c−a) が外向き
+    # 絵を貼る部品（看板の板）だけが使う。省けば（空）、role の1色。貼るときも、role は、絵の下地の色の名。
+    picture: str = ""  # 色見本の絵の中の、絵の名（cp_app/render.py の PICTURES の鍵）
+    spots: tuple = ()  # 頂点ごとの、絵の中の位置 ((横, 縦), …)。横は 0＝左の端、1＝右の端。縦は 0＝上の端、1＝下の端
 
     @property
     def triangle_count(self) -> int:
