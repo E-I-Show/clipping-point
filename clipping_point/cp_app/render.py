@@ -269,7 +269,7 @@ class Scene:
         self.car_id, self.track_id = car_id, track_id
         self.built = False
         self.probes = False  # 判定用の柱と印を、作ったか
-        self.stats = {}  # 場面を組んだときの数（三角形の数、塊の数）と、直近に描いた数。見た目と検証のためのもの。世界へは渡さない
+        self.stats = {}  # 場面を組んだときの数（三角形の数、塊の数）と、直近に描いた数、描いた三角形の最大。見た目と検証のためのもの。世界へは渡さない
 
     # --- 組む ---
     def build(self, probes: bool = False, clock=None) -> None:
@@ -364,6 +364,7 @@ class Scene:
         if self.probes:
             self.marks.visible = self.pillars.visible = PROBES in layers
         self.stats["chunks_drawn"], self.stats["triangles_drawn"] = shown, drawn
+        self.stats["triangles_max"] = max(drawn, self.stats.get("triangles_max", 0))  # 組んでから、いちばん多く描いた数（道具 run が、線と照らす）
 
     def draw(self, target, pose: camera.CameraPose, x: float, z: float, heading: float, layers=NORMAL) -> None:
         """描く口。target（pyxel.Image）へ、layers に並べたものを描く。車の位置 (x, z) と向き heading は、ロジックの座標。

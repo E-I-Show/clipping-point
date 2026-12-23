@@ -124,7 +124,7 @@ def app_functions(*names) -> dict:
 @pytest.mark.parametrize("assist", [True, False])
 def test_options_app_default_start_comes_from_the_constants_the_saved_assist_and_the_presets(assist):
     made = app_functions("default_start")["default_start"](input_reference.load_data(), Settings(assist=assist))
-    assert (made.car, made.track) == ("kazane", "test_loop") and made.options.assist is assist
+    assert (made.car, made.track) == ("kazane", "akane_short") and made.options.assist is assist  # コースは、道具の既定（test_loop）と違う
     # アナログの組と、デジタルの組を、取り違えない。
     assert (made.options.analog_levels, made.options.digital_levels) == shipped_presets() == ((3, 3, 3, 3, 2, 2, 3, 3), (4, 3, 4, 3, 3, 3, 3, 3))
     assert made.options.pedals == "trigger"

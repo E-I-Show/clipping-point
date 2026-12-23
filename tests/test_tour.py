@@ -244,8 +244,8 @@ class FakeScene:
     コースの表は、本物（純Python）。呼ばれた順を、log に残す。
     """
 
-    def __init__(self, log=None) -> None:
-        self.track = input_reference.make_sim().track
+    def __init__(self, log=None, track_id: str = input_reference.TRACK_ID) -> None:
+        self.track = input_reference.make_sim(start=input_reference.tool_start(track_id=track_id)).track
         self.log = [] if log is None else log
         self.stats = {"chunks": 12}
         self.judged = []  # judge() へ渡された (絵の画素, 矩形の並び, x, z, 向き)
@@ -403,7 +403,7 @@ def test_tour_run_builds_the_scene_with_the_probes_after_starting_pyxel(tmp_path
 def test_tour_run_shoots_every_scene_sample_after_the_screens(tmp_path):
     scene = FakeScene()
     pyxel, result = run_tour(tmp_path, scene=scene)
-    names = [sample[0] for sample in tour.SCENE_SHOTS]
+    names = [sample[0] for sample in tour.SCENE_SHOTS["test_loop"]]  # 場面のコースの見本（偽の場面は、仮の周回路）
     assert names == ["straight", "corner", "wall"]
     assert [entry["name"] for entry in result["scenes"]] == names
     assert [entry["file"] for entry in result["scenes"]] == [f"scene_{name}.png" for name in names]
@@ -413,7 +413,7 @@ def test_tour_run_shoots_every_scene_sample_after_the_screens(tmp_path):
     # 見本ごとに、描く（ふだんの実描画と同じ描く口。描くものは、既定）→ 判定、の順。車の位置と向きは、コースの表から引いた値。
     steps = [entry for entry in scene.log if entry[0] in ("draw", "judge")]
     assert [entry[0] for entry in steps] == ["draw", "judge"] * 3
-    for sample, draw, judge, entry in zip(tour.SCENE_SHOTS, steps[0::2], steps[1::2], result["scenes"], strict=True):
+    for sample, draw, judge, entry in zip(tour.SCENE_SHOTS["test_loop"], steps[0::2], steps[1::2], result["scenes"], strict=True):
         x, z, heading = tour.scene_pose(scene.track, sample)
         assert draw == ("draw", round(x, 3), round(z, 3), round(heading, 3), None)
         assert judge == ("judge", round(x, 3), round(z, 3), round(heading, 3))
@@ -436,7 +436,11 @@ def test_tour_run_judges_the_very_picture_it_saved(tmp_path):
 def test_tour_run_can_be_limited_to_the_scenes_or_to_one_screen(tmp_path):
     pyxel, result = run_tour(tmp_path, only=tour.SCENE_ONLY)
     assert result["shots"] == [] and len(result["scenes"]) == 3
-    assert [path for path, _, _ in pyxel.images[2].saved] == [str(tmp_path / f"scene_{sample[0]}.png") for sample in tour.SCENE_SHOTS]
+    assert [path for path, _, _ in pyxel.images[2].saved] == [str(tmp_path / f"scene_{sample[0]}.png") for sample in tour.SCENE_SHOTS["test_loop"]]
+    # 別のコースの場面なら、そのコースの見本。
+    akane = FakeScene(track_id="akane_short")
+    _, result = run_tour(tmp_path, only=tour.SCENE_ONLY, scene=akane)
+    assert [entry["name"] for entry in result["scenes"]] == ["start_line", "t4_entry", "t1_wall"]
     scene = FakeScene()
     _, result = run_tour(tmp_path, only="placeholder", scene=scene)
     assert len(result["shots"]) == 2 and result["scenes"] == []
@@ -460,12 +464,42 @@ def distance_from(heading: float, angle: float) -> float:
     return abs((heading - angle + math.pi) % (2.0 * math.pi) - math.pi)
 
 
-def test_tour_scene_samples_are_a_straight_a_corner_and_a_place_by_the_wall():
-    # 見本は、仮の周回路の寸法で決めた値。コースが変わって、狙った所から外れたら、ここで落ちる。
-    track = input_reference.make_sim().track
-    poses = {sample[0]: tour.scene_pose(track, sample) for sample in tour.SCENE_SHOTS}
-    assert len(poses) == len(tour.SCENE_SHOTS) == 3  # 名は、重ならない
-    queries = {name: track.query(x, z, None) for name, (x, z, _) in poses.items()}
+def sample_poses(track_id: str) -> tuple:
+    """コースの見本の、(コースの表, {名: 車の位置と向き}, {名: 照会の結果})。"""
+    track = input_reference.make_sim(start=input_reference.tool_start(track_id=track_id)).track
+    poses = {sample[0]: tour.scene_pose(track, sample) for sample in tour.SCENE_SHOTS[track_id]}
+    return track, poses, {name: track.query(x, z, None) for name, (x, z, _) in poses.items()}
+
+
+def test_tour_scene_samples_belong_to_the_shipped_courses_and_their_names_never_repeat():
+    assert set(tour.SCENE_SHOTS) == set(input_reference.load_data().ids("tracks"))
+    names = [sample[0] for samples in tour.SCENE_SHOTS.values() for sample in samples]
+    assert len(names) == len(set(names)) == 3 * len(tour.SCENE_SHOTS)  # 別のコースの絵を、同じ名で取り違えない
+
+
+def test_tour_scene_samples_of_akane_show_the_start_line_a_kerb_with_gravel_and_the_wall():
+    # アプリが走るコースの見本。コースが変わって、狙った所から外れたら、ここで落ちる。
+    track, poses, queries = sample_poses("akane_short")
+    # スタート線の手前10〜20 m。向き0、z=0。
+    x, z, heading = poses["start_line"]
+    assert 10.0 <= (track.line_s - queries["start_line"].s) % track.length <= 20.0
+    assert abs(heading) < 1e-3 and abs(z) < 1e-3 and queries["start_line"].surface == "asphalt"
+    # T4の入口。直線の終わりの、舗装の上。左がグラベル（先は壁）、T4の右が縁石。
+    t4 = next(row for row in input_reference.load_data().entry("tracks", "akane_short")["corners"] if row["name"] == "T4")
+    assert 5.0 <= t4["from_s_m"] - queries["t4_entry"].s <= 25.0 and queries["t4_entry"].surface == "asphalt"
+    assert track.surface_at(queries["t4_entry"].s, 12.0) == "gravel" and track.surface_at(t4["from_s_m"] + 10.0, -6.0) == "kerb"
+    # T1の外側（左）の壁の近く。グラベルの上で、左の壁まで5 m以内。壁の側（左）へ向いている。
+    x, z, heading = poses["t1_wall"]
+    assert queries["t1_wall"].surface == "gravel" and 0.0 < queries["t1_wall"].to_wall_left < 5.0
+    assert (heading - queries["t1_wall"].heading + math.pi) % (2.0 * math.pi) - math.pi > 0.3
+    # 直線のほかの2枚は、z が0でなく、向きが、0、±π/2、π のどれからも、0.3 rad以上離れている（向きの符号の誤りと、反転の付け忘れが、絵に出る）。
+    for name in ("t4_entry", "t1_wall"):
+        assert abs(poses[name][1]) > 10.0 and all(distance_from(poses[name][2], angle) >= 0.3 for angle in (0.0, math.pi / 2, math.pi, -math.pi / 2)), name
+
+
+def test_tour_scene_samples_of_the_test_loop_are_a_straight_a_corner_and_a_place_by_the_wall():
+    # 仮の周回路の寸法で決めた値。コースが変わって、狙った所から外れたら、ここで落ちる。
+    track, poses, queries = sample_poses("test_loop")
     # 直線。スタート位置（向き0、z=0）。
     x, z, heading = poses["straight"]
     start_x, start_z, start_heading = track.start_pose()

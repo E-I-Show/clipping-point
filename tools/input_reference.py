@@ -38,10 +38,10 @@ SMOKE_SCRIPT = TOOLS / "input_script_smoke.json"  # 道具が使う台本（入�
 # 道具の、車とコースの id の既定。道具が世界を作るときは、ここから引く。
 CAR_ID = "kazane"
 TRACK_ID = "test_loop"
-# アプリの既定の、車とコースの id（cp_app/app.py の CAR_ID、TRACK_ID と同じはずの値）。いまは、道具の既定と同じ。アプリのコースを替える
-# 段1の「運転役と drive」の区切りで、TRACK の側だけが変わる。
+# アプリの既定の、車とコースの id（cp_app/app.py の CAR_ID、TRACK_ID と同じはずの値）。コースは、道具の既定（テストと指紋の土台の、
+# 仮の周回路）と違う。
 APP_CAR_ID = "kazane"
-APP_TRACK_ID = "test_loop"
+APP_TRACK_ID = "akane_short"
 # 既定の段階（定義データ assists.json の presets と同じはずの値）。並びは controls.ITEMS。定義データを読まずに、ここに書く（アプリが、
 # アナログとデジタルの組を取り違えたことを、同じ間違いを写さずに拾うため）。presets を変えたら、ここも変える（tests/test_options.py が照らす）。
 PRESET_ANALOG = (3, 3, 3, 3, 2, 2, 3, 3)

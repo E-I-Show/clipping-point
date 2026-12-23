@@ -19,7 +19,7 @@ paths:
 ## 値を読む口
 
 - 画面の名：`cp_core/flow.py` の `SCREEN_NAMES`
-- 巡回の環境変数、余白、結果の形：`cp_app/tour.py` の頭の注。画像は `out/tour/<画面の名>_<変種>.png`
+- 巡回の環境変数、余白、結果の形：`cp_app/tour.py` の頭の注。画像は `out/tour/<画面の名>_<変種>.png`。3Dの絵の見本（コースの id ごとに3枚。名は、コースどうしで重ねない）：同じファイルの `SCENE_SHOTS`
 
 ## Xを足したらYも
 

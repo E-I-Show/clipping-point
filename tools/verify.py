@@ -54,7 +54,7 @@ STEPS = {
     "run-default": [PY, TOOLS / "run.py", "--app-default", "--no-script"],
     "run-realtime": [PY, TOOLS / "run.py", "--realtime"],
     # 試験用データ（testpacks/extreme/）を重ねて、足した車とコースで回す。重ねる口、保存の名前空間の切り替え、渡した車とコースの id で世界が
-    # 作られることを、毎回通す（道具の既定の id は、アプリの定数と同じ値なので、渡した id を捨てても、ほかの手順では見えない）。
+    # 作られることを、毎回通す（道具の既定の車の id は、アプリの定数と同じ値なので、渡した車の id を捨てても、run と run-realtime では見えない）。
     # 巡回を重ねて回すのは、車名を出す画面ができる段1の「仮の画面とタイムアタック、MT」の区切り。
     "run-pack": [PY, TOOLS / "run.py", "--pack", "extreme", "--car", "wide_test_car", "--track", "wide_test_loop"],
     # 指紋の筋書き（tools/fingerprint.py）のうち、車が走るものを、アプリに通す。画面なしの速い経路。変速、芝、壁、後退のギアが、仮の表示の値に

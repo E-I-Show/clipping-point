@@ -331,7 +331,7 @@ def test_tour_tool_kinds_are_listed_once_in_the_order_they_appear():
 
 
 # --- tour：3Dの絵の判定 ---
-SCENE_NAMES = ["straight", "corner", "wall"]
+SCENE_NAMES = ["start_line", "t4_entry", "t1_wall"]  # アプリの既定のコース（アカネ・ショート）の見本
 SCENE_SIZES = {name: (640, 480) for name in SCENE_NAMES}
 TOOL_BUDGETS = _common.load_budgets()
 PALETTE = tour_tool.scene_reference.expected_palette()[0]
@@ -346,7 +346,7 @@ SCENE = {
 }
 
 
-def scene_entry(name: str = "straight", **changes) -> dict:
+def scene_entry(name: str = "start_line", **changes) -> dict:
     """問題の無い、結果ファイルの、3Dの絵の1件。changes は、判定用の実描画の値（scene）を置き換える。"""
     return {"name": name, "file": f"scene_{name}.png", "x_mm": 60000, "z_mm": 0, "heading_mrad": 0, "scene": {**SCENE, **changes}}
 
@@ -361,7 +361,7 @@ def judge_scenes(data, planned=SCENE_NAMES, sizes=SCENE_SIZES, want_palette=PALE
 
 def test_tour_tool_scene_plan_comes_from_the_tour_port_of_the_app():
     names, only, head = tour_tool.load_scene_plan()
-    assert list(names) == SCENE_NAMES == [sample[0] for sample in app_tour.SCENE_SHOTS]
+    assert list(names) == SCENE_NAMES == [sample[0] for sample in app_tour.SCENE_SHOTS["akane_short"]]
     assert (only, head) == (app_tour.SCENE_ONLY, app_tour.SCENE_FILE_HEAD) == ("scene", "scene_")
     assert only not in SCREENS  # 画面の名と、重ならない
 
@@ -392,9 +392,9 @@ def test_tour_tool_clean_scenes_pass():
     ],
 )
 def test_tour_tool_a_broken_scene_is_a_problem_under_the_name_of_its_check(changes, kind):
-    incomplete, problems, done = judge_scenes(scene_result(scene_entry("straight"), scene_entry("corner", **changes), scene_entry("wall")))
+    incomplete, problems, done = judge_scenes(scene_result(scene_entry("start_line"), scene_entry("t4_entry", **changes), scene_entry("t1_wall")))
     assert incomplete == [] and kinds(problems) == [kind] and done == 3
-    assert problems[0][1].startswith("scene/corner: ")
+    assert problems[0][1].startswith("scene/t4_entry: ")
 
 
 def test_tour_tool_scene_without_2d_commands_does_not_fail_on_the_ink_inside():
@@ -402,12 +402,12 @@ def test_tour_tool_scene_without_2d_commands_does_not_fail_on_the_ink_inside():
 
 
 def test_tour_tool_planned_scene_missing_from_the_result_is_incomplete():
-    incomplete, problems, done = judge_scenes(scene_result(scene_entry("straight"), scene_entry("wall")))
+    incomplete, problems, done = judge_scenes(scene_result(scene_entry("start_line"), scene_entry("t1_wall")))
     assert kinds(incomplete) == ["missing_shot"] and problems == [] and done == 2
-    assert "scene/corner" in incomplete[0][1]
+    assert "scene/t4_entry" in incomplete[0][1]
 
 
-@pytest.mark.parametrize("data", [None, [], {}, {"shots": []}, {"scenes": None}, {"scenes": {"straight": {}}}])
+@pytest.mark.parametrize("data", [None, [], {}, {"shots": []}, {"scenes": None}, {"scenes": {"start_line": {}}}])
 def test_tour_tool_result_without_a_list_of_scenes_is_incomplete(data):
     incomplete, problems, done = judge_scenes(data)
     assert kinds(incomplete) == ["result_shape"] and problems == [] and done == 0
@@ -417,18 +417,18 @@ def test_tour_tool_result_without_a_list_of_scenes_is_incomplete(data):
 
 @pytest.mark.parametrize("scene", [None, [], "scene", 5])
 def test_tour_tool_scene_entry_without_the_judged_values_is_incomplete(scene):
-    broken = {**scene_entry("corner"), "scene": scene}
-    incomplete, problems, done = judge_scenes(scene_result(scene_entry("straight"), broken, scene_entry("wall")))
+    broken = {**scene_entry("t4_entry"), "scene": scene}
+    incomplete, problems, done = judge_scenes(scene_result(scene_entry("start_line"), broken, scene_entry("t1_wall")))
     assert kinds(incomplete) == ["result_shape"] and problems == [] and done == 2
 
 
 def test_tour_tool_scene_image_that_is_missing_or_of_another_size_is_incomplete():
-    incomplete, problems, done = judge_scenes(scene_result(), sizes={**SCENE_SIZES, "corner": None})
+    incomplete, problems, done = judge_scenes(scene_result(), sizes={**SCENE_SIZES, "t4_entry": None})
     assert kinds(incomplete) == ["no_image"] and problems == [] and done == 2
-    incomplete, _, done = judge_scenes(scene_result(), sizes={**SCENE_SIZES, "wall": (704, 544)})
+    incomplete, _, done = judge_scenes(scene_result(), sizes={**SCENE_SIZES, "t1_wall": (704, 544)})
     assert kinds(incomplete) == ["image_size"] and done == 2
     # 画像が欠けていても、その絵の問題は、並べる。
-    incomplete, problems, done = judge_scenes(scene_result(scene_entry("straight", track=0), scene_entry("corner"), scene_entry("wall")), sizes={**SCENE_SIZES, "straight": None})
+    incomplete, problems, done = judge_scenes(scene_result(scene_entry("start_line", track=0), scene_entry("t4_entry"), scene_entry("t1_wall")), sizes={**SCENE_SIZES, "start_line": None})
     assert kinds(incomplete) == ["no_image"] and kinds(problems) == ["scene3d"] and done == 2
 
 

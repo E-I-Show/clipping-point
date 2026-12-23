@@ -222,9 +222,9 @@ def test_run_tool_each_broken_picture_fails_under_its_own_name(changes, names):
 
 
 def test_run_tool_result_without_the_count_before_the_redraw_fails_the_live_check():
-    # 描き直す前の裏画面を読んでいない結果（stale が無い）。見ずに通さない。走っている回の値（実測の最大は、筋書き drive_900 の終わりの 310）は、通る。
+    # 描き直す前の裏画面を読んでいない結果（stale が無い）。見ずに通さない。走っている回の値（実測の最大は、ブラウザ版の走行の場面の終わりの 643）は、通る。
     assert scene_failed({key: value for key, value in SCENE.items() if key != "stale"}) == ["back_live"]
-    assert scene_failed({**SCENE, "stale": 310}) == [] and scene_failed({**SCENE, "stale": 0}) == []
+    assert scene_failed({**SCENE, "stale": 643}) == [] and scene_failed({**SCENE, "stale": 0}) == []
 
 
 def test_run_tool_result_without_a_scene_fails_every_scene_check():

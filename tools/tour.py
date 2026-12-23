@@ -4,7 +4,7 @@
 
 予定は、2つ。--only に画面の名を渡すと、その画面だけ。scene を渡すと、3Dの絵だけ。
   画面    画面の登録（cp_ui.screens の SCREENS）の全部の画面 × 見本データ（cp_ui.fixtures）の全部の変種
-  3Dの絵  巡回の口の見本（clipping_point/cp_app/tour.py の SCENE_SHOTS。決めた車の位置と向き）
+  3Dの絵  巡回の口の見本（clipping_point/cp_app/tour.py の SCENE_SHOTS のうち、アプリの既定のコースの3枚。決めた車の位置と向き）
 out/tour/ を消して作り直し、アプリの巡回の口（clipping_point/cp_app/tour.py。環境変数 CP_TOUR、CP_TOUR_DIR、CP_TOUR_ONLY）を回す。
 アプリは、画面 × 変種ごとに、画像（out/tour/<画面の名>_<変種>.png。画面の2倍）を保存し、数えた値を結果ファイルに書く。
 3Dの絵は、見本ごとに、画像（out/tour/scene_<見本の名>.png）を保存し、判定用の実描画の値（結果の scenes の scene）を書く。
@@ -32,6 +32,7 @@ import shutil
 import struct
 import sys
 
+import input_reference
 import scene_reference
 import screen_check
 from _common import APP, FAIL, INCOMPLETE, OK, OUT, child_env, finish, load_budgets, run, show_tail
@@ -121,12 +122,13 @@ def judge(planned: list, want_commands: dict, data, sizes: dict) -> tuple:
 
 
 def load_scene_plan() -> tuple:
-    """出荷するコード（巡回の口）から、3Dの絵の見本の名の並び、3Dの絵だけを回す名、画像の名の頭を読む。pyxel は読み込まない。"""
-    if str(APP) not in sys.path:
-        sys.path.append(str(APP))  # 後ろに足す（標準ライブラリの名前を隠さないように）
-    from cp_app import tour as tour_port
+    """出荷するコード（巡回の口）から、3Dの絵の見本の名の並び、3Dの絵だけを回す名、画像の名の頭を読む。pyxel は読み込まない。
 
-    return tuple(sample[0] for sample in tour_port.SCENE_SHOTS), tour_port.SCENE_ONLY, tour_port.SCENE_FILE_HEAD
+    見本は、アプリの既定のコースのもの（コースの id は、道具の側の期待する値。名は、コースごとに違うので、別のコースを撮れば missing_shot になる）。
+    """
+    from cp_app import tour as tour_port  # cp_app への道は、input_reference が足す
+
+    return tuple(sample[0] for sample in tour_port.SCENE_SHOTS[input_reference.APP_TRACK_ID]), tour_port.SCENE_ONLY, tour_port.SCENE_FILE_HEAD
 
 
 def judge_scenes(planned: list, data, sizes: dict, budgets: dict, want_palette, why: str = "") -> tuple:

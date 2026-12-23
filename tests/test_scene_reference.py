@@ -17,7 +17,7 @@ from cp_core import camera, car_shape, palette
 from cp_ui.canvas import SCREEN_W
 
 # 判定の値の見本。
-BUDGETS = {"scene_sky_min_px": 5000, "scene_track_min_px": 8000, "scene_car_min_px": 300, "scene_mirror_margin_px": 15, "scene_stale_max_px": 2000}
+BUDGETS = {"scene_sky_min_px": 5000, "scene_track_min_px": 8000, "scene_car_min_px": 300, "scene_mirror_margin_px": 15, "scene_stale_max_px": 2000, "scene_triangles_max": 9000}
 PALETTE = list(data_files.load({}, None).entry("palettes", palette.EVENING)["colors"])  # アプリと同じ読み方で読んだ32色
 # 正しく写った絵の、柱と印。左の柱は、中央（159.5）の左、右の柱と、模型の右の印は、右、鼻先の印は、中央。
 PROBES = {
@@ -216,13 +216,26 @@ def test_scene_reference_palette_that_could_not_be_read_never_passes():
 
 # --- 道具の値（下限と余裕） ---
 def test_scene_reference_budgets_it_needs_are_named_and_checked():
-    assert scene_reference.BUDGET_KEYS == ("scene_sky_min_px", "scene_track_min_px", "scene_car_min_px", "scene_mirror_margin_px", "scene_stale_max_px")
+    assert scene_reference.BUDGET_KEYS == (
+        "scene_sky_min_px", "scene_track_min_px", "scene_car_min_px", "scene_mirror_margin_px", "scene_stale_max_px", "scene_triangles_max",
+    )
     assert scene_reference.missing_budgets(BUDGETS) == []
     assert scene_reference.missing_budgets({}) == list(scene_reference.BUDGET_KEYS)
     assert scene_reference.missing_budgets({**BUDGETS, "scene_car_min_px": 2.5}) == ["scene_car_min_px"]
     assert scene_reference.missing_budgets({**BUDGETS, "scene_sky_min_px": True, "scene_mirror_margin_px": -1}) == ["scene_sky_min_px", "scene_mirror_margin_px"]
     with pytest.raises(KeyError):  # 値が無いまま、判定しない（黙って、0 を下限にしない）
         scene_reference.scene_checks({"scene": SCENE}, {}, PALETTE)
+
+
+@pytest.mark.parametrize("most, ok", [(1, True), (9000, True), (9001, False), (0, False), (None, False), (True, False), (5000.0, False)])
+def test_scene_reference_triangles_are_the_most_drawn_in_the_whole_run(most, ok):
+    # 直近に描いた数（triangles_drawn）ではなく、その回の最大を見る。描いていない（0）、数えていない（無い）、も通さない。
+    seen, message = scene_reference.check_triangles({"scene_stats": {"triangles_drawn": 100, "triangles_max": most}}, BUDGETS)
+    assert seen is ok and repr(most) in message and "9000" in message
+
+
+def test_scene_reference_triangles_of_a_result_without_the_scene_numbers_do_not_pass():
+    assert [scene_reference.check_triangles(result, BUDGETS)[0] for result in ({}, {"scene_stats": None}, {"scene_stats": {"triangles_drawn": 100}}, None)] == [False] * 4
 
 
 # --- 道具が、パレットを、定義データから自分で読む ---
@@ -292,8 +305,8 @@ def test_scene_reference_words_for_the_measured_times_and_the_scene_numbers():
     assert scene_reference.perf_words({"perf": perf}) == "update_ms=0.07/0.11/0.9 render_ms=2.5/3.4/5.9 cycles_over_tick=0"
     assert scene_reference.perf_words({}) == "update_ms=None/None/None render_ms=None/None/None cycles_over_tick=None"
     assert scene_reference.perf_words({"perf": None}) == scene_reference.perf_words(None)
-    stats = {"triangles_drawn": 2972, "build_ms": 9.4, "mesh_ms": 2.5, "boot_ms": 131.2, "page_ms": None, "data_ms": 21.4, "chunks": 12}
-    assert scene_reference.stats_words({"scene_stats": stats}) == "triangles=2972 build_ms=9.4 mesh_ms=2.5 boot_ms=131.2 page_ms=None data_ms=21.4"
-    assert scene_reference.stats_words({}) == "triangles=None build_ms=None mesh_ms=None boot_ms=None page_ms=None data_ms=None"
+    stats = {"triangles_drawn": 2972, "triangles_max": 3890, "build_ms": 9.4, "mesh_ms": 2.5, "boot_ms": 131.2, "page_ms": None, "data_ms": 21.4, "chunks": 12}
+    assert scene_reference.stats_words({"scene_stats": stats}) == "triangles=2972 triangles_max=3890 build_ms=9.4 mesh_ms=2.5 boot_ms=131.2 page_ms=None data_ms=21.4"
+    assert scene_reference.stats_words({}) == "triangles=None triangles_max=None build_ms=None mesh_ms=None boot_ms=None page_ms=None data_ms=None"
     for words in (scene_reference.perf_words({"perf": perf}), scene_reference.stats_words({"scene_stats": stats})):
         assert all("=" in word for word in words.split())  # どの語も「名=値」（道具が、頭に筋書きの名を付けて並べる）

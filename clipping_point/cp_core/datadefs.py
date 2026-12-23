@@ -259,7 +259,8 @@ TRACK_FIELDS = {
     "corners": ListOf(Obj({"name": Label(CORNER_NAME_MAX), "from_s_m": ALONG, "to_s_m": ALONG}), 1, 40),
     # メッシュ用の数値の寸法（描画用。走りには効かない）。意味は cp_core/track.py の mesh_chunks()。白線2本は、舗装の幅の下限（4 m）に収まる。
     "mesh": Obj({
-        "step_m": Num(1.0, 20.0), "road_strips": Int(1, 16), "line_m": Num(0.05, 1.0), "wall_height_m": Num(0.1, 5.0), "chunk_m": Num(10.0, 500.0),
+        "step_m": Num(1.0, 20.0), "road_strips": Int(1, 16), "line_m": Num(0.05, 1.0), "kerb_stripe_m": Num(0.5, 20.0), "start_line_m": Num(0.1, 5.0),
+        "wall_height_m": Num(0.1, 5.0), "chunk_m": Num(10.0, 500.0),
     }),
     # 理想ライン。計算して焼いた、横のずれ（左が正）。1周を等しく割った点の並び。焼くのは tools/claude/ideal_bake.py。手で書き換えない。
     # margin_m は、焼いた時の、舗装の端からの余裕。shape_digest は、焼いた時の、平面の形の要約値（cp_core/track.py の shape_digest()）。

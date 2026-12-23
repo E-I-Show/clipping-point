@@ -160,7 +160,7 @@ class ControlState:
     def __init__(self) -> None:
         # --- 舵 ---
         self.steer = 0.0  # 舵角の指令（前のtickの値。rad）
-        self.limit = 0.0  # いまの舵の上限（緩和で広がった分も含む。rad）。運転役（段1の「運転役と drive」）が読む
+        self.limit = 0.0  # いまの舵の上限（緩和で広がった分も含む。rad）。運転役（tools/driver.py）が読む
         self.steer_is_digital = False  # 舵の扱い。デジタルか（始まりはアナログ）
         self.steer_pressed = 0  # 押しているキーの向き（−1、0、1）
         self.steer_held_s = 0.0  # 同じ向きのキーを、押している長さ（秒）。逆側に残っている間は、数えない

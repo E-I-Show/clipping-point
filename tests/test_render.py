@@ -19,6 +19,7 @@ import zlib
 import pytest
 
 import input_reference
+from _common import load_budgets
 from conftest import ROOT
 from cp_app import render
 from cp_core import camera, car_shape, mesh, palette
@@ -237,10 +238,10 @@ class FakePyxel:
         return image
 
 
-def built(probes: bool = False) -> tuple:
+def built(probes: bool = False, track_id: str = TRACK_ID) -> tuple:
     """組んだ場面と、渡した偽の Pyxel。"""
     pyxel = FakePyxel()
-    scene = render.Scene(pyxel, DATA, CAR_ID, TRACK_ID)
+    scene = render.Scene(pyxel, DATA, CAR_ID, track_id)
     scene.build(probes=probes)
     return scene, pyxel
 
@@ -440,7 +441,7 @@ def test_render_scene_has_the_ground_the_chunks_and_the_car_under_one_root():
     assert [wheel.transform for wheel in wheels] == [FakeMat4.from_translation(center) for center in shape.wheel_centers]
     # どのノードも、同じ色見本の絵を使う。
     assert {id(node.mesh.col_img) for node in [scene.ground, *root.children[1:-1], *scene.car_root.children]} == {id(scene.swatches)}
-    assert scene.stats == {"chunks": 12, "track_triangles": 3660, "ground_triangles": scene.stats["ground_triangles"], "car_triangles": 72}
+    assert scene.stats == {"chunks": 12, "track_triangles": 3662, "ground_triangles": scene.stats["ground_triangles"], "car_triangles": 72}
 
 
 def test_render_course_and_ground_are_flipped_and_the_car_model_is_not():
@@ -452,7 +453,7 @@ def test_render_course_and_ground_are_flipped_and_the_car_model_is_not():
     assert primitive.points()[:count] == [(x, y, -z) for x, y, z in part.vertices]  # ロジックの座標の形は、z を反転
     assert primitive.triangles()[:len(part.triangles)] == [(a, c, b) for a, b, c in part.triangles]  # 頂点の順も、入れ替える
     assert any(z != 0.0 for _, _, z in part.vertices)
-    assert sum(len(primitive.triangles()) for _, node in scene.chunks for primitive in node.mesh.primitives) == 3660
+    assert sum(len(primitive.triangles()) for _, node in scene.chunks for primitive in node.mesh.primitives) == 3662
     ground = scene.ground.mesh.primitives[0]
     assert all(mesh.face_normal(ground.points(), triangle)[1] > 0 for triangle in ground.triangles())  # 反転の後も、上を向く
     # 模型の座標の形（車体と屋根）は、そのまま。
@@ -550,9 +551,30 @@ def test_render_draw_hides_the_chunks_the_camera_cannot_see():
         drawn = sum(chunk.triangle_count for (chunk, _), seen in zip(scene.chunks, want) if seen)
         assert scene.stats["triangles_drawn"] == drawn + scene.stats["ground_triangles"] + scene.stats["car_triangles"]
     # スタート位置では、後ろの塊が、隠れる。
+    most = scene.stats["triangles_max"]
     x, z, heading, pose = start_pose(scene)
     scene.draw(FakeImage(SCREEN_W, SCREEN_H), pose, x, z, heading)
     assert 0 < scene.stats["chunks_drawn"] < len(scene.chunks)
+    # いちばん多く描いた数は、減らない（道具 run が、その回の全部の実描画について見る）。
+    assert scene.stats["triangles_max"] == max(most, scene.stats["triangles_drawn"])
+    scene.draw(FakeImage(SCREEN_W, SCREEN_H), pose, x, z, heading, (render.BACKDROP,))
+    assert scene.stats["triangles_drawn"] == 0 < scene.stats["triangles_max"]
+
+
+def test_render_triangles_stay_under_the_line_all_the_way_round_the_course_of_the_app():
+    # アプリが走るコースの1周（10 mごと、コースの向き）で、描く三角形の数（見える塊、地面、車）が、線の内。線は、いちばん多い所に合わせてある
+    # （余り過ぎていれば、線が、メッシュの細かさを見張っていない）。
+    scene, _ = built(track_id=input_reference.APP_TRACK_ID)
+    drawn = []
+    for k in range(round(scene.track.length / 10.0)):
+        x, z, heading = scene.track.pose_at(10.0 * k)
+        scene.show(render.NORMAL, scene.chase(x, z, heading))
+        drawn.append(scene.stats["triangles_drawn"])
+    line = load_budgets()["scene_triangles_max"]
+    assert len(drawn) == 180 and max(drawn) == scene.stats["triangles_max"]
+    assert 0.85 * line < max(drawn) <= line, (max(drawn), 10 * drawn.index(max(drawn)))
+    # 見えない塊を隠さないと、どこでも、線を超える。
+    assert scene.stats["track_triangles"] + scene.stats["ground_triangles"] + scene.stats["car_triangles"] > line
 
 
 def painted(scene) -> set:

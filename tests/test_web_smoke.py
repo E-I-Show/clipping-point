@@ -626,9 +626,9 @@ def test_web_smoke_scene_budgets_are_in_the_tool_values():
     assert web_smoke.scene_reference.missing_budgets(BUDGETS) == []
     # コースの画素の下限は、車だけが描かれた絵（コースの画素が0）を、通さない値。空の画素の下限は、背景を写さない絵（960）を、通さない値。
     assert BUDGETS["scene_track_min_px"] > 0 and BUDGETS["scene_car_min_px"] > 0 and BUDGETS["scene_sky_min_px"] > 960
-    # 描き直す前と後の、裏画面の違う画素の上限は、走っている回の値（実測の最大は 310）を通し、1度も描いていない回（62,043〜）と、
+    # 描き直す前と後の、裏画面の違う画素の上限は、走っている回の値（実測の最大は 643）を通し、1度も描いていない回（62,043〜）と、
     # 最初の1回だけ描いて走った回（これまでの実測の最小は、段0 区切り10の 3,147。いまの筋書きでは 11,547 と 30,694）を、通さない値。
-    assert 310 < BUDGETS["scene_stale_max_px"] < 3147
+    assert 643 < BUDGETS["scene_stale_max_px"] < 3147
     # 何も渡さずに開く筋書きの、色の数の下限は、3Dを描かない画面（4色）を通さず、3Dの絵（実測は 17〜19色）を通す値。
     assert 4 < BUDGETS["web_shipped_colors_min"] <= 17
 
@@ -741,10 +741,12 @@ def test_web_smoke_every_scenario_with_a_probe_checks_what_the_world_used():
     assert set(judged) == set(web_smoke.SCENARIOS) - {"shipped"}
     for name, (failed_of, result_of) in judged.items():
         # 開始の指定を渡さないのは、storage_blocked だけ（ブラウザ版の、アプリの既定の道を照らす）。
-        want, other = (APP_START, GIVEN_START) if name == "storage_blocked" else (GIVEN_START, APP_START)
+        given = DRIVE.start.as_value() if name == "drive" else GIVEN_START  # 走行の場面だけは、筋書きの車とコース
+        want, other = (APP_START, GIVEN_START) if name == "storage_blocked" else (given, APP_START)
         assert want != other and failed_of(result_of(start=want)) == [], name
         assert failed_of(result_of(start=other)) == ["sim_ids"], name  # 渡した値を捨てて、既定で回った（storage_blocked は、その逆）
-        assert failed_of(result_of(start={**want, "track": "akane_short"})) == ["sim_ids"], name
+        elsewhere = {"akane_short": "test_loop", "test_loop": "akane_short"}[want["track"]]
+        assert failed_of(result_of(start={**want, "track": elsewhere})) == ["sim_ids"], name
         assert failed_of(result_of(start=None)) == ["sim_ids"], name
 
 
@@ -1429,44 +1431,71 @@ def test_web_smoke_pad_budgets_leave_ticks_to_judge_and_room_in_the_trace():
 
 
 # --- 走行の場面の筋書き（運転役の台本を渡して開く。処理時間と回数の線、走行の下限、3Dの絵） ---
-DRIVE = fingerprint.scenario_named(web_smoke.DRIVE_SCENARIO)
+DRIVE = web_smoke.drive_scenario()
 DRIVE_VALUE, DRIVE_SCRIPT = fingerprint.script_of(DRIVE)
 DRIVE_TICKS = DRIVE.ticks
-DRIVE_SIM = input_reference.sim_summary(DRIVE_SCRIPT, DRIVE_TICKS)  # 運転役の台本を回した、世界の要約（参照）
+DRIVE_SIM = input_reference.sim_summary(DRIVE_SCRIPT, DRIVE_TICKS, start=DRIVE.start)  # 運転役の台本を回した、世界の要約（参照）
+DRIVE_PERIODS = input_reference.summary_periods(DRIVE.start)  # 折り返す長さは、走行の場面のコースのもの
 DRIVE_LINES = ["gate_mismatch", "gate_clock", "perf_renders", *web_smoke.TIMING_CHECKS]
 DRIVE_CYCLES = frame_rate.steady_cycles(WARMUP + 1, DRIVE_TICKS - 1)
 
 
 def drive_result(**changes) -> dict:
-    """問題の無い、走行の場面の筋書きの結果。台本から読み、慣らしの後の840 tickを測っている。"""
-    measured = {"updates": DRIVE_TICKS - WARMUP, "renders": (DRIVE_TICKS - WARMUP) // 2, "span_s": 13.98, "updates_per_s": 60.0, "renders_per_s": 29.97, "update_ms_p95": 0.3, "render_ms_p95": 6.0}
+    """問題の無い、走行の場面の筋書きの結果。台本から読み、慣らしの後の1,140 tickを測っている。"""
+    measured = {"updates": DRIVE_TICKS - WARMUP, "renders": (DRIVE_TICKS - WARMUP) // 2, "span_s": 18.98, "updates_per_s": 60.0, "renders_per_s": 29.97, "update_ms_p95": 0.3, "render_ms_p95": 6.0}
     base = result(
         ticks=DRIVE_TICKS, renders=DRIVE_TICKS // 2, sim=dict(DRIVE_SIM),
         perf={**measured, "with_warmup": {**measured, "renders": DRIVE_TICKS // 2}, "cycles": DRIVE_CYCLES},
-        input_source="script", adapter_reads=0, direct_reads=0,
+        input_source="script", adapter_reads=0, direct_reads=0, start=DRIVE.start.as_value(),
     )
     return {**base, **changes}
 
 
 def drive_failed(res, desktop_sim=None, want_palette=WANT_PALETTE) -> list:
     desktop_sim = DRIVE_SIM if desktop_sim is None else desktop_sim
-    return failed(web_smoke.judge_drive(page(untilAt=20000), SHA, res, desktop_sim, DRIVE_SCRIPT, DRIVE, WARMUP, BUDGETS, PERIODS, want_palette))
+    return failed(web_smoke.judge_drive(page(untilAt=20000), SHA, res, desktop_sim, DRIVE_SCRIPT, DRIVE, WARMUP, BUDGETS, DRIVE_PERIODS, want_palette))
 
 
 def test_web_smoke_clean_drive_passes():
     assert drive_failed(drive_result()) == []
 
 
-def test_web_smoke_drive_uses_the_script_the_ticks_and_the_floors_of_the_fingerprint_scenario():
-    # 走行の下限は、台本と、回すtick数が同じ筋書きにだけ付く。指紋の筋書き drive_900 から、そのまま引く。
-    assert web_smoke.DRIVE_SCENARIO == "drive_900"
-    assert DRIVE.recipe is scripted.DRIVE and DRIVE_TICKS == 900 == DRIVE_SCRIPT.total_ticks
-    assert DRIVE.floors and fingerprint.floor_problems(DRIVE, DRIVE_SIM) == []
+def test_web_smoke_drive_is_the_head_of_the_fingerprint_scenario_on_the_course_of_the_app():
+    # アプリが走るコースの、指紋の筋書き akane_2400 の、頭の1,200 tick。
+    whole = fingerprint.scenario_named(web_smoke.DRIVE_SCENARIO)
+    assert web_smoke.DRIVE_SCENARIO == "akane_2400" and whole.recipe is scripted.AKANE
+    assert DRIVE_TICKS == web_smoke.DRIVE_TICKS == 1200 == DRIVE_SCRIPT.total_ticks < whole.ticks
+    assert DRIVE.start == whole.start and DRIVE.start.track == input_reference.APP_TRACK_ID
+    # 短く作った台本は、長い台本の頭と、全tickで同じ。
+    full = fingerprint.script_of(whole)[1]
+    assert all(input_reference.frame_at(DRIVE_SCRIPT, tick) == input_reference.frame_at(full, tick) for tick in range(DRIVE_TICKS))
     assert DRIVE_TICKS - WARMUP >= web_smoke.MIN_MEASURED_TICKS + 600  # 慣らしの後に、600 tick以上を測る（計画の通過条件）
 
 
+def test_web_smoke_drive_has_its_own_floors_for_the_shorter_run():
+    # 切った長さ用の下限。およそ9割で、止まったままの車も、指紋の筋書きの下限（長い走り）も、取り違えない。
+    assert DRIVE.floors == web_smoke.DRIVE_FLOORS and fingerprint.floor_problems(DRIVE, DRIVE_SIM) == []
+    assert {("wall_hits", "==", 0), ("requery_count", "==", 0)} < set(DRIVE.floors)
+    for name, _, bound in DRIVE.floors[:2]:
+        assert 0.88 * DRIVE_SIM[name] <= bound <= 0.92 * DRIVE_SIM[name], name
+    parked = input_reference.sim_summary(None, DRIVE_TICKS, start=DRIVE.start)
+    assert [line.split("：")[1].split(" ")[0] for line in fingerprint.floor_problems(DRIVE, parked)] == ["odometer_mm", "top_speed_mm_s"]
+    whole = fingerprint.scenario_named(web_smoke.DRIVE_SCENARIO)
+    assert fingerprint.floor_problems(whole, DRIVE_SIM) != []
+
+
+def test_web_smoke_drive_scenario_that_cannot_be_cut_is_none(monkeypatch):
+    # 名の筋書きが無い、運転役の組でない、切る長さより短い、は、別の物で代わりに回さない。
+    whole = fingerprint.scenario_named(web_smoke.DRIVE_SCENARIO)
+    short = dataclasses.replace(whole, recipe=dataclasses.replace(whole.recipe, ticks=web_smoke.DRIVE_TICKS - 1))
+    wall = dataclasses.replace(whole, recipe=scripted.WALL)
+    for scenarios in ((), (short,), (wall,)):
+        monkeypatch.setattr(fingerprint, "SCENARIOS", scenarios)
+        assert web_smoke.drive_scenario() is None
+
+
 def test_web_smoke_drive_checks_come_in_a_fixed_order():
-    names = [name for name, _, _ in web_smoke.judge_drive(page(untilAt=20000), SHA, drive_result(), DRIVE_SIM, DRIVE_SCRIPT, DRIVE, WARMUP, BUDGETS, PERIODS, WANT_PALETTE)]
+    names = [name for name, _, _ in web_smoke.judge_drive(page(untilAt=20000), SHA, drive_result(), DRIVE_SIM, DRIVE_SCRIPT, DRIVE, WARMUP, BUDGETS, DRIVE_PERIODS, WANT_PALETTE)]
     at = names.index("platform")
     assert names[at:] == [
         "platform", "ticks", "input_source", "adapter_reads", "direct_reads", "measured_ticks", "sim_ids", "sim", "sim_reference", "floor",
@@ -1477,7 +1506,7 @@ def test_web_smoke_drive_checks_come_in_a_fixed_order():
 
 def test_web_smoke_drive_without_the_script_fails_on_the_input_the_summary_and_the_floor():
     # 台本を渡さずに開いた形。入力アダプタから、何も押していない入力を読んで、車は、スタート位置から動かない。
-    parked = input_reference.sim_summary(None, DRIVE_TICKS)
+    parked = input_reference.sim_summary(None, DRIVE_TICKS, start=DRIVE.start)
     res = drive_result(sim=parked, input_source="adapter", adapter_reads=DRIVE_TICKS, direct_reads=DRIVE_TICKS)
     assert drive_failed(res) == ["input_source", "adapter_reads", "direct_reads", "sim", "sim_reference", "floor"]
 
@@ -1549,7 +1578,7 @@ def fake_drive_openings(monkeypatch, res, desktop) -> list:
 
 def run_drive_scenario() -> tuple:
     args = argparse.Namespace(timeout=30, ticks=TICKS)
-    context = {"drive_scenario": DRIVE, "drive_script_value": DRIVE_VALUE, "drive_script": DRIVE_SCRIPT, "drive_periods": PERIODS}
+    context = {"drive_scenario": DRIVE, "drive_script_value": DRIVE_VALUE, "drive_script": DRIVE_SCRIPT, "drive_periods": DRIVE_PERIODS}
     return web_smoke.scenario_drive(args, BUDGETS, SHA, context)
 
 
@@ -1565,7 +1594,7 @@ def test_web_smoke_drive_scenario_passes_the_script_and_the_warmup_and_takes_no_
     assert name == "drive" and len(opened) == 2
     value = json.loads(init_script[len(f"window.{web_bridge.PROBE_NAME} = "):-1])
     want = {"ticks": DRIVE_TICKS, "warmup_ticks": BUDGETS["web_probe_warmup_ticks"], "script": DRIVE_VALUE, "start": DRIVE.start.as_value()}
-    assert value == want and want["start"] == GIVEN_START  # 入力の跡は、取らない。開始の指定は、指紋の筋書きの値
+    assert value == want and want["start"] != GIVEN_START  # 入力の跡は、取らない。開始の指定は、道具の既定でなく、筋書きの値
     # 最後の1行に出す値。絵の要約値が、デスクトップ版の参照と同じ。
     # 測った回数と、抜けの数も出す（1回で通った）。
     assert facts[0] == "drive_attempts=1 drive_gate_mismatch=0 drive_env_skips=0 drive_app_skips=0 drive_rates=60.0:29.97"
@@ -1712,19 +1741,17 @@ def test_web_smoke_slow_environment_is_2_with_its_reason_and_the_values_in_the_l
 
 
 def test_web_smoke_drive_folds_the_distance_at_the_lap_length_of_its_own_course(monkeypatch, capsys, tmp_path):
-    # 走行の場面を、別のコースの筋書きに替える。折り返す長さは、道具の既定のコース（仮の周回路）でなく、筋書きのコースのもの。
-    akane = dataclasses.replace(DRIVE, recipe=dataclasses.replace(DRIVE.recipe, start=input_reference.tool_start(track_id="akane_short")))
+    # 折り返す長さは、道具の既定のコース（仮の周回路）でなく、走行の場面のコースのもの。
     seen = {}
-    monkeypatch.setattr(fingerprint, "SCENARIOS", (akane,))
     monkeypatch.setattr(web_smoke, "SCENARIOS", ("probe", "drive"))
     monkeypatch.setitem(web_smoke.RUNNERS, "probe", lambda args, budgets, html_sha256, context: (seen.update(context) or [("sim", True, "")], [], ""))
     code, line = main_with_runner(monkeypatch, capsys, tmp_path, ([("sim", True, "")], [], ""), only=False)
     assert code == 0, line
-    lap = round(input_reference.make_sim(start=akane.start).track.length * 1000)
+    lap = round(input_reference.make_sim(start=DRIVE.start).track.length * 1000)
     assert seen["drive_periods"]["s_mm"] == lap and seen["periods"]["s_mm"] == LAP_MM != lap
     # 渡さずに判定したときも、筋書きの長さで比べる（ラインをまたいだ1刻みの差を、大きな差と数えない）。
     near, far = {**DRIVE_SIM, "s_mm": 1}, {**DRIVE_SIM, "s_mm": lap - 1}
-    checks = web_smoke.judge_drive(page(untilAt=20000), SHA, drive_result(sim=near), far, DRIVE_SCRIPT, akane, WARMUP, BUDGETS, want_palette=WANT_PALETTE)
+    checks = web_smoke.judge_drive(page(untilAt=20000), SHA, drive_result(sim=near), far, DRIVE_SCRIPT, DRIVE, WARMUP, BUDGETS, want_palette=WANT_PALETTE)
     assert dict((name, ok) for name, ok, _ in checks)["sim"] is True
 
 

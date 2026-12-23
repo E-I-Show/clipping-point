@@ -52,18 +52,22 @@ CHECK_BACK, CHECK_BACK_ALT = 0, 1  # 命令ごとの照合で、検査用の裏�
 PROBLEM_OUTSIDE, PROBLEM_NO_INK = "ink_outside", "no_ink"  # 命令ごとの照合の、問題の種類
 SCENE_ONLY = "scene"  # CP_TOUR_ONLY に渡すと、3Dの絵だけを回す名。画面の名と、重ならないこと
 SCENE_FILE_HEAD = "scene_"  # 3Dの絵の、画像の名の頭（scene_<見本の名>.png）
-# 3Dの絵の見本（決めた車の位置と向き）。(名, コースに沿った距離 m, 横のずれ m（左が正）, コースの向きからのずれ rad（左が正）)。
-# 車の位置と向きは、コースの表から引く（Track.pose_at）。仮の周回路（test_loop）での値：
-#   straight  1本目の直線の、スタート位置。向き0、z=0（向きの符号の誤りと、z の反転の付け忘れが、絵に出ない所）
-#   corner    最初のコーナーの途中。向きは約1.1 rad（π/4〜3π/4 の間）、z は約25 m
-#   wall      2つ目のコーナーの、外側の壁の近く。壁の側へ向いている。向きは約−2.58 rad（0、±π/2、π のどれからも、0.3 rad以上離れている）
-# 割り切り：見本は、仮の周回路の寸法で決めた値。コースが変わると、狙った所（直線、コーナー、壁の近く）から外れる（条件は tests/test_tour.py が見る）。
-# アプリのコースを替える段1の「運転役と drive」の区切りで、コースごとの見本にする。
-SCENE_SHOTS = (
-    ("straight", 60.0, 0.0, 0.0),
-    ("corner", 262.0, 1.5, 0.0),
-    ("wall", 620.0, -11.5, -0.35),
-)
+# 3Dの絵の見本（決めた車の位置と向き）。コースの id ごとに3枚。撮るのは、場面のコースの見本（アプリの既定のコース）。
+# 1枚は (名, コースに沿った距離 m, 横のずれ m（左が正）, コースの向きからのずれ rad（左が正）)。名は、コースどうしで重ねない（別のコースの絵を、取り違えない）。
+# 車の位置と向きは、コースの表から引く（Track.pose_at）。狙った所から外れていないこと（条件）は tests/test_tour.py が見る。
+# アカネ・ショート（akane_short）：
+#   start_line  スタート線の、15 m手前。向き0、z=0（向きの符号の誤りと、z の反転の付け忘れが、絵に出ない所）
+#   t4_entry    T4（ヘアピン）の入口。左にグラベルと壁、先の右に縁石。向きは約−0.75 rad、z は約−240 m
+#   t1_wall     T1の、外側（左）の壁の近く。グラベルの上で、壁の側へ向いている。向きは約−0.94 rad
+# 仮の周回路（test_loop。巡回では撮らない。テストで使う）：
+#   straight    1本目の直線の、スタート位置。向き0、z=0
+#   corner      最初のコーナーの途中。向きは約1.1 rad（π/4〜3π/4 の間）、z は約25 m
+#   wall        2つ目のコーナーの、外側の壁の近く。壁の側へ向いている。向きは約−2.58 rad
+# 向きは、直線の2枚のほかは、0、±π/2、π のどれからも、0.3 rad以上離す。
+SCENE_SHOTS = {
+    "akane_short": (("start_line", 1785.0, 0.0, 0.0), ("t4_entry", 572.0, 1.5, 0.0), ("t1_wall", 250.0, 15.0, 0.35)),
+    "test_loop": (("straight", 60.0, 0.0, 0.0), ("corner", 262.0, 1.5, 0.0), ("wall", 620.0, -11.5, -0.35)),
+}
 
 
 @dataclass(frozen=True)
@@ -195,7 +199,7 @@ def shoot(screen: str, variant: str, whole, single, shot, shot_dir: str) -> dict
 
 
 def scene_pose(track, sample) -> tuple:
-    """3Dの絵の見本（SCENE_SHOTS の1件）から、車の位置と向き (x, z, 向き) を引く。ロジックの座標。track は、コースの表。"""
+    """3Dの絵の見本（SCENE_SHOTS の、そのコースの1枚）から、車の位置と向き (x, z, 向き) を引く。ロジックの座標。track は、コースの表。"""
     _, s, lateral, turn = sample
     x, z, heading = track.pose_at(s, lateral)
     return x, z, heading + turn
@@ -240,7 +244,7 @@ def run(pyxel, config: TourConfig, scene) -> dict:
             shots.append(shoot(screen, variant, whole, single, shot, config.shot_dir))
     scenes = []
     if config.only in ("", SCENE_ONLY):
-        for sample in SCENE_SHOTS:
+        for sample in SCENE_SHOTS[scene.track.track_id]:  # 見本の無いコースは KeyError（黙って、別のコースの見本で撮らない）
             scenes.append(shoot_scene(sample, scene, shot, config.shot_dir))
     result = {
         "shots": shots,

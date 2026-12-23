@@ -39,11 +39,11 @@
   storage_blocked  差し込むスクリプト（tools/web/block_storage.js）で、localStorage に触れると例外になるようにして開く。
            見るもの：ブラウザ版であること、回したtick、入力の出どころ、保存先の名が memory（試し書きが通らず、切り替えた）、
            知らせの1行が、メモリへ切り替えた文と同じ（空でない）、メモリの上での保存の往復が通っている。
-  drive    走行の場面。window.CP_PROBE に、運転役の台本（指紋の筋書き drive_900 と同じ台本、同じtick数。tools/scripted.py が、その場で作る）と、
-           慣らしを置いて開く。入力の跡は、取らない。見るもの：ブラウザ版であること、回したtick、入力の出どころが台本、
-           世界の要約がデスクトップ版（同じ台本を渡して回した）と合い、参照とも合う（項目ごとの比べ方）、走行の下限（指紋の筋書き
-           drive_900 の下限を、そのまま。tools/fingerprint.py）、アプリの間引きの判断、更新と実描画の毎秒の回数、更新1回と実描画1回の時間（95%点）、
-           3Dの絵の確かめ7つ（車が、コーナーの中まで走った所。向きは約2.1 rad、z は約66 m。向きの符号の誤りと、反転の付け忘れを拾う）。
+  drive    走行の場面（アプリが走るコース）。window.CP_PROBE に、運転役の台本（指紋の筋書き akane_2400 の、頭の1,200 tick。シロガネ、
+           アカネ・ショート。tools/scripted.py が、その場で作る）と、慣らしを置いて開く。入力の跡は、取らない。見るもの：ブラウザ版であること、
+           回したtick、入力の出どころが台本、世界の要約がデスクトップ版（同じ台本を渡して回した）と合い、参照とも合う（項目ごとの比べ方）、
+           走行の下限（切った長さ用。DRIVE_FLOORS）、アプリの間引きの判断、更新と実描画の毎秒の回数、更新1回と実描画1回の時間（95%点）、
+           3Dの絵の確かめ7つ（車が、T2の途中まで走った所。向きは約−0.5 rad、z は約−181 m。向きの符号の誤りと、反転の付け忘れを拾う）。
            画面の絵は out/web_smoke/drive.png（目で見る）。
 script、gamepad、storage_blocked は、処理時間と回数の線を見ない（見るのは probe と drive）。慣らしは0。
 開始の指定（車、コース、走らせ方）：probe、script、gamepad、drive は、window.CP_PROBE の start で渡し、世界が実際に使った値（結果の start）が、
@@ -87,6 +87,7 @@ drive_picture= は、判定用の3枚目の画素の要約値が、デスクト�
 """
 import argparse
 import base64
+import dataclasses
 import hashlib
 import json
 import re
@@ -99,6 +100,7 @@ import fingerprint
 import frame_rate
 import input_reference
 import scene_reference
+import scripted
 from _common import APP, DIST, FAIL, INCOMPLETE, OK, OUT, TOOLS, child_env, finish, load_budgets, run, show_tail
 
 # fetch_runtime（ランタイムの写しの置き場と照合）と、cp_app の、pyxel を読み込まないモジュール（外から渡す値の名前、
@@ -119,7 +121,12 @@ WEBRUN = TOOLS / "web" / "webrun.js"
 FAKE_PAD_JS = TOOLS / "web" / "fake_gamepad.js"
 BLOCK_STORAGE_JS = TOOLS / "web" / "block_storage.js"  # localStorage に触れると例外になるようにする、差し込むスクリプト
 SCENARIOS = ("shipped", "probe", "script", "gamepad", "storage_blocked", "drive")
-DRIVE_SCENARIO = "drive_900"  # 走行の場面の筋書きが使う、指紋の筋書きの名（tools/fingerprint.py。台本、回すtick数、走行の下限を、ここから引く）
+# 走行の場面の筋書き（drive）。アプリが走るコースの、指紋の筋書き（tools/fingerprint.py）の台本を、頭の DRIVE_TICKS で切って回す（全部を回すと
+# 35秒かかる）。切った長さ用の、走行の下限を、別に持つ。走る距離が違うので、指紋の筋書きの下限は、そのままでは掛からない。
+DRIVE_SCENARIO = "akane_2400"
+DRIVE_TICKS = 1200
+# 仮の値：およそ9割（いまの値：402.3 m、毎秒29.9 m。T2の途中）。指紋の筋書きの下限と、同じ時に置き直す。
+DRIVE_FLOORS = (("odometer_mm", ">=", 362_000), ("top_speed_mm_s", ">=", 26_900), *fingerprint.NO_ACCIDENT)
 DRIVE_SCRIPT_FILE = "drive_script.json"  # その筋書きの台本を、デスクトップ版へ渡すために書く、置き場（WORK）の中のファイルの名
 # 保存の往復が残す値の、localStorage での鍵（clippingpoint/selfcheck.settings）と、ふつうの保存の鍵の頭（clippingpoint/main.）。
 SELFCHECK_STORAGE_KEY = f"{storage_web.PREFIX}{profile.SELFCHECK_NAMESPACE}{storage.NAMESPACE_SEPARATOR}{profile.SETTINGS_KEY}"
@@ -383,7 +390,7 @@ def judge_drive(
 ) -> list:
     """走行の場面の筋書きの確かめ。result は、アプリがコンソールへ出した結果。
 
-    script は、検査済みの、運転役の台本。scenario は、指紋の筋書き（tools/fingerprint.py の Scenario。回すtick数と、走行の下限を持つ）。
+    script は、検査済みの、運転役の台本。scenario は、走行の場面の筋書き（drive_scenario()。回すtick数と、走行の下限を持つ）。
     desktop_sim は、同じ台本を渡したデスクトップ版の世界の要約。periods は、折り返して比べる項目の、1周の長さ（筋書きのコースのもの）。
     want_palette は、道具が定義データのファイルを自分で読んだ32色（読めなかったら None。合格にしない）。
     """
@@ -850,6 +857,17 @@ def picture_word(result: dict, desktop: dict) -> str:
     return "same" if seen == want else "differs"
 
 
+def drive_scenario():
+    """走行の場面の筋書き。指紋の筋書き DRIVE_SCENARIO の、頭の DRIVE_TICKS と、その長さ用の下限。無い名か、切れない筋書きなら None。
+
+    運転役は、毎tick、世界を見て決めるので、同じ組を短く回した台本は、長い台本の頭と同じ（tests/test_web_smoke.py が見る）。
+    """
+    whole = fingerprint.scenario_named(DRIVE_SCENARIO)
+    if whole is None or type(whole.recipe) is not scripted.DriveRecipe or whole.ticks < DRIVE_TICKS:
+        return None
+    return dataclasses.replace(whole, recipe=dataclasses.replace(whole.recipe, ticks=DRIVE_TICKS), floors=DRIVE_FLOORS)
+
+
 def scenario_drive(args, budgets: dict, html_sha256: str, context: dict) -> tuple:
     """走行の場面。運転役の台本を渡して開き、処理時間と回数の線と、3Dの絵を見る。台本と筋書きは、main() が先に作って検査したもの。
     環境の抜けで、毎秒の回数だけが外れたら、測り直す（measure()）。"""
@@ -943,9 +961,9 @@ def main() -> int:
         if script_ticks < total:
             return finish("web_smoke", INCOMPLETE, f"scenarios=0 reason=ticks_shorter_than_script ticks={script_ticks} script_ticks={total}")
     if "drive" in names:
-        # 走行の場面。台本、回すtick数、走行の下限は、指紋の筋書き（tools/fingerprint.py）から引く（同じ台本、同じtick数でなければ、下限が掛からない）。
-        scenario = fingerprint.scenario_named(DRIVE_SCENARIO)
-        if scenario is None or scenario.recipe.name is None or not scenario.floors:
+        # 走行の場面。車、コース、走らせ方と、台本は、指紋の筋書き（tools/fingerprint.py）から引く。
+        scenario = drive_scenario()
+        if scenario is None:
             return finish("web_smoke", INCOMPLETE, f"scenarios=0 reason=no_drive_scenario name={DRIVE_SCENARIO}")
         # 1周の長さも、筋書きの開始の指定から引く（コースを替えると、長さが変わる。道具の既定のコースの長さで折り返さない）。
         try:

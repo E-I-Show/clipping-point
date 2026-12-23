@@ -149,7 +149,9 @@ def test_datadefs_shipped_data_loads_with_no_warnings():
     assert car["shape"] == {
         "height_m": 1.24, "body_top_m": 0.78, "roof_front_m": 0.42, "roof_rear_m": -1.0, "roof_inset_m": 0.29, "ground_clearance_m": 0.17, "tire_width_m": 0.22,
     }
-    assert loop["mesh"] == {"step_m": 4.0, "road_strips": 4, "line_m": 0.2, "wall_height_m": 0.9, "chunk_m": 60.0}
+    assert loop["mesh"] == {
+        "step_m": 4.0, "road_strips": 4, "line_m": 0.2, "kerb_stripe_m": 4.0, "start_line_m": 2.0, "wall_height_m": 0.9, "chunk_m": 60.0,
+    }
     assert chase == {"id": "chase", "back_m": 6.2, "height_m": 2.1, "look_ahead_m": 6.0, "look_height_m": 0.9, "fov_deg": 58.0, "near_m": 0.3, "far_m": 300.0}
     assert len(evening["colors"]) == 32 and evening["colors"][0] == 0x16111D and evening["colors"][31] == 0xE26487 and evening["unshaded"] == [15, 30]
     assert data.pack is None and data.save_namespace == "main" == storage.DEFAULT_NAMESPACE
@@ -256,7 +258,7 @@ def test_datadefs_real_table_definitions_are_cars_tracks_assists_cameras_and_pal
     assert list(TABLES["palettes"].fields) == ["id", "colors", "unshaded"]
     assert type(TABLES["cameras"].fields["id"]) is Ident and type(TABLES["palettes"].fields["id"]) is Ident
     assert list(TABLES["cars"].fields["shape"].fields) == ["height_m", "body_top_m", "roof_front_m", "roof_rear_m", "roof_inset_m", "ground_clearance_m", "tire_width_m"]
-    assert list(TABLES["tracks"].fields["mesh"].fields) == ["step_m", "road_strips", "line_m", "wall_height_m", "chunk_m"]
+    assert list(TABLES["tracks"].fields["mesh"].fields) == ["step_m", "road_strips", "line_m", "kerb_stripe_m", "start_line_m", "wall_height_m", "chunk_m"]
     # パレットの色は、ちょうど32個（0〜16,777,215 の整数）。陰影で暗くしない色の番号は、0〜31 が、1個以上。
     colors, unshaded = TABLES["palettes"].fields["colors"], TABLES["palettes"].fields["unshaded"]
     assert type(colors) is ListOf and (colors.min_len, colors.max_len) == (32, 32) and type(colors.item) is Int and (colors.item.low, colors.item.high) == (0, 16777215)
@@ -318,6 +320,7 @@ def test_datadefs_values_that_would_divide_by_zero_cannot_be_zero():
     # 描画の値。メッシュの断面の間隔と塊の長さ、路面を割る数、タイヤの幅、画角（焦点距離は、tan(画角÷2) で割る）。
     mesh = loop["mesh"].fields
     assert zero_is_outside(mesh["step_m"]) and zero_is_outside(mesh["chunk_m"]) and zero_is_outside(mesh["line_m"]) and mesh["road_strips"].low == 1
+    assert zero_is_outside(mesh["kerb_stripe_m"]) and zero_is_outside(mesh["start_line_m"])  # 縁石の色は、距離を、これで割って決める
     assert 2.0 * mesh["line_m"].high < width.low  # 白線2本は、舗装の幅の下限に収まる（路面の幅が、0にならない）
     assert zero_is_outside(car["shape"].fields["tire_width_m"]) and zero_is_outside(car["shape"].fields["height_m"])
     lens = TABLES["cameras"].fields
@@ -1542,9 +1545,9 @@ def test_datadefs_generated_broken_cases_are_built_from_the_key_paths_and_fixed_
             assert {name.rsplit(f" {path} ", 1)[1] for name in GENERATED if name.startswith(f"{table} {path} ")} == want, (table, path)
     # 実物の表の定義の、数の鍵の数（足したら、ここも変える。鍵が、規則ごと消えていないこと）。
     numbers = [path for table in TABLES.values() for path in key_paths(table.fields) if type(rules_along(table.fields, path)[-1][1]) is Num]
-    # 車の71（うち仮の形の7、目標速度の限界の3、ターボの5。変速の長さは、整数）、操作補正の35（固定の値の32と、後退の条件の3）、カメラの7。コースの41は、表の刻み2と壁の寄り方1、路面の種類12、壁2、ライン1、スタートの枠3、路肩の既定3と区間5、
-    # コーナー2、メッシュ4（路面を割る数は、整数）、理想ライン1、制御点5。
-    assert len(numbers) == 71 + 41 + 35 + 7
+    # 車の71（うち仮の形の7、目標速度の限界の3、ターボの5。変速の長さは、整数）、操作補正の35（固定の値の32と、後退の条件の3）、カメラの7。コースの43は、表の刻み2と壁の寄り方1、路面の種類12、壁2、ライン1、スタートの枠3、路肩の既定3と区間5、
+    # コーナー2、メッシュ6（路面を割る数は、整数）、理想ライン1、制御点5。
+    assert len(numbers) == 71 + 43 + 35 + 7
     # 段階の値の並び（調整項目の17）は、並びとして壊す（中の値の件は、上の BROKEN に、手で書いてある）。
     assert len([path for path in key_paths(TABLES["assists"].fields) if type(rules_along(TABLES["assists"].fields, path)[-1][1]) is ListOf]) == 17
 
@@ -1727,7 +1730,7 @@ def test_datadefs_broken_case_guard_collects_the_key_paths_down_to_the_nested_ke
         "sides_default", "sides_default.kerb_m", "sides_default.grass_m", "sides_default.gravel_m",
         "sides", "sides.side", "sides.from_s_m", "sides.to_s_m", "sides.kerb_m", "sides.grass_m", "sides.gravel_m",
         "corners", "corners.name", "corners.from_s_m", "corners.to_s_m",
-        "mesh", "mesh.step_m", "mesh.road_strips", "mesh.line_m", "mesh.wall_height_m", "mesh.chunk_m",
+        "mesh", "mesh.step_m", "mesh.road_strips", "mesh.line_m", "mesh.kerb_stripe_m", "mesh.start_line_m", "mesh.wall_height_m", "mesh.chunk_m",
         "ideal", "ideal.margin_m", "ideal.shape_digest", "ideal.offsets_m",
         "control_points", "control_points.x_m", "control_points.z_m", "control_points.y_m", "control_points.width_m", "control_points.bank_deg",
     ]

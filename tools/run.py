@@ -54,10 +54,11 @@ fingerprint=skipped と出す。運転役の台本と、壁の手順の台本（
   back_ink    2Dの描画命令が、裏画面に描かれている（矩形の内の違う画素が1以上）
   back_live   周期の中の実描画が、裏画面へ描いている（結果を書く直前に描き直す前と後の、裏画面の違う画素が、上限以下。
               上の2つは、描き直した後の絵を見るので、周期の中で描いていない回を、通す。ここで拾う）
+三角形の数（確かめの名は triangles）：その回の実描画の中で、いちばん多く描いた三角形の数（結果の scene_stats の triangles_max）が、上限以下。
 下限、上限、余裕は tools/budgets.json（無ければ2。reason=no_scene_budgets）。
 最後の1行には、3Dの絵の値（sky、track、car、ink、stale、digest）、処理時間の要約（update_ms と render_ms は「平均/95%点/最大」。
-cycles_over_tick は、実描画のある周期が、1 tickの長さを超えた回数）、場面の数（描いた三角形の数、場面を組む時間、メッシュを作る時間、
-起動にかかった時間）も出す。処理時間と場面の数は、判定に使わない（線の判定は、ブラウザ版の煙テスト）。
+cycles_over_tick は、実描画のある周期が、1 tickの長さを超えた回数）、場面の数（描いた三角形の数と、その最大、場面を組む時間、メッシュを
+作る時間、起動にかかった時間）も出す。処理時間は、判定に使わない（線の判定は、ブラウザ版の煙テスト）。
 """
 import argparse
 import json
@@ -280,6 +281,7 @@ def main() -> int:
         # 3Dの絵の判定（backdrop、scene3d、mirror、palette、scene_same、back_ink、back_live）。判定の関数は、道具 tour、web-smoke と同じ。
         # パレットは、道具が、定義データのファイルを自分で読んで照らす（--pack の回は、同じ試験用データを重ねて読む）。
         **scene_checks_of(data, budgets, args.pack),
+        "triangles": scene_reference.check_triangles(data, budgets),
         "screen_diff": (data.get("screen_diff") == 0, f"画面が裏画面と違う（違う画素が {data.get('screen_diff')}）"),
         "driver": (data.get("driver") == driver, f"回した経路が {data.get('driver')!r}（{driver!r} のはず）"),
         "input_source": (

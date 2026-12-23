@@ -598,7 +598,10 @@ LAP_VALID_ONLY = "            if self.lap_valid:\n                self.last_ms =
 LAP_EVENT = "            event = LapEvent(EVENT_LAP if self.lap_valid else EVENT_VOID_LAP, self.laps, time_s)\n"  # 周を終えた出来事を作る所
 SIM_LAPS = "        self.lap_events = self.laps.update(query.s, self.tick)\n"  # 世界が、毎tick、周回判定を進める所
 SIM_VOID_LAP = "        self.laps.void_lap()\n"  # コース中央へ戻した周を、無効にする所
-MESH_BAND = "    return (*((near,) if here_m > MESH_MIN_BAND_M else ()), *((far,) if there_m > MESH_MIN_BAND_M else ()))\n"  # 芝の帯の、幅が無い断面の扱い
+MESH_BAND = "    return (*((near,) if here_m > MESH_MIN_BAND_M else ()), *((far,) if there_m > MESH_MIN_BAND_M else ()))\n"  # 路肩の帯の、幅が無い断面の扱い
+MESH_BAND_ENDS = "        return kerb, wall if wall - grass <= GRAVEL_MIN_M else grass, wall\n"  # 描く帯の境（芝の端と壁）を決める所
+MESH_STRIPES = "        stripes = [int((k + 0.5) * spacing / self.mesh_kerb_stripe) % 2 for k in range(count)]\n"  # 縁石の色を決める所
+MESH_START_LINE_AT = "        for s in (self.line_s - 0.5 * self.mesh_start_line, self.line_s + 0.5 * self.mesh_start_line):\n"  # スタート線を置く所
 
 
 def loop_lines() -> tuple:
@@ -689,7 +692,7 @@ SIM_QUERY_AFTER_PUSH = "            query = course.query(x, z, query.index)\n"  
 SIM_TICK = "        self.tick += 1\n"  # 世界が、tick を数える所（step の終わり）
 # 世界が、標準の乱数を読む（毎tick、乱数を、照会を取り直した回数に足す）。同じ入力でも、回すたびに、要約が変わる。
 SIM_READS_RANDOM = SIM_TICK + "        import random\n\n        self.requery_count += random.getrandbits(20)\n"
-APP_TRACK_ID = 'TRACK_ID = "test_loop"\n'  # アプリの、既定のコースの id の定数
+APP_TRACK_ID = 'TRACK_ID = "akane_short"\n'  # アプリの、既定のコースの id の定数（道具の既定の test_loop と違う）
 # --- 開始の指定（車、コース、走らせ方）、ペダルの割り当て、操作補正の段階、大きい速度の表示（段1 区切り3の前半） ---
 DIGITS_PY = "clipping_point/cp_ui/digits.py"
 READ_START = "    start = start_from_value(json.loads(start_text)) if start_text else None  # 同じく、起動時に例外\n"  # デスクトップ版が、開始の指定を読む所
@@ -733,7 +736,7 @@ CHUNK_AHEAD = "    return (dx * fx + dz * fz) / flat > -radius\n"  # 塊が見�
 BACKDROP_SHIFT = "    return int(floor(heading / TWO_PI * period_px)) % period_px\n"  # 背景を、右へずらす量
 MESH_ROAD_QUAD = "                road_triangles += quad(a, a + 1, b + 1, b)\n"  # コースのメッシュの、路面の四角形（上向き）
 MESH_WALL_QUADS = "            wall_triangles += quad(a, b, b + 1, a + 1) + quad(a + 2, a + 3, b + 3, b + 2)\n"  # 同じく、右の壁と左の壁
-MESH_SEAM = "            parts = self._chunk_parts([rows[k % count] for k in range(first, last + 1)])\n"  # 最後の断面を、頭の断面へつなぐ所
+MESH_SEAM = "            parts = self._chunk_parts([rows[k % count] for k in range(first, last + 1)], stripes[first:last])\n"  # 最後の断面を、頭の断面へつなぐ所
 BOX_FIRST_FACE = "BOX_FACES = ((1, 2, 6, 5), "  # 箱の面の表の、頭の面（+x）
 MARK_RIGHT_CENTER = "MARK_RIGHT: (0.0, 1.0, 1.5)"  # 判定用の、模型の右の印の中心（模型の座標。右が +Z）
 FRONT_WHEELS = '        "front_left": (front_x, radius, -half_track), "front_right": (front_x, radius, half_track),\n'  # 車の仮の形の、前の2輪の中心
@@ -747,7 +750,8 @@ PALETTE_SAME = "    ok = want_palette is not None and listed and seen == list(wa
 PALETTE_LAST_COLOR = ", 14836871\n"  # 実物のパレットの、32番目の色（桃）
 PALETTE_WHITE = "15848639"  # 実物のパレットの、白
 PALETTE_UNSHADED = '"unshaded": [15, 30]'  # 実物のパレットの、陰影で暗くしない色の番号
-LOOP_MESH = '  "mesh": {"step_m": 4.0, "road_strips": 4, "line_m": 0.2, "wall_height_m": 0.9, "chunk_m": 60.0},\n'  # コースの、メッシュの寸法
+# コースの、メッシュの寸法（どのコースも同じ値。作るのは tools/claude/track_file.py）。
+LOOP_MESH = '  "mesh": {"step_m": 4.0, "road_strips": 4, "line_m": 0.2, "kerb_stripe_m": 4.0, "start_line_m": 2.0, "wall_height_m": 0.9, "chunk_m": 60.0},\n'
 CAR_ROOF_FRONT = '"roof_front_m": 0.42'  # 実物の車の、屋根の箱の前の端
 
 # --- 縦切りの描画（段0 区切り10の後半。3Dの場面、座標の変換、アプリの実描画、判定用の実描画、巡回の3Dの絵、走行の場面の筋書き） ---
@@ -770,7 +774,7 @@ APP_REDRAW = "        self.render()\n        car = self.sim.car\n        rects =
 APP_BUILD_SCENE = "        self.scene.build(probes=self.checked, clock=time.perf_counter)\n"  # アプリが、場面を組む所
 APP_UPDATE_RING = "        self.update_ring.add(started_s, ended_s)\n"  # アプリが、更新1回の時間を、処理時間の輪へ足す所
 PERF_TEXTS = "        canvas.text(72, 17, times, COL_TEXT)\n        canvas.text(72, 25, rates, COL_TEXT)\n"  # 仮の表示の、処理時間の2行
-TOUR_SCENE_LOOP = "        for sample in SCENE_SHOTS:\n"  # 巡回が、3Dの絵の見本を順に回す所
+TOUR_SCENE_LOOP = "        for sample in SCENE_SHOTS[scene.track.track_id]:"  # 巡回が、3Dの絵の見本を順に回す所
 TOUR_SCENE_SAVE = "    shot.save(os.path.join(shot_dir, file), SHOT_SCALE)\n"  # 巡回が、3Dの絵を保存する所
 DRIVE_PROBE = '"warmup_ticks": warmup_ticks, "script": script_value, "start": scenario.start.as_value()})'  # 走行の場面の筋書きが、台本と、開始の指定を渡す所
 SCENE_CAR_BUDGET = '  "scene_car_min_px": 3000,\n'  # 道具の値の、車の画素の下限
@@ -801,7 +805,7 @@ COMMANDS = {
 ALL_COMMANDS = sum(COMMANDS.values())
 # 道具 run の確かめの数。道具の側に、数の定数は無い（確かめは、回しながら組み立てる）。確かめを足したら、ここだけを直す。
 # どの回にもある確かめが、CHECKS_PACK。指紋の写しと照らす回は、1つ多い。走行の下限のある筋書きの回も、1つ多い。
-CHECKS_PACK = 26  # 試験用データを重ねた回（指紋は照らさない）
+CHECKS_PACK = 27  # 試験用データを重ねた回（指紋は照らさない）
 CHECKS_RUN = CHECKS_PACK + 1  # 既定の回
 CHECKS_DRIVE = CHECKS_PACK + 2  # 車が走る筋書きの回、壁の筋書きの回
 CHECKS_PACK_DRIVE = CHECKS_PACK + 1  # 試験用データを重ねて、走る筋書きを回す回
@@ -1852,17 +1856,19 @@ CASES = [
     # 開始の指定を渡す回（既定の run）は、アプリの定数を使わないので、通る（渡さない手順 run-default が要る理由）。
     ("control_run_does_not_use_the_track_id_of_the_app", [rep(APP_PY, APP_TRACK_ID, 'TRACK_ID = "wide_test_loop"\n')], RUN, {0}, "run: OK driver=flip input=script"),
     # --- 開始の指定（車、コース、走らせ方）：run、test、web-smoke ---
-    ("control_run_default", [], RUN_DEFAULT, {0}, f"start=app_default:kazane/test_loop pack=none namespace=main save=file checks={CHECKS_PACK} problems=0 fingerprint=skipped"),
+    ("control_run_default", [], RUN_DEFAULT, {0}, f"start=app_default:kazane/akane_short pack=none namespace=main save=file checks={CHECKS_PACK} problems=0 fingerprint=skipped"),
     ("control_run_pack_with_its_own_car_and_track", [], RUN_PACK_WIDE, {0}, f"start=given:wide_test_car/wide_test_loop pack=extreme namespace=pack_extreme save=file checks={CHECKS_PACK} problems=0 fingerprint=skipped"),
     ("run_app_default_with_a_car_is_refused", [], tool("run", "--app-default", "--car", "kazane"), {2}, "--app-default passes no start"),
-    # アプリが、環境変数の開始の指定を読まない（既定で始まる）。車とコースは同じ値なので、違うのは、走らせ方（道具の段階の組）だけ。段階は、走りに効くので、世界の要約も違う。
+    # アプリが、環境変数の開始の指定を読まない（既定で始まる）。車は同じ値で、コースと、走らせ方（道具の段階の組）が違う。
     ("run_given_start_is_not_read", [rep(APP_PY, READ_START, "    start = None\n")], RUN, {1}, f"checks={CHECKS_RUN} problems=3 failed=sim,sim_ids,fingerprint not_yet="),
     # 渡された走らせ方を捨てて、既定の走らせ方で走る（車とコースは、渡された値）。
     ("run_given_options_are_dropped", [rep(APP_PY, CHOOSE_START, CHOOSE_START + GIVEN_OPTIONS_DROPPED)], RUN, {1}, f"checks={CHECKS_RUN} problems=3 failed=sim,sim_ids,fingerprint not_yet="),
-    # 渡された車の id、コースの id を捨てて、アプリの定数で走る。道具の既定の id は、アプリの定数と同じ値なので、既定の run は通る。
+    # 渡された車の id、コースの id を捨てて、アプリの定数で走る。道具の既定の車の id は、アプリの定数と同じ値なので、車を捨てても、既定の run は
+    # 通る。コースは違う値なので、既定の run でも落ちる。
     ("run_pack_given_car_is_dropped", [rep(APP_PY, MAKE_WORLD, MAKE_WORLD.replace("start.car", "CAR_ID"))], RUN_PACK_WIDE, {1}, f"checks={CHECKS_PACK} problems=2 failed=sim,sim_ids fingerprint=skipped"),
     ("run_pack_given_track_is_dropped", [rep(APP_PY, MAKE_WORLD, MAKE_WORLD.replace("start.track", "TRACK_ID"))], RUN_PACK_WIDE, {1}, f"checks={CHECKS_PACK} problems=2 failed=sim,sim_ids fingerprint=skipped"),
-    ("control_run_passes_when_the_given_track_is_dropped", [rep(APP_PY, MAKE_WORLD, MAKE_WORLD.replace("start.track", "TRACK_ID"))], RUN, {0}, "run: OK driver=flip input=script"),
+    ("control_run_passes_when_the_given_car_is_dropped", [rep(APP_PY, MAKE_WORLD, MAKE_WORLD.replace("start.car", "CAR_ID"))], RUN, {0}, "run: OK driver=flip input=script"),
+    ("run_given_track_is_dropped", [rep(APP_PY, MAKE_WORLD, MAKE_WORLD.replace("start.track", "TRACK_ID"))], RUN, {1}, f"checks={CHECKS_RUN} problems=3 failed=sim,sim_ids,fingerprint not_yet="),
     # アプリの既定の、アナログの組とデジタルの組を、入れ替える。test の側は、default_start() を動かすテスト。
     ("run_default_level_sets_are_swapped", [rep(APP_PY, DEFAULT_LEVELS, DEFAULT_LEVELS.replace("analog, digital", "digital, analog"))], RUN_DEFAULT, {1}, f"checks={CHECKS_PACK} problems=1 failed=sim_ids fingerprint=skipped"),
     ("test_options_default_level_sets_are_swapped", [rep(APP_PY, DEFAULT_LEVELS, DEFAULT_LEVELS.replace("analog, digital", "digital, analog"))], tool("test", "-k", "options and default_start"), {1}, "reason=failed"),
@@ -1874,7 +1880,12 @@ CASES = [
         [rep(APP_PY, MAKE_WORLD, MAKE_WORLD + "        self.start = start\n"), rep(APP_PY, REPORT_START, "        return self.start.as_value()\n")],
         tool("test", "-k", "options and reports_the_start"), {1}, "reason=failed",
     ),
-    # 3Dの場面だけを、アプリの定数の車とコースで作る（渡された開始の指定を使わない）。これも、道具では見えない。
+    # 3Dの場面だけを、アプリの定数の車とコースで作る（渡された開始の指定を使わない）。スタート位置の近くの絵は、どちらのコースも直線なので、
+    # 既定の run は通る。仮の周回路を走る筋書きの回（車が、アカネ・ショートのメッシュの外へ出る）と、守りのテストで拾う。
+    (
+        "run_drive_scene_is_built_on_the_course_of_the_app", [rep(APP_PY, MAKE_SCENE, MAKE_SCENE.replace("start.car, start.track", "CAR_ID, TRACK_ID"))],
+        RUN_DRIVE, {1}, "problems=1 failed=scene3d not_yet=",
+    ),
     (
         "test_render_scene_ignores_the_given_start", [rep(APP_PY, MAKE_SCENE, MAKE_SCENE.replace("start.car, start.track", "CAR_ID, TRACK_ID"))],
         tool("test", "-k", "render and makes_one_scene"), {1}, "reason=failed",
@@ -2006,6 +2017,21 @@ CASES = [
         "test_track_mesh_flat_triangle_where_the_grass_ends", [rep(TRACK_PY, MESH_BAND, "    return near, far\n")],
         tool("test", "-k", "track_mesh and grass_ends"), {1}, "reason=failed",
     ),
+    # グラベルを描かない（壁まで芝の色）。描いた色と、車が踏む路面の種類が、食い違う。
+    (
+        "test_track_mesh_gravel_is_painted_as_grass", [rep(TRACK_PY, MESH_BAND_ENDS, "        return kerb, wall, wall\n")],
+        tool("test", "-k", "track_mesh and surface_the_car_feels"), {1}, "reason=failed",
+    ),
+    # 縁石の色を、コースに沿った距離でなく、断面の番号で決める（断面の間隔を変えると、模様が変わる）。
+    (
+        "test_track_mesh_kerb_colour_follows_the_segment_number", [rep(TRACK_PY, MESH_STRIPES, "        stripes = [k % 2 for k in range(count)]\n")],
+        tool("test", "-k", "track_mesh and four_metres"), {1}, "reason=failed",
+    ),
+    # スタート線を、表の頭に置く（ラインの所でなく。アカネ・ショートのラインは表の頭なので、仮の周回路で落ちる）。
+    (
+        "test_track_mesh_start_line_is_not_on_the_line", [rep(TRACK_PY, MESH_START_LINE_AT, MESH_START_LINE_AT.replace("self.line_s", "0.0"))],
+        tool("test", "-k", "track_mesh and start_line"), {1}, "reason=failed",
+    ),
     # 箱の面を1つ、内向きにする（車体、屋根、車輪の箱の、前の面）。
     ("test_mesh_box_face_points_inwards", [rep(MESH_PY, BOX_FIRST_FACE, "BOX_FACES = ((1, 5, 6, 2), ")], tool("test", "-k", "test_mesh or car_shape"), {1}, "reason=failed"),
     # 判定用の、模型の右の印を、左（−Z）に置く（模型の座標を、ロジックの座標と取り違える。+z が左）。
@@ -2106,6 +2132,15 @@ CASES = [
         "run_scene_chunk_culling_is_inverted", [rep(RENDER_PY, SHOW_CHUNK, SHOW_CHUNK.replace("and camera.chunk_visible(", "and not camera.chunk_visible("))],
         RUN, {1}, "problems=1 failed=scene3d not_yet=",
     ),
+    # 見えない塊を、1つも隠さない。絵は同じ（後ろの塊は、画面の外）。アカネ・ショートの回の、三角形の数の線が拾う（仮の周回路は、全部描いても線の内）。
+    (
+        "run_akane_no_chunk_is_hidden", [rep(RENDER_PY, SHOW_CHUNK, "            node.visible = TRACK in layers\n")],
+        RUN_AKANE, {1}, "problems=1 failed=triangles not_yet=",
+    ),
+    (
+        "test_render_no_chunk_is_hidden", [rep(RENDER_PY, SHOW_CHUNK, "            node.visible = TRACK in layers\n")],
+        tool("test", "-k", "render and under_the_line"), {1}, "reason=failed",
+    ),
     # 背景の絵を、写さない（遠い地面の色と、画面の上の3行の空だけ）。
     ("run_scene_backdrop_is_not_blitted", [rep(RENDER_PY, BLIT_BACKDROP, "            pass\n")], RUN, {1}, "problems=1 failed=backdrop not_yet="),
     # パレットを、当てない（Pyxelの既定の16色を、2度並べた32色のまま）。色の番号は同じなので、画素の数は変わらない。読み戻した色で拾う。
@@ -2119,8 +2154,13 @@ CASES = [
     ("tour_scene_car_is_not_drawn", [CAR_NEVER_SHOWN], TOUR, {1}, f"shots=2/2 commands={ALL_COMMANDS} scenes=3/3 problems=3 failed=scene3d"),
     # 3Dの絵を、1枚飛ばす。3Dの絵を、保存しない。
     (
-        "tour_scene_one_is_skipped", [rep(TOUR_APP_PY, TOUR_SCENE_LOOP, TOUR_SCENE_LOOP.replace("SCENE_SHOTS:", "SCENE_SHOTS[1:]:"))],
+        "tour_scene_one_is_skipped", [rep(TOUR_APP_PY, TOUR_SCENE_LOOP, TOUR_SCENE_LOOP.replace("track_id]:", "track_id][1:]:"))],
         TOUR, {2}, f"shots=2/2 commands={ALL_COMMANDS} scenes=2/3 problems=0 incomplete=missing_shot",
+    ),
+    # アプリの既定のコースを、仮の周回路に戻す。撮った見本が、道具の期待するコースのものでない。
+    (
+        "tour_scene_shoots_another_course", [rep(APP_PY, APP_TRACK_ID, 'TRACK_ID = "test_loop"\n')],
+        TOUR, {2}, f"shots=2/2 commands={ALL_COMMANDS} scenes=0/3 problems=0 incomplete=missing_shot",
     ),
     ("tour_scene_picture_is_not_saved", [rep(TOUR_APP_PY, TOUR_SCENE_SAVE, "    pass\n")], TOUR, {2}, "scenes=0/3 problems=0 incomplete=no_image"),
     # --- 縦切りの描画：test（偽の Pyxel で回すテストと、守りのテスト。狙ったテストに絞る） ---

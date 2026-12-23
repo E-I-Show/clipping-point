@@ -45,7 +45,7 @@ paths:
 - 塊が見えるか：`chunk_visible()`。背景：`focal_px()`、`backdrop_period_px()`、`backdrop_shift_px()`、`horizon_row()`
 - 形：`mesh.box()`、`board()`、`quad()`、`car_shape.build_car_shape()` → `CarShape`（`body`、`wheel`、`wheel_centers`）
 - 柱と印：`camera.pillar_parts()`、`car_shape.mark_parts()`。部品の名が、結果の `scene` の `probes` の鍵
-- 場面：`Scene.chase()`、`draw()`、`judge()`、`stats`（三角形の数、組む時間）。描くもの：`LAYERS`、`NORMAL`。画素：`read_pixels()`、`count_diff()`、`split_diff()`、`color_centroid()`
+- 場面：`Scene.chase()`、`draw()`、`judge()`、`stats`（三角形の数と、その最大 `triangles_max`、組む時間）。描くもの：`LAYERS`、`NORMAL`。画素：`read_pixels()`、`count_diff()`、`split_diff()`、`color_centroid()`
 - 結果の `scene` の形、確かめの名、道具の値の鍵：`scene_reference.py` の頭の注、`SCENE_CHECKS`、`BUDGET_KEYS`
 
 ## Xを足したらYも
@@ -60,7 +60,7 @@ paths:
 ## テストと道具
 
 - テスト：`test_render.py`（偽の Pyxel。変換、描く口、判定の後の戻し、アプリの配線の守り）、`test_mesh.py`、`test_camera.py`、`test_palette.py`、`test_car_shape.py`、`test_scene_reference.py`。
-- 道具 run：確かめ `backdrop`、`scene3d`、`mirror`、`palette`、`scene_same`、`back_ink`、`back_live`。巡回 `tour.py --only scene`（`out/tour/scene_<名>.png`。`NOT_FOR_SHOTS` の2つは回さない）。web-smoke の筋書き `drive`。
+- 道具 run：確かめ `backdrop`、`scene3d`、`mirror`、`palette`、`scene_same`、`back_ink`、`back_live`、`triangles`（線は `scene_triangles_max`。1周ぶんは `test_render.py`）。巡回 `tour.py --only scene`（`out/tour/scene_<名>.png`。`NOT_FOR_SHOTS` の2つは回さない）。web-smoke の筋書き `drive`。
 - 補助 `python3 tools/claude/make_palette.py [--check]`。
 - selftest-break の `run_scene_`、`run_drive_`、`tour_scene_`、`tour_heading_`、`test_render_`、`web_drive_`（3Dの絵を壊す）、`test_camera_`、`test_mesh_`、`test_car_shape_`、`test_scene_`、`check_data_palette`、`check_data_camera`、`check_data_car_shape_`、`make_palette_` で始まる件。
 

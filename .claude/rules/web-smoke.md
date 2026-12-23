@@ -21,7 +21,7 @@ paths:
 - 開始の指定（車、コース、走らせ方）は、probe、script、gamepad、drive が渡し、世界が使った値（結果の `start`）と同じことを見る（確かめ `sim_ids`）。`storage_blocked` は、渡さずに開いて、アプリの既定と照らす。デスクトップ版の参照と、1周の長さ（折り返す項目に使う）も、同じ開始の指定から引く。
 - 筋書き `script` は、同じ値で、もう1度開き、2回の要約が、完全に同じことを見る（`sim_repeat`）。
 - 筋書き `shipped` は、画面の色の数も見る（3Dの絵が載っている。`web_shipped_colors_min`）。
-- 筋書き `drive`（走行の場面）は、指紋の筋書き `drive_900` の台本を、同じtick数で回す（走行の下限が掛かる）。台本は、道具が作って渡す（`tools/scripted.py`）。線と、3Dの絵の確かめ（`render.md`。向きの符号の誤りを拾う）を見る。線を見るのは `probe` と `drive`。
+- 筋書き `drive`（走行の場面）は、アプリが走るコースの、指紋の筋書き `akane_2400` の台本を、頭の1,200 tickで切って回す（`drive_scenario()`）。切った長さ用の下限（`DRIVE_FLOORS`）を、別に持つ。台本は、道具が作って渡す（`tools/scripted.py`）。線と、3Dの絵の確かめ（`render.md`。向きの符号の誤りを拾う）を見る。線を見るのは `probe` と `drive`。
 
 ## 値を読む口
 

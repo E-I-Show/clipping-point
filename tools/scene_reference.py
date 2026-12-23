@@ -26,6 +26,8 @@ tools/run.py、tools/tour.py、tools/web_smoke.py が使う。同じ判定を、
   back_live   stale が、上限以下（周期の中の実描画が、裏画面へ描いている。scene_same と back_ink は、結果を書く直前に描き直した絵を
               見るので、周期の中で1度も描かない、途中から描かない、を通す。描いていなければ、黒のままか、古い絵で、ほぼ全面が違う）
 巡回の3Dの絵（2Dの描画命令を重ねず、周期の中の実描画も無い）では、back_ink と back_live を外す（NOT_FOR_SHOTS）。scene_same は、回す。
+三角形の数（check_triangles）は、結果の scene ではなく、scene_stats の triangles_max（その回の実描画の中で、いちばん多かった数）を、上限と照らす。
+見るのは道具 run だけ（数は、時計にも環境にも頼らないので、ブラウザ版では見ない）。見えない塊を隠していない絵を、通さない。
 下限、上限、余裕は tools/budgets.json（BUDGET_KEYS）。値は、実測してから置く。
 柱と印の名は、出荷するコード（cp_core/camera.py と cp_core/car_shape.py）から引く。画面の幅は cp_ui/canvas.py。
 """
@@ -58,7 +60,8 @@ MAX_X10 = (SCREEN_W - 1) * 10  # 重心の x の上限（0.1画素の単位）
 BUDGET_SKY, BUDGET_TRACK, BUDGET_CAR = "scene_sky_min_px", "scene_track_min_px", "scene_car_min_px"  # 空、コース、車の画素の下限
 BUDGET_MIRROR = "scene_mirror_margin_px"  # 柱と印の重心の、中央からの余裕（画素）
 BUDGET_STALE = "scene_stale_max_px"  # 描き直す前と後の、裏画面の違う画素の数の上限
-BUDGET_KEYS = (BUDGET_SKY, BUDGET_TRACK, BUDGET_CAR, BUDGET_MIRROR, BUDGET_STALE)  # tools/budgets.json の鍵
+BUDGET_TRIANGLES = "scene_triangles_max"  # 1回の実描画で描く、三角形の数の上限
+BUDGET_KEYS = (BUDGET_SKY, BUDGET_TRACK, BUDGET_CAR, BUDGET_MIRROR, BUDGET_STALE, BUDGET_TRIANGLES)  # tools/budgets.json の鍵
 PALETTES_FILE = f"palettes{datadefs.SUFFIX}"  # パレットの定義データのファイルの名
 
 
@@ -176,6 +179,13 @@ def check_back_live(scene: dict, budgets: dict) -> tuple:
     return _count(stale) and stale <= high, f"周期の中の実描画が、裏画面へ描いていない（描き直す前と後の、違う画素が {stale!r}。{high} 以下のはず）"
 
 
+def check_triangles(result: dict, budgets: dict) -> tuple:
+    """1回の実描画で描いた三角形の数の最大（結果の scene_stats の triangles_max）が、1以上、上限以下か。"""
+    stats = result.get("scene_stats") if isinstance(result, dict) and isinstance(result.get("scene_stats"), dict) else {}
+    most, high = stats.get("triangles_max"), budgets[BUDGET_TRIANGLES]
+    return _count(most) and 1 <= most <= high, f"描いた三角形の数の最大が {most!r}（1〜{high} のはず。見えない塊を隠していないか、メッシュが細かくなった）"
+
+
 def scene_checks(result: dict, budgets: dict, want_palette, why: str = "", names=SCENE_CHECKS) -> list:
     """結果の scene の確かめ。返すのは [(名前, 合っているか, 合わないときの文)]。並びは names の順。
 
@@ -222,11 +232,12 @@ def perf_words(result: dict) -> str:
 
 
 def stats_words(result: dict) -> str:
-    """最後の1行に出す、場面の数（結果の scene_stats。直近に描いた三角形の数、場面を組む時間、メッシュを作る時間、起動にかかった時間、
-    定義データを読む時間。ms）。ここでは、判定しない（data_ms の線は、ブラウザ版の煙テストの probe が見る）。"""
+    """最後の1行に出す、場面の数（結果の scene_stats。直近に描いた三角形の数と、その回の最大、場面を組む時間、メッシュを作る時間、
+    起動にかかった時間、定義データを読む時間。ms）。ここでは、判定しない（三角形の線は check_triangles、data_ms の線は、ブラウザ版の煙テストの
+    probe が見る）。"""
     stats = result.get("scene_stats") if isinstance(result, dict) and isinstance(result.get("scene_stats"), dict) else {}
     return (
-        f"triangles={stats.get('triangles_drawn')} build_ms={stats.get('build_ms')} mesh_ms={stats.get('mesh_ms')} "
+        f"triangles={stats.get('triangles_drawn')} triangles_max={stats.get('triangles_max')} build_ms={stats.get('build_ms')} mesh_ms={stats.get('mesh_ms')} "
         f"boot_ms={stats.get('boot_ms')} page_ms={stats.get('page_ms')} data_ms={stats.get('data_ms')}"
     )
 
