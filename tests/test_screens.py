@@ -4,11 +4,13 @@ import dataclasses
 
 import pytest
 
+import input_reference
 import scripted
 from conftest import ROOT
 from cp_core import palette, storage, views
-from cp_core.flow import SCREEN_NAMES
+from cp_core.flow import SCREEN_NAMES, Flow
 from cp_core.input_frame import BUTTONS, NEUTRAL, InputFrame
+from cp_core.profile import Settings
 from cp_core.vehicle import REVERSE
 from cp_core.views import PERF_NOT_MEASURED, CarView, DebugView, LapRow, PauseView, PerfView, RaceView, ResultView, SelectView, TitleView, car_view
 from cp_ui import fixtures, screens
@@ -500,6 +502,22 @@ def test_screens_select_shows_the_car_its_number_and_where_it_can_go(number, mar
     canvas = screen_canvas("select", dataclasses.replace(MENUS["select"], cursor="assist", car_number=number))
     row = texts_in(canvas, "row_car")
     assert [text for text in row if text in ("<", ">")] == marks and row[0] == "CAR" and "TSUBAME" in row and row[-1] == f"{number}/4"
+
+
+def test_screens_select_fits_every_car_of_the_test_pack():
+    # 見本データでなく、実物の試験用データ（testpacks/extreme）を重ねた画面の状態から、全部の車の、選択の画面を組み立てる。いちばん長い車名（14字）が、
+    # 右の印にも、台数の字にも重ならず、囲みに収まる（巡回は、見本データで描くので、試験用データを重ねても、何も変わらない）。
+    flow = Flow(input_reference.load_data("extreme"), Settings(), storage.NOTICES[0], None)
+    flow.step(InputFrame(held=frozenset({"confirm"}), pressed=frozenset({"confirm"})))
+    names = []
+    while True:
+        (screen, view), = flow.view()
+        assert screen == "select" and find_violations(screen_canvas(screen, view)) == [], view.car_name
+        names.append(view.car_name)
+        if view.car_number == view.car_count:
+            break
+        flow.step(InputFrame(held=frozenset({"right"}), pressed=frozenset({"right"})))
+    assert len(names) == view.car_count == 5 and "KAZANE RS TEST" in names and max(map(len, names)) == 14
 
 
 @pytest.mark.parametrize("change, row, want", [

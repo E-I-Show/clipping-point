@@ -57,8 +57,8 @@ paths:
 ## テストと道具
 
 - `tests/test_controls.py`：式が決めた量を出すこと。`tests/test_control_scenes.py`：合格の線（段1の設計の6.6の17場面。1、2、10は必ず満たす。17は、番号で決まる無作為の操作300組。1〜3、13、14、16は、MT でも）。線を緩めず、値を直す。`tests/test_options.py`：走らせ方と配線。
-- 道具 run の確かめ `sim_ids`：世界が使った値が、渡した値と同じ。アプリの既定で走るのは、手順 `run-default` だけ。
-- 壊す件は `test_control`、`test_options_`、`run_given_`、`run_pack_given_`、`run_default_`、`check_data_assist`。
+- 道具 run の確かめ `sim_ids`：世界が使った値が、渡した値と同じ。アプリの既定で走る手順は `run-default` と `run-flow-menu`。
+- 壊す件は `test_control`、`test_options_`、`run_given_`、`run_pack_given_`、`run_default_`、`check_data_`。
 
 ## 落とし穴
 

@@ -1,14 +1,19 @@
 """ブラウザ版の煙テスト。出荷するHTMLそのものを、ヘッドレスのChromiumで開く。
 
-  python3 tools/web_smoke.py [--only shipped|probe|script|gamepad|storage_blocked|drive] [--ticks N] [--timeout 秒]
+  python3 tools/web_smoke.py [--only shipped|probe|script|gamepad|storage_blocked|drive|play] [--ticks N] [--timeout 秒]
 
 開くのは、この道具が tools/export.py を回して作らせた dist/clipping_point.html そのもの（同じバイト列）。
 煙テスト用に作り直したHTMLは開かない。ランタイムへの要求は、ランタイムの写し（.cache/pyxel_web/mirror/）へ差し替える。
-筋書きは6本。順に、1本ずつ回す。どの筋書きでも、直読みの警告（cp_app/input_web.py の WARN_MARK の付いたコンソールの行）が0件であることを見る。
+筋書きは7本。回す順（run_scenarios()）：
+  1. 処理時間と回数の線を見る2本（TIMED。probe と drive）を、ほかと重ねずに、1本ずつ
+  2. 線を見ない5本を、同時に2本ずつ（budgets の web_side_by_side）
+  3. 毎秒の回数だけが、環境の抜けで外れた筋書きの、測り直し（ほかの筋書きを全部済ませてから、1本ずつ。環境の抜けは、同じ1分ほどの間に固まるので、
+     間を空ける）
+最後の1行の並びは、回した順によらず、SCENARIOS の順。どの筋書きでも、直読みの警告（cp_app/input_web.py の WARN_MARK の付いたコンソールの行）が0件であることを見る。
   shipped  何も渡さずに開く。見るもの：Pythonの例外が無い、エラー表示が無い、読み込みの失敗が無い、
            ランタイムの写しの外への要求が無い、開始のクリックの後の決めた秒数で、タイトルが出ている（背景と違う画素の数が、道具が、デスクトップ版の
            巡回の口で描いたタイトルの絵（見本データの、ふつうの値。知らせは無い）の画素の数の、拡大の分（9倍）と同じ。ほかの画面、知らせの出たタイトル、
-           3Dの絵では、数が違う）。ふつうの起動の、走行の3Dの絵は、ここでは見ない。
+           3Dの絵では、数が違う）。ふつうの起動の、走行の3Dの絵は、play で見る。
            保存：終わりの localStorage を、ブラウザの実行役に読ませ、このアプリの鍵（頭が clippingpoint/）が1つも無いことを見る。
            ふつうの起動は、何も操作しなければ、localStorage に何も残さない（試し書きの鍵は消えている。保存の往復は、
            検証の口のときだけ回す。設定は、読むだけで書かない）。読めていなければ、何も見ずに通さない。
@@ -34,8 +39,8 @@
            台本は、10個のボタンの全部を押すので、途中で視点がバンパーになり、ポーズが開き、コース中央へ戻して、走行へ戻る。終わりの画面、世界を
            進めなかった更新の数、世界のtick、戻した回数、視点を、道具の側に書いた数（SCRIPT_END）でも見る（ポーズが、世界を止めること）。
            3Dの絵は、見ない。
-           同じ値を渡して、もう1度開き、2回の世界の要約が、完全に同じことも見る（確かめの名は sim_repeat。同じ環境の中では、
-           同じ入力から、同じ結果が出る。世界が、実時間や標準の乱数を読むと、ここで落ちる）。
+           デスクトップ版は、同じ台本で2度回し、2回の世界の要約が、完全に同じことも見る（確かめの名は sim_repeat。同じ環境の中では、
+           同じ入力から、同じ結果が出る。世界が、実時間や標準の乱数を読むと、ここで落ちる。段1 区切り6までは、ブラウザ版を2度開いていた）。
   gamepad  偽のコントローラー（tools/web/fake_gamepad.js）を差し込んで開く。台本は渡さない。予定と、判定に使う値は PAD_STAGES。
            見るもの：ブラウザ版であること、回したtick、入力の出どころが入力アダプタで、入力アダプタと直読みを呼んだ回数が回したtickと同じ、
            偽のコントローラーが予定の区間を境目のtickで通った、入力の跡が打ち切られていない、
@@ -51,20 +56,29 @@
            走行の下限（切った長さ用。DRIVE_FLOORS）、アプリの間引きの判断、更新と実描画の毎秒の回数、更新1回と実描画1回の時間（95%点）、
            3Dの絵の確かめ9つと scene_ids（車が、T2の入口まで走った所。向きは約−1.36 rad、z は約−144 m。向きの符号の誤りと、反転の付け忘れを拾う）。
            画面の絵は out/web_smoke/drive.png（目で見る）。
+  play     何も渡さずに開き、実物のキーで、タイトル → 選択（車を2つ右）→ 走行と進め、アクセルを数秒踏む（手の並びは PLAY_STEPS）。ふつうの起動
+           （検証の口が無い）で、キーから走行まで進む、ただ1つの筋書き。見るもの：shipped と同じ、エラーと要求、アプリが始まっていること。
+           途中で撮る4枚（タイトル、選択、踏む前の走行、踏んだ後の走行）が、全部撮れている。踏んだ後の絵の、色の数が下限以上（3Dの絵が載っている）。
+           踏む前と後の2枚の、画面の左の帯（PLAY_REGIONS の side。3Dの絵だけが写り、ポーズの囲みが掛からない所）の違う画素が、下限以上
+           （車が進んでいる）。空の帯（sky。走っても変わらず、ポーズの囲みが掛かる所）の違う画素が、上限以下（ポーズが、重なったまま終わっていない）。
+           絵は out/web_smoke/play_title.png、play_select.png、play_start.png、play_race.png（目で見る）。保存は、見ない。
 script、gamepad、storage_blocked は、処理時間と回数の線を見ない（見るのは probe と drive）。慣らしは0。
 開始の指定（車、コース、走らせ方）：probe、script、gamepad、drive は、window.CP_PROBE の start で渡し、世界が実際に使った値（結果の start）が、
 渡した値と同じことを見る（確かめの名は sim_ids）。storage_blocked は、渡さずに開くので、世界が無く、見ない（アプリの既定を照らすのは、デスクトップ版の
-手順 run-default。既定を作るのは、どちらの版でも、同じ cp_core の関数）。shipped は、検証の口が無いので、見ない。
+手順 run-default。既定を作るのは、どちらの版でも、同じ cp_core の関数）。shipped と play は、検証の口が無いので、見ない。
 毎秒の回数の判定（probe と drive。中身は tools/frame_rate.py）：
   コンテナのブラウザは、画面の更新を抜かすことがあり（環境の抜け）、その分だけ、実描画の回数が減る。アプリが draw() の呼び出しごとに残した
   値（結果の perf の cycles）から、アプリの間引きの判断が決まりと1回も違わないこと（gate_mismatch）、間引きへ渡した時刻が正しいこと
   （gate_clock）を見て、抜けを、環境の抜けと、アプリの抜けに分ける。
   毎秒の回数の線（更新59回、実描画29回）だけが外れ、判断の食い違いが無く、アプリの抜けが少なく、環境の抜けがあるときだけ、測り直す
-  （1回目を合わせて web_rate_attempts_max 回まで。結果のファイルは <筋書き>_2.json など）。1回でも線を満たせば合格。
+  （1回目を合わせて web_rate_attempts_max 回まで。すぐには続けず、線を見ない筋書きを済ませてから。結果のファイルは <筋書き>_2.json など）。
+  1回でも線を満たせば合格。
   上限まで測っても届かなければ、2（reason=slow_environment）。ほかの確かめが1つでも外れたら、その場で1。
 定義データの読み込みの時間（確かめの名は load.data_ms。結果の scene_stats の data_ms）：
-  結果を出すページの全部（shipped のほか。script は2度）の値を控え、最後に、いちばん小さい値が、budgets の web_data_ms_max 以内であることを見る。
-  起動ごとに1度だけの値で、環境の揺れは、遅くなる向きにしか効かないため。最後の1行の data_ms_min= が最小、data_ms_all= が、開いた順の全部。
+  結果を出すページの全部（shipped と play のほか）の値を控え、最後に、いちばん小さい値が、budgets の web_data_ms_max 以内であることを見る。
+  起動ごとに1度だけの値で、環境の揺れも、同時に開くことも、遅くなる向きにしか効かないため。どのページも線を超えていたら、ほかと重ねずに、
+  短いページを開いて、測り足す（web_load_extra_pages 回まで。add_quiet_loads()）。最後の1行の data_ms_min= が最小、data_ms_all= が、
+  結果が読めた順の全部。
 毎秒の回数の、最後の1行：
   最後の1行の probe_attempts= と drive_attempts= は、測った回数。gate_mismatch=、env_skips=、app_skips=、rates=（更新:実描画の毎秒の回数）は、
   probe の、回ごとの値（回どうしは「/」で並べる）。drive の値は、頭に drive_ が付く。
@@ -103,6 +117,7 @@ import json
 import re
 import shutil
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 
 import data_reference
@@ -130,7 +145,8 @@ HTML = DIST / f"{APP.name}.html"
 WEBRUN = TOOLS / "web" / "webrun.js"
 FAKE_PAD_JS = TOOLS / "web" / "fake_gamepad.js"
 BLOCK_STORAGE_JS = TOOLS / "web" / "block_storage.js"  # localStorage に触れると例外になるようにする、差し込むスクリプト
-SCENARIOS = ("shipped", "probe", "script", "gamepad", "storage_blocked", "drive")
+SCENARIOS = ("shipped", "probe", "script", "gamepad", "storage_blocked", "drive", "play")
+TIMED = ("probe", "drive")  # 処理時間と回数の線を見る筋書き。先に、ほかと重ねずに、1本ずつ回す
 # 走行の場面の筋書き（drive）。アプリが走るコースの、指紋の筋書き（tools/fingerprint.py）の台本を、頭の DRIVE_TICKS で切って回す（全部を回すと
 # 35秒かかる）。切った長さ用の、走行の下限を、別に持つ。走る距離が違うので、指紋の筋書きの下限は、そのままでは掛からない。
 DRIVE_SCENARIO = "akane_2400"
@@ -143,7 +159,7 @@ DRIVE_SCRIPT_FILE = "drive_script.json"  # その筋書きの台本を、デス�
 # 保存の往復が残す値の、localStorage での鍵（clippingpoint/selfcheck.settings）と、ふつうの保存の鍵の頭（clippingpoint/main.）。
 SELFCHECK_STORAGE_KEY = f"{storage_web.PREFIX}{profile.SELFCHECK_NAMESPACE}{storage.NAMESPACE_SEPARATOR}{profile.SETTINGS_KEY}"
 MAIN_STORAGE_PREFIX = f"{storage_web.PREFIX}{storage.DEFAULT_NAMESPACE}{storage.NAMESPACE_SEPARATOR}"
-# 開始の指定（車、コース、走らせ方）。検証の口を通す筋書きは、これを渡して開く（drive は、指紋の筋書きの値）。渡さないのは、shipped と storage_blocked。
+# 開始の指定（車、コース、走らせ方）。検証の口を通す筋書きは、これを渡して開く（drive は、指紋の筋書きの値）。渡さないのは、shipped、play、storage_blocked。
 START = input_reference.tool_start()
 # 筋書き script の終わりの値。参照も同じ Flow で作るので、数でも持つ（1つずつ動かして確かめた：tick 48 で視点がバンパーになり、56 でポーズが開き、73 で
 # RETURN TO TRACK を選んで、走行へ戻る。進めなかった更新は、56〜73 の18回）。台本（tools/input_script_smoke.json）を変えたら、数え直す。
@@ -151,6 +167,25 @@ SCRIPT_END = {"screen": "race", "held_ticks": 18, "recoveries": 1, "view": camer
 CANVAS_SCALE = 3  # ブラウザの実行役が開くページの、画面の拡大（960×720。整数倍）。画素の数は、その2乗になる
 # タイトルの画素の数の、デスクトップ版の絵の9倍との、許す差。実測は、0（97,380画素。段1 区切り7）。拡大は整数倍で、色も混ざらないので、0のまま置く。
 TITLE_INK_TOLERANCE = 0
+# 筋書き play の、手の並び（形は tools/web/webrun.js の --steps）。at は、開始のクリックからの時間（ms）。shot は、撮る絵の名（下の PLAY_SHOTS の順）。
+# タイトルを待つ3.5秒と、キーを90 ms押して、次の手まで200 ms以上空ける形は、段1 区切り7の実測（配布物を、キーだけで、リザルトまで進めた）で、
+# 取りこぼしが無かった値。踏む時間は2.5秒（z は、アクセルのキー。決定にも重なるが、走行では、決定は使わない）。
+PLAY_STEPS = (
+    {"at": 3500, "shot": "play_title"},
+    {"at": 3550, "key": "Enter", "hold": 90},  # 選択へ
+    {"at": 3950, "key": "ArrowRight", "hold": 90},  # 2台目
+    {"at": 4250, "key": "ArrowRight", "hold": 90},  # 3台目（シロガネ）
+    {"at": 4600, "shot": "play_select"},
+    {"at": 4650, "key": "Enter", "hold": 90},  # 走行へ
+    {"at": 5400, "shot": "play_start"},
+    {"at": 5450, "key": "z", "hold": 2500},
+    {"at": 8000, "shot": "play_race"},
+)
+PLAY_SHOTS = tuple(step["shot"] for step in PLAY_STEPS if "shot" in step)
+# play の、踏む前と後の絵を比べる範囲。[x, y, 幅, 高さ]（画面の画素。ブラウザの実行役へは、拡大の分を掛けて渡す）。
+# どちらも、debug の数字と、走行の1行が無い所（y が44〜170）。ポーズの囲みは x が96〜224、y が52〜156。
+PLAY_REGIONS = {"side": (0, 44, 96, 126), "sky": (100, 53, 120, 19)}
+LOAD_TICKS = 10  # 読み込みの時間だけを測り足すページで、回すtick数（読み込みは、起動のときに済んでいる）
 MIN_MEASURED_TICKS = 60  # 慣らしの後に測るtick数の下限。これより短いと、毎秒の回数が1回の揺れで線を外れる
 PAD_PLAN_NAME = "CP_FAKE_PAD_PLAN"  # 偽のコントローラーの予定を置く、window の値の名前（fake_gamepad.js と同じ）
 PAD_LOG = re.compile(r"CP_FAKE_PAD stage=(\d+) tick=(\d+)")  # 偽のコントローラーが、予定の区間へ入るたびにコンソールへ出す行
@@ -255,6 +290,26 @@ def judge_shipped(page: dict, html_sha256: str, title_ink: int) -> list:
             f"タイトルが出ていない（背景と違う画素が {ink}。{want} のはず。デスクトップ版のタイトルの絵の {title_ink} の {CANVAS_SCALE ** 2} 倍）",
         ),
         nothing_stored_check(page),
+    ]
+
+
+def judge_play(page: dict, html_sha256: str, budgets: dict) -> list:
+    """何も渡さずに開き、キーで走行まで進んで、アクセルを踏む筋書きの確かめ。数えるのは、ブラウザの実行役（結果の shots。tools/web/webrun.js の頭の注）。
+
+    絵が全部は撮れていなければ、残りの3つも、合格にしない。
+    """
+    shots = [shot for shot in page.get("shots") or [] if isinstance(shot, dict)]
+    names, last = tuple(shot.get("name") for shot in shots), shots[-1] if shots else {}
+    whole = names == PLAY_SHOTS
+    colors, changed = last.get("colors"), last.get("changed") if isinstance(last.get("changed"), dict) else {}
+    side, sky = changed.get("side"), changed.get("sky")
+    colors_min, side_min, sky_max = budgets["web_play_colors_min"], budgets["web_play_moved_min_px"], budgets["web_play_sky_max_px"]
+    return page_checks(page, html_sha256) + [
+        ("started", page.get("clickedAt") is not None and (page.get("state") or {}).get("initialized") is True, "アプリが始まっていない"),
+        ("shots", whole, f"途中の絵が、全部は撮れていない（{names}。{PLAY_SHOTS} のはず）"),
+        ("colors", whole and type(colors) is int and colors >= colors_min, f"走行の絵の色が {colors} 色（{colors_min} 以上のはず）。3Dの絵が載っていないか、走行の画面まで進んでいない"),
+        ("moved", whole and type(side) is int and side >= side_min, f"アクセルを踏む前と後で、左の帯の違う画素が {side}（{side_min} 以上のはず）。車が進んでいない"),
+        ("no_overlay", whole and type(sky) is int and sky <= sky_max, f"アクセルを踏む前と後で、空の帯の違う画素が {sky}（{sky_max} 以下のはず）。ポーズが重なっているか、別の画面が出ている"),
     ]
 
 
@@ -422,6 +477,24 @@ def load_time_check(loads: dict, budgets: dict) -> tuple:
     return "data_ms", ok, f"定義データの読み込みが、いちばん速いページでも遅いか、測れていないページがある（{loads} ms。最小が {data_max} ms以内のはず）"
 
 
+def add_quiet_loads(args, budgets: dict, html_sha256: str, context: dict) -> None:
+    """控えた読み込みの時間が、どれも線を超えていたら、ほかと重ねずに、短いページを開いて、測り足す（budgets の web_load_extra_pages まで。線の内になれば、止める）。
+
+    見たいのは、データと検査の重さ。環境の揺れも、同時に開くことも、遅くなる向きにしか効かないので、静かに開いた1回が線の内なら、重くなっていない。
+    本当に重くなっていれば、何度開いても、線を超える。測れていないページがあるときは、足さない（そのまま、不合格）。
+    """
+    data_max = budgets["web_data_ms_max"]
+    for number in range(1, budgets["web_load_extra_pages"] + 1):
+        loads = context.get("loads", {})
+        if not loads or not all(is_number(value) for value in loads.values()) or min(loads.values()) <= data_max:
+            return
+        print(f"  web_smoke: [load] 読み込みの時間が、どのページも {data_max} ms を超えた（{loads}）。ほかと重ねずに、もう1度開いて測る")
+        _, result, _, _ = open_with_probe(f"load_{number}", args.timeout, probe_script({"ticks": LOAD_TICKS}), html_sha256)
+        if result is None:
+            return
+        note_load(context, f"load_{number}", result)
+
+
 def judge_drive(
     page: dict, html_sha256: str, result: dict, desktop_sim, script, scenario, warmup_ticks: int, budgets: dict, periods=None,
     want_palette=None, palette_why: str = "",
@@ -552,13 +625,13 @@ def first_difference(rows: list, want_rows: list):
 
 
 def repeat_check(sim, again_sim) -> tuple:
-    """同じ値を渡して、もう1度開いたときの、世界の要約が、1回目と完全に同じことの確かめ（同じ環境の中では、同じ入力から、同じ結果）。"""
+    """デスクトップ版を、同じ台本で、もう1度回したときの、世界の要約が、1回目と完全に同じことの確かめ（同じ環境の中では、同じ入力から、同じ結果）。"""
     same = isinstance(sim, dict) and isinstance(again_sim, dict) and sim == again_sim
     names = sorted(set(sim) | set(again_sim)) if isinstance(sim, dict) and isinstance(again_sim, dict) else []
     differing = [name for name in names if sim.get(name) != again_sim.get(name)]
     return (
         "sim_repeat", same,
-        f"同じ台本を、もう1度回した世界の要約が、1回目と違う（違う項目 {differing}。1回目 {sim}、2回目 {again_sim}）。"
+        f"デスクトップ版で、同じ台本を、もう1度回した世界の要約が、1回目と違う（違う項目 {differing}。1回目 {sim}、2回目 {again_sim}）。"
         "世界が、入力のほか（実時間、標準の乱数、集合を回した順）を読んでいる",
     )
 
@@ -580,7 +653,7 @@ def script_end_checks(result: dict, ticks: int) -> list:
 def judge_script(page: dict, html_sha256: str, result: dict, desktop_sim, script, ticks: int, tolerance: int, again_sim, periods=None) -> list:
     """台本を渡して開く筋書きの確かめ。script は検査済みの台本。desktop_sim は、同じ台本を渡したデスクトップ版の世界の要約。
 
-    tolerance は、許容差つきの項目の、量子化の刻みで数えた差の上限。again_sim は、同じ値を渡して、もう1度開いたときの、世界の要約。
+    tolerance は、許容差つきの項目の、量子化の刻みで数えた差の上限。again_sim は、デスクトップ版を、同じ台本で、もう1度回したときの、世界の要約。
     periods は、折り返して比べる項目の、1周の長さ（無ければ、道具の既定の世界から引く）。
     参照は、画面の状態（アプリと同じ Flow）を通して作る（台本が、途中でポーズを開き、コース中央へ戻すため）。
     """
@@ -595,7 +668,7 @@ def judge_script(page: dict, html_sha256: str, result: dict, desktop_sim, script
         *script_end_checks(result, ticks),
         summary_check("sim", sim, desktop_sim, tolerance, periods, "デスクトップ版"),
         summary_check("sim_reference", sim, want_sim, tolerance, periods, "参照"),
-        repeat_check(sim, again_sim),
+        repeat_check(desktop_sim, again_sim),
         ("trace_complete", rows is not None, f"入力の跡が使えない（{why}）"),
         ("trace", rows is not None and bad_tick is None, f"入力の跡が台本と違う：{detail or '入力の跡が使えない'}"),
     ]
@@ -801,25 +874,52 @@ def scenario_shipped(args, budgets: dict, html_sha256: str, context: dict) -> tu
     return judge_shipped(page, html_sha256, title_ink), facts, ""
 
 
-def measure(name: str, budgets: dict, open_once, prefix: str = "") -> tuple:
-    """処理時間と回数の線を見る筋書きを開く。毎秒の回数だけが、環境の抜けで外れたら、上限（budgets の web_rate_attempts_max）まで測り直す。
+def play_words() -> list:
+    """ブラウザの実行役へ渡す、筋書き play の引数（手の並び、絵の置き場、比べる範囲。範囲には、画面の拡大の分を掛ける）。"""
+    regions = {name: [CANVAS_SCALE * value for value in box] for name, box in PLAY_REGIONS.items()}
+    return ["--steps", json.dumps(PLAY_STEPS), "--shot-dir", WORK, "--regions", json.dumps(regions)]
 
-    open_once は、ページの名（結果のファイルの名になる。2回目からは <名>_2、<名>_3）を受けて1度開き、(確かめ, 結果, 値の並び, 回り切れない理由)
-    を返す関数。1回でも、全部の確かめが合えば合格。測り直してよい条件（tools/frame_rate.py の頭の注）に当たらない外れ方なら、その場で、
-    その回の確かめを返す（問題あり）。上限まで測っても届かなければ、回り切れない（slow_environment）。
-    返すのは、筋書きの関数と同じ (確かめ, 最後の1行に出す値, 回り切れない理由)。値の頭に、測った回数と、全部の回の値を足す。
+
+def scenario_play(args, budgets: dict, html_sha256: str, context: dict) -> tuple:
+    """何も渡さずに開き、実物のキーで、タイトルから走行まで進めて、アクセルを踏む。"""
+    page = open_page("play", args.timeout, play_words())
+    if page is None:
+        return None, [], "no_runner_result"
+    shots = [shot for shot in page.get("shots") or [] if isinstance(shot, dict)]
+    last = shots[-1] if shots else {}
+    changed = last.get("changed") if isinstance(last.get("changed"), dict) else {}
+    facts = [f"play_colors={last.get('colors')}", f"play_moved={changed.get('side')}", f"play_sky={changed.get('sky')}"]
+    return judge_play(page, html_sha256, budgets), facts, ""
+
+
+class Measurement:
+    """処理時間と回数の線を見る筋書き1本の、測り直しの控え。毎秒の回数だけが、環境の抜けで外れたら、上限（budgets の web_rate_attempts_max）まで測る。
+
+    続けては測らない：1度測るごとに、呼んだ側へ戻る（間に、ほかの筋書きを回すため。run_scenarios()）。
     """
-    limit, tries = budgets[frame_rate.BUDGET_ATTEMPTS], []
-    while True:
+
+    def __init__(self, name: str, budgets: dict, open_once, prefix: str = "") -> None:
+        """open_once は、ページの名（結果のファイルの名になる。2回目からは <名>_2、<名>_3）を受けて1度開き、(確かめ, 結果, 値の並び, 回り切れない理由)
+        を返す関数。prefix は、最後の1行に出す値の名の頭。"""
+        self.name, self.budgets, self.open_once, self.prefix = name, budgets, open_once, prefix
+        self.tries = []  # 測った回の (結果, 読み)
+
+    def measure(self):
+        """1度開いて、確かめる。決まったら、筋書きの関数と同じ (確かめ, 最後の1行に出す値, 回り切れない理由)。もう1度測るなら、自分を返す。
+
+        1回でも、全部の確かめが合えば合格。測り直してよい条件（tools/frame_rate.py の頭の注）に当たらない外れ方なら、その場で、その回の確かめを返す
+        （問題あり）。上限まで測っても届かなければ、回り切れない（slow_environment）。値の頭に、測った回数と、全部の回の値を足す。
+        """
+        name, limit, tries = self.name, self.budgets[frame_rate.BUDGET_ATTEMPTS], self.tries
         attempt = len(tries) + 1
-        checks, result, facts, reason = open_once(name if attempt == 1 else f"{name}_{attempt}")
+        checks, result, facts, reason = self.open_once(name if attempt == 1 else f"{name}_{attempt}")
         if checks is None or result is None:
-            return checks, [frame_rate.attempt_words(name, tries, prefix)] if tries else [], reason
+            return checks, [frame_rate.attempt_words(name, tries, self.prefix)] if tries else [], reason
         reading = frame_rate.read(result)
         tries.append((result, reading))
-        facts = [frame_rate.attempt_words(name, tries, prefix), *facts]
+        facts = [frame_rate.attempt_words(name, tries, self.prefix), *facts]
         failed = [check for check, ok, _ in checks if not ok]
-        why_not = frame_rate.why_not_again(failed, result, reading, budgets)
+        why_not = frame_rate.why_not_again(failed, result, reading, self.budgets)
         if why_not:
             if failed and set(failed) <= set(TIMING_CHECKS):
                 print(f"  web_smoke: [{name}] 外れたのは処理時間と回数の線だけ。測り直してよい条件に当たらないので、失敗とする（{why_not}）。")
@@ -830,15 +930,33 @@ def measure(name: str, budgets: dict, open_once, prefix: str = "") -> tuple:
         if attempt >= limit:
             print(f"  web_smoke: [{name}] {limit} 回測っても、環境の抜けで、毎秒の回数の線に届かない。機械が空いているときに、もう1度回す。")
             return None, facts, SLOW_ENVIRONMENT
-        print(f"  web_smoke: [{name}] 測り直す（{attempt + 1} 回目。{limit} 回まで）")
+        print(f"  web_smoke: [{name}] 後で測り直す（{attempt + 1} 回目。{limit} 回まで）")
+        return self
 
 
-def scenario_probe(args, budgets: dict, html_sha256: str, context: dict) -> tuple:
-    """回すtick数を渡して開く。処理時間と回数の線を見る。環境の抜けで、毎秒の回数だけが外れたら、測り直す（measure()）。"""
+def run_scenarios(names: list, run_one, side_by_side: int) -> dict:
+    """筋書きを全部回す。返すのは {名: (確かめ, 最後の1行に出す値, 回り切れない理由)}（並びは names の順）。
+
+    run_one は、名を受けて、その組を返す関数。線を見る筋書き（TIMED）は、まだ決まらない Measurement を返してよい。
+    順は、線を見る筋書きを1本ずつ → 残りを、同時に side_by_side 本ずつ → まだ決まらない筋書きの測り直しを、1回ずつ、決まるまで。
+    """
+    done = {name: run_one(name) for name in names if name in TIMED}
+    others = [name for name in names if name not in TIMED]
+    if others:
+        with ThreadPoolExecutor(max_workers=side_by_side) as pool:
+            done.update(zip(others, pool.map(run_one, others)))
+    while waiting := [name for name in names if isinstance(done[name], Measurement)]:
+        for name in waiting:
+            done[name] = done[name].measure()
+    return {name: done[name] for name in names}
+
+
+def scenario_probe(args, budgets: dict, html_sha256: str, context: dict):
+    """回すtick数を渡して開く。処理時間と回数の線を見る。環境の抜けで、毎秒の回数だけが外れたら、測り直しの控えを返す（Measurement）。"""
     desktop_sim = desktop_reference("probe", args.ticks)
     if desktop_sim is None:
         return None, [], "no_desktop_reference"
-    return measure("probe", budgets, lambda page_name: open_probe(page_name, args, budgets, html_sha256, context, desktop_sim))
+    return Measurement("probe", budgets, lambda page_name: open_probe(page_name, args, budgets, html_sha256, context, desktop_sim)).measure()
 
 
 def open_probe(page_name: str, args, budgets: dict, html_sha256: str, context: dict, desktop_sim: dict) -> tuple:
@@ -878,21 +996,17 @@ def open_probe(page_name: str, args, budgets: dict, html_sha256: str, context: d
 def scenario_script(args, budgets: dict, html_sha256: str, context: dict) -> tuple:
     """台本を渡して開く。台本は、main() が先に読んで検査したもの。"""
     ticks, script_value, script = budgets["web_script_ticks"], context["script_value"], context["script"]
-    desktop_sim = desktop_reference("script", ticks, input_reference.SMOKE_SCRIPT)
-    if desktop_sim is None:
+    # デスクトップ版を、同じ台本で2度回す。2回の世界の要約が、完全に同じことを見る（設計の「同じ台本を2回回して一致」）。
+    desktop_sim, again_sim = (desktop_reference(name, ticks, input_reference.SMOKE_SCRIPT) for name in ("script", "script_again"))
+    if desktop_sim is None or again_sim is None:
         return None, [], "no_desktop_reference"
     init_script = probe_script({"ticks": ticks, "script": script_value, "trace_max": budgets["web_input_trace_max"], "start": START.as_value()})
     page, result, checks, reason = open_with_probe("script", args.timeout, init_script, html_sha256)
     if result is None:
         return checks, [], reason
     note_load(context, "script", result)
-    # 同じ値を渡して、もう1度開く。2回の世界の要約が、完全に同じことを見る（設計の「同じ台本を2回回して一致」）。
-    _, again, again_checks, again_reason = open_with_probe("script_again", args.timeout, init_script, html_sha256)
-    if again is None:
-        return again_checks, [], again_reason
-    note_load(context, "script_again", again)
     # 世界の要約に、比べ方の表に無い項目があれば、見ずに通さない（回り切れない）。
-    strange = summary_fields_without_rule(result.get("sim"), again.get("sim"), desktop_sim)
+    strange = summary_fields_without_rule(result.get("sim"), desktop_sim, again_sim)
     if strange:
         print(f"  web_smoke: [script] 世界の要約に、比べ方の表（cp_core/sim.py の SUMMARY_FIELDS）に無い項目がある：{strange}")
         return None, [], "summary_field_without_rule"
@@ -904,7 +1018,7 @@ def scenario_script(args, budgets: dict, html_sha256: str, context: dict) -> tup
         f" script_changes={len(changes) if isinstance(changes, list) else None}"
         f" script_gap={input_reference.summary_gap(result.get('sim'), desktop_sim, periods)}"
     )
-    checks = judge_script(page, html_sha256, result, desktop_sim, script, ticks, budgets["web_summary_tolerance"], again.get("sim"), periods)
+    checks = judge_script(page, html_sha256, result, desktop_sim, script, ticks, budgets["web_summary_tolerance"], again_sim, periods)
     return checks, [fact], ""
 
 
@@ -951,16 +1065,16 @@ def drive_scenario():
     return dataclasses.replace(whole, recipe=dataclasses.replace(whole.recipe, ticks=DRIVE_TICKS), floors=DRIVE_FLOORS)
 
 
-def scenario_drive(args, budgets: dict, html_sha256: str, context: dict) -> tuple:
+def scenario_drive(args, budgets: dict, html_sha256: str, context: dict):
     """走行の場面。運転役の台本を渡して開き、処理時間と回数の線と、3Dの絵を見る。台本と筋書きは、main() が先に作って検査したもの。
-    環境の抜けで、毎秒の回数だけが外れたら、測り直す（measure()）。"""
+    環境の抜けで、毎秒の回数だけが外れたら、測り直しの控えを返す（Measurement）。"""
     scenario = context["drive_scenario"]
     script_path = WORK / DRIVE_SCRIPT_FILE  # デスクトップ版へは、ファイルで渡す（置き場は、main() が作り直してある）
     script_path.write_text(json.dumps(context["drive_script_value"]), encoding="utf-8")
     desktop = desktop_result("drive", scenario.ticks, script_path, scenario.start)
     if desktop is None:
         return None, [], "no_desktop_reference"
-    return measure("drive", budgets, lambda page_name: open_drive(page_name, args, budgets, html_sha256, context, desktop), prefix="drive_")
+    return Measurement("drive", budgets, lambda page_name: open_drive(page_name, args, budgets, html_sha256, context, desktop), "drive_").measure()
 
 
 def open_drive(page_name: str, args, budgets: dict, html_sha256: str, context: dict, desktop: dict) -> tuple:
@@ -998,7 +1112,7 @@ def open_drive(page_name: str, args, budgets: dict, html_sha256: str, context: d
 
 RUNNERS = {
     "shipped": scenario_shipped, "probe": scenario_probe, "script": scenario_script, "gamepad": scenario_gamepad,
-    "storage_blocked": scenario_storage_blocked, "drive": scenario_drive,
+    "storage_blocked": scenario_storage_blocked, "drive": scenario_drive, "play": scenario_play,
 }
 
 
@@ -1105,8 +1219,9 @@ def main() -> int:
 
     states, failed, incomplete, facts = {}, [], [], []
     checks_total = problems_total = 0
-    for name in names:
-        checks, scenario_facts, reason = RUNNERS[name](args, budgets, html_sha256, context)
+    outcomes = run_scenarios(names, lambda name: RUNNERS[name](args, budgets, html_sha256, context), budgets["web_side_by_side"])
+    add_quiet_loads(args, budgets, html_sha256, context)
+    for name, (checks, scenario_facts, reason) in outcomes.items():
         facts += scenario_facts
         if checks is None:
             states[name] = INCOMPLETE
@@ -1119,9 +1234,9 @@ def main() -> int:
         problems_total += len(bad)
         failed += [f"{name}.{check}" for check, _ in bad]
         states[name] = FAIL if bad else OK
-    # 定義データの読み込みの時間。結果を出すページの全部の、最小で見る。shipped のほかの筋書きが1つでも回り切ったのに、控えが無ければ、不合格。
+    # 定義データの読み込みの時間。結果を出すページの全部の、最小で見る。検証の口を通す筋書きが1つでも回り切ったのに、控えが無ければ、不合格。
     loads = context.get("loads", {})
-    if loads or any(state != INCOMPLETE for name, state in states.items() if name != "shipped"):
+    if loads or any(state != INCOMPLETE for name, state in states.items() if name not in ("shipped", "play")):
         check, ok, message = load_time_check(loads, budgets)
         checks_total += 1
         facts.append(f"{check}_min={min(filter(is_number, loads.values()), default=None)} {check}_all={'/'.join(str(value) for value in loads.values())}")

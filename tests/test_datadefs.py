@@ -14,6 +14,7 @@
 検査の中身は tests/test_vehicle.py、tests/test_track.py、tests/test_scenery.py、tests/test_controls.py。
 ファイルを読む所は tests/test_data_files.py、道具 check の data の節は tests/test_check_tool.py。
 """
+import dataclasses
 import functools
 import json
 import math
@@ -109,6 +110,21 @@ def edited(name: str, change, sources=None) -> dict:
 def with_text(name: str, text, sources=None) -> dict:
     """定義データのファイル1つを、文のまま置き換えたもの（足すこともできる）。"""
     return {**(sources_around(name) if sources is None else sources), name: text}
+
+
+@functools.lru_cache(maxsize=64)
+def answer_of_check(table: str, text: str) -> tuple:
+    """実物の表の定義の、項目をまたぐ検査の答え。text は、項目のJSONの文。同じ文なら、1度だけ計算する（検査は、項目だけから決まる関数）。"""
+    return tuple(TABLES[table].check(json.loads(text)))
+
+
+# 実物の表の定義と、同じもの。違いは、項目をまたぐ検査が、前と同じ項目の答えを、覚えておくことだけ。1つのファイルだけを壊す件を、1,000回を超えて回すテストで
+# 使う（壊していない車とコースを、毎回、始めから検査し直すと、それだけで十数秒かかる）。検査が実物につながっていることは、TABLES を直に見るテストと、
+# 壊した件そのものが見る（つながっていなければ、並ぶはずの行が出ない）。
+REMEMBERING_TABLES = {
+    name: table if table.check is None else dataclasses.replace(table, check=lambda entry, name=name: list(answer_of_check(name, json.dumps(entry))))
+    for name, table in TABLES.items()
+}
 
 
 def problems_of(sources: dict, pack=None, tables=TABLES) -> list:
@@ -860,7 +876,7 @@ BROKEN.update(GENERATED)
 @pytest.mark.parametrize("case", sorted(BROKEN))
 def test_datadefs_broken_shipped_data_is_rejected_with_the_file_and_the_place(case):
     _, _, sources, want = BROKEN[case]
-    assert problems_of(sources) == want
+    assert problems_of(sources, tables=REMEMBERING_TABLES) == want
 
 
 def test_datadefs_the_longest_name_and_the_first_data_version_pass():
@@ -1085,6 +1101,7 @@ WEIRD = [None, True, False, 0, 1, -1, 1.5, "", "x", [], [None], [[]], {}, {"id":
 
 def test_datadefs_strange_values_anywhere_never_raise_anything_but_data_error():
     # 変な値を、ファイルの頭、表の値、項目、id、ほかの鍵に置く。DataError のほかの例外（KeyError、TypeError）にならない。
+    around = sources_around(CARS)
     for value in WEIRD:
         for sources in (
             with_text(CARS, json.dumps(value)),
@@ -1135,12 +1152,12 @@ def test_datadefs_strange_values_anywhere_never_raise_anything_but_data_error():
             with_text(PALETTES, json.dumps({"palettes": [{**real_palette(), "unshaded": [value]}]})),
         ):
             try:
-                load_game_data(sources)
+                load_game_data(sources, tables=REMEMBERING_TABLES)
             except DataError as exc:
                 assert exc.problems
             # 試験用データの側に置いても、同じ。
             try:
-                load_game_data(sources_around(CARS), ("p", sources))
+                load_game_data(around, ("p", sources), REMEMBERING_TABLES)
             except DataError as exc:
                 heads = ("testpacks/p/", "cars.json", "tracks/", "assists.json", "cameras.json", "palettes.json")
                 assert exc.problems and all(line.startswith(heads) for line in exc.problems)

@@ -4,7 +4,7 @@
 //
 //   node tools/web/webrun.js --html FILE --mirror DIR --json FILE
 //                            [--init-script JS] [--until REGEX] [--watch-ms N] [--timeout-ms N] [--shot FILE]
-//                            [--local-storage PREFIX]
+//                            [--local-storage PREFIX] [--steps JSON --shot-dir DIR --regions JSON]
 //
 //   --html FILE      開くHTML。書き換えずに、そのまま file:// で開く
 //   --mirror DIR     ランタイムの写し（tools/web/fetch_runtime.py が組み立てた mirror/）
@@ -17,6 +17,14 @@
 //   --shot FILE      最後の画面（canvas）のPNGを保存する
 //   --local-storage PREFIX  終わりに、ページの localStorage の、鍵が PREFIX で始まるものを全部読んで、結果に入れる
 //                    （localStorage: {prefix, entries: {鍵: 値}, error}。読めなければ entries が null で、error に理由）
+//   --steps JSON     開始のクリックの後に、順に行うこと。並びの1つは、どちらか：
+//                      {"at": ms, "key": 名, "hold": ms}  実物のキーを、hold の間、押して離す（名は、Playwright の keyboard のもの）
+//                      {"at": ms, "shot": 名}             画面のPNGを <shot-dir>/<名>.png へ保存し、色の数と、1つ前の絵との違いを数える
+//                    at は、クリックからの時間。その時を過ぎていれば、すぐ行う（遅れた分は、詰めない）。押したままの間に、ほかの手は行えない。
+//                    結果の shots に、撮った順に入れる（{name, t, file, colors, ink, changed}。t は、実際に撮った時の、クリックからの時間。changed は、
+//                    --regions の範囲ごとの、1つ前の絵と違う画素の数 {名: 数}。1枚目は null）。エラー表示が出たら、残りは行わない
+//   --shot-dir DIR   --steps の絵の置き場
+//   --regions JSON   --steps の絵の違いを数える範囲。{名: [x, y, 幅, 高さ]}（ページの画素。画面の拡大の分を掛けた値）
 //
 // ランタイムへの要求（https://kitao.dev/…）は、ランタイムの写し（--mirror）のファイルで応える。
 // そこに無いファイルへの要求と、その外へ出る要求（ほかのホスト、ほかのファイル）は、通さずに失敗として記す。
@@ -83,7 +91,7 @@ function parseArgs(argv) {
   const names = {
     "--html": "html", "--mirror": "mirror", "--json": "json", "--init-script": "initScript",
     "--until": "until", "--watch-ms": "watchMs", "--timeout-ms": "timeoutMs", "--shot": "shot",
-    "--local-storage": "localStorage",
+    "--local-storage": "localStorage", "--steps": "steps", "--shot-dir": "shotDir", "--regions": "regions",
   };
   for (let i = 0; i < argv.length; i += 2) {
     const name = names[argv[i]];
@@ -92,6 +100,18 @@ function parseArgs(argv) {
   }
   for (const must of ["html", "mirror", "json"]) if (!opt[must]) usage(`--${must} is required`);
   if (!Number.isFinite(opt.watchMs) || !Number.isFinite(opt.timeoutMs)) usage("--watch-ms and --timeout-ms take numbers");
+  if (opt.steps) {
+    try {
+      opt.steps = JSON.parse(opt.steps);
+      opt.regions = Object.entries(JSON.parse(opt.regions || "null") || {});
+    } catch (e) {
+      usage(`--steps or --regions is not JSON: ${e.message}`);
+    }
+    const good = (step) => step && Number.isFinite(step.at) && (typeof step.shot === "string" ? step.key === undefined : typeof step.key === "string" && Number.isFinite(step.hold));
+    if (!Array.isArray(opt.steps) || !opt.steps.length || !opt.steps.every(good)) usage("--steps takes a list of {at, key, hold} or {at, shot}");
+    const area = ([, box]) => Array.isArray(box) && box.length === 4 && box.every(Number.isInteger);
+    if (!opt.shotDir || !opt.regions.length || !opt.regions.every(area)) usage("--steps needs --shot-dir and --regions {name: [x, y, width, height]}");
+  }
   return opt;
 }
 
@@ -138,6 +158,62 @@ async function countPixels(browser, png) {
   }
 }
 
+// 2枚のPNG（同じ大きさ）の、範囲ごとの、違う画素の数 {名: 数}。regions は [[名, [x, y, 幅, 高さ]], …]。
+async function countChanged(browser, before, after, regions) {
+  const context = await browser.newContext();
+  try {
+    const page = await context.newPage();
+    return await page.evaluate(async ([a, b, areas]) => {
+      const read = async (b64) => {
+        const img = new Image();
+        img.src = "data:image/png;base64," + b64;
+        await img.decode();
+        const canvas = document.createElement("canvas");
+        canvas.width = img.naturalWidth;
+        canvas.height = img.naturalHeight;
+        const g = canvas.getContext("2d");
+        g.drawImage(img, 0, 0);
+        return (box) => new Uint32Array(g.getImageData(...box).data.buffer);
+      };
+      const [first, second] = [await read(a), await read(b)];
+      return Object.fromEntries(areas.map(([name, box]) => {
+        const [left, right] = [first(box), second(box)];
+        let changed = 0;
+        for (let i = 0; i < left.length; i += 1) changed += left[i] !== right[i] ? 1 : 0;
+        return [name, changed];
+      }));
+    }, [before.toString("base64"), after.toString("base64"), regions]);
+  } finally {
+    await context.close();
+  }
+}
+
+// --steps の並びを、開始のクリックからの時間のとおりに行う。撮った絵は、数えるのを後に回す（数えている間に、次の手が遅れないように）。
+async function takeSteps(browser, page, opt, result, env) {
+  const { now, ask } = env;
+  const since = () => now() - result.clickedAt;
+  const shots = [];
+  for (const step of opt.steps) {
+    while (since() < step.at) await page.waitForTimeout(Math.min(POLL_MS, step.at - since()));
+    if (await ask(() => !!document.getElementById("pyxel-error-overlay"), false)) break;
+    if (step.shot === undefined) {
+      await within(page.keyboard.down(step.key), ASK_TIMEOUT_MS, "page.keyboard.down");
+      await page.waitForTimeout(step.hold);
+      await within(page.keyboard.up(step.key), ASK_TIMEOUT_MS, "page.keyboard.up");
+    } else {
+      shots.push({ name: step.shot, t: since(), png: await within(page.screenshot(), ASK_TIMEOUT_MS, "page.screenshot") });
+    }
+  }
+  fs.mkdirSync(path.resolve(opt.shotDir), { recursive: true });
+  for (const [index, { name, t, png }] of shots.entries()) {
+    const file = path.join(path.resolve(opt.shotDir), `${name}.png`);
+    fs.writeFileSync(file, png);
+    const { colors, ink } = await countPixels(browser, png);
+    const changed = index === 0 ? null : await countChanged(browser, shots[index - 1].png, png, opt.regions);
+    result.shots.push({ name, t, file, colors, ink, changed });
+  }
+}
+
 // ページを開いて、開始のクリックから最後の画面までを進める。ページが返らなければ Unresponsive を投げる。
 async function drive(browser, page, opt, result, env) {
   const { now, deadline, untilRe, fail, pageUrl } = env;
@@ -165,6 +241,7 @@ async function drive(browser, page, opt, result, env) {
   } else {
     await within(page.mouse.click(VIEWPORT.width / 2, VIEWPORT.height / 2), ASK_TIMEOUT_MS, "page.mouse.click");
     result.clickedAt = now();
+    if (opt.steps) await takeSteps(browser, page, opt, result, { now, ask });
     while (Date.now() < deadline) {
       const watched = now() - result.clickedAt >= opt.watchMs;
       if (watched && (untilRe === null || result.untilAt !== null)) break;
@@ -256,6 +333,7 @@ async function main() {
     untilAt: null,
     state: null,
     canvas: null,
+    shots: [],
     localStorage: null,
     elapsedMs: null,
   };

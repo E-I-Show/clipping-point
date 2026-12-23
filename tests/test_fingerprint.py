@@ -150,7 +150,12 @@ def test_fingerprint_driven_and_wall_scenarios_are_run_through_the_app_by_the_fu
         assert fingerprint.scenario_for(value, scenario.ticks, scenario.start) is scenario
     # 全体の検証の手順が、筋書きを名で渡して、アプリに通す（台本とtick数と開始の指定は、道具 run が、筋書きから引く）。1周の筋書きと、MTの手順は、ここだけで回す。
     steps = {step: words[2:] for step, words in verify.STEPS.items() if "--scenario" in words}
-    assert steps == {"run-drive": ["--scenario", "drive_900"], "run-akane": ["--scenario", "akane_2400"], "run-wall": ["--scenario", "wall_780"]}
+    assert steps == {
+        "run-drive": ["--scenario", "drive_900"], "run-akane": ["--scenario", "akane_2400"], "run-wall": ["--scenario", "wall_780"],
+        # 画面を進める筋書き（tools/flow_scenarios.py）。指紋の筋書きではない（写しに無い名）。
+        "run-flow-drive": ["--scenario", "flow_drive"], "run-flow-menu": ["--scenario", "flow_menu"],
+    }
+    assert fingerprint.scenario_named("flow_drive") is None and fingerprint.scenario_named("flow_menu") is None
 
 
 def test_fingerprint_every_scenario_runs_with_the_start_of_its_recipe():

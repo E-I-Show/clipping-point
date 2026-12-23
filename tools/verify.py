@@ -2,8 +2,8 @@
 
   python3 tools/verify.py --all [--selftest]                 全体の検証（check → test → selftest-break --plant-only → fingerprint
                                                              → screen-check → run → run --app-default → run --realtime
-                                                             → run --pack extreme → run --scenario（drive_900、akane_2400、wall_780）
-                                                             → drive → tour → export → web-smoke）
+                                                             → run --pack extreme → run --scenario（drive_900、akane_2400、wall_780、
+                                                             flow_drive、flow_menu）→ drive → tour → export → web-smoke）
   python3 tools/verify.py --touched [--base REV] [--selftest] 変更したファイルから触れた分野を引いて回す
   python3 tools/verify.py --steps 名,名                      名を挙げた手順だけを、全体の検証の順に回す（名は STEPS の鍵。知らない名は2）
   python3 tools/verify.py --list                             分野ごとの組の表を出す
@@ -49,13 +49,14 @@ STEPS = {
     "fingerprint": [PY, TOOLS / "fingerprint.py"],  # 指紋と、保存する項目の一覧を、ふるまいの写しと照らす
     "screen-check": [PY, TOOLS / "screen_check.py"],
     "run": [PY, TOOLS / "run.py"],
-    # 開始の指定を渡さずに回す。タイトルから、決定を2度押して、選択、走行へ進み、アプリの既定の車、コース、走らせ方で走る。ほかの手順は、どれも、道具の
-    # 走らせ方を渡して、走行から始めるので、既定の取り違え（アナログとデジタルの組など）と、画面を進む道は、ここでしか見えない。tick数は、既定の120。
+    # 開始の指定を渡さずに回す。タイトルから、決定を2度押して、選択、走行へ進み、アプリの既定の車、コース、走らせ方で走る。下の run-flow-… のほかの手順は、
+    # どれも、道具の走らせ方を渡して、走行から始める。tick数は、既定の120。
     "run-default": [PY, TOOLS / "run.py", "--app-default"],
     "run-realtime": [PY, TOOLS / "run.py", "--realtime"],
     # 試験用データ（testpacks/extreme/）を重ねて、足した車とコースで回す。重ねる口、保存の名前空間の切り替え、渡した車とコースの id で世界が
     # 作られることを、毎回通す（道具の既定の車の id は、アプリの定数と同じ値なので、渡した車の id を捨てても、run と run-realtime では見えない）。
-    # 巡回を重ねて回すのは、車名を出す画面ができる段1の「仮の画面とタイムアタック、MT」の区切り。
+    # 巡回（tour）は、重ねて回さない：巡回の絵は、見本データで作るので、重ねても何も変わらず、落ちようが無い。試験用データの車名が、選択の画面に収まることは、
+    # tests/test_screens.py が、実物の試験用データで見る。
     "run-pack": [PY, TOOLS / "run.py", "--pack", "extreme", "--car", "wide_test_car", "--track", "wide_test_loop"],
     # 指紋の筋書き（tools/fingerprint.py）のうち、車が走るものを、アプリに通す。画面なしの速い経路。変速、芝、壁、後退のギアが、画面の値に
     # なる道と、車とコースの違う回（run-akane。シロガネ、アカネ・ショート）を、毎回通す。指紋の写しと、筋書きの走行の下限を照らす。台本、tick数、
@@ -63,6 +64,10 @@ STEPS = {
     "run-drive": [PY, TOOLS / "run.py", "--scenario", "drive_900"],
     "run-akane": [PY, TOOLS / "run.py", "--scenario", "akane_2400"],
     "run-wall": [PY, TOOLS / "run.py", "--scenario", "wall_780"],
+    # 画面を進める筋書き（tools/flow_scenarios.py）。タイトルから、車、変速、アシストを選んで走り、ポーズ、中央へ戻す、リザルト、始め直しを通る。
+    # 期待する値は、道具の側に、数で持つ。入力で画面を進める確かめは、巡回ではなく、ここで行う。
+    "run-flow-drive": [PY, TOOLS / "run.py", "--scenario", "flow_drive"],
+    "run-flow-menu": [PY, TOOLS / "run.py", "--scenario", "flow_menu"],
     # 運転役に、アカネ・ショートを周回させる（短い回。4車種 × アナログとデジタル × 発進の周と1周）。事故が無く、周回を数え、ラップが線の内。
     # 長い回（--long。計画の通過条件。約35秒）は、走りか周回か、コースのファイル（data/tracks/）に触れた区切りの最後に、手で回す。
     "drive": [PY, TOOLS / "drive.py"],
@@ -140,8 +145,9 @@ AREAS = (
         # 走らせ方と開始の指定（options）は、段1 区切り3で足した。
         "input_frame or input_script or input_pyxel or input_trace or controls or control_scenes or options or profile",
         # 計画の表は run、drive、web-smoke。run-drive、run-akane、run-wall を足した（上の「車両」と同じ理由。
-        # 操作補正の、舵の上限と、後退の出入りを、アプリを通して通すのは、この3つの回）。run-default は、アプリの既定の走らせ方を通す、ただ1つの回。
-        ("run", "run-default", "run-drive", "run-akane", "run-wall", "drive", "web-smoke"),
+        # 操作補正の、舵の上限と、後退の出入りを、アプリを通して通すのは、この3つの回）。run-default は、アプリの既定の走らせ方を通す。
+        # run-flow-drive は、アプリを通して MT で走る、ただ1つの回（段1 区切り7）。
+        ("run", "run-default", "run-drive", "run-akane", "run-wall", "run-flow-drive", "drive", "web-smoke"),
     ),
     Area(
         # 計画の表の「レース進行」。いまは、周回判定とラップ（cp_core/race.py。段1の「コースデータと照会」）だけ。順位は、段3の「レース進行」の区切りで足す。
@@ -167,8 +173,8 @@ AREAS = (
         # 計画の表のテストの絞りは「画面」。画面（2D）の語に、ここのテスト（色の役割、面の向き、車の形、3Dの場面）と、
         # メッシュ用の数値とカメラ（どちらも、面の向きの決まりと、色の役割の名を使う）を足した。
         "palette or mesh or car_shape or scenery or camera or render or canvas or screens or ui_check or fixtures or tour or digits",
-        # 計画の表のとおり。
-        ("run", "tour", "web-smoke"),
+        # 計画の表は run、tour、web-smoke。run-flow-drive と run-flow-menu を足した（選んだ車へ替えて描く所と、視点を替えて描く所を、アプリに通す回）。
+        ("run", "run-flow-drive", "run-flow-menu", "tour", "web-smoke"),
     ),
     Area(
         # 計画の表の「カメラと画面の状態」。画面の状態（cp_core/flow.py）と、画面ごとの表示用の値（cp_core/views.py。段1 区切り7）と、カメラ
@@ -185,8 +191,8 @@ AREAS = (
         # flow.py にだけ画面の名を足して、登録と見本データへ足し忘れても、絞った検証が通ってしまう（screen-check は、
         # 画面の登録から予定を作る）。この式が、画面の名を見るテストに当たることは、tests/test_verify.py が見る。
         "camera or flow or views or options or fixtures or screens or fingerprint",
-        # 計画の表のとおり。run-default は、アプリの既定の開始の指定を通す、ただ1つの回（段1 区切り7で、既定を flow.py へ移したので足した）。
-        ("run", "run-default", "screen-check"),
+        # 計画の表は run、screen-check。run-default（アプリの既定の開始の指定）と、画面を進める筋書きの2つを足した（段1 区切り7）。
+        ("run", "run-default", "run-flow-drive", "run-flow-menu", "screen-check"),
     ),
     Area(
         "画面（2D）",
@@ -200,10 +206,10 @@ AREAS = (
         ),
         # 大きい数字（digits）は、段1 区切り3で足した。
         "canvas or screens or ui_check or fixtures or tour or digits",
-        # 計画の表は screen-check と tour だけ。run を残した。tour は見本データで描くので、アプリが、画面の状態の名で
-        # 画面の登録を引いて、表示用の値を渡して描く道（app.py の render()）を通すのは、run だけのため。
-        # 入力で画面を進める巡回を作る段1の「仮の画面とタイムアタック、MT」の区切りで見直す。
-        ("run", "screen-check", "tour"),
+        # 計画の表は screen-check と tour だけ。run と、画面を進める筋書きの2つを足した。tour は見本データで描くので、アプリが、画面の状態の名で
+        # 画面の登録を引いて、表示用の値を渡して描く道（app.py の render()）を通すのは、run だけのため。メニューの5つの画面を、アプリに通すのは、
+        # run-flow-menu。入力で画面を進める巡回は、作らない（巡回は、画素を照らすだけ）。
+        ("run", "run-flow-drive", "run-flow-menu", "screen-check", "tour"),
     ),
     Area(
         "ブラウザ連携",
@@ -260,7 +266,8 @@ AREAS = (
         # 道具 check の data の節の関数のテスト（tests/test_check_tool.py）と、道具が定義データを自分で数える所のテスト
         # （tests/test_data_reference.py）、3Dの絵の判定の関数のテスト（tests/test_scene_reference.py）、毎秒の回数の判定のテスト
         # （tests/test_frame_rate.py）、道具 test の、組の分け方とまとめ方のテスト（tests/test_test_tool.py）、運転役と、道具 drive のテスト
-        # （tests/test_driver.py、test_drive_tool.py）、筋書きの台本を作る所のテスト（tests/test_scripted.py）は、道具の側なので、ここに並べる。
+        # （tests/test_driver.py、test_drive_tool.py）、筋書きの台本を作る所のテスト（tests/test_scripted.py）、画面を進める筋書きのテスト
+        # （tests/test_flow_scenarios.py）は、道具の側なので、ここに並べる。
         # 実物の定義データと試験用データ（中身の値）は、ここには並べない（値を合わせるたびに selftest-break を回さない）。
         # selftest-break の壊す件は、実物の定義データの文字を壊す所に使う。id と表示名を変えたら、壊す件も確かめる（.claude/rules/data.md）。
         "検証の道具と検査の決まり",
@@ -270,7 +277,7 @@ AREAS = (
             "tests/test_web_smoke.py", "tests/test_claude_tools.py", "tests/test_screen_tools.py", "tests/test_fingerprint.py",
             "tests/test_run_tool.py", "tests/test_check_tool.py", "tests/test_data_reference.py", "tests/test_selftest_tool.py",
             "tests/test_scene_reference.py", "tests/test_frame_rate.py", "tests/test_test_tool.py", "tests/test_driver.py", "tests/test_drive_tool.py",
-            "tests/test_scripted.py",
+            "tests/test_scripted.py", "tests/test_flow_scenarios.py",
             "clipping_point/cp_ui/check.py", "clipping_point/cp_ui/fixtures.py", "tests/test_ui_check.py", "tests/test_fixtures.py",
             "clipping_point/cp_core/datadefs.py", "tests/test_datadefs.py",
             "pytest.ini", "requirements-dev.txt",

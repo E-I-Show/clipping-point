@@ -14,6 +14,7 @@ import json
 import pytest
 
 import fingerprint
+import flow_scenarios
 import run as run_tool
 from cp_app.storage_file import FileBackend
 from cp_core import profile, storage
@@ -295,6 +296,32 @@ def test_run_tool_app_default_is_not_mixed_with_a_script_or_a_start_given_by_han
     with pytest.raises(SystemExit) as stopped:
         run_main("--app-default", *words)
     assert stopped.value.code == 2 and f"cannot be used with {'--script' if 'script' in words[0] else '--car'}" in capsys.readouterr().err
+
+
+# --- 画面を進める筋書き（--scenario flow_drive、flow_menu） ---
+@pytest.mark.parametrize("pack", [(), ("--pack", "extreme")])
+@pytest.mark.parametrize("name", [scenario.name for scenario in flow_scenarios.SCENARIOS])
+def test_run_tool_flow_scenario_starts_at_the_title_with_its_own_script(run_main, name, pack):
+    # 開始の指定は、渡さない（アプリは、タイトルで始まる）。台本は、筋書きのファイル。回すtick数は、台本の合計。
+    scenario = flow_scenarios.scenario_named(name)
+    with pytest.raises(AppStarted) as started:
+        run_main("--scenario", name, *pack)
+    env = started.value.args[0]
+    assert env["CP_SMOKE_SCRIPT"] == str(scenario.script) and "CP_SMOKE_START" not in env
+    assert env["CP_SMOKE_TICKS"] == str(run_tool.input_reference.load_script(scenario.script)[1].total_ticks)
+
+
+def test_run_tool_flow_scenario_is_not_mixed_with_values_given_by_hand(run_main, capsys):
+    for words in (("--ticks", "900"), ("--app-default",), ("--car", "shirogane")):
+        with pytest.raises(SystemExit) as stopped:
+            run_main("--scenario", "flow_drive", *words)
+        assert stopped.value.code == 2 and f"cannot be used with {words[0]}" in capsys.readouterr().err
+
+
+def test_run_tool_scene_is_judged_from_the_view_the_scenario_ends_in():
+    bumper = {**SCENE, "view": "bumper", "car": 0, "paints": dict.fromkeys(SCENE["paints"], 0), "probes": {**SCENE["probes"], "mark_right": {"pixels": 0, "x10": 0}}}
+    seen = {view: [name for name, (ok, _) in run_tool.scene_checks_of({"scene": bumper}, BUDGETS, "kazane", "flip", view=view).items() if not ok] for view in ("bumper", "chase")}
+    assert seen["bumper"] == [] and "view" in seen["chase"] and "car_paint" in seen["chase"]
 
 
 def test_run_tool_scenario_that_does_not_exist_is_incomplete(run_main, capsys):

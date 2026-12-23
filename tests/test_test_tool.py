@@ -41,8 +41,8 @@ def test_test_tool_deals_the_slow_files_to_different_groups():
     assert tool.split_files([], 3) == []
 
 
-def test_test_tool_leaves_a_cpu_free_and_never_starts_less_than_one_group(monkeypatch):
-    for cpus, jobs in ((None, 1), (1, 1), (2, 1), (3, 2), (4, 3), (5, 4), (64, 4)):
+def test_test_tool_starts_one_group_for_each_cpu_up_to_the_limit(monkeypatch):
+    for cpus, jobs in ((None, 1), (1, 1), (2, 2), (3, 3), (4, 4), (5, 4), (64, 4)):
         monkeypatch.setattr(tool.os, "cpu_count", lambda: cpus)
         assert tool.default_jobs() == jobs, cpus
 

@@ -4,13 +4,17 @@ paths:
   - "clipping_point/cp_core/views.py"
   - "clipping_point/cp_app/tour.py"
   - "tools/tour.py"
+  - "tools/flow_scenarios.py"
+  - "tools/input_script_flow_drive.json"
+  - "tools/input_script_flow_menu.json"
   - "tests/test_flow.py"
+  - "tests/test_flow_scenarios.py"
   - "tests/test_views.py"
   - "tests/test_tour.py"
   - "tests/test_screen_tools.py"
 ---
 
-# 画面の状態と、巡回
+# 画面の状態と、画面を進める筋書き、巡回
 
 画面の組み立て、描画命令、はみ出しの検査、見本データは `.claude/rules/ui.md`。画面を足すときに直す所も、そこ。
 
@@ -23,7 +27,8 @@ paths:
 - `debug`（開発用の重ねる表示。`ui.md`）は、`Flow` の画面ではない。アプリが、世界があるときだけ、`view()` の並びの上に足す。値も、アプリが作る。
 - 出来事（`events`）は、世界を進めたtickだけ。進めなければ、空。
 - 表示用の値（`cp_core/views.py`）は、整数、文字列、真偽と、その組だけ。省ける項目を作らない。時刻はミリ秒の整数（無ければ None）。頭打ちは、作る所（`race_view()`、`result_view()`）で。型は、上限では例外にしない。
-- 巡回の口は、デスクトップ版で、環境変数 `CP_TOUR` があるときだけ動く。結果ファイルは、全部の画面を回した後にだけ書く。合否は `tools/tour.py` が決める。
+- 巡回の口は、デスクトップ版で、環境変数 `CP_TOUR` があるときだけ動く。結果ファイルは、全部の画面を回した後にだけ書く。合否は `tools/tour.py` が決める。巡回は、見本データの画素を照らすだけ。入力で画面を進める確かめは、画面を進める筋書きで行う。
+- 画面を進める筋書き（`tools/flow_scenarios.py` の `flow_drive`、`flow_menu`）は、タイトルから始め、開始の指定を渡さない。期待する値（終わりの画面、止まった更新の数、世界のtick、戻した回数、変速の回数、視点、車と走らせ方）は、数で持つ。参照は、世界を直に回して作る（`parts`）。どちらも、`Flow` を通さない（同じ誤りを写さない）。指紋の筋書きに入れない。
 
 ## 値を読む口
 
@@ -37,11 +42,14 @@ paths:
 ## Xを足したらYも
 
 - パレットは、場面の `build()` が当てる（`render.md`）。巡回の口も、そこを通す。
+- 画面を進める筋書きの台本（`tools/input_script_flow_*.json`）を変えたら、`flow_scenarios.py` の数と `parts` を数え直す（`test_flow_scenarios.py` が照らす）。筋書きを足したら、`tools/verify.py` の `STEPS` に足す。
 
 ## テストと道具
 
-- 壊す件は `test_flow_`、`test_views_`、`run_default_`。
-- 道具 `python3 tools/run.py --app-default`（手順 `run-default`）：決定を2度押す台本（`tools/input_script_menu.json`）で、タイトルから走行まで進める。ブラウザ版で、ポーズが世界を止めることは、web-smoke の筋書き `script`（`web-smoke.md`）。
+- 壊す件は `test_flow_`、`test_views_`、`run_default_`、`run_flow_`。
+- 道具 `python3 tools/run.py --app-default`（手順 `run-default`）：決定を2度押す台本（`tools/input_script_menu.json`）で、タイトルから走行まで進める。
+- 道具 `python3 tools/run.py --scenario flow_drive|flow_menu`（手順 `run-flow-drive`、`run-flow-menu`）：1本目は、車、変速、アシストを選び、離すまで0、上げる、RETURN TO TRACK を通る。2本目は、FINISH、AGAIN、RESTART、ポーズの開け閉め、視点を通る。
+- ブラウザ版で、ポーズが世界を止めることは、web-smoke の筋書き `script`。実物のキーで走行まで進むことは、`play`（`web-smoke.md`）。
 - テスト：`test_flow.py`（画面の移り変わりの全部、離すまで0、世界を進めるtick）、`test_views.py`、`test_tour.py`（画素を照らす関数。巡回の流れは偽の Pyxel で通す）、`test_screen_tools.py`（2本の道具の判定）。
 - 道具 `python3 tools/tour.py [--only 名|scene]`：実物のPyxelで、命令を1つずつ描き、矩形の外の画素と、内に画素が無い命令を数える。余白の画素、画像の大きさ、照らした命令の数も見る。3Dの絵（`scene`）は `scene-judge.md`。見本の車の姿勢は、コースの表から引く（`render.md` の `car_pose_at()`）。
 

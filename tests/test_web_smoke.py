@@ -13,6 +13,7 @@ import io
 import json
 import sys
 import tarfile
+import threading
 import urllib.error
 
 import pytest
@@ -27,6 +28,9 @@ from cp_app import input_web, storage_select, storage_web, web_bridge
 from cp_app.input_trace import InputTrace
 from cp_core import profile, storage
 from cp_core.input_frame import BUTTONS, QUANTIZED_FIELDS, button_bits
+from cp_ui import fixtures, screens
+from cp_ui.canvas import SCREEN_H, SCREEN_W, Canvas
+from cp_ui.screens import SCREENS
 
 fetch_runtime = web_smoke.fetch_runtime  # tools/web/ の中。web_smoke が読み込んだものを使う
 SHA = "a" * 64
@@ -643,8 +647,10 @@ def test_web_smoke_scene_budgets_are_in_the_tool_values():
     assert BUDGETS["scene_track_min_px"] > 0 and BUDGETS["scene_car_min_px"] > 0 and BUDGETS["scene_sky_min_px"] > 960
     # 残っていた裏画面の古さの上限は、環境の抜けのある回（実測の最大は 4）を通し、途中で描かなくなった回を、通さない値（筋書きのtick数より、ずっと小さい）。
     assert 4 < BUDGETS["scene_stale_max_ticks"] < 30
-    # 色の数の下限は、3Dを描かない画面（いまのタイトルで5色）を通さず、3Dの絵（実測は 17〜19色）を通す値。いまは、見る筋書きが無い（鍵だけを残してある）。
-    assert 5 < BUDGETS["web_shipped_colors_min"] <= 17
+    # 筋書き play の線。色の数の下限は、3Dを描かない画面（10色）とタイトル（5色）を通さず、3Dの絵（実測は 28〜30色）を通す値。左の帯の下限は、
+    # 踏まない回（0）と、0.3秒だけ踏んだ回（6,021）を通さず、2.5秒踏んだ回（3万以上）を通す値。空の帯の上限は、ポーズを開いた絵（20,520）を通さない値。
+    assert 10 < BUDGETS["web_play_colors_min"] < 28 and "web_shipped_colors_min" not in BUDGETS
+    assert 6_021 < BUDGETS["web_play_moved_min_px"] < 30_000 and 72 < BUDGETS["web_play_sky_max_px"] < 20_520 // 2
 
 
 # --- 保存先に触れると例外になるようにして開く筋書き ---
@@ -758,7 +764,8 @@ def test_web_smoke_every_scenario_with_a_world_checks_what_the_world_used():
     judged = {
         "probe": (probe_failed, result), "script": (script_failed, script_result), "gamepad": (pad_failed, pad_result), "drive": (drive_failed, drive_result),
     }
-    assert set(judged) == set(web_smoke.SCENARIOS) - {"shipped", "storage_blocked"}  # この2つは、開始の指定を渡さず、タイトルのまま終わる
+    # shipped と storage_blocked は、開始の指定を渡さず、タイトルのまま終わる。play は、検証の口が無いので、世界の値を読めない（絵で見る）。
+    assert set(judged) == set(web_smoke.SCENARIOS) - {"shipped", "storage_blocked", "play"}
     for name, (failed_of, result_of) in judged.items():
         want = DRIVE.start.as_value() if name == "drive" else GIVEN_START  # 走行の場面だけは、筋書きの車とコース
         # 3Dの絵を見る筋書きでは、場面の id とも食い違う。
@@ -788,8 +795,9 @@ def test_web_smoke_desktop_reference_starts_from_the_same_start(monkeypatch, tmp
 
 # --- 筋書きの並びと、直読みの警告（どの筋書きでも見る） ---
 def test_web_smoke_scenarios_come_in_the_fixed_order():
-    assert web_smoke.SCENARIOS == ("shipped", "probe", "script", "gamepad", "storage_blocked", "drive")
+    assert web_smoke.SCENARIOS == ("shipped", "probe", "script", "gamepad", "storage_blocked", "drive", "play")
     assert tuple(web_smoke.RUNNERS) == web_smoke.SCENARIOS
+    assert set(web_smoke.TIMED) == {"probe", "drive"} < set(web_smoke.SCENARIOS) and BUDGETS["web_side_by_side"] == 2
 
 
 def test_web_smoke_input_warning_fails_the_shipped_and_the_probe_scenario():
@@ -839,13 +847,13 @@ def script_result(**changes) -> dict:
     return {**base, **changes}
 
 
-SAME = object()  # 2回目に開いたときの世界の要約が、1回目と同じ、という印
+SAME = object()  # デスクトップ版を、もう1度回したときの世界の要約が、1回目と同じ、という印
 
 
 def script_failed(res, desktop_sim=None, a_page=None, again_sim=SAME, tolerance: int = SIM_TOLERANCE) -> list:
-    """台本の筋書きの判定で、落ちた確かめの名。again_sim は、同じ値を渡して、もう1度開いたときの、世界の要約（既定は、1回目と同じ）。"""
+    """台本の筋書きの判定で、落ちた確かめの名。again_sim は、デスクトップ版を、もう1度回したときの、世界の要約（既定は、1回目と同じ）。"""
     sim = dict(SCRIPT_SIM) if desktop_sim is None else desktop_sim
-    again = res.get("sim") if again_sim is SAME else again_sim
+    again = dict(sim) if again_sim is SAME else again_sim
     return failed(web_smoke.judge_script(a_page or page(untilAt=6000), SHA, res, sim, SCRIPT, SCRIPT_TICKS, tolerance, again))
 
 
@@ -880,7 +888,7 @@ def test_web_smoke_script_scenario_runs_past_the_end_of_the_script():
         (script_result(direct_reads=1), ["direct_reads"]),
         (script_result(direct_reads=None), ["direct_reads"]),
         (script_result(sim={"tick": SCRIPT_TICKS - 18, "input_digest": 1}), ["sim", "sim_reference"]),
-        (script_result(sim=None), ["end_sim_tick", "sim", "sim_reference", "sim_repeat"]),
+        (script_result(sim=None), ["end_sim_tick", "sim", "sim_reference"]),
         # 終わりの、画面の状態。道具の側の数と違う。
         (script_result(screen="pause"), ["end_screen"]),
         (script_result(held_ticks=0), ["end_held_ticks"]),
@@ -1054,8 +1062,8 @@ def test_web_smoke_script_summary_within_the_tolerance_of_the_desktop_and_the_re
     assert script_failed(script_result(sim={**reference, "gear": reference["gear"] + 1})) == ["sim", "sim_reference"]
 
 
-def test_web_smoke_script_second_run_must_give_exactly_the_same_summary():
-    # 同じ環境の中では、同じ入力から、同じ結果が出る。2回目との比べは、許容差なし（全部の項目が、完全に同じ）。
+def test_web_smoke_script_second_run_of_the_desktop_must_give_exactly_the_same_summary():
+    # 同じ環境の中では、同じ入力から、同じ結果が出る。2回目との比べは、許容差なし（全部の項目が、完全に同じ）。比べるのは、デスクトップ版の2回。
     reference = dict(SCRIPT_SIM)
     assert script_failed(script_result(), again_sim=dict(reference)) == []
     assert script_failed(script_result(), again_sim={**reference, "x_mm": reference["x_mm"] + 1}) == ["sim_repeat"]
@@ -1101,19 +1109,28 @@ def test_web_smoke_the_three_comparisons_with_the_desktop_go_through_one_functio
     ]
 
 
-# --- 台本の筋書きの流れ（もう1度開く、比べ方の表に無い項目）。ブラウザは開かない ---
-def fake_openings(monkeypatch, results: list, desktop_sim) -> list:
-    """web_smoke の、ページを開く所と、デスクトップ版を回す所を、偽物に替える。返すのは、開いた名の記録。"""
+# --- 台本の筋書きの流れ（デスクトップ版を2度回す、比べ方の表に無い項目）。ブラウザは開かない ---
+def fake_openings(monkeypatch, results: list, desktop_sim, again_sim=SAME) -> list:
+    """web_smoke の、ページを開く所と、デスクトップ版を回す所を、偽物に替える。返すのは、開いた名の記録。again_sim は、デスクトップ版の2回目の要約。"""
     opened = []
 
     def open_with_probe(name, timeout_s, init_script, html_sha256, extra=()):
         opened.append((name, init_script))
-        res = results[len(opened) - 1]
+        res = results[len([entry for entry in opened if entry[0] != "desktop"]) - 1]
         return (page(untilAt=6000), res, None, "") if res is not None else (None, None, None, "no_runner_result")
 
+    def desktop_reference(name, ticks, script_path=None):
+        opened.append(("desktop", name, ticks, script_path)) if script_path is not None else None
+        return again_sim if name == "script_again" and again_sim is not SAME else desktop_sim
+
     monkeypatch.setattr(web_smoke, "open_with_probe", open_with_probe)
-    monkeypatch.setattr(web_smoke, "desktop_reference", lambda name, ticks, script_path=None: desktop_sim)
+    monkeypatch.setattr(web_smoke, "desktop_reference", desktop_reference)
     return opened
+
+
+def decided(name: str, run_one) -> tuple:
+    """処理時間の線を見る筋書きを、道具と同じ回し方で、決まるまで回した組（測り直しも含む）。"""
+    return web_smoke.run_scenarios([name], lambda given: run_one(), BUDGETS["web_side_by_side"])[name]
 
 
 def run_script_scenario() -> tuple:
@@ -1122,34 +1139,40 @@ def run_script_scenario() -> tuple:
     return web_smoke.scenario_script(args, BUDGETS, SHA, context)
 
 
-def test_web_smoke_script_scenario_opens_the_page_twice_with_the_same_values(monkeypatch):
-    reference = dict(SCRIPT_SIM)
-    opened = fake_openings(monkeypatch, [script_result(), script_result()], reference)
+def test_web_smoke_script_scenario_opens_the_page_once_and_runs_the_desktop_twice(monkeypatch):
+    # デスクトップ版は、同じ台本を、同じtick数で、別の名の結果ファイルへ、2度（1回目の結果を、読み直さない）。ブラウザ版は、1度だけ開く。
+    opened = fake_openings(monkeypatch, [script_result()], dict(SCRIPT_SIM))
     checks, facts, reason = run_script_scenario()
     assert reason == "" and failed(checks) == []
-    assert [name for name, _ in opened] == ["script", "script_again"] and opened[0][1] == opened[1][1]
+    assert opened[:2] == [("desktop", name, SCRIPT_TICKS, input_reference.SMOKE_SCRIPT) for name in ("script", "script_again")]
+    assert [entry[0] for entry in opened[2:]] == ["script"]
     assert facts == [f"script_end=race/18/1 script_changes={len(script_result()['inputs']['changes'])} script_gap=0"]
 
 
 def test_web_smoke_script_scenario_fails_when_the_second_run_differs(monkeypatch):
     reference = dict(SCRIPT_SIM)
-    second = script_result(sim={**reference, "odometer_mm": reference["odometer_mm"] + 1})
-    fake_openings(monkeypatch, [script_result(), second], reference)
+    fake_openings(monkeypatch, [script_result()], reference, {**reference, "odometer_mm": reference["odometer_mm"] + 1})
     checks, _, reason = run_script_scenario()
     assert reason == "" and failed(checks) == ["sim_repeat"]
 
 
-def test_web_smoke_script_scenario_is_incomplete_when_the_second_run_gives_no_result(monkeypatch):
-    fake_openings(monkeypatch, [script_result(), None], dict(SCRIPT_SIM))
+def test_web_smoke_script_scenario_is_incomplete_without_both_desktop_runs_or_the_runner_result(monkeypatch):
+    fake_openings(monkeypatch, [None], dict(SCRIPT_SIM))
     assert run_script_scenario() == (None, [], "no_runner_result")
+    for first, second in ((None, SAME), (dict(SCRIPT_SIM), None)):
+        opened = fake_openings(monkeypatch, [script_result()], first, second)
+        assert run_script_scenario() == (None, [], "no_desktop_reference")
+        assert {entry[0] for entry in opened} == {"desktop"}  # ページは、開かない
 
 
-@pytest.mark.parametrize("where", ["browser", "browser_again", "desktop"])
+@pytest.mark.parametrize("where", ["browser", "desktop_again", "desktop"])
 def test_web_smoke_script_scenario_is_incomplete_when_a_summary_has_a_field_without_a_rule(monkeypatch, capsys, where):
     reference = dict(SCRIPT_SIM)
     grown = {**reference, "lap": 0}
-    results = [script_result(sim=grown if where == "browser" else reference), script_result(sim=grown if where == "browser_again" else reference)]
-    fake_openings(monkeypatch, results, grown if where == "desktop" else reference)
+    fake_openings(
+        monkeypatch, [script_result(sim=grown if where == "browser" else reference)],
+        grown if where == "desktop" else reference, grown if where == "desktop_again" else reference,
+    )
     assert run_script_scenario() == (None, [], "summary_field_without_rule")  # 見ずに通さない（道具は、2になる）
     assert "lap" in capsys.readouterr().out
 
@@ -1162,7 +1185,7 @@ def test_web_smoke_probe_scenario_is_incomplete_when_a_summary_has_a_field_witho
     assert "lap" in capsys.readouterr().out
     # 表にある項目だけなら、判定まで進む（最後の1行に、デスクトップ版との差の最大を出す）。
     fake_openings(monkeypatch, [result(sim=dict(desktop))], desktop)
-    checks, facts, reason = web_smoke.scenario_probe(args, BUDGETS, SHA, {"periods": PERIODS})
+    checks, facts, reason = decided("probe", lambda: web_smoke.scenario_probe(args, BUDGETS, SHA, {"periods": PERIODS}))
     assert reason == "" and "sim" not in failed(checks) and facts[-1].endswith(" probe_gap=0")
 
 
@@ -1624,7 +1647,7 @@ def fake_drive_openings(monkeypatch, res, desktop) -> list:
 def run_drive_scenario() -> tuple:
     args = argparse.Namespace(timeout=30, ticks=TICKS)
     context = {"drive_scenario": DRIVE, "drive_script_value": DRIVE_VALUE, "drive_script": DRIVE_SCRIPT, "drive_periods": DRIVE_PERIODS}
-    return web_smoke.scenario_drive(args, BUDGETS, SHA, context)
+    return decided("drive", lambda: web_smoke.scenario_drive(args, BUDGETS, SHA, context))
 
 
 def test_web_smoke_drive_scenario_passes_the_script_and_the_warmup_and_takes_no_trace(monkeypatch, tmp_path):
@@ -1691,7 +1714,7 @@ def test_web_smoke_rates_that_only_the_environment_missed_are_measured_again_unt
     assert opened[0][0] == "desktop" and len(opened) == 3 and opened[1][1] == opened[2][1]
     assert facts[0] == "drive_attempts=2 drive_gate_mismatch=0/0 drive_env_skips=29/0 drive_app_skips=0/0 drive_rates=60.0:28.7/60.0:29.97"
     out = capsys.readouterr().out
-    assert "1 回目：実描画が毎秒 28.7 回" in out and "測り直す（2 回目" in out  # 外れた回の値も、読める
+    assert "1 回目：実描画が毎秒 28.7 回" in out and "後で測り直す（2 回目" in out  # 外れた回の値も、読める
 
 
 def test_web_smoke_rates_missed_every_time_are_incomplete_not_a_failure_and_not_a_pass(monkeypatch, capsys):
@@ -1754,11 +1777,166 @@ def test_web_smoke_probe_is_measured_again_under_its_own_name(monkeypatch, capsy
     monkeypatch.setattr(web_smoke, "open_with_probe", open_with_probe)
     monkeypatch.setattr(web_smoke, "desktop_reference", lambda name, ticks, script_path=None: desktop)
     args = argparse.Namespace(timeout=30, ticks=TICKS)
-    checks, facts, reason = web_smoke.scenario_probe(args, BUDGETS, SHA, {"periods": PERIODS})
+    checks, facts, reason = decided("probe", lambda: web_smoke.scenario_probe(args, BUDGETS, SHA, {"periods": PERIODS}))
     # 偽のページの HTML の要約値と、パレットは、合っている形。2回目も、localStorage を読ませる。
     assert reason == "" and failed(checks) == [] and opened == [("probe", ("--local-storage", storage_web.PREFIX)), ("probe_2", ("--local-storage", storage_web.PREFIX))]
     assert facts[0] == "probe_attempts=2 gate_mismatch=0/0 env_skips=29/0 app_skips=0/0 rates=60.0:28.7/60.0:30.05"
     capsys.readouterr()
+
+
+# --- 回す順：線を見る筋書きを1本ずつ → 残りを同時に → 測り直し ---
+class FakeMeasurement(web_smoke.Measurement):
+    """決まるまでに、times 回測る控え。測るたびに、記録へ書く。"""
+
+    def __init__(self, name: str, times: int, log: list) -> None:
+        super().__init__(name, BUDGETS, None)
+        self.left, self.log = times, log
+
+    def measure(self):
+        self.log.append(f"{self.name}#{len(self.tries) + 1}")
+        self.tries.append(None)
+        self.left -= 1
+        return self if self.left else ([(self.name, True, "")], [], "")
+
+
+def test_web_smoke_timed_scenarios_run_first_and_alone_and_are_measured_again_after_the_others():
+    log, running, most = [], [], []
+    gate = threading.Barrier(2, timeout=20)
+
+    def run_one(name):
+        if name in web_smoke.TIMED:
+            assert not running, "線を見る筋書きを、ほかと重ねた"
+            return FakeMeasurement(name, {"probe": 3, "drive": 2}[name], log).measure()
+        running.append(name)
+        most.append(len(running))
+        if name in ("shipped", "script"):  # 始めの2本は、同時に開いている（片方だけでは、先へ進まない）
+            gate.wait()
+        log.append(name)
+        running.remove(name)
+        return [(name, True, "")], [], ""
+
+    done = web_smoke.run_scenarios(list(web_smoke.SCENARIOS), run_one, 2)
+    # 1回目 → 線を見ない筋書きの全部 → 2回目を1本ずつ → 3回目。
+    assert log[:2] == ["probe#1", "drive#1"] and log[-3:] == ["probe#2", "drive#2", "probe#3"]
+    assert sorted(log[2:-3]) == sorted(set(web_smoke.SCENARIOS) - set(web_smoke.TIMED)) and max(most) <= 2
+    # 並びは、回した順によらず、渡した名の順。
+    assert tuple(done) == web_smoke.SCENARIOS and all(checks == [(name, True, "")] for name, (checks, _, _) in done.items())
+
+
+def test_web_smoke_a_missed_rate_waits_for_the_other_scenarios(monkeypatch, capsys):
+    # 実物の控え（Measurement）で。1回目が外れたら、ほかの筋書きを済ませてから、2回目を開く。
+    opened = fake_drive_openings(monkeypatch, [SLOW_DRIVE, drive_result()], DRIVE_DESKTOP)
+    context = {"drive_scenario": DRIVE, "drive_script_value": DRIVE_VALUE, "drive_script": DRIVE_SCRIPT, "drive_periods": DRIVE_PERIODS}
+
+    def run_one(name):
+        if name == "drive":
+            return web_smoke.scenario_drive(argparse.Namespace(timeout=30, ticks=TICKS), BUDGETS, SHA, context)
+        opened.append((name, ""))
+        return [(name, True, "")], [], ""
+
+    done = web_smoke.run_scenarios(["shipped", "drive"], run_one, 2)
+    assert pages_of(opened) == ["drive", "shipped", "drive_2"] and list(done) == ["shipped", "drive"]
+    assert failed(done["drive"][0]) == [] and done["drive"][1][0].startswith("drive_attempts=2 ")
+    capsys.readouterr()
+
+
+def test_web_smoke_one_scenario_alone_is_measured_again_at_once():
+    log = []
+    done = web_smoke.run_scenarios(["probe"], lambda name: FakeMeasurement(name, 3, log).measure(), 2)
+    assert log == ["probe#1", "probe#2", "probe#3"] and list(done) == ["probe"]
+
+
+def test_web_smoke_an_error_in_a_side_by_side_scenario_comes_out():
+    # 同時に回した筋書きの中の、道具の誤り（例外）を、黙って飲み込まない。
+    def run_one(name):
+        raise RuntimeError(name)
+
+    with pytest.raises(RuntimeError):
+        web_smoke.run_scenarios(["shipped", "script"], run_one, 2)
+
+
+# --- 筋書き play（ふつうの起動で、キーだけで、走行まで進む） ---
+PLAY_LAST = {"name": "play_race", "t": 8010, "file": "play_race.png", "colors": 29, "ink": 531019, "changed": {"side": 38_103, "sky": 0}}
+
+
+def play_page(last=None, names=web_smoke.PLAY_SHOTS, **changes) -> dict:
+    shots = [{**PLAY_LAST, "name": name, "colors": 5, "changed": None} for name in names[:-1]] + ([{**PLAY_LAST, "name": names[-1], **(last or {})}] if names else [])
+    return shipped_page(**{"shots": shots, "localStorage": None, **changes})
+
+
+def test_web_smoke_clean_play_scenario_passes_without_looking_at_the_storage():
+    checks = web_smoke.judge_play(play_page(), SHA, BUDGETS)
+    assert failed(checks) == [] and [name for name, _, _ in checks][-5:] == ["started", "shots", "colors", "moved", "no_overlay"]
+    entries = {"clippingpoint/main.settings": stored()}
+    assert failed(web_smoke.judge_play(play_page(localStorage=local_storage(entries)), SHA, BUDGETS)) == []  # 後の区切りで、設定を書く
+
+
+@pytest.mark.parametrize(
+    "last, names",
+    [
+        ({"colors": 10}, ["colors"]),  # 3Dの絵が載っていない（2Dの文字だけ）
+        ({"changed": {"side": 0, "sky": 0}}, ["moved"]),  # アクセルが、世界へ届いていない
+        ({"changed": {"side": 6_021, "sky": 0}}, ["moved"]),  # 0.3秒しか踏んでいない
+        ({"changed": {"side": 0, "sky": 20_520}}, ["moved", "no_overlay"]),  # ポーズを開いて、止まったまま
+        ({"changed": {"side": 31_275, "sky": 20_520}}, ["no_overlay"]),  # 走った後に、ポーズが重なっている
+        ({"colors": 5, "changed": {"side": 0, "sky": 0}}, ["colors", "moved"]),  # タイトルのまま
+        ({"colors": None, "changed": None}, ["colors", "moved", "no_overlay"]),  # 数えていない
+        ({"colors": True, "changed": {"side": "38103", "sky": False}}, ["colors", "moved", "no_overlay"]),
+    ],
+)
+def test_web_smoke_play_each_deviation_fails_under_its_own_name(last, names):
+    assert failed(web_smoke.judge_play(play_page(last), SHA, BUDGETS)) == names
+
+
+def test_web_smoke_play_without_all_the_pictures_does_not_pass():
+    want = ["shots", "colors", "moved", "no_overlay"]
+    for names in ((), web_smoke.PLAY_SHOTS[:-1], web_smoke.PLAY_SHOTS[1:], tuple(reversed(web_smoke.PLAY_SHOTS))):
+        assert failed(web_smoke.judge_play(play_page(names=names), SHA, BUDGETS)) == want, names
+    assert failed(web_smoke.judge_play(play_page(shots=None), SHA, BUDGETS)) == want
+    assert failed(web_smoke.judge_play(play_page(clickedAt=None), SHA, BUDGETS)) == ["started"]
+    broken = [{"t": 5, "kind": "error_overlay", "detail": "Traceback"}]
+    assert failed(web_smoke.judge_play(play_page(failures=broken), SHA, BUDGETS)) == ["error_overlay"]
+
+
+def test_web_smoke_play_steps_go_forward_with_room_between_them():
+    # 手は、前の手（押している間を含む）が終わってから、50 ms 以上後。撮る絵の名は、重ならない。
+    ends = [step["at"] + step.get("hold", 0) for step in web_smoke.PLAY_STEPS]
+    assert all(step["at"] - end >= 50 for step, end in zip(web_smoke.PLAY_STEPS[1:], ends))
+    assert web_smoke.PLAY_SHOTS == ("play_title", "play_select", "play_start", "play_race") and web_smoke.PLAY_STEPS[-1]["shot"] == "play_race"
+    # 踏む時間は、踏む前と後の絵の間で、いちばん長い手。
+    (gas,) = [step for step in web_smoke.PLAY_STEPS if step.get("hold", 0) >= 1000]
+    assert gas["key"] == "z" and web_smoke.PLAY_STEPS.index(gas) == len(web_smoke.PLAY_STEPS) - 2
+
+
+def test_web_smoke_play_regions_are_clear_of_the_2d_screens():
+    # 比べる範囲に、毎回変わる2Dの字が無い（debug と、走行の1行）。左の帯は、ポーズの囲みに掛からず、空の帯は、囲みの中（囲みが重なれば、全部が変わる）。
+    canvas = Canvas()
+    for name in ("race", "debug"):
+        for variant in fixtures.VARIANTS:
+            SCREENS[name](canvas, fixtures.build(name, variant))
+    drawn = [command.bounds for command in canvas.commands]
+    pause = screens.PAUSE_BOX
+    side, sky = web_smoke.PLAY_REGIONS["side"], web_smoke.PLAY_REGIONS["sky"]
+    for x, y, w, h in (side, sky):
+        assert 0 <= x and x + w <= SCREEN_W and 0 <= y and y + h <= SCREEN_H
+        assert not [box for box in drawn if box[0] < x + w and x < box[0] + box[2] and box[1] < y + h and y < box[1] + box[3]]
+    assert side[0] + side[2] <= pause[0]
+    assert pause[0] < sky[0] and sky[0] + sky[2] < pause[0] + pause[2] and pause[1] < sky[1] and sky[1] + sky[3] < pause[1] + pause[3]
+
+
+def test_web_smoke_play_scenario_hands_the_steps_and_the_scaled_regions_to_the_browser_runner(monkeypatch):
+    asked = []
+    monkeypatch.setattr(web_smoke, "open_page", lambda name, timeout_s, extra: asked.append((name, timeout_s, extra)) or play_page())
+    args = argparse.Namespace(timeout=7.0)
+    checks, facts, reason = web_smoke.scenario_play(args, BUDGETS, SHA, {})
+    assert failed(checks) == [] and reason == "" and facts == ["play_colors=29", "play_moved=38103", "play_sky=0"]
+    ((name, timeout_s, extra),) = asked
+    words = dict(zip(extra[::2], extra[1::2]))
+    assert (name, timeout_s) == ("play", 7.0) and set(words) == {"--steps", "--shot-dir", "--regions"}  # 外から渡す値（--init-script）は、無い
+    assert json.loads(words["--steps"]) == list(web_smoke.PLAY_STEPS) and words["--shot-dir"] == web_smoke.WORK
+    assert json.loads(words["--regions"]) == {"side": [0, 132, 288, 378], "sky": [300, 159, 360, 57]}
+    monkeypatch.setattr(web_smoke, "open_page", lambda name, timeout_s, extra: None)
+    assert web_smoke.scenario_play(args, BUDGETS, SHA, {}) == (None, [], "no_runner_result")
 
 
 def main_with_runner(monkeypatch, capsys, tmp_path, outcome: tuple, only: bool = True, drive_load=None) -> tuple:
@@ -1846,6 +2024,35 @@ def test_web_smoke_slow_load_on_every_page_fails_the_run_under_its_own_name(monk
     for old in ({"scene_stats": None}, {"scene_stats": {"data_ms": None}}, {}):
         code, line = main_with_runner(monkeypatch, capsys, tmp_path, good, drive_load=old)
         assert code == 1 and " data_ms_min=None data_ms_all=None " in line and line.endswith(" failed=load.data_ms")
+
+
+@pytest.mark.parametrize(
+    "loads, extra, want",
+    [
+        ({"probe": 250.0, "script": 199.9}, [], []),  # 1ページでも線の内なら、足さない
+        ({"probe": 250.0, "script": 210.0}, [120.0], ["load_1"]),  # 静かに開いて、線の内になれば、止める
+        ({"probe": 250.0}, [230.0, 199.0], ["load_1", "load_2"]),
+        ({"probe": 250.0}, [230.0, 220.0, 210.0, 240.0, 100.0], ["load_1", "load_2", "load_3", "load_4"]),  # 上限まで。本当に重ければ、足しても超える
+        ({"probe": 250.0}, [None, 100.0], ["load_1"]),  # 開けなければ、止める（そのまま、不合格）
+        ({"probe": None, "script": 250.0}, [100.0], []),  # 測れていないページを、足した値で隠さない
+        ({}, [100.0], []),
+    ],
+)
+def test_web_smoke_a_load_over_the_line_on_every_page_is_measured_again_alone(monkeypatch, capsys, loads, extra, want):
+    assert BUDGETS["web_load_extra_pages"] == 4
+    opened, context, left = [], {"loads": dict(loads)}, list(extra)
+
+    def open_with_probe(name, timeout_s, init_script, html_sha256, extra=()):
+        opened.append(name)
+        value = left.pop(0)
+        assert json.loads(init_script[len(f"window.{web_bridge.PROBE_NAME} = "):-1]) == {"ticks": web_smoke.LOAD_TICKS}
+        return page(untilAt=6000), None if value is None else {"scene_stats": {"data_ms": value}}, None, ""
+
+    monkeypatch.setattr(web_smoke, "open_with_probe", open_with_probe)
+    web_smoke.add_quiet_loads(argparse.Namespace(timeout=30), BUDGETS, SHA, context)
+    assert opened == want
+    assert context["loads"] == {**loads, **{name: value for name, value in zip(want, extra) if value is not None}}
+    capsys.readouterr()
 
 
 def test_web_smoke_every_page_with_a_result_notes_its_load_time():

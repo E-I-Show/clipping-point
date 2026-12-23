@@ -3,8 +3,12 @@
   python3 tools/run.py [--ticks N] [--realtime] [--script FILE | --no-script] [--car ID] [--track ID] [--app-default] [--pack 名] [--timeout 秒]
   python3 tools/run.py --scenario 名 [--pack 名] [--timeout 秒]
 
-  --scenario 名  指紋の筋書き（tools/fingerprint.py の SCENARIOS）を、速い経路で、アプリに通す。台本、回すtick数、車、コース、走らせ方、走行の下限を、
-              筋書きから引く（手で渡す値と、ずれない）。--ticks、--script、--no-script、--car、--track、--app-default、--realtime とは、一緒に使えない
+  --scenario 名  名指しした筋書きを、速い経路で、アプリに通す。台本、回すtick数、車、コース、走らせ方、走行の下限を、
+              筋書きから引く（手で渡す値と、ずれない）。--ticks、--script、--no-script、--car、--track、--app-default、--realtime とは、一緒に使えない。
+              名は、2つの表のどちらか：
+                指紋の筋書き（tools/fingerprint.py の SCENARIOS）      走行から始める。指紋の写しと照らす
+                画面を進める筋書き（tools/flow_scenarios.py の SCENARIOS）  タイトルから始めて、画面の操作で進む（開始の指定を渡さない）。期待する終わりの
+                                                                  画面、視点、止まった更新の数、戻した回数、変速の回数は、筋書きが、数で持つ。指紋は照らさない
   既定        速い経路。アプリ自前のループ（pyxel.flip）で回す。入力は、世界用の台本（tools/input_script_world.json）
   --realtime  本番と同じ経路。pyxel.run で実時間（毎秒60回）で回す。台本を渡さず、入力アダプタを実物のPyxelで毎tick呼ぶ
   --script FILE  この台本（JSON）を渡す。どちらの経路でも使える
@@ -17,7 +21,8 @@
 開始の指定（車、コース、走らせ方）は、環境変数 CP_SMOKE_START でアプリへ渡す。走らせ方は、道具の走らせ方（tools/input_reference.py の
 tool_options()）。参照の世界も、同じ車、コース、走らせ方で作る。--app-default の回は、道具の側に書いたアプリの既定（app_start()）で作り、台本は、走行の前の
 更新の数（input_reference.MENU_TICKS）の後から流す。どの回も、参照は、世界を直に回して作る（アプリと同じ Flow を通さない。同じ誤りを写さないため）。
-だから、途中でポーズを開く台本（tools/input_script_smoke.json など）では、合格しない。
+だから、--script で、途中でポーズを開く台本（tools/input_script_smoke.json など）を渡すと、合格しない。画面を進める筋書きは、世界がどう進むかを、
+筋書きが持つ（tools/flow_scenarios.py の parts）ので、そのとおりに回した参照と照らす。
 
 終了コード：0＝合格、1＝回ったが合わない、2＝全tickを回り切れない（時間切れ、結果ファイルが無い）・
 台本が作れない・読めない・回すtick数が台本の合計より短い・--scenario の名の筋書きが無い・指紋の写しが無い（読めない。--scenario の筋書きが、写しに
@@ -25,13 +30,15 @@ tool_options()）。参照の世界も、同じ車、コース、走らせ方で
 置き場にファイルが1つも無い、名の字が違う）・参照の世界を作れない（道具が、定義データを読めない）。
 アプリの終了コードが0でも、それだけでは合格にしない。pyxel.quit() は常に0で終わるため。
 失敗にする条件：アプリの終了コード、結果ファイルが無い、回したtickが違う、終わりの画面が走行（race）でない（確かめ screen）、世界を進めなかった更新の数
-（held_ticks。--app-default の回は MENU_TICKS、ほかは0）が違う、世界のtickが、回したtick − 進めなかった数と違う、
+（held_ticks。--app-default の回は MENU_TICKS、画面を進める筋書きは筋書きの数、ほかは0）が違う、世界のtick（sim_tick）と、コース中央へ戻した回数
+（recoveries）が違う、画面を進める筋書きの、変速の回数（shifts）が違う、
 実描画の回数が範囲の外（tickの半分の前後）、3Dの絵の判定（下の一覧）が合わない、画面が裏画面と違う、回した経路が違う、
 入力の出どころが違う（台本か入力アダプタか）、入力アダプタを呼んだ回数と、直読みを呼んだ回数が違う
 （どちらも、台本なら0、入力アダプタなら回したtickと同じ。直読みは、デスクトップ版では値を返さないが、呼んだ回数は数える）、
 世界の要約が参照（tools/input_reference.py。台本なしなら、何も押していない入力。世界は、アプリと同じ読み方で読んだ定義データから作る。
 --pack の回は、同じ試験用データを重ねて作る）と違う、
-世界が実際に使った車、コース、走らせ方（結果の start）が、渡した開始の指定（--app-default の回は、道具の側に書いたアプリの既定）と違う
+世界が実際に使った車、コース、走らせ方（結果の start）が、渡した開始の指定（--app-default の回は、道具の側に書いたアプリの既定。画面を進める筋書きは、
+選んだはずの値）と違う
 （確かめの名は sim_ids）、
 世界の要約が、指紋の写し（tests/snapshots/fingerprint.json）の、同じ筋書き（台本の有無と中身、回したtick数、開始の指定が同じもの）の要約と違う、
 同じ筋書き（--scenario の回は、名指しした筋書き）に、走行の下限（tools/fingerprint.py の Scenario.floors）があって、アプリの世界の要約が、それを
@@ -47,9 +54,10 @@ tool_options()）。参照の世界も、同じ車、コース、走らせ方で
 名前空間の切り替えは、結果の data の namespace で見る（段0の起動は、設定を書かないので、ファイルでは分からない）。
 指紋の筋書きに無い回し方（--ticks N、--script FILE、--car ID、--app-default、--pack 名 など）では、指紋の確かめを外して、最後の1行に
 fingerprint=skipped と出す。運転役の台本と、壁とMTの手順の台本（tools/scripted.py）は、道具が作って out/run/script.json に書き、アプリへ渡す。
-最後の1行の scenario= は、名指しした筋書き（無ければ none）。start= は、開始の指定を渡したか（given）、渡さなかったか（app_default）と、期待した車とコース。
+最後の1行の scenario= は、名指しした筋書き（無ければ none）。start= は、開始の指定を渡したか（given）、渡さなかったか（app_default）、画面の操作で
+選んだか（chosen）と、期待した車とコース。
 3Dの絵の判定（結果の scene。アプリが、結果を書く直前に、判定用の実描画で数えた値。判定の関数と、値の形は tools/scene_reference.py）：
-  view        描いた視点が、後方追従（アプリの視点。ほかの確かめの期待も、後方追従のもので見る）
+  view        描いた視点が、期待するもの（後方追従。画面を進める筋書きは、筋書きが持つ視点。ほかの確かめの期待も、その視点のもので見る）
   backdrop    背景が写っている（空の役割の色の画素が、下限以上）
   scene3d     3Dが描かれている（コースの画素と、車の画素が、どちらも下限以上。車だけの絵、コースだけの絵を、通さない）
   mirror      左右と前後が、正しく写っている（判定用の柱と印の重心）。スタート位置（向き0、z=0）では、向きの符号の誤りと、
@@ -76,6 +84,7 @@ from pathlib import Path
 
 import data_reference
 import fingerprint
+import flow_scenarios
 import input_reference
 import scene_reference
 import scripted
@@ -116,16 +125,25 @@ def main_namespace_files(save_dir: Path) -> list:
         return []
 
 
-def scene_checks_of(data: dict, budgets: dict, car_id: str, driver: str, pack=None) -> dict:
+def named_scenario(name: str) -> tuple:
+    """--scenario の名の筋書き。返すのは (指紋の筋書き, 画面を進める筋書き)。当たらない側は None（どちらの表にも無ければ、両方 None）。"""
+    return fingerprint.scenario_named(name), flow_scenarios.scenario_named(name)
+
+
+def scenario_names() -> str:
+    return ", ".join(entry.name for entry in (*fingerprint.SCENARIOS, *flow_scenarios.SCENARIOS))
+
+
+def scene_checks_of(data: dict, budgets: dict, car_id: str, driver: str, pack=None, view: str = camera.CHASE) -> dict:
     """3Dの絵の判定。返すのは {確かめの名: (合っているか, 合わないときの文)}。並びは scene_reference.SCENE_CHECKS の順。
 
-    視点の期待は、いつも後方追従。data は、アプリの結果。budgets は、道具の値（下限と余裕がそろっていること）。car_id は、期待する車。
+    view は、期待する視点（画面を進める筋書きのほかは、いつも後方追従）。data は、アプリの結果。budgets は、道具の値（下限と余裕がそろっていること）。car_id は、期待する車。
     driver は、回した経路（"flip" か "run"）。残っていた裏画面が、何回前の更新のものまでよいかが、違う。pack は、重ねた試験用データの名（無ければ None）。
     """
     want_palette, why = scene_reference.expected_palette(pack=pack)
     paints, _ = scene_reference.expected_paints(pack=pack)  # 読めなければ None。確かめ car_paint が、合格にしない
     checks = scene_reference.scene_checks(
-        data, camera.CHASE, budgets, want_palette, f"（読めなかった：{why}）" if why else "", car=(car_id, paints),
+        data, view, budgets, want_palette, f"（読めなかった：{why}）" if why else "", car=(car_id, paints),
         stale_max=scene_reference.FAST_STALE_TICKS if driver == "flip" else budgets[scene_reference.BUDGET_STALE],
     )
     return {name: (ok, message) for name, ok, message in checks}
@@ -133,7 +151,7 @@ def scene_checks_of(data: dict, budgets: dict, car_id: str, driver: str, pack=No
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="デスクトップ版を画面なしで回す")
-    ap.add_argument("--scenario", default=None, metavar="NAME", help=f"指紋の筋書きを回す（{', '.join(entry.name for entry in fingerprint.SCENARIOS)}）")
+    ap.add_argument("--scenario", default=None, metavar="NAME", help=f"名指しした筋書きを回す（{scenario_names()}）")
     ap.add_argument("--ticks", type=int, default=None, help=f"回すtick数。既定は {DEFAULT_TICKS}")
     ap.add_argument("--realtime", action="store_true", help="pyxel.run で実時間で回す（本番と同じ経路）")
     choice = ap.add_mutually_exclusive_group()
@@ -152,7 +170,8 @@ def main() -> int:
     if "" in (args.car, args.track):
         ap.error("--car and --track need an id")
     # 名指しした筋書き。台本、tick数、開始の指定は、筋書きから引く。手で渡す値と混ぜない（どちらで回ったかが、分からなくなる）。
-    named = script_value = script = None
+    # named は、指紋の筋書き。flow は、画面を進める筋書き（どちらかだけ）。
+    named = flow = script_value = script = None
     if args.scenario is not None:
         by_hand = {
             "--ticks": args.ticks is not None, "--script": args.script is not None, "--no-script": args.no_script, "--car": args.car is not None,
@@ -160,29 +179,36 @@ def main() -> int:
         }
         if any(by_hand.values()):
             ap.error(f"--scenario decides what to run: it cannot be used with {', '.join(flag for flag, given in by_hand.items() if given)}")
-        named = fingerprint.scenario_named(args.scenario)
-        if named is None:
-            print(f"  run: 筋書き {args.scenario!r} が無い（ある名：{', '.join(entry.name for entry in fingerprint.SCENARIOS)}）")
+        named, flow = named_scenario(args.scenario)
+        if named is None and flow is None:
+            print(f"  run: 筋書き {args.scenario!r} が無い（ある名：{scenario_names()}）")
             return finish("run", INCOMPLETE, f"scenario_wanted={args.scenario} reason=no_such_scenario")
         try:
-            script_value, script = fingerprint.script_of(named)
-            args.ticks = named.ticks
+            script_value, script = fingerprint.script_of(named) if flow is None else input_reference.load_script(flow.script)
+            args.ticks = named.ticks if flow is None else script.total_ticks
         except ValueError as exc:
-            print(f"  run: 筋書き {named.name} の台本が作れない：{exc}")
-            return finish("run", INCOMPLETE, f"scenario_wanted={named.name} reason={scripted.reason_of(exc)}")
+            print(f"  run: 筋書き {args.scenario} の台本が作れない：{exc}")
+            return finish("run", INCOMPLETE, f"scenario_wanted={args.scenario} reason={scripted.reason_of(exc)}")
     elif args.ticks is None:
         args.ticks = DEFAULT_TICKS
-    # 期待する、車、コース、走らせ方。--app-default の回のほかは、これを、開始の指定としてアプリへ渡す。
-    if named is not None:
-        start = named.start
+    # 期待する、車、コース、走らせ方。タイトルから始める回（--app-default と、画面を進める筋書き）のほかは、これを、開始の指定としてアプリへ渡す。
+    from_title = args.app_default or flow is not None
+    if named is not None or flow is not None:
+        start = (named or flow).start
     elif args.app_default:
         start = input_reference.app_start()
     else:
         start = input_reference.tool_start(args.car or input_reference.CAR_ID, args.track or input_reference.TRACK_ID)
-    # 世界を進めないはずの、更新の数。タイトルから始める回は、台本が走行へ進めるまでの数（道具の側に、数で持つ）。
-    held_ticks = input_reference.MENU_TICKS if args.app_default else 0
+    # 世界を進めないはずの、更新の数。タイトルから始める回は、台本が走行へ進めるまでの数（道具の側に、数で持つ）。終わりの世界のtickと、戻した回数も。
+    if flow is not None:
+        held_ticks, sim_ticks, recoveries, view = flow.held_ticks, flow.sim_ticks, flow.recoveries, flow.view
+    else:
+        held_ticks = input_reference.MENU_TICKS if args.app_default else 0
+        sim_ticks, recoveries, view = args.ticks - held_ticks, 0, camera.CHASE
     driver = "run" if args.realtime else "flip"
-    if named is not None:
+    if flow is not None:
+        script_path = flow.script
+    elif named is not None:
         script_path = None if script is None else OUT / "run" / SCRIPT_FILE  # 置き場を作り直した後に、書く
     elif args.app_default:
         script_path = input_reference.MENU_SCRIPT
@@ -207,7 +233,7 @@ def main() -> int:
     if missing_budgets:
         print(f"  run: 3Dの絵の判定の下限と余裕が、道具の値（tools/budgets.json）に無い：{missing_budgets}")
         return finish("run", INCOMPLETE, f"{head} reason=no_scene_budgets")
-    if named is None and script_path is not None:
+    if named is None and flow is None and script_path is not None:
         try:
             script_value, script = input_reference.load_script(script_path)
         except ValueError as exc:
@@ -236,8 +262,9 @@ def main() -> int:
             return finish("run", INCOMPLETE, f"{head} reason=scenario_not_in_snapshot")
     # 名指しした筋書きか、同じ筋書き（台本の有無と中身、回すtick数、車、コース、走らせ方が同じもの）。無ければ、指紋の確かめを外す
     # （台本を作れない筋書きは、同じ筋書きに数えない）。試験用データを重ねた回は、指紋を照らさないが、筋書きの走行の下限は見る。
-    scenario = named if named is not None else fingerprint.scenario_for(script_value, args.ticks, start)
-    compare_fingerprint = scenario is not None and snapshot is not None
+    # 画面を進める筋書きも、指紋を照らさず、下限だけを見る。
+    scenario = (named or flow) if args.scenario is not None else fingerprint.scenario_for(script_value, args.ticks, start)
+    compare_fingerprint = scenario is not None and flow is None and snapshot is not None
     # 実時間で回す分（tick数÷60秒）の3倍に、起動の分を足す。
     timeout = args.timeout if args.timeout is not None else 30 + args.ticks / 20
 
@@ -251,7 +278,7 @@ def main() -> int:
         script_path.write_text(json.dumps(script_value), encoding="utf-8")
     if script_path is not None:
         env["CP_SMOKE_SCRIPT"] = str(script_path)
-    if not args.app_default:
+    if not from_title:
         env["CP_SMOKE_START"] = json.dumps(start.as_value())
     if args.pack is not None:
         env[data_files.PACK_ENV] = args.pack  # 重ねる試験用データの名
@@ -276,33 +303,43 @@ def main() -> int:
     want_reads = 0 if script is not None else args.ticks
     try:
         # 参照。台本なしなら、何も押していない入力。世界は、アプリと同じ読み方で読んだ定義データ（--pack の回は、同じ試験用データを
-        # 重ねたもの）と、同じ車、コース、走らせ方から作る。走行の前の更新の分は、流さない。
-        want_sim = input_reference.sim_summary(script, args.ticks, 0, args.pack, start, held_ticks)
+        # 重ねたもの）と、同じ車、コース、走らせ方から作る。走行の前の更新の分は、流さない。画面を進める筋書きは、筋書きが持つ進み方のとおりに。
+        want_sim = (
+            input_reference.sim_summary(script, args.ticks, 0, args.pack, start, held_ticks) if flow is None
+            else flow_scenarios.reference(flow, script, args.pack)
+        )
     except ValueError as exc:
         print(f"  run: 参照の世界を作れない（定義データが読めない）：{exc}")
         return finish("run", INCOMPLETE, f"{head} reason=no_reference")
     start_problem = input_reference.start_problem(data, start)
+    seen_sim = data.get("sim") if isinstance(data.get("sim"), dict) else {}
     checks = {  # 名前: (合っているか, 合わないときの文)
         "app_exit": (True, ""),  # ここまで来たら、終了コードは0で、結果ファイルは読めている
         "result_file": (True, ""),
         "ticks": (data.get("ticks") == args.ticks, f"回したtickが {data.get('ticks')}（{args.ticks} のはず）"),
-        # 画面の状態。終わりは、いつも走行。世界は、走行の前の更新のほかは、毎回進む。
+        # 画面の状態。終わりは、いつも走行。世界は、走行の前の更新のほかは、毎回進む（画面を進める筋書きは、ポーズの間も止まり、始め直しもする）。
         "screen": (data.get("screen") == "race", f"終わりの画面が {data.get('screen')!r}（'race' のはず）"),
         "held_ticks": (
             type(data.get("held_ticks")) is int and data["held_ticks"] == held_ticks,
             f"世界を進めなかった更新の数が {data.get('held_ticks')!r}（{held_ticks} のはず）",
         ),
         "sim_tick": (
-            (data.get("sim") or {}).get("tick") == args.ticks - held_ticks,
-            f"世界のtickが {(data.get('sim') or {}).get('tick')}（{args.ticks - held_ticks} のはず。走行の前の {held_ticks} 回のほかは、更新1回が1 tick）",
+            seen_sim.get("tick") == sim_ticks,
+            f"世界のtickが {seen_sim.get('tick')}（{sim_ticks} のはず。世界を進めない {held_ticks} 回のほかは、更新1回が1 tick。始め直すと、0から）",
         ),
+        "recoveries": (
+            type(data.get("recoveries")) is int and data["recoveries"] == recoveries,
+            f"コース中央へ戻した回数が {data.get('recoveries')!r}（{recoveries} のはず）",
+        ),
+        # 画面を進める筋書きの、変速の回数。参照（下の sim）も同じ世界の式で作るので、道具の側に書いた数でも見る。
+        **({} if flow is None else {"shifts": (seen_sim.get("shifts") == flow.shifts, f"変速の回数が {seen_sim.get('shifts')}（{flow.shifts} のはず）")}),
         "renders": (
             isinstance(data.get("renders"), int) and abs(data["renders"] - want_renders) <= tolerance,
             f"実描画が {data.get('renders')} 回（{want_renders} 回の前後 {tolerance} 回のはず。毎秒30回）",
         ),
         # 3Dの絵の判定（名と順は scene_reference.SCENE_CHECKS）。判定の関数は、道具 tour、web-smoke と同じ。
         # パレットは、道具が、定義データのファイルを自分で読んで照らす（--pack の回は、同じ試験用データを重ねて読む）。
-        **scene_checks_of(data, budgets, start.car, driver, args.pack),
+        **scene_checks_of(data, budgets, start.car, driver, args.pack, view),
         "scene_ids": scene_reference.check_scene_ids(data),  # 3Dの場面の車とコースが、世界と同じ
         "triangles": scene_reference.check_triangles(data, budgets),
         "screen_diff": (data.get("screen_diff") == 0, f"画面が裏画面と違う（違う画素が {data.get('screen_diff')}）"),
@@ -360,7 +397,7 @@ def main() -> int:
         f"driver={driver} input={data.get('input_source')} ticks={data.get('ticks')} renders={data.get('renders')} "
         f"{scene_reference.scene_words(data)} screen_diff={data.get('screen_diff')} wall_s={data.get('wall_s')} "
         f"{scene_reference.perf_words(data)} {scene_reference.stats_words(data)} "
-        f"scenario={named.name if named is not None else 'none'} start={'app_default' if args.app_default else 'given'}:{start.car}/{start.track} "
+        f"scenario={args.scenario or 'none'} start={'chosen' if flow is not None else 'app_default' if args.app_default else 'given'}:{start.car}/{start.track} "
         f"pack={'none' if loaded.get('pack') is None else loaded.get('pack')} namespace={loaded.get('namespace')} "
         f"save={saved.get('backend')} checks={len(checks)} problems={len(failed)}"
     )

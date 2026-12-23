@@ -20,6 +20,7 @@ pyxel を読み込まないモジュールだけを読む）。
 ほかに、画面の入力だけの、小さい台本が1本ある（値は、どれも0）：
   tools/input_script_menu.json（MENU_SCRIPT）    決定を2度押して、タイトルから、選択、走行へ進む。道具 run の --app-default が使う。
       世界が進み始めるまでの更新の数は、ここに、数で書く（MENU_TICKS。参照も同じ Flow で作ると、同じ誤りを写すため）。
+画面を進める筋書きの台本2本（tools/input_script_flow_drive.json、input_script_flow_menu.json）は、tools/flow_scenarios.py が持つ。
 デスクトップ版とブラウザ版の突き合わせ（summary_differences）も、ここに置く。項目ごとの比べ方は、世界（cp_core/sim.py の
 summary_compare()）から引く。比べ方の表に無い項目が、要約にあれば ValueError（道具は、2にする。見ずに通さない）。
 """

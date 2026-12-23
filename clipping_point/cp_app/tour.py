@@ -17,7 +17,7 @@ CP_TOUR と CP_TOUR_DIR が絶対パスでない、CP_TOUR_ONLY の名の画面�
   絵        ふだんの実描画と同じ描く口（Scene.draw）で、走行の絵を描いて、SHOT_SCALE 倍で保存する（scene_<見本の名>.png）。
   判定      同じ視点と、車の位置と向きと見た目で、判定用の実描画（Scene.judge）を回し、数えた値を、結果の scenes に入れる（形は tools/scene_reference.py）。
 
-画面 × 変種ごとに、次を行う。入力の注入では進めない（段1の「仮の画面とタイムアタック、MT」の区切りで足す）。
+画面 × 変種ごとに、次を行う。画面は、見本データから作る。入力で画面を進める確かめは、ここではなく、道具 run の筋書き（flow_drive、flow_menu）が行う。
   全体      余白（MARGIN）つきの検査用の裏画面へ、(MARGIN, MARGIN) ずらして全部の命令を描く。
             余白に出た画素の数と、画面の内の、背景と違う画素の数を数える。
   命令ごと  全体の絵とは別の検査用の裏画面を、その命令の色と違う色で消し、その命令だけを描く。
@@ -166,8 +166,8 @@ def check_reader(image) -> None:
         raise RuntimeError("data_ptr() is not one byte per pixel in row order")
 
 
-# 割り切り：見本データで描くので、アプリが画面を描く道（cp_app/app.py の render()）は通らない。そこは、道具 run と、
-# 配線の守りのテスト（tests/test_screens.py）が見る。入力で画面を進める巡回を足す、段1の「仮の画面とタイムアタック、MT」の区切りで見直す。
+# 見本データで描くので、アプリが画面を描く道（cp_app/app.py の render()）は通らない（巡回の役目は、画素を照らすこと）。その道は、道具 run（画面を進める
+# 筋書きを含む）と、配線の守りのテスト（tests/test_screens.py）が見る。
 def shoot(screen: str, variant: str, whole, single, shot, shot_dir: str) -> dict:
     """画面1つ × 変種1つを描いて、照らして、画像を保存する。返すのは、結果ファイルに入れる1件。
 

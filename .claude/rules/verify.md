@@ -24,7 +24,8 @@ paths:
 
 ## テストと道具
 
-- 手順 `run-default`（`run.py --app-default`）：開始の指定を渡さずに、タイトルから始め、決定を2度押す台本で走行まで進めて、アプリの既定の車、コース、走らせ方と、終わりの画面、世界を進めなかった更新の数を照らす。ほかの run の手順は、どれも、開始の指定を渡す（走行から始まる）。指紋は照らさない。
+- 手順 `run-default`（`run.py --app-default`）：開始の指定を渡さずに、タイトルから始め、決定を2度押す台本で走行まで進めて、アプリの既定の車、コース、走らせ方と、終わりの画面、世界を進めなかった更新の数を照らす。指紋は照らさない。タイトルから始めるのは、これと、下の `run-flow-…` だけ（ほかの run の手順は、開始の指定を渡し、走行から始まる）。
+- 手順 `run-flow-drive`、`run-flow-menu`（`run.py --scenario flow_drive|flow_menu`）：画面を進める筋書き（`flow.md`）。
 - 手順 `run-pack`（`run.py --pack extreme --car wide_test_car --track wide_test_loop`）：試験用データを重ねて、足した車とコースで回す（渡した id が使われていることも、ここで見る）。指紋は照らさない。無い名は2。
 - 手順 `run-drive`、`run-akane`、`run-wall`（`run.py --scenario 名`）：車が走る筋書きを、アプリに通す。台本、tick数、車、コースは、筋書きから引く（`fingerprint.md`）。3Dの絵の、向きの符号の誤りは、`run-drive` が拾う。
 - 手順 `drive`（`drive.py`。引数なし）：運転役に、アカネ・ショートを周回させる短い回（約6秒）。事故、周の数え、ラップの比を見る。決まりは `drive.md`。長い回（`--long`）は、ここに入れない。名の似た `run-drive` とは、別の手順。

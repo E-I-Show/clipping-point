@@ -64,7 +64,7 @@ Pyxel 3.0の3D機能（Pyxel Cube）で作る、初代PS時代風ローポリゴ
 
 | すること | コマンド |
 | --- | --- |
-| 全体の検証（約3分。check → test → selftest-break --plant-only → fingerprint → screen-check → run → run --app-default → run --realtime → run --pack extreme → run --scenario（drive_900 → akane_2400 → wall_780）→ drive → tour → export → web-smoke。`--selftest` を付けると約30分） | `python3 tools/verify.py --all [--selftest]` |
+| 全体の検証（約3分。check → test → selftest-break --plant-only → fingerprint → screen-check → run → run --app-default → run --realtime → run --pack extreme → run --scenario（drive_900 → akane_2400 → wall_780 → flow_drive → flow_menu）→ drive → tour → export → web-smoke。`--selftest` を付けると約30分） | `python3 tools/verify.py --all [--selftest]` |
 | 変更したファイルから触れた分野を引いて回す（基点の既定は、直近の区切りのコミット） | `python3 tools/verify.py --touched [--base REV]` |
 | 名を挙げた手順だけを回す（途中の確かめ用。区切りの検証には使わない） | `python3 tools/verify.py --steps 名,名` |
 | 分野ごとの組の表を出す | `python3 tools/verify.py --list` |
@@ -75,10 +75,10 @@ Pyxel 3.0の3D機能（Pyxel Cube）で作る、初代PS時代風ローポリゴ
 | 各画面と、3Dの絵の画像を保存し、描画命令と画素を照らし、3Dの絵を判定する（画像は `out/tour/`。目で見る。`scene` は、3Dの絵だけ） | `python3 tools/tour.py [--only 画面の名\|scene]` |
 | 画面なしで回す（速い経路。道具の台本と、道具の走らせ方を渡す。`--pack` は、試験用データを重ねる。`--app-default` は、開始の指定を渡さず、タイトルから、決定を2度押す台本で走行まで進めて、アプリの既定で回す。台本、車、コースの引数とは、一緒に使えない） | `python3 tools/run.py [--ticks N] [--script FILE\|--no-script] [--car ID] [--track ID] [--app-default] [--pack 名]` |
 | 画面なしで回す（本番と同じ経路。入力アダプタから読む） | `python3 tools/run.py --realtime [--ticks N]` |
-| 車が走る筋書きを、アプリに通す（全体の検証の run-drive、run-akane、run-wall。台本、tick数、車、コースは筋書きから引き、指紋の写しと、走行の下限を照らす） | `python3 tools/run.py --scenario drive_900\|akane_2400\|wall_780 [--pack 名]` |
+| 車が走る筋書きと、画面を進める筋書きを、アプリに通す（全体の検証の run-drive、run-akane、run-wall、run-flow-drive、run-flow-menu。台本、tick数、車、コースは筋書きから引く。前の3つは、指紋の写しと走行の下限、後の2つは、タイトルから始めて、終わりの画面と回数を照らす） | `python3 tools/run.py --scenario drive_900\|akane_2400\|wall_780\|flow_drive\|flow_menu [--pack 名]` |
 | 運転役に周回させて、事故とラップを数える（短い回は約6秒。`--long` は段1の通過条件で、約35秒。引数で絞った回は、測れても2） | `python3 tools/drive.py [--long] [--car ID] [--input analog\|digital] [--seed N] [--laps N] [--grip X] [--set 鍵=値]` |
 | 配布物のHTMLを作って検査する | `python3 tools/export.py` |
-| ブラウザ版の煙テスト（約90秒。`drive` は、走行の場面。画面の絵は `out/web_smoke/drive.png`） | `python3 tools/web_smoke.py [--only shipped\|probe\|script\|gamepad\|storage_blocked\|drive]` |
+| ブラウザ版の煙テスト（約80秒。`drive` は、走行の場面。`play` は、キーで、タイトルから走行まで。画面の絵は `out/web_smoke/` の `drive.png` と `play_….png`） | `python3 tools/web_smoke.py [--only shipped\|probe\|script\|gamepad\|storage_blocked\|drive\|play]` |
 | 道具をわざと壊して確かめる（約28分。時間に頼らない件は、同時に4件ずつ回す） | `python3 tools/selftest_break.py [--only 名前の頭] [--jobs N]` |
 | 壊す件の、壊す所が当たるかだけを見る（数秒。全体の検証の selftest-plants） | `python3 tools/selftest_break.py --plant-only [--only 名前の頭]` |
 | 環境のセットアップ（新しいコンテナで1度。環境に登録してある） | `bash tools/setup_env.sh` |

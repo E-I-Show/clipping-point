@@ -40,7 +40,7 @@ paths:
 ## 値を読む口
 
 - ボタンの名とビットの順、量子化の並び、畳み込み：`cp_core/input_frame.py` の `BUTTONS`、`QUANTIZED_FIELDS`、`quantize()`、`fold()`
-- 台本の形：`cp_core/input_script.py` の頭の注。道具の台本は3本：`tools/input_script_world.json`（世界用。ボタンは、変速の2つだけ。道具 run の既定と、指紋）、`tools/input_script_menu.json`（決定を2度押すだけ。`run --app-default`）、`tools/input_script_smoke.json`（10個のボタンの全部。web-smoke の `script`）。アプリは、台本を、更新の数で引く（世界のtickではない。止まっている間も、進む）
+- 台本の形：`cp_core/input_script.py` の頭の注。道具の台本（画面を進める筋書きの2本は `flow.md`）：`tools/input_script_world.json`（世界用。ボタンは、変速の2つだけ。道具 run の既定と、指紋）、`tools/input_script_menu.json`（決定を2度押すだけ。`run --app-default`）、`tools/input_script_smoke.json`（10個のボタンの全部。web-smoke の `script`）。アプリは、台本を、更新の数で引く（世界のtickではない。止まっている間も、進む）
 - 開発用のキー（`debug` の表示の切り替え。F2）：`PyxelInput.debug_pressed()`。入力フレームに入れず、読んだ回数にも数えない。台本のときは、読まない
 - キーの割り当て（Pyxelの定数の名前）：`cp_app/input_pyxel.py` の表。元は、正本の操作の表
 - 直読みの警告の印：`cp_app/input_web.py` の `WARN_MARK`

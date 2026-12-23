@@ -32,7 +32,7 @@ paths:
 - 守りのテスト `tests/test_fingerprint.py`：指紋の写しと同じ。1 tick、入力1つ、種の違いを拾う。走行の下限（止まったままの車が、どの筋書きの下限も満たさない）。`PYTHONHASHSEED` を変えた別プロセスで、要約が同じ。
 - 道具 `python3 tools/fingerprint.py`：指紋、走行の下限、保存する項目の一覧を照らす。写しが無ければ2。台本を作れない筋書きがあれば2で、残りの筋書きと項目は照らす（`unmade=` に名、`reason=` は、手順（壁、MT）が終わらない `steps_not_finished` か、読めない `script_unreadable`）。`--update` は、1本でも作れなければ、何も書かない。
 - 道具 `python3 tools/run.py`：世界のtick、世界の要約（参照、指紋の写し、走行の下限）、世界が使った開始の指定（`sim_ids`）、実描画の回数を、画面なしで照らす。写しと照らすのは、台本、tick数、開始の指定が、筋書きと同じ回だけ。
-- 道具 run の `--scenario 名`：筋書きを、アプリに通す。手で渡す値（`--ticks`、`--script`、`--car` など）とは、一緒に使えない。無い名と、写しに無い筋書きは2。`--pack` と一緒なら、写しは照らさず、走行の下限は見る。全体の検証の `run-drive`、`run-akane`、`run-wall` が、これ。`lap_2700` と `manual_650` は、`fingerprint` だけで回す。
+- 道具 run の `--scenario 名`：筋書きを、アプリに通す（`flow_` で始まる名は、指紋でなく、画面を進める筋書き。`flow.md`）。手で渡す値（`--ticks`、`--script`、`--car` など）とは、一緒に使えない。無い名と、写しに無い筋書きは2。`--pack` と一緒なら、写しは照らさず、走行の下限は見る。全体の検証の `run-drive`、`run-akane`、`run-wall` が、これ。`lap_2700` と `manual_650` は、`fingerprint` だけで回す。
 
 ## 落とし穴
 

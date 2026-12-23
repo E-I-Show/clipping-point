@@ -36,8 +36,8 @@ def select(js, env) -> Selected:
         backend = WebStorageBackend(js)
         state, _ = backend.probe()
         if state == PROBE_UNAVAILABLE:
-            # 割り切り：試し書きが通らなかった理由（例外の型と文）は、画面にもコンソールにも出さない。
-            # 本物の通知を作る段1の「仮の画面とタイムアタック、MT」の区切りで見直す。
+            # 試し書きが通らなかった理由（例外の型と文）は、画面に出さない（ブラウザごとに文が違い、遊ぶ人が読んでも、できることが変わらない）。
+            # 出すのは、メモリへ切り替えたことの、知らせの1行だけ。
             return Selected(MemoryBackend(), BACKEND_MEMORY, NOTICE_MEMORY_FALLBACK)
         return Selected(backend, BACKEND_WEB, "")
     directory = env.get(SAVE_DIR_ENV, "")

@@ -11,6 +11,7 @@ import subprocess
 
 import pytest
 
+import flow_scenarios
 import input_reference
 import verify
 from conftest import ROOT
@@ -26,8 +27,8 @@ LOOP = "メインループと世界の状態"
 RECORDS = "件数の下限とふるまいの写し"
 TOOLS_AREA = "検証の道具と検査の決まり"
 FULL_STEPS = [
-    "check", "test", "selftest-plants", "fingerprint", "screen-check", "run", "run-default", "run-realtime", "run-pack", "run-drive", "run-akane", "run-wall", "drive",
-    "tour", "export", "web-smoke",
+    "check", "test", "selftest-plants", "fingerprint", "screen-check", "run", "run-default", "run-realtime", "run-pack", "run-drive", "run-akane", "run-wall",
+    "run-flow-drive", "run-flow-menu", "drive", "tour", "export", "web-smoke",
 ]
 UI_WORDS = "canvas or screens or ui_check or fixtures or tour or digits"
 FLOW_WORDS = "camera or flow or views or options or fixtures or screens or fingerprint"
@@ -104,10 +105,11 @@ def test_verify_flow_files_map_to_the_camera_and_screen_state_area():
     assert names_of("clipping_point/cp_core/views.py") == names_of("tests/test_views.py") == [FLOW]
     # カメラ（位置と向きの計算。段0 区切り10）も、計画の表の「カメラと画面の状態」。
     assert names_of("clipping_point/cp_core/camera.py") == [FLOW] and names_of("tests/test_camera.py") == [FLOW]
-    # 計画の表の「カメラと画面の状態」：run、screen-check。アプリの既定で回す回（run-default）を足してある（既定を作るのが flow.py のため）。
+    # 計画の表の「カメラと画面の状態」：run、screen-check。アプリの既定で回す回（run-default。既定を作るのが flow.py のため）と、画面を進める筋書きの
+    # 2つを足してある。
     plan, kind, not_yet = verify.plan_for([area(FLOW)], [], focused=True)
     assert kind == "focused"
-    assert step_names(plan) == ["check", "test", "screen-check", "run", "run-default"]
+    assert step_names(plan) == ["check", "test", "screen-check", "run", "run-default", "run-flow-drive", "run-flow-menu"]
     # 計画の表に無い fixtures と screens（突き合わせのテスト）、options（既定の開始の指定のテスト）を足してある（理由は AREAS の行の注）。
     assert plan[1][1][-2:] == ["-k", FLOW_WORDS]
     assert not_yet == []
@@ -121,9 +123,10 @@ def test_verify_palette_mesh_and_car_shape_files_map_to_the_render_area():
         "tests/test_palette.py", "tests/test_mesh.py", "tests/test_car_shape.py", "tests/test_scenery.py", "tests/test_render.py",
     ):
         assert names_of(path) == [RENDER], path
-    # 足す手順は、計画の表のとおり：run、tour、web-smoke。テストの絞りは、画面（2D）の語に、描画とカメラのテストを足したもの。
+    # 計画の表の手順は run、tour、web-smoke。選んだ車と視点を、アプリを通して描く2つの回（画面を進める筋書き）を足してある。
+    # テストの絞りは、画面（2D）の語に、描画とカメラのテストを足したもの。
     plan, kind, not_yet = verify.plan_for([area(RENDER)], [], focused=True)
-    assert kind == "focused" and step_names(plan) == ["check", "test", "run", "tour", "web-smoke"] and not_yet == []
+    assert kind == "focused" and step_names(plan) == ["check", "test", "run", "run-flow-drive", "run-flow-menu", "tour", "web-smoke"] and not_yet == []
     assert plan[1][1][-2:] == ["-k", RENDER_WORDS]
     assert set(UI_WORDS.split(" or ")) <= set(RENDER_WORDS.split(" or "))
     assert area(RENDER).selftest is False
@@ -194,16 +197,20 @@ def test_verify_input_files_map_to_the_input_area_and_the_direct_read_to_the_web
     assert names_of("clipping_point/cp_app/input_web.py") == [WEB]
     assert names_of("tests/test_input_web.py") == [WEB]
     # 道具の側（台本、参照、偽のコントローラー）は、道具の分野。
-    for path in ("tools/input_script_smoke.json", "tools/input_script_world.json", "tools/input_reference.py", "tools/web/fake_gamepad.js"):
+    for path in (
+        "tools/input_script_smoke.json", "tools/input_script_world.json", "tools/input_reference.py", "tools/web/fake_gamepad.js",
+        "tools/flow_scenarios.py", "tests/test_flow_scenarios.py",
+    ):
         assert names_of(path) == [TOOLS_AREA], path
 
 
 def test_verify_focused_plan_for_the_input_area_follows_the_plan_table():
     # 計画の表の「操作補正と入力」：run、drive、web-smoke。車が走る筋書きの回（run-drive、run-akane、run-wall）を足してある
-    # （操作補正の、舵の上限と、後退の出入りを、アプリを通して通すのは、この3つの回）。アプリの既定の走らせ方を通す回（run-default）も足してある。
+    # （操作補正の、舵の上限と、後退の出入りを、アプリを通して通すのは、この3つの回）。アプリの既定の走らせ方を通す回（run-default）と、
+    # MT で走る回（run-flow-drive）も足してある。
     plan, kind, not_yet = verify.plan_for([area(INPUT)], [], focused=True)
     assert kind == "focused"
-    assert step_names(plan) == ["check", "test", "run", "run-default", "run-drive", "run-akane", "run-wall", "drive", "web-smoke"]
+    assert step_names(plan) == ["check", "test", "run", "run-default", "run-drive", "run-akane", "run-wall", "run-flow-drive", "drive", "web-smoke"]
     # 計画の表の「操作補正、保存する項目、セッティングの順」のうち、操作補正（controls）と、保存する項目（profile）まで入っている。
     assert plan[1][1][-2:] == ["-k", INPUT_WORDS]
     assert not_yet == []
@@ -337,10 +344,20 @@ def test_verify_runs_of_the_driving_scenarios_are_steps_of_the_full_verification
         assert step not in verify.NOT_YET
 
 
+def test_verify_runs_of_the_screens_are_steps_of_the_full_verification():
+    # 画面を進める筋書きを、アプリに通す2つの回。全部の、画面を進める筋書きに、手順がある（足し忘れると、落ちる）。画面と描画の分野の組も、回す。
+    names = list(verify.STEPS)
+    assert names[names.index("run-wall") + 1:names.index("run-wall") + 3] == ["run-flow-drive", "run-flow-menu"]
+    for step, scenario in zip(("run-flow-drive", "run-flow-menu"), flow_scenarios.SCENARIOS, strict=True):
+        assert [str(part) for part in verify.STEPS[step][1:]] == [str(ROOT / "tools" / "run.py"), "--scenario", scenario.name]
+        for name in (FLOW, UI, RENDER):
+            assert step in area(name).steps, name
+
+
 def test_verify_the_short_laps_of_the_driver_are_a_step_of_the_full_verification():
     # 運転役の周回（道具 drive の、短い回）。引数を付けない（絞った回と、値を替えた回は、測れても2）。名の似た run-drive は、別の手順。
     names = list(verify.STEPS)
-    assert names[names.index("run-wall") + 1] == "drive" and "drive" not in verify.NOT_YET
+    assert names[names.index("run-flow-menu") + 1] == "drive" and "drive" not in verify.NOT_YET
     assert [str(part) for part in verify.STEPS["drive"][1:]] == [str(ROOT / "tools" / "drive.py")]
     # 走りに効く分野の組は、どれも、この手順を回す（世界の分野は、全部）。
     assert [name for name in (VEHICLE, TRACK, INPUT) if "drive" not in area(name).steps] == [] and area(LOOP).steps == verify.ALL
@@ -438,7 +455,7 @@ def test_verify_focused_plan_for_one_area():
     plan, kind, not_yet = verify.plan_for([area(UI)], [], focused=True)
     assert kind == "focused"
     # 手順は、全体の検証と同じ順に並ぶ（分野の行に書いた順ではない）。
-    assert step_names(plan) == ["check", "test", "screen-check", "run", "tour"]
+    assert step_names(plan) == ["check", "test", "screen-check", "run", "run-flow-drive", "run-flow-menu", "tour"]
     assert plan[1][1][-2:] == ["-k", UI_WORDS]
     assert not_yet == []
 
@@ -446,7 +463,7 @@ def test_verify_focused_plan_for_one_area():
 def test_verify_focused_plan_joins_areas_in_the_fixed_order():
     plan, kind, _ = verify.plan_for([area(UI), area(WEB)], [], focused=True)
     assert kind == "focused"
-    assert step_names(plan) == ["check", "test", "screen-check", "run", "tour", "web-smoke"]
+    assert step_names(plan) == ["check", "test", "screen-check", "run", "run-flow-drive", "run-flow-menu", "tour", "web-smoke"]
     # 語は、分野の順に並べる。
     assert plan[1][1][-2:] == ["-k", f"{UI_WORDS} or {WEB_WORDS}"]
 
@@ -462,7 +479,7 @@ def test_verify_screen_check_and_tour_are_no_longer_waiting_to_be_built():
     assert "screen-check" in verify.STEPS and "tour" in verify.STEPS
     assert "screen-check" not in verify.NOT_YET and "tour" not in verify.NOT_YET
     # 全体の検証での順：check → test → selftest-plants → fingerprint → screen-check → run → run-default → run-realtime → run-pack
-    # → run-drive → run-akane → run-wall → drive → tour → export → web-smoke。
+    # → run-drive → run-akane → run-wall → run-flow-drive → run-flow-menu → drive → tour → export → web-smoke。
     assert list(verify.STEPS) == FULL_STEPS
 
 
