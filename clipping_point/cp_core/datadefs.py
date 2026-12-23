@@ -261,6 +261,9 @@ TRACK_FIELDS = {
     "mesh": Obj({
         "step_m": Num(1.0, 20.0), "road_strips": Int(1, 16), "line_m": Num(0.05, 1.0), "kerb_stripe_m": Num(0.5, 20.0), "start_line_m": Num(0.1, 5.0),
         "seam_gap_m": Num(5.0, 200.0), "seam_m": Num(0.1, 3.0), "wall_height_m": Num(0.1, 5.0), "wall_stripe_m": Num(0.5, 50.0), "chunk_m": Num(10.0, 500.0),
+        # 遠い版、近い版へ替える距離、法面、遠い地面の板。far_step_m が step_m の整数倍であることは、形の検査が見る。
+        "far_step_m": Num(1.0, 50.0), "far_turn_deg": Num(1.0, 90.0), "far_line_m": Num(0.05, 1.0), "near_m": Num(0.0, 500.0),
+        "slope_ratio": Num(0.1, 5.0), "ground_drop_m": Num(0.01, 1.0),
     }),
     # 理想ライン。計算して焼いた、横のずれ（左が正）。1周を等しく割った点の並び。焼くのは tools/claude/ideal_bake.py。手で書き換えない。
     # margin_m は、焼いた時の、舗装の端からの余裕。shape_digest は、焼いた時の、平面の形の要約値（cp_core/track.py の shape_digest()）。

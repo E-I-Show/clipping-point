@@ -35,13 +35,18 @@
   縁石は、コースに沿って kerb_stripe_m ごとに、赤と白を交互にする。壁は、wall_stripe_m ごとに、明るい色と暗い色を交互にする。
   スタート線は、ラインを中心に、長さ start_line_m の帯（舗装の幅いっぱい）。路面の継ぎ目は、約 seam_gap_m ごとの、長さ seam_m の帯（白線の内側）。
   継ぎ目は、ラインから半分ずらして並べるので、スタート線とは重ならない。
-  高さは、地面の帯が0、壁は0〜wall_height_m（壁は、壁の位置に立つ板。コースの側を向く面だけ）。スタート線と継ぎ目だけは、路面に重なるので、
-  少し浮かせる（MESH_START_LINE_LIFT_M、MESH_SEAM_LIFT_M）。割り切り：コースの高さは、描かない（走りの式には効いている）。見直す時：段1の「コースの描画」。
+  高さは、断面の点が、照会の高さ（height_at）と同じ値。断面の間は、直線で補われる。壁は、壁の位置に立つ板（下の端から wall_height_m。コースの側を
+  向く面だけ）。スタート線と継ぎ目は、下の路面のメッシュの面から、少し浮かせる（MESH_START_LINE_LIFT_M、MESH_SEAM_LIFT_M）。
+  遠い地面の板（作るのは cp_app/render.py）の高さは、コースのいちばん低い所より ground_drop_m 低い（mesh_ground_y）。壁の外には、壁の下端から、
+  地面の板の少し下まで、外側へ下る帯（法面。高さ1に、横 slope_ratio）を付ける。
+  塊は、版を2つ持つ。近い版は、上のとおり。遠い版は、断面を約 far_step_m ごと（向きが far_turn_deg を超えて変わる間だけ、近い版と同じ）に間引き、
+  路面を横に割らず、白線の幅を far_line_m、縁石を赤1色にし、継ぎ目を外す。両端の断面と、路肩の点は、2つの版で同じ（境に、すき間を作らない）。
+  どちらを描くかは、描く側が、カメラからの距離（near_m）で決める。
   頂点は、ロジックの座標 (x, y, z)。面の向きは、(b−a)×(c−a) が外向き（地面の帯は上、壁はコースの側。決まりは cp_core/mesh.py）。
   寸法は、コースの項目の mesh。部品ごとの色の役割の名は MESH_ROLES（模様は入れない。単色）。
 ほかの置き場：周回判定とラップは cp_core/race.py、理想ラインの読みと目標速度は cp_core/ideal_line.py（どちらも、ここの表を使う）。
 入れていないもの：
-  段1の「コースの描画」の区切り        高さのあるメッシュ、景観物、メッシュの、細かい版と粗い版の切り替え、路面の継ぎ目
+  段1の「コースの描画」の2回目          景観物（看板、ゲート、木）
   段4の数値合わせ                      壁に当たって回り込む動き（push_out の注）
   段2と段3                            カメラ（段2の「TVカメラとヘリ」）、グリッドからのスタート（段3の「レース進行」）、車同士の当たり（段3の「車同士の接触」）
 """
@@ -89,10 +94,10 @@ IDEAL_EDGE_MARGIN_M = 0.5  # 理想ラインの点が、舗装の端から、こ
 # --- メッシュ用の数値の決まり ---
 MESH_ROAD, MESH_LINE, MESH_KERB_RED, MESH_KERB_WHITE = "road", "line", "kerb_red", "kerb_white"
 MESH_GRASS, MESH_GRAVEL, MESH_WALL, MESH_WALL_DARK = "grass", "gravel", "wall", "wall_dark"
-MESH_SEAM, MESH_START_LINE = "seam", "start_line"
-# 部品の名。塊の中の並びも、この順。
+MESH_SLOPE, MESH_SEAM, MESH_START_LINE = "slope", "seam", "start_line"
+# 部品の名。塊の中の並びも、この順。遠い版には、白い縁石と、継ぎ目が無い。
 MESH_PARTS = (
-    MESH_ROAD, MESH_LINE, MESH_KERB_RED, MESH_KERB_WHITE, MESH_GRASS, MESH_GRAVEL, MESH_WALL, MESH_WALL_DARK, MESH_SEAM, MESH_START_LINE,
+    MESH_ROAD, MESH_LINE, MESH_KERB_RED, MESH_KERB_WHITE, MESH_GRASS, MESH_GRAVEL, MESH_WALL, MESH_WALL_DARK, MESH_SLOPE, MESH_SEAM, MESH_START_LINE,
 )
 # 部品ごとの、色の役割の名（cp_core/palette.py の ROLES）。部品の中は、1色なので、縁石と壁は、色ごとに部品を分ける。
 # 壁の2色と、路面の継ぎ目は、縁石の無い直線で、速度の手がかりになる。候補を絵で比べて選んだ：壁の白は、内側の縁石の白と紛れ、青と赤は、日陰の側が
@@ -100,12 +105,14 @@ MESH_PARTS = (
 MESH_ROLES = {
     MESH_ROAD: "asphalt_mid", MESH_LINE: "white", MESH_KERB_RED: "red", MESH_KERB_WHITE: "white",
     MESH_GRASS: "grass_mid", MESH_GRAVEL: "sand_light", MESH_WALL: "silver", MESH_WALL_DARK: "asphalt_light",
-    MESH_SEAM: "asphalt_dark", MESH_START_LINE: "white",
+    MESH_SLOPE: "grass_dark", MESH_SEAM: "asphalt_dark", MESH_START_LINE: "white",  # 法面は、遠い地面（palette.FAR_GROUND）と同じ色
 }
+MESH_STEP_ROUNDING_M = 1e-6  # 遠い版の断面の間隔が、近い版の整数倍かを見るときに見逃す、丸めの差（m）
 MESH_MIN_SEGMENTS = 3  # 1周の断面の数の下限（これより少ないと、輪にならない）
 MESH_MIN_BAND_M = 0.01  # 縁石、芝、グラベルの帯の幅が、これ以下の断面では、帯を1点とみなす（つぶれた三角形を出さない）
 MESH_START_LINE_LIFT_M = 0.02  # スタート線を、路面と白線の上に浮かせる高さ（m）。重なる面どうしが、ちらつかない差（地面の板での、試作の実測）
 MESH_SEAM_LIFT_M = 0.01  # 同じく、路面の継ぎ目（スタート線より低い。後方追従の視点で、見える所は、ちらつかない。段1 区切り4の実測）
+MESH_SLOPE_SINK_M = 0.02  # 法面の下端を、遠い地面の板より下へ伸ばす深さ（m）。板との境に、すき間を作らない
 
 
 class Surface(NamedTuple):
@@ -145,19 +152,52 @@ class TrackQuery:
         self.requeried = False  # 前回の区間の近くで探し当てられず、全部を探して取り直したか
 
 
+class MeshRow(NamedTuple):
+    """メッシュの断面（コースを横切る線）1つ。作るのは Track._across()。断面の中は、高さが横のずれに比例する、1本の直線。"""
+
+    x: float  # 中心線の位置（m。ロジックの座標の平面）
+    z: float
+    nx: float  # 左の法線（長さ1）
+    nz: float
+    y: float  # 中心線の高さ（m）
+    bank: float  # バンクの傾き（横のずれ1 mあたりの高さ。左の縁が高いとき正）
+    half: float  # 幅の半分（中心線から、舗装の端まで。m）
+    left: tuple  # 左の路肩の境 (縁石の端, 芝の端, 壁)。中心線からの距離（m）。Track._band_ends() の値
+    right: tuple  # 同じく、右
+
+    def height(self, lateral: float) -> float:
+        """横のずれ lateral（m。左が正）の所の、路面の高さ（m）。Track.height_at() と、同じ値。"""
+        return self.y + lateral * self.bank
+
+    def point(self, lateral: float, lift_m: float = 0.0) -> tuple:
+        """横のずれ lateral（m）の所の、路面の点 (x, y, z)。lift_m は、路面から浮かせる高さ。"""
+        return self.x + self.nx * lateral, self.y + lateral * self.bank + lift_m, self.z + self.nz * lateral
+
+    def turn_to(self, other: "MeshRow") -> float:
+        """断面 other との、向きの差の大きさ（rad）。"""
+        return abs(atan2(self.nx * other.nz - self.nz * other.nx, self.nx * other.nx + self.nz * other.nz))
+
+
 @dataclass(frozen=True, slots=True)
 class MeshChunk:
-    """塊。コースのメッシュを、約 chunk_m ごとに分けた、描画の単位。書き換えられない。作るのは Track.mesh_chunks()。"""
+    """塊。コースのメッシュを、約 chunk_m ごとに分けた、描画の単位。近い版と遠い版の、2つの形を持つ。書き換えられない。作るのは Track.mesh_chunks()。"""
 
     s_start: float  # コースに沿った範囲の始まり（m）
     s_end: float  # 同じく、終わり（m）。最後の塊は、全長
     center: tuple  # 中心 (x, z)。ロジックの座標の平面（m）
-    radius: float  # 半径（m）。平面で、中心から、この塊のどの頂点までも届く
-    parts: tuple  # 部品（cp_core.mesh の MeshPart）。並びは MESH_PARTS の順。三角形の無い部品は、入れない
+    radius: float  # 半径（m）。平面で、中心から、この塊の（どちらの版の）どの頂点までも届く
+    parts: tuple  # 近い版の部品（cp_core.mesh の MeshPart）。並びは MESH_PARTS の順。三角形の無い部品は、入れない
+    far_parts: tuple  # 遠い版の部品。並びと決まりは、近い版と同じ
 
     @property
     def triangle_count(self) -> int:
+        """近い版の三角形の数。"""
         return sum(part.triangle_count for part in self.parts)
+
+    @property
+    def far_triangle_count(self) -> int:
+        """遠い版の三角形の数。"""
+        return sum(part.triangle_count for part in self.far_parts)
 
 
 def _wrap_pi(angle: float) -> float:
@@ -301,6 +341,7 @@ class Track:
         "line_s", "checkpoints", "grid_slots", "grid_first_gap", "grid_slot_gap", "grid_lateral",
         "mesh_step", "mesh_strips", "mesh_line", "mesh_kerb_stripe", "mesh_start_line", "mesh_seam_gap", "mesh_seam",
         "mesh_wall_height", "mesh_wall_stripe", "mesh_chunk",
+        "mesh_far_step", "mesh_far_turn", "mesh_far_line", "mesh_near", "mesh_slope_ratio", "mesh_ground_drop",
         "_surfaces", "_x", "_z", "_y", "_tx", "_tz", "_h", "_k", "_grade", "_bank", "_half",
         "_kerb_l", "_grass_l", "_wall_l", "_kerb_r", "_grass_r", "_wall_r",
         "_dh", "_dk", "_dy", "_dgrade", "_dbank", "_bank_rate", "_dxs", "_dzs", "_qa", "_built",
@@ -400,6 +441,12 @@ class Track:
         self.mesh_wall_stripe = float(entry["mesh"]["wall_stripe_m"])  # 壁の、2色の1つずつの長さ（m。コースに沿って）
         self.mesh_wall_height = float(entry["mesh"]["wall_height_m"])  # 壁の高さ（m）
         self.mesh_chunk = float(entry["mesh"]["chunk_m"])  # 塊の長さの目安（m）
+        self.mesh_far_step = float(entry["mesh"]["far_step_m"])  # 遠い版の、断面の間隔の目安（m）。mesh_step の整数倍
+        self.mesh_far_turn = radians(float(entry["mesh"]["far_turn_deg"]))  # 遠い版の隣の断面と、向きの差がこれ（rad）を超えたら、間の断面も入れる
+        self.mesh_far_line = float(entry["mesh"]["far_line_m"])  # 遠い版の、白線の幅（m）
+        self.mesh_near = float(entry["mesh"]["near_m"])  # カメラから、塊の円の端までが、これ（m）より近い塊を、近い版で描く。使うのは、描く側
+        self.mesh_slope_ratio = float(entry["mesh"]["slope_ratio"])  # 法面の傾き。高さ1に対する、横の長さ
+        self.mesh_ground_drop = float(entry["mesh"]["ground_drop_m"])  # 遠い地面の板を、コースのいちばん低い所より、下げる量（m）
         self._x = tuple(xs)
         self._z = tuple(zs)
         self._y = tuple(ys)
@@ -692,19 +739,31 @@ class Track:
         return x, z, wvx, wvz, True, impact
 
     # --- メッシュ用の数値 ---
-    def _across(self, s: float) -> tuple:
-        """コースに沿った距離 s（m。0以上、全長未満）の所の、幅の向きの値。表の点の間は、線形に補う（pose_at と同じ）。
-
-        返すのは (中心線の x, z, 左の法線の x, z（長さ1）, 幅の半分, 左の路肩の境, 右の路肩の境)。路肩の境は _band_ends() の値。
-        """
+    def _across(self, s: float) -> MeshRow:
+        """コースに沿った距離 s（m。0以上、全長未満）の所の断面。表の点の間は、線形に補う（位置は pose_at、高さは height_at と同じ式）。"""
         i, j, t = self._locate_s(s)
         nx = -(self._tz[i] + t * (self._tz[j] - self._tz[i]))
         nz = self._tx[i] + t * (self._tx[j] - self._tx[i])
         ln = sqrt(nx * nx + nz * nz)
-        return (
+        return MeshRow(
             self._x[i] + t * self._dxs[i], self._z[i] + t * self._dzs[i], nx / ln, nz / ln,
+            self._y[i] + t * self._dy[i], self._bank[i] + t * self._dbank[i],
             self._half[i] + t * (self._half[j] - self._half[i]), self._band_ends(s, SIDE_LEFT), self._band_ends(s, SIDE_RIGHT),
         )
+
+    def _mesh_rows(self) -> tuple:
+        """1周の断面。返すのは (断面の並び, 断面の間隔 m)。1周を、等しい間隔（約 mesh_step m）で分ける。1周で閉じるので、断面の間の数も、同じ。"""
+        count = max(MESH_MIN_SEGMENTS, int(round(self.length / self.mesh_step)))
+        spacing = self.length / count
+        return [self._across(index * spacing) for index in range(count)], spacing
+
+    def mesh_ground_y(self, rows=None) -> float:
+        """遠い地面の板の高さ（m）。どの断面の、舗装、縁石、芝、壁の下端よりも、mesh_ground_drop m 低い。塊を作らずに、断面だけから決める
+        （法面の下端が、この高さに頼るため）。rows は、もう作ってある断面の並び（_mesh_rows()）。無ければ、ここで作る。
+        """
+        # 断面1つの中は、高さが横のずれに比例する直線なので、いちばん低いのは、両端（左右の壁の下端）のどちらか。
+        rows = self._mesh_rows()[0] if rows is None else rows
+        return min(min(row.height(row.left[2]), row.height(-row.right[2])) for row in rows) - self.mesh_ground_drop
 
     def _band_ends(self, s: float, side: str) -> tuple:
         """側 side の、描く帯の境 (縁石の端, 芝の端, 壁)。中心線からの距離（m）。路面の種類の境（_run_off_surface）と同じ所にする。
@@ -714,28 +773,45 @@ class Track:
         kerb, grass, wall = self.side_at(s, side)
         return kerb, wall if wall - grass <= GRAVEL_MIN_M else grass, wall
 
-    def _chunk_parts(self, rows: list, stripes: list) -> tuple:
-        """塊1つの、断面をつないだ部品。rows は、断面（コースを横切る線。_across の値）を、コースに沿った順に並べたもの（断面の間の数＋1 本）。
-        stripes は、断面の間ごとの、(縁石の色（0＝赤、1＝白）, 壁の色（0＝明るい、1＝暗い）)。
+    def _outline(self, row: MeshRow, ground_y: float) -> tuple:
+        """断面1つの、路肩の点。近い版も遠い版も、隣の塊も、この同じ点を使う（値が等しいので、境に、すき間ができない）。
+
+        返すのは (縁石, 芝, グラベル, 法面, 壁)。帯の4つは (点4つ（右の外, 右の内, 左の内, 左の外）, 右の幅, 左の幅)、壁は、点4つ（右の下, 右の上,
+        左の下, 左の上）。ground_y は、遠い地面の板の高さ（m）。
+        """
+        right, left = (row.half, *row.right), (row.half, *row.left)  # 右と左の、帯の境（舗装の端、縁石の端、芝の端、壁）
+        right_points, left_points = [row.point(-lat) for lat in right], [row.point(lat) for lat in left]
+        bands = [
+            ((right_points[k + 1], right_points[k], left_points[k], left_points[k + 1]), right[k + 1] - right[k], left[k + 1] - left[k])
+            for k in range(len(SIDE_BANDS))
+        ]
+        # 法面。壁の下端から、外側へ、地面の板の少し下まで。曲がりの内側で、曲がりの中心へ届くと、面が裏返る（いまのコースでは、届かない。
+        # どのコースでも裏返らないことは、tests/test_track.py が見る）。
+        bottom = ground_y - MESH_SLOPE_SINK_M
+        right_m, left_m = ((points[-1][1] - bottom) * self.mesh_slope_ratio for points in (right_points, left_points))
+        ends = [(row.x + row.nx * lat, bottom, row.z + row.nz * lat) for lat in (-right[-1] - right_m, left[-1] + left_m)]
+        slope = (ends[0], right_points[-1], left_points[-1], ends[1]), right_m, left_m
+        top = self.mesh_wall_height
+        return *bands, slope, (right_points[-1], row.point(-right[-1], top), left_points[-1], row.point(left[-1], top))
+
+    def _ribbon_parts(self, rows: list, outlines: list, stripes: list, strips: int, line_m: float) -> tuple:
+        """塊1つの、断面をつないだ部品。rows は、断面（MeshRow）を、コースに沿った順に並べたもの（断面の間の数＋1 本）。outlines は、その _outline()。
+        stripes は、断面の間ごとの、(縁石の色（0＝赤、1＝白）, 壁の色（0＝明るい、1＝暗い）)。strips は、路面を、幅の向きに割る数。line_m は、白線の幅。
 
         頂点は、断面ごとに、右（横のずれが負）から左へ並べる。隣り合う四角形は、頂点を共有する。
         上を向く四角形は、(右の手前, 左の手前, 左の先)、(右の手前, 左の先, 右の先)。壁は、コースの側を向く。
         """
-        strips, line, top = self.mesh_strips, self.mesh_line, self.mesh_wall_height
-        road, lines, kerb, grass, gravel, wall = [], [], [], [], [], []
-        edges = []  # 断面ごとの、路肩の帯3つ（縁石、芝、グラベル）の、横のずれ (右の外, 右の内, 左の内, 左の外)
-        for x, z, nx, nz, half, (kerb_left, grass_left, wall_left), (kerb_right, grass_right, wall_right) in rows:
-            inner = half - line  # 路面の端（白線の内側）
-            bands = (
-                (-kerb_right, -half, half, kerb_left), (-grass_right, -kerb_right, kerb_left, grass_left), (-wall_right, -grass_right, grass_left, wall_left),
-            )
-            edges.append(bands)
-            across_road = tuple(-inner + 2.0 * inner * index / strips for index in range(strips + 1))
-            for vertices, lats in zip((road, lines, kerb, grass, gravel), (across_road, (-half, -inner, inner, half), *bands)):
-                vertices += [(x + nx * lat, 0.0, z + nz * lat) for lat in lats]
-            for lat in (-wall_right, wall_left):
-                wall += [(x + nx * lat, 0.0, z + nz * lat), (x + nx * lat, top, z + nz * lat)]
-        road_triangles, line_triangles, kerb_triangles, grass_triangles, gravel_triangles, wall_triangles = [], [], ([], []), [], [], ([], [])
+        road, lines, bands, wall = [], [], ([], [], [], []), []  # bands は、縁石、芝、グラベル、法面
+        for row, outline in zip(rows, outlines):
+            inner = row.half - line_m  # 路面の端（白線の内側）
+            road += [row.point(-inner + 2.0 * inner * index / strips) for index in range(strips + 1)]
+            asphalt = outline[0][0]  # 縁石の帯の4点。内の2点が、舗装の端
+            lines += (asphalt[1], row.point(-inner), row.point(inner), asphalt[2])
+            for vertices, band in zip(bands, outline):
+                vertices += band[0]
+            wall += outline[-1]
+        road_triangles, line_triangles, kerb_triangles, wall_triangles = [], [], ([], []), ([], [])
+        grass_triangles, gravel_triangles, slope_triangles = [], [], []
         across = strips + 1
         for k, (kerb_colour, wall_colour) in enumerate(stripes):
             for index in range(strips):
@@ -743,29 +819,39 @@ class Track:
                 road_triangles += quad(a, a + 1, b + 1, b)
             a, b = k * 4, (k + 1) * 4
             line_triangles += quad(a, a + 1, b + 1, b) + quad(a + 2, a + 3, b + 3, b + 2)
-            for triangles, here, there in zip((kerb_triangles[kerb_colour], grass_triangles, gravel_triangles), edges[k], edges[k + 1]):
-                triangles += _band(a, b, here[1] - here[0], there[1] - there[0]) + _band(a + 2, b + 2, here[3] - here[2], there[3] - there[2])  # 右、左
+            band_triangles = (kerb_triangles[kerb_colour], grass_triangles, gravel_triangles, slope_triangles)
+            for triangles, (_, right, left), (_, right_next, left_next) in zip(band_triangles, outlines[k], outlines[k + 1]):
+                triangles += _band(a, b, right, right_next) + _band(a + 2, b + 2, left, left_next)
             # 壁。頂点は、断面ごとに（右の下, 右の上, 左の下, 左の上）。右の壁は左（コースの側）を、左の壁は右を向く。
             wall_triangles[wall_colour].extend(quad(a, b, b + 1, a + 1) + quad(a + 2, a + 3, b + 3, b + 2))
+        kerb, grass, gravel, slope = bands
         parts = (
             (MESH_ROAD, road, road_triangles), (MESH_LINE, lines, line_triangles),
             (MESH_KERB_RED, kerb, kerb_triangles[0]), (MESH_KERB_WHITE, kerb, kerb_triangles[1]),
             (MESH_GRASS, grass, grass_triangles), (MESH_GRAVEL, gravel, gravel_triangles),
-            (MESH_WALL, wall, wall_triangles[0]), (MESH_WALL_DARK, wall, wall_triangles[1]),
+            (MESH_WALL, wall, wall_triangles[0]), (MESH_WALL_DARK, wall, wall_triangles[1]), (MESH_SLOPE, slope, slope_triangles),
         )
         return tuple(MeshPart(name, MESH_ROLES[name], tuple(vertices), tuple(triangles)) for name, vertices, triangles in parts if triangles)
 
-    def _bars_part(self, name: str, places, length_m: float, margin_m: float, lift_m: float) -> MeshPart:
+    def _bars_part(self, name: str, places, length_m: float, margin_m: float, lift_m: float, rows: list, spacing: float) -> MeshPart:
         """舗装を横切る帯の部品。places（コースに沿った距離 m）ごとに、そこを中心にした長さ length_m の、上を向く四角形1つ。
 
-        幅は、舗装の端から margin_m 内側まで。lift_m は、路面から浮かせる高さ。places が空なら、三角形の無い部品。
+        幅は、舗装の端から margin_m 内側まで。places が空なら、三角形の無い部品。
+        高さは、照会の高さでなく、下の路面のメッシュの面から lift_m 浮かせる：前と後ろの断面（rows。間隔 spacing m）の間を、直線で補う（バンクが急に変わる
+        所では、照会の高さと数 cm 違い、帯が沈む）。断面の間がねじれている所では、路面の四角形（三角形2つ）が、直線で補った面から、
+        四角形の幅 × バンクの傾きの差 ÷ 4 まで外れるので、その分も浮かせる。
         """
         vertices, triangles = [], []
         for place in places:
             first = len(vertices)
-            for s in (place - 0.5 * length_m, place + 0.5 * length_m):
-                x, z, nx, nz, half, _, _ = self._across(s % self.length)
-                vertices += [(x + nx * lat, lift_m, z + nz * lat) for lat in (margin_m - half, half - margin_m)]
+            for s in ((place - 0.5 * length_m) % self.length, (place + 0.5 * length_m) % self.length):
+                row = self._across(s)
+                index = min(int(s / spacing), len(rows) - 1)
+                share = s / spacing - index
+                here, there = rows[index], rows[(index + 1) % len(rows)]
+                twist = abs(there.bank - here.bank) * 2.0 * row.half / self.mesh_strips * 0.25
+                bed = row._replace(y=here.y + share * (there.y - here.y), bank=here.bank + share * (there.bank - here.bank))
+                vertices += [bed.point(lat, lift_m + twist) for lat in (margin_m - row.half, row.half - margin_m)]
             triangles += quad(first, first + 1, first + 3, first + 2)
         return MeshPart(name, MESH_ROLES[name], tuple(vertices), tuple(triangles))
 
@@ -774,14 +860,16 @@ class Track:
 
         1周を、等しい間隔（約 mesh_step m）の断面で分け、断面の間を、塊（約 mesh_chunk m）にまとめる。どの断面の間も、塊のどれか1つに入る。
         最後の断面は、頭の断面へつなぐ（1周の継ぎ目）。頂点は、ロジックの座標。面の向きは、(b−a)×(c−a) が外向き。
+        塊は、近い版と遠い版の、2つの形を持つ。両端の断面と、路肩の点（_outline()）は、2つの版で同じ。
         """
-        count = max(MESH_MIN_SEGMENTS, int(round(self.length / self.mesh_step)))  # 断面の数（1周で閉じるので、断面の間の数も同じ）
-        spacing = self.length / count
-        rows = [self._across(index * spacing) for index in range(count)]
+        rows, spacing = self._mesh_rows()
+        count = len(rows)
+        ground_y = self.mesh_ground_y(rows)
+        outlines = [self._outline(row, ground_y) for row in rows]
         # 縁石と壁の色。断面の間の、真ん中の距離 ÷ 1つの色の長さ の、切り捨ての偶奇（端の距離で決めると、丸めの差で、隣と同じ色になる）。
-        # 割り切り：断面の間の中は、1色。断面の間隔が、1つの色の長さを割り切るときだけ、模様が保たれる（いまは、断面も縁石も 4 m、壁は 8 m）。
-        # 割り切れないと、色の長さが不ぞろいになり、1つの色より広いと、色が抜ける。1周の継ぎ目では、同じ色が続くことがある。
-        # 見直す時：断面の間隔の違う版（細かい版と粗い版）を作る、段1の「コースの描画」。
+        # 割り切り：断面の間の中は、1色。断面の間隔が、1つの色の長さを割り切るときだけ、模様が保たれる（いまは、近い版の断面も縁石も 4 m、
+        # 遠い版の断面も壁も 8 m。遠い版の縁石は、1色）。割り切れないと、色の長さが不ぞろいになり、1つの色より広いと、色が抜ける。
+        # 1周の継ぎ目では、同じ色が続くことがある。見直す時：縞の長さか、断面の間隔を変えるとき。
         stripes = [tuple(int((k + 0.5) * spacing / stripe) % 2 for stripe in (self.mesh_kerb_stripe, self.mesh_wall_stripe)) for k in range(count)]
         # 路面の継ぎ目。1周を、約 mesh_seam_gap m の等しい間隔に割り、ラインから半分ずらした所に置く。
         seam_count = max(1, int(round(self.length / self.mesh_seam_gap)))
@@ -790,20 +878,40 @@ class Track:
         chunks = []
         for index in range(chunk_count):
             first, last = index * count // chunk_count, (index + 1) * count // chunk_count  # この塊の断面の間は first〜last−1
-            parts = self._chunk_parts([rows[k % count] for k in range(first, last + 1)], stripes[first:last])
-            # 路面を横切る帯は、その真ん中のある塊に入れる。
+            inside = range(first, last + 1)
+            near = self._ribbon_parts([rows[k % count] for k in inside], [outlines[k % count] for k in inside], stripes[first:last], self.mesh_strips, self.mesh_line)
+            picked = self._far_rows(rows, first, last)
+            # 遠い版の色。縁石は、いつも赤。壁は、近い版と同じ決まり（断面の間の、真ん中の距離）なので、同じ距離の所が、同じ色になる。
+            far_stripes = [(0, int(0.5 * (a + b) * spacing / self.mesh_wall_stripe) % 2) for a, b in zip(picked, picked[1:])]
+            far = self._ribbon_parts([rows[k % count] for k in picked], [outlines[k % count] for k in picked], far_stripes, 1, self.mesh_far_line)
+            # 路面を横切る帯は、その真ん中のある塊に入れる。スタート線は、2つの版で、同じ部品。継ぎ目は、近い版だけ（遠くでは、ちらつく）。
             low, high = first * spacing, self.length if last == count else last * spacing
-            bars = (
-                self._bars_part(MESH_SEAM, [s for s in seams if low <= s < high], self.mesh_seam, self.mesh_line, MESH_SEAM_LIFT_M),
-                self._bars_part(MESH_START_LINE, [self.line_s] if low <= self.line_s < high else [], self.mesh_start_line, 0.0, MESH_START_LINE_LIFT_M),
-            )
-            parts += tuple(part for part in bars if part.triangles)
-            xs = [vertex[0] for part in parts for vertex in part.vertices]
-            zs = [vertex[2] for part in parts for vertex in part.vertices]
+            seam = self._bars_part(MESH_SEAM, [s for s in seams if low <= s < high], self.mesh_seam, self.mesh_line, MESH_SEAM_LIFT_M, rows, spacing)
+            line = self._bars_part(MESH_START_LINE, [self.line_s] if low <= self.line_s < high else [], self.mesh_start_line, 0.0, MESH_START_LINE_LIFT_M, rows, spacing)
+            near += tuple(part for part in (seam, line) if part.triangles)
+            far += (line,) if line.triangles else ()
+            # 塊の円。断面1つの中では、いちばん外は、左右の法面の下端（_outline の4つ目の帯の、両端の点）。遠い版の断面は、近い版の断面の一部。
+            # 横切る帯は、塊の端から、はみ出すことがあるので、別に足す。
+            outer = [outlines[k % count][3][0][end] for k in inside for end in (0, 3)] + [*seam.vertices, *line.vertices]
+            xs, zs = [vertex[0] for vertex in outer], [vertex[2] for vertex in outer]
             cx, cz = 0.5 * (min(xs) + max(xs)), 0.5 * (min(zs) + max(zs))
             radius = max(hypot(x - cx, z - cz) for x, z in zip(xs, zs))
-            chunks.append(MeshChunk(low, high, (cx, cz), radius, parts))
+            chunks.append(MeshChunk(low, high, (cx, cz), radius, near, far))
         return tuple(chunks)
+
+    def _far_rows(self, rows: list, first: int, last: int) -> list:
+        """塊1つの、遠い版の断面の番号（コースの頭から数えた、近い版の断面の番号）。塊の断面は first〜last。
+
+        入れるのは、コースの頭から数えて、約 mesh_far_step m ごとの断面と、塊の両端。塊の頭から数えると、塊の半分で、壁の縞が、近い版とずれる。
+        隣の断面との向きの差が mesh_far_turn を超える間だけ、その間の、近い版の断面も、全部入れる（ヘアピンの、内側の壁が、路面へ食い込まないように）。
+        """
+        stride = max(1, int(round(self.mesh_far_step / self.mesh_step)))
+        coarse = [k for k in range(first, last + 1) if k % stride == 0 or k in (first, last)]
+        picked = [first]
+        for a, b in zip(coarse, coarse[1:]):
+            turning = rows[a % len(rows)].turn_to(rows[b % len(rows)]) > self.mesh_far_turn
+            picked += range(a + 1, b + 1) if turning else (b,)
+        return picked
 
 
 _built = {}  # 項目の中身（鍵を整列したJSONの文）→ コースの表。古い順に並ぶ。直近の BUILT_MAX 個まで
@@ -845,7 +953,7 @@ def shape_problems(entry: dict) -> list:
 
     先に、退化した形（点が足りない、制御点の間隔が短すぎる、閉じていない、全長が短すぎる・長すぎる、1周で閉じない）を見る。
     1つでもあれば、そこで止まる（表を作る計算か、その先の検査が、成り立たない）。
-    次に、中心線と壁の形（_line_problems）と、コースの上に置くもの（_placement_problems）を、続けて見る。
+    次に、中心線と壁の形（_line_problems）、コースの上に置くもの（_placement_problems）、メッシュの寸法（_mesh_problems）を、続けて見る。
     理想ライン（_ideal_problems）は、ほかの問題が1件も無いときだけ見る。形を壊すと、理想ラインも必ず古くなるので、原因と違う行が混ざらないように。
     """
     points = entry["control_points"]
@@ -870,8 +978,17 @@ def shape_problems(entry: dict) -> list:
     track = build_track(entry)
     if abs(abs(track.turning) - TWO_PI) > TURNING_TOLERANCE_RAD:
         return [(where, f"not one closed loop: the heading turns {track.turning:.3f} rad over the lap (must be 2*pi either way)")]
-    problems = _line_problems(track) + _placement_problems(entry, track)
+    problems = _line_problems(track) + _placement_problems(entry, track) + _mesh_problems(entry)
     return problems if problems else _ideal_problems(entry, track)
+
+
+def _mesh_problems(entry: dict) -> list:
+    """メッシュの寸法の検査。遠い版の断面の間隔が、近い版の断面の間隔の、整数倍であること（遠い版の断面は、近い版の断面から選ぶ）。"""
+    step, far_step = entry["mesh"]["step_m"], entry["mesh"]["far_step_m"]
+    times = round(far_step / step)
+    if times < 1 or abs(far_step - times * step) > MESH_STEP_ROUNDING_M:
+        return [(("mesh", "far_step_m"), f"{far_step} is not a whole multiple of step_m ({step}): the far version picks its cross-sections from the near one")]
+    return []
 
 
 def _line_problems(track: Track) -> list:

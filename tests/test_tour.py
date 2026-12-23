@@ -248,25 +248,25 @@ class FakeScene:
         self.track = input_reference.make_sim(start=input_reference.tool_start(track_id=track_id)).track
         self.log = [] if log is None else log
         self.stats = {"chunks": 12}
-        self.judged = []  # judge() へ渡された (絵の画素, 矩形の並び, x, z, 向き)
+        self.judged = []  # judge() へ渡された (絵の画素, 矩形の並び, 車の姿勢)
 
     def build(self, probes=False, clock=None) -> None:
         self.log.append(("build", probes, clock is not None))
 
-    def chase(self, x, z, heading):
-        return ("pose", x, z, heading)
+    def chase(self, car):
+        return ("pose", car)
 
-    def draw(self, target, pose, x, z, heading, layers=None) -> None:
-        assert pose == ("pose", x, z, heading)
-        self.log.append(("draw", round(x, 3), round(z, 3), round(heading, 3), layers))
+    def draw(self, target, pose, car, layers=None) -> None:
+        assert pose == ("pose", car)
+        self.log.append(("draw", car, layers))
         target.cls(GROUND_COL)
         target.rect(0, 0, SCREEN_W, 100, SKY_COL)
-        target.pset(int(x) % SCREEN_W, 120 + int(z) % 100, 7)  # 見本ごとに、違う絵になるように
+        target.pset(int(car.x) % SCREEN_W, 120 + int(car.z) % 100, 7)  # 見本ごとに、違う絵になるように
         self.stats = {**self.stats, "chunks_drawn": 9, "triangles_drawn": 2972}
 
-    def judge(self, shown, rects, x, z, heading) -> dict:
-        self.log.append(("judge", round(x, 3), round(z, 3), round(heading, 3)))
-        self.judged.append((shown, tuple(rects), x, z, heading))
+    def judge(self, shown, rects, car) -> dict:
+        self.log.append(("judge", car))
+        self.judged.append((shown, tuple(rects), car))
         return {"sky": shown.count(SKY_COL), "track": 40000, "car": 5000, "ink_inside": 0, "ink_outside": 0, "probes": {}, "palette": [], "digest": 1}
 
 
@@ -410,14 +410,13 @@ def test_tour_run_shoots_every_scene_sample_after_the_screens(tmp_path):
     # 画像は、画面の絵の後ろに、同じ拡大率で保存する。
     saved = pyxel.images[2].saved
     assert [(path, scale) for path, scale, _ in saved[2:]] == [(str(tmp_path / f"scene_{name}.png"), 2) for name in names]
-    # 見本ごとに、描く（ふだんの実描画と同じ描く口。描くものは、既定）→ 判定、の順。車の位置と向きは、コースの表から引いた値。
+    # 見本ごとに、描く（ふだんの実描画と同じ描く口。描くものは、既定）→ 判定、の順。車の姿勢は、コースの表から引いた、同じ1つ。
     steps = [entry for entry in scene.log if entry[0] in ("draw", "judge")]
     assert [entry[0] for entry in steps] == ["draw", "judge"] * 3
     for sample, draw, judge, entry in zip(tour.SCENE_SHOTS["test_loop"], steps[0::2], steps[1::2], result["scenes"], strict=True):
-        x, z, heading = tour.scene_pose(scene.track, sample)
-        assert draw == ("draw", round(x, 3), round(z, 3), round(heading, 3), None)
-        assert judge == ("judge", round(x, 3), round(z, 3), round(heading, 3))
-        assert (entry["x_mm"], entry["z_mm"], entry["heading_mrad"]) == (round(x * 1000), round(z * 1000), round(heading * 1000))
+        car = tour.scene_pose(scene.track, sample)
+        assert draw == ("draw", car, None) and judge == ("judge", car)
+        assert (entry["x_mm"], entry["z_mm"], entry["heading_mrad"]) == (round(car.x * 1000), round(car.z * 1000), round(car.heading * 1000))
         assert (entry["chunks_drawn"], entry["triangles_drawn"]) == (9, 2972)
     assert result["scene_stats"]["chunks"] == 12
 
@@ -428,7 +427,7 @@ def test_tour_run_judges_the_very_picture_it_saved(tmp_path):
     pyxel, result = run_tour(tmp_path, scene=scene)
     saved = [pixels for _, _, pixels in pyxel.images[2].saved[2:]]
     assert len(saved) == len(scene.judged) == 3 and len(set(saved)) == 3  # 見本ごとに、違う絵
-    for pixels, (shown, rects, _, _, _), entry in zip(saved, scene.judged, result["scenes"], strict=True):
+    for pixels, (shown, rects, _), entry in zip(saved, scene.judged, result["scenes"], strict=True):
         assert shown == pixels and rects == ()
         assert entry["scene"]["sky"] == pixels.count(SKY_COL) == SCREEN_W * 100
 
@@ -449,10 +448,10 @@ def test_tour_run_can_be_limited_to_the_scenes_or_to_one_screen(tmp_path):
 
 def test_tour_run_writes_no_result_file_when_a_scene_fails_midway(tmp_path):
     class FailsOnTheSecondJudge(FakeScene):
-        def judge(self, shown, rects, x, z, heading):
+        def judge(self, shown, rects, car):
             if self.judged:
                 raise RuntimeError("planted")
-            return super().judge(shown, rects, x, z, heading)
+            return super().judge(shown, rects, car)
 
     with pytest.raises(RuntimeError):
         run_tour(tmp_path, scene=FailsOnTheSecondJudge())
@@ -465,9 +464,13 @@ def distance_from(heading: float, angle: float) -> float:
 
 
 def sample_poses(track_id: str) -> tuple:
-    """コースの見本の、(コースの表, {名: 車の位置と向き}, {名: 照会の結果})。"""
+    """コースの見本の、(コースの表, {名: 車の位置と向き (x, z, 向き)}, {名: 照会の結果})。"""
     track = input_reference.make_sim(start=input_reference.tool_start(track_id=track_id)).track
-    poses = {sample[0]: tour.scene_pose(track, sample) for sample in tour.SCENE_SHOTS[track_id]}
+    cars = {sample[0]: tour.scene_pose(track, sample) for sample in tour.SCENE_SHOTS[track_id]}
+    # 高さは、コースの表の、その場所の路面のもの（渡し忘れると、車が、路面に沈むか、浮く）。
+    for name, s, lateral, _ in tour.SCENE_SHOTS[track_id]:
+        assert cars[name].y == pytest.approx(track.height_at(s, lateral), abs=1e-6), name
+    poses = {name: (car.x, car.z, car.heading) for name, car in cars.items()}
     return track, poses, {name: track.query(x, z, None) for name, (x, z, _) in poses.items()}
 
 

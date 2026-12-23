@@ -11,7 +11,7 @@ Pyxelの描画関数を呼ぶ所は、3つに分ける。背景と3Dは cp_app/r
 ファイルを読むときは、必ず Path(__file__) を基準にする（pyxel.init が作業ディレクトリを変える）。
 
 3Dの場面（cp_app/render.py の Scene）は、main() が作って、アプリと、巡回の口へ渡す。Pyxelの物は、Pyxelを始めた後に、Scene.build() で組む
-（パレットを当てる、色見本の絵、背景、コースと車のノード）。描くのは、世界の車の位置と向きと、後方追従のカメラ。
+（パレットを当てる、色見本の絵、背景、コースと車のノード）。描くのは、世界の車の姿勢（cp_core/camera.py の CarPose）と、後方追従のカメラ。
 3Dの描画は、世界へ、何も戻さない。
 
 処理時間。更新1回と実描画1回の時間と、毎秒の回数は、ふつうの起動でも、直近の分だけ測って（cp_app/perf.py の処理時間の輪）、仮の表示に出す。
@@ -79,7 +79,7 @@ from dataclasses import dataclass
 
 import pyxel
 
-from cp_core import controls, input_script, profile
+from cp_core import camera, controls, input_script, profile
 from cp_core.fixed_loop import TICK_HZ, RenderGate
 from cp_core.flow import Flow, PlaceholderView, car_view
 from cp_core.input_frame import NEUTRAL, InputFrame, quantize
@@ -340,9 +340,9 @@ class App:
         view = PlaceholderView(self.sim.tick, self.renders, self.frame, self.notice, car_view(self.sim), view_of(self.update_ring, self.render_ring, self.boot_s, self.page_s))
         self.view = view
         SCREENS[self.flow.screen](canvas, view)
-        # 背景と3D。世界の車の位置と向きを、後方追従のカメラで描く。世界は、読むだけ（何も戻さない）。
-        car = self.sim.car
-        self.scene.draw(self.back, self.scene.chase(car.x, car.z, car.heading), car.x, car.z, car.heading)
+        # 背景と3D。世界の車の姿勢（位置、路面の高さ、向き、傾き）を、後方追従のカメラで描く。世界は、読むだけ（何も戻さない）。
+        car = camera.car_pose_of(self.sim)
+        self.scene.draw(self.back, self.scene.chase(car), car)
         execute(canvas.commands, self.back)
         self.canvas = canvas
 
@@ -356,9 +356,8 @@ class App:
         """
         before = render.read_pixels(self.back)
         self.render()
-        car = self.sim.car
         rects = [command.bounds for command in self.canvas.commands]
-        return self.scene.judge(render.read_pixels(self.back), rects, car.x, car.z, car.heading, before)
+        return self.scene.judge(render.read_pixels(self.back), rects, camera.car_pose_of(self.sim), before)
 
     def scene_stats(self) -> dict:
         """結果に足す、場面の数（三角形の数、塊の数、組むのにかかった時間、直近に描いた数）と、起動にかかった時間（ms）。"""

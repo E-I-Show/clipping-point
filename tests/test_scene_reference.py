@@ -56,7 +56,7 @@ def test_scene_reference_good_scene_passes_every_check():
 def test_scene_reference_names_of_the_probes_come_from_the_shipped_code():
     # 柱と印の名は、出荷するコードの、部品の名。アプリが、結果の鍵に使う名と、道具が見る名が、同じ。
     assert scene_reference.PROBES == ("pillar_left", "pillar_right", "mark_right", "mark_nose")
-    assert [part.name for part in camera.pillar_parts(0.0, 0.0, 0.0)] + [part.name for part in car_shape.mark_parts()] == list(scene_reference.PROBES)
+    assert [part.name for part in camera.pillar_parts(camera.CarPose(0.0, 0.0, 0.0, 0.0, 0.0, 0.0))] + [part.name for part in car_shape.mark_parts()] == list(scene_reference.PROBES)
     assert scene_reference.PROBE_SIDES == {"pillar_left": "left", "pillar_right": "right", "mark_right": "right", "mark_nose": "center"}
     assert scene_reference.CENTER_X10 == (SCREEN_W - 1) * 5 == 1595 and scene_reference.MAX_X10 == 3190
 

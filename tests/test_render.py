@@ -33,13 +33,15 @@ DATA = input_reference.load_data()
 CAR_ID, TRACK_ID = input_reference.CAR_ID, input_reference.TRACK_ID
 PILLAR_COLS = {name: palette.number(role) for name, role in camera.PILLAR_ROLES.items()}
 MARK_COLS = {name: palette.number(role) for name, role in car_shape.MARK_ROLES.items()}
-# 偽のノードが、名で塗る矩形 (x, y, w, h, 色)。塊は、どれも同じ所（重なる）。地面は、背景の、地平線より下と同じ色なので、塗らない。
+# 偽のノードが、名で塗る矩形 (x, y, w, h, 色)。塊は、近い版も遠い版も、どれも同じ所（重なる）。地面は、背景の、地平線より下と同じ色なので、塗らない。
 PAINT = {
     "chunk": (0, 130, SCREEN_W, 80, palette.ASPHALT_MID),
+    "chunk_far": (0, 130, SCREEN_W, 80, palette.ASPHALT_MID),
     "body": (140, 150, 40, 30, palette.RED),
     "wheel": (150, 185, 4, 4, palette.TIRE),
 }
 TRACK_PX, CAR_PX = SCREEN_W * 80, 40 * 30 + 4 * 4  # 塊と、車（車体と、同じ所に重なる車輪4つ）の画素の数
+LOOP_TRIANGLES, LOOP_FAR_TRIANGLES = 4452, 1766  # 仮の周回路の、全部の塊の三角形の数。近い版と、遠い版（内訳は tests/test_track.py）
 PROBE_PX = 5 * 20  # 柱と印の1つの、画素の数
 PROBE_X = {"pillar_left": 100, "pillar_right": 200, "mark_right": 210, "mark_nose": 157}  # 偽のノードが、柱と印を塗る x（幅5）
 
@@ -103,6 +105,29 @@ class FakeMat4:
 
     def rotate_y(self, deg):
         return FakeMat4([*self.steps, ("rotate_y", deg)])
+
+    def rotate_z(self, deg):
+        return FakeMat4([*self.steps, ("rotate_z", deg)])
+
+    def rotate_x(self, deg):
+        return FakeMat4([*self.steps, ("rotate_x", deg)])
+
+    def moved(self, point: tuple) -> tuple:
+        """模型の点 (x, y, z) を、掛けた変換で動かした点。行列は、点に近い側（後から掛けた変換）から効く。回す向きは、右手系
+        （rotate_z の正は +x を +y へ、rotate_x の正は +y を +z へ、rotate_y の正は +z を +x へ。Pyxelの3Dと同じ向き。実物の絵で確かめた）。"""
+        x, y, z = point
+        for name, value in reversed(self.steps):
+            if name == "translate":
+                x, y, z = x + value[0], y + value[1], z + value[2]
+                continue
+            ca, sa = math.cos(math.radians(value)), math.sin(math.radians(value))
+            if name == "rotate_x":
+                y, z = y * ca - z * sa, y * sa + z * ca
+            elif name == "rotate_y":
+                z, x = z * ca - x * sa, z * sa + x * ca
+            else:
+                x, y = x * ca - y * sa, x * sa + y * ca
+        return x, y, z
 
 
 FakeMat4.IDENTITY = FakeMat4()
@@ -246,10 +271,15 @@ def built(probes: bool = False, track_id: str = TRACK_ID) -> tuple:
     return scene, pyxel
 
 
+def level(x: float, z: float, heading: float) -> camera.CarPose:
+    """高さ0の、傾いていない路面の上の、車の姿勢。"""
+    return camera.CarPose(x, 0.0, z, heading, 0.0, 0.0)
+
+
 def start_pose(scene) -> tuple:
-    """スタート位置の、車の位置と向きと、後方追従のカメラ。"""
-    x, z, heading = scene.track.start_pose()
-    return x, z, heading, scene.chase(x, z, heading)
+    """スタート位置の、車の姿勢と、後方追従のカメラ。"""
+    car = camera.car_pose_at(scene.track, *scene.track.start_pose())
+    return car, scene.chase(car)
 
 
 # --- 座標の変換 ---
@@ -290,9 +320,10 @@ def test_render_z_is_flipped_in_one_function_only():
     inside = unary_minus_on_z(functions["to_cube"])
     assert len(inside) == 1 and unary_minus_on_z(tree) == inside
     # Pyxelに触れる層（cp_app）の、ほかのモジュールと、2Dの画面の層（cp_ui）には、無い。3Dの口（cube）に触れるのも、render.py だけ。
+    # 車の姿勢、カメラ、柱を作る cp_core/camera.py にも、無い（姿勢は、ロジックの座標のまま渡す）。
     others = sorted(path for directory in (APP_DIR, ROOT / "clipping_point" / "cp_ui") for path in directory.glob("*.py") if path != RENDER_PY)
     assert len(others) >= 10
-    for path in others:
+    for path in [*others, ROOT / "clipping_point" / "cp_core" / "camera.py"]:
         source = path.read_text(encoding="utf-8")
         other = ast.parse(source)
         assert unary_minus_on_z(other) == [], path.name
@@ -397,9 +428,9 @@ def test_render_ridges_close_up_after_one_turn_and_stay_below_the_picture():
 def test_render_ground_is_one_part_that_faces_up_below_the_road_and_reaches_past_the_far_plane():
     track = input_reference.make_sim().track
     chunks = track.mesh_chunks()
-    ground = render.ground_part(chunks, 300.0)
+    ground = render.ground_part(chunks, 300.0, -0.25)
     assert ground.name == render.GROUND_NAME and ground.role == palette.ROLES[palette.FAR_GROUND]
-    assert {vertex[1] for vertex in ground.vertices} == {-render.GROUND_DROP_M} and 0.0 < render.GROUND_DROP_M <= 0.2
+    assert {vertex[1] for vertex in ground.vertices} == {-0.25}  # 高さは、渡した値
     assert all(mesh.face_normal(ground.vertices, triangle)[1] > 0 for triangle in ground.triangles)  # ロジックの座標で、上を向く
     xs, zs = [vertex[0] for vertex in ground.vertices], [vertex[2] for vertex in ground.vertices]
     for chunk in chunks:  # どの塊からも、奥の切り取り面より先まで、地面がある
@@ -430,9 +461,10 @@ def test_render_scene_has_the_ground_the_chunks_and_the_car_under_one_root():
     # 根が、陰影の表と、カメラを持つ。カメラは、描き先を消さない（先に写した背景が、残る）。
     assert root.shading is scene.shading and root.camera is scene.camera and scene.camera.clear_color is None
     chunks = scene.track.mesh_chunks()
-    assert [node.name for node in root.children] == ["ground"] + ["chunk"] * len(chunks) + [""]
+    # 塊ごとに、近い版と遠い版の、2つのノード。
+    assert [node.name for node in root.children] == ["ground"] + ["chunk", "chunk_far"] * len(chunks) + [""]
     assert root.children[0] is scene.ground and root.children[-1] is scene.car_root
-    assert [node for _, node in scene.chunks] == root.children[1:-1] and [chunk for chunk, _ in scene.chunks] == list(chunks)
+    assert [node for _, *nodes in scene.chunks for node in nodes] == root.children[1:-1] and [chunk for chunk, _, _ in scene.chunks] == list(chunks)
     # 車の根の下に、車体（と屋根）と、車輪4つ。車輪は、車体の子にしない。1つの形を、4輪で共有する。
     assert [node.name for node in scene.car_root.children] == ["body", "wheel", "wheel", "wheel", "wheel"] and scene.car_nodes == scene.car_root.children
     body, *wheels = scene.car_root.children
@@ -441,19 +473,24 @@ def test_render_scene_has_the_ground_the_chunks_and_the_car_under_one_root():
     assert [wheel.transform for wheel in wheels] == [FakeMat4.from_translation(center) for center in shape.wheel_centers]
     # どのノードも、同じ色見本の絵を使う。
     assert {id(node.mesh.col_img) for node in [scene.ground, *root.children[1:-1], *scene.car_root.children]} == {id(scene.swatches)}
-    assert scene.stats == {"chunks": 12, "track_triangles": 3720, "ground_triangles": scene.stats["ground_triangles"], "car_triangles": 72}
+    assert scene.stats == {
+        "chunks": 12, "track_triangles": LOOP_TRIANGLES, "far_triangles": LOOP_FAR_TRIANGLES, "ground_triangles": scene.stats["ground_triangles"], "car_triangles": 72,
+    }
+    # 地面の板の高さは、コースの表が決めた値。
+    assert {y for _, y, _ in scene.ground.mesh.primitives[0].points()} == {scene.track.mesh_ground_y()} == {-0.05}
 
 
 def test_render_course_and_ground_are_flipped_and_the_car_model_is_not():
     scene, _ = built()
-    chunk, node = scene.chunks[0]
-    primitive = node.mesh.primitives[0]
-    part = chunk.parts[0]
-    count = len(part.vertices)
-    assert primitive.points()[:count] == [(x, y, -z) for x, y, z in part.vertices]  # ロジックの座標の形は、z を反転
-    assert primitive.triangles()[:len(part.triangles)] == [(a, c, b) for a, b, c in part.triangles]  # 頂点の順も、入れ替える
-    assert any(z != 0.0 for _, _, z in part.vertices)
-    assert sum(len(primitive.triangles()) for _, node in scene.chunks for primitive in node.mesh.primitives) == 3720
+    chunk, near_node, far_node = scene.chunks[0]
+    for node, part in ((near_node, chunk.parts[0]), (far_node, chunk.far_parts[0])):  # 近い版と、遠い版の、頭の部品
+        primitive = node.mesh.primitives[0]
+        count = len(part.vertices)
+        assert primitive.points()[:count] == [(x, y, -z) for x, y, z in part.vertices]  # ロジックの座標の形は、z を反転
+        assert primitive.triangles()[:len(part.triangles)] == [(a, c, b) for a, b, c in part.triangles]  # 頂点の順も、入れ替える
+        assert any(z != 0.0 for _, _, z in part.vertices)
+    for which, count in ((1, LOOP_TRIANGLES), (2, LOOP_FAR_TRIANGLES)):
+        assert sum(len(primitive.triangles()) for nodes in scene.chunks for primitive in nodes[which].mesh.primitives) == count
     ground = scene.ground.mesh.primitives[0]
     assert all(mesh.face_normal(ground.points(), triangle)[1] > 0 for triangle in ground.triangles())  # 反転の後も、上を向く
     # 模型の座標の形（車体と屋根）は、そのまま。
@@ -468,12 +505,12 @@ def test_render_plain_start_builds_no_probes_and_no_extra_picture():
     scene, pyxel = built(probes=False)
     assert scene.probes is False and not hasattr(scene, "marks") and not hasattr(scene, "pillars") and not hasattr(scene, "scratch")
     assert pyxel.images == [scene.swatches, scene.backdrop]
-    assert len(scene.car_root.children) == 5 and len(scene.root.children) == 1 + 12 + 1
-    x, z, heading, pose = start_pose(scene)
+    assert len(scene.car_root.children) == 5 and len(scene.root.children) == 1 + 2 * 12 + 1
+    car, pose = start_pose(scene)
     with pytest.raises(RuntimeError):
-        scene.draw(FakeImage(SCREEN_W, SCREEN_H), pose, x, z, heading, (render.PROBES,))
+        scene.draw(FakeImage(SCREEN_W, SCREEN_H), pose, car, (render.PROBES,))
     with pytest.raises(RuntimeError):
-        scene.judge(bytes(SCREEN_W * SCREEN_H), (), x, z, heading)
+        scene.judge(bytes(SCREEN_W * SCREEN_H), (), car)
 
 
 def test_render_probes_are_built_hidden_when_asked_for():
@@ -491,9 +528,9 @@ def test_render_probes_are_built_hidden_when_asked_for():
 # --- 描く口 ---
 def test_render_draw_blits_the_backdrop_then_calls_the_root_draw_once():
     scene, _ = built()
-    x, z, heading, pose = start_pose(scene)
+    car, pose = start_pose(scene)
     target = FakeImage(SCREEN_W, SCREEN_H)
-    scene.draw(target, pose, x, z, heading)
+    scene.draw(target, pose, car)
     # 背景：遠い地面の色で消し、背景の絵より上を、空のいちばん上の色で埋め、絵を、横に2枚並べて写す。
     horizon = camera.horizon_row(pose, SCREEN_H)
     top = horizon - render.BACKDROP_ROWS
@@ -507,7 +544,7 @@ def test_render_draw_blits_the_backdrop_then_calls_the_root_draw_once():
     # 3Dは、根の draw を1回（深度の記録は、呼び出しごとに消える）。画面の全体へ、同じ描き先へ。
     assert len(scene.root.draws) == 1
     assert scene.root.draws[0][:5] == (0, 0, SCREEN_W, SCREEN_H, target)
-    assert all(node.draws == [] for node in [scene.ground, scene.car_root, *scene.car_root.children, *[node for _, node in scene.chunks]])
+    assert all(node.draws == [] for node in [scene.ground, scene.car_root, *scene.car_root.children, *[node for _, *nodes in scene.chunks for node in nodes]])
     # 空は、地平線より上。地面は、下。
     assert target.pget(0, 0) == palette.SKY[0] and target.pget(0, horizon - 1) in (*palette.SKY, *palette.MOUNTAINS)
     assert target.pget(0, horizon) == palette.FAR_GROUND and target.pget(0, 100) == palette.FAR_GROUND
@@ -521,60 +558,106 @@ def test_render_draw_shifts_the_backdrop_by_the_heading_of_the_camera(heading, s
     scene, _ = built()
     assert scene.backdrop_period == 1360
     target = FakeImage(SCREEN_W, SCREEN_H)
-    scene.draw(target, scene.chase(10.0, 5.0, heading), 10.0, 5.0, heading)
+    car = level(10.0, 5.0, heading)
+    scene.draw(target, scene.chase(car), car)
     assert [call[1] for call in target.calls if call[0] == "blt"] == [shift - 1360, shift]
 
 
-@pytest.mark.parametrize("x, z, heading", [(60.0, 0.0, 0.0), (245.0, 78.0, 2.37), (-57.2, 80.1, -2.578)])
-def test_render_draw_places_the_camera_and_the_car_through_the_flip(x, z, heading):
+@pytest.mark.parametrize("car", [level(60.0, 0.0, 0.0), level(245.0, 78.0, 2.37), camera.CarPose(-57.2, 4.5, 80.1, -2.578, 0.05, -0.03)])
+def test_render_draw_places_the_camera_and_the_car_through_the_flip(car):
     scene, _ = built()
-    pose = scene.chase(x, z, heading)
-    scene.draw(FakeImage(SCREEN_W, SCREEN_H), pose, x, z, heading)
+    pose = scene.chase(car)
+    scene.draw(FakeImage(SCREEN_W, SCREEN_H), pose, car)
     # カメラの目と注視点は、z を反転して渡す。画角、手前、奥は、カメラの値のまま。
     (ex, ey, ez), (tx, ty, tz) = pose.eye, pose.target
     assert scene.camera.transform == FakeMat4.look_at((ex, ey, -ez), (tx, ty, -tz))
     assert (scene.camera.fov, scene.camera.near, scene.camera.far) == (58.0, 0.3, 300.0)
-    # 車の姿勢は、位置（z を反転）へ移してから、向き（度。符号は、そのまま）だけ、Y軸で回す。
-    assert scene.car_root.transform == FakeMat4.from_translation((x, 0.0, -z)).rotate_y(math.degrees(heading))
+    # 車の姿勢は、位置（路面の高さつき。z を反転）へ移してから、向き、前後の傾き、左右の傾きの順に回す（度。符号は、どれも、そのまま）。
+    want = FakeMat4.from_translation((car.x, car.y, -car.z)).rotate_y(math.degrees(car.heading)).rotate_z(math.degrees(car.pitch)).rotate_x(math.degrees(car.roll))
+    assert scene.car_root.transform == want
     # 車体と車輪の変換は、動かさない（車の根の変換の下にある）。
     assert scene.car_root.children[0].transform == FakeMat4.IDENTITY
 
 
+@pytest.mark.parametrize("s, lateral, turn", [(1550.0, -3.0, 0.0), (1550.0, 0.0, 2.2), (1550.0, 0.0, -math.pi / 2.0), (1260.0, 0.0, 0.0), (1260.0, 2.0, math.pi)])
+def test_render_the_car_stands_flat_on_the_sloping_road(s, lateral, turn):
+    # 傾きの符号。車の根の変換で動かした、車輪の外の4点と、鼻先の先が、その真下の路面の高さに載る（バンク2度のT9と、下り約1.4%の、T8の手前）。
+    # 前後か左右の符号を逆にすると、0.06〜0.2 m 浮くか、沈む。
+    scene, _ = built(track_id=input_reference.APP_TRACK_ID)
+    x, z, heading = scene.track.pose_at(s, lateral)
+    car = camera.car_pose_at(scene.track, x, z, heading + turn)
+    transform = render.car_transform(FakeCube, car)
+    assert abs(car.pitch) + abs(car.roll) > 0.012 and car.y != 0.0
+    for along, right in ((2.5, 0.0), (-2.5, 0.0), (1.4, 2.0), (1.4, -2.0), (-1.4, 2.0), (-1.4, -2.0)):  # 模型の座標（鼻先が +X、右が +Z）
+        px, py, pz = transform.moved((along, 0.0, right))
+        found = scene.track.query(px, -pz)  # ロジックの座標へ戻して、照会する
+        assert py == pytest.approx(found.height, abs=0.01), (along, right)
+        # 右の点は、車の右にある（ロジックの座標で、向き h の右は (sin h, −cos h)）。
+        assert (px - car.x) * math.sin(car.heading) - (-pz - car.z) * math.cos(car.heading) == pytest.approx(right, abs=0.01)
+
+
+def triangles_of(node) -> int:
+    """ノードの形の、三角形の数（偽の形から数える）。"""
+    return sum(len(primitive.triangles()) for primitive in node.mesh.primitives)
+
+
 def test_render_draw_hides_the_chunks_the_camera_cannot_see():
     scene, _ = built()
-    for x, z, heading in ((60.0, 0.0, 0.0), (245.0, 78.0, 2.37), (66.4, 91.2, math.pi)):
-        pose = scene.chase(x, z, heading)
-        scene.draw(FakeImage(SCREEN_W, SCREEN_H), pose, x, z, heading)
-        want = [camera.chunk_visible(pose, chunk.center[0], chunk.center[1], chunk.radius) for chunk, _ in scene.chunks]
-        assert [node.visible for _, node in scene.chunks] == want
-        assert 0 < sum(want) and scene.stats["chunks_drawn"] == sum(want)
-        drawn = sum(chunk.triangle_count for (chunk, _), seen in zip(scene.chunks, want) if seen)
-        assert scene.stats["triangles_drawn"] == drawn + scene.stats["ground_triangles"] + scene.stats["car_triangles"]
+    for car in (level(60.0, 0.0, 0.0), level(245.0, 78.0, 2.37), level(66.4, 91.2, math.pi)):
+        pose = scene.chase(car)
+        scene.draw(FakeImage(SCREEN_W, SCREEN_H), pose, car)
+        want = [camera.chunk_visible(pose, *chunk.center, chunk.radius, SCREEN_W / SCREEN_H) for chunk, _, _ in scene.chunks]
+        assert [near.visible or far.visible for _, near, far in scene.chunks] == want
+        assert not [chunk for chunk, near, far in scene.chunks if near.visible and far.visible]  # 2つの版を、重ねて描かない
+        assert 0 < sum(want) < len(want) and scene.stats["chunks_drawn"] == sum(want)
+        # 描いた三角形の数は、見えているノードの形から数えた数と、同じ。
+        nodes = [node for _, *nodes in scene.chunks for node in nodes]
+        assert scene.stats["triangles_drawn"] == sum(triangles_of(node) for node in [scene.ground, *nodes, *scene.car_nodes] if node.visible)
     # スタート位置では、後ろの塊が、隠れる。
     most = scene.stats["triangles_max"]
-    x, z, heading, pose = start_pose(scene)
-    scene.draw(FakeImage(SCREEN_W, SCREEN_H), pose, x, z, heading)
+    car, pose = start_pose(scene)
+    scene.draw(FakeImage(SCREEN_W, SCREEN_H), pose, car)
     assert 0 < scene.stats["chunks_drawn"] < len(scene.chunks)
     # いちばん多く描いた数は、減らない（道具 run が、その回の全部の実描画について見る）。
     assert scene.stats["triangles_max"] == max(most, scene.stats["triangles_drawn"])
-    scene.draw(FakeImage(SCREEN_W, SCREEN_H), pose, x, z, heading, (render.BACKDROP,))
+    scene.draw(FakeImage(SCREEN_W, SCREEN_H), pose, car, (render.BACKDROP,))
     assert scene.stats["triangles_drawn"] == 0 < scene.stats["triangles_max"]
 
 
-def test_render_triangles_stay_under_the_line_all_the_way_round_the_course_of_the_app():
-    # アプリが走るコースの1周（10 mごと、コースの向き）で、描く三角形の数（見える塊、地面、車）が、線の内。線は、いちばん多い所に合わせてある
-    # （余り過ぎていれば、線が、メッシュの細かさを見張っていない）。
+def test_render_near_chunks_are_drawn_in_the_near_version_and_the_others_in_the_far_version():
+    # どちらの版で描くかは、目から塊の円の端までの距離（コースの mesh の near_m）だけで決まる。近い塊が近い版、残りが遠い版。
     scene, _ = built(track_id=input_reference.APP_TRACK_ID)
-    drawn = []
+    assert scene.track.mesh_near == 40.0
+    near_seen = far_seen = 0
+    for k in range(18):
+        car = camera.car_pose_at(scene.track, *scene.track.pose_at(100.0 * k))
+        pose = scene.chase(car)
+        scene.show(render.NORMAL, pose)
+        for chunk, near, far in scene.chunks:
+            if near.visible or far.visible:
+                gap = math.hypot(chunk.center[0] - pose.eye[0], chunk.center[1] - pose.eye[2]) - chunk.radius
+                assert (near.visible, far.visible) == (gap < 40.0, gap >= 40.0), (k, chunk.s_start)
+                near_seen, far_seen = near_seen + near.visible, far_seen + far.visible
+        assert scene.stats["chunks_near"] == sum(near.visible for _, near, _ in scene.chunks) >= 1  # 車のいる塊は、いつも近い版
+    assert near_seen > 18 and far_seen > 50
+
+
+def test_render_triangles_stay_under_the_line_all_the_way_round_the_course_of_the_app():
+    # アプリが走るコースの1周（10 mごと）× 向き8通りで、描く三角形の数（見える塊、地面、車）が、線の内。線は、いちばん多い所に合わせてある
+    # （余り過ぎていれば、線が、メッシュの細かさを見張っていない）。スピンして、内側を向いた向きも入れる（左右の外を隠すと、向きで大きく変わる）。
+    scene, _ = built(track_id=input_reference.APP_TRACK_ID)
+    drawn = {}
     for k in range(round(scene.track.length / 10.0)):
         x, z, heading = scene.track.pose_at(10.0 * k)
-        scene.show(render.NORMAL, scene.chase(x, z, heading))
-        drawn.append(scene.stats["triangles_drawn"])
+        for turn in range(8):
+            scene.show(render.NORMAL, scene.chase(camera.car_pose_at(scene.track, x, z, heading + turn * math.pi / 4.0)))
+            drawn[(10 * k, 45 * turn)] = scene.stats["triangles_drawn"]
     line = load_budgets()["scene_triangles_max"]
-    assert len(drawn) == 180 and max(drawn) == scene.stats["triangles_max"]
-    assert 0.85 * line < max(drawn) <= line, (max(drawn), 10 * drawn.index(max(drawn)))
-    # 見えない塊を隠さないと、どこでも、線を超える。
-    assert scene.stats["track_triangles"] + scene.stats["ground_triangles"] + scene.stats["car_triangles"] > line
+    most = max(drawn.values())
+    assert len(drawn) == 180 * 8 and most == scene.stats["triangles_max"]
+    assert 0.9 * line < most <= line <= 5500, (most, [place for place, count in drawn.items() if count == most])
+    # 見えない塊を隠さないか、いつも近い版で描くと、線を超える。
+    assert scene.stats["far_triangles"] + scene.stats["ground_triangles"] + scene.stats["car_triangles"] > line
 
 
 def painted(scene) -> set:
@@ -584,28 +667,28 @@ def painted(scene) -> set:
 
 def test_render_draw_shows_only_the_layers_it_is_given():
     scene, _ = built(probes=True)
-    x, z, heading, pose = start_pose(scene)
+    car, pose = start_pose(scene)
     target = FakeImage(SCREEN_W, SCREEN_H)
     assert render.LAYERS == ("backdrop", "ground", "track", "car", "probes") and render.NORMAL == ("backdrop", "ground", "track", "car")
-    scene.draw(target, pose, x, z, heading)  # 既定は、ふだんの実描画（柱と印は、描かない）
-    assert painted(scene) == {"chunk", "body", "wheel"} and scene.ground.visible is True
-    scene.draw(target, pose, x, z, heading, (render.BACKDROP, render.GROUND))
-    assert painted(scene) == set() and scene.ground.visible is True and not any(node.visible for _, node in scene.chunks)
-    scene.draw(target, pose, x, z, heading, (render.BACKDROP, render.GROUND, render.TRACK))
-    assert painted(scene) == {"chunk"} and not any(node.visible for node in scene.car_nodes)
-    scene.draw(target, pose, x, z, heading, (render.PROBES,))
+    scene.draw(target, pose, car)  # 既定は、ふだんの実描画（柱と印は、描かない）
+    assert painted(scene) == {"chunk", "chunk_far", "body", "wheel"} and scene.ground.visible is True
+    scene.draw(target, pose, car, (render.BACKDROP, render.GROUND))
+    assert painted(scene) == set() and scene.ground.visible is True and not any(near.visible or far.visible for _, near, far in scene.chunks)
+    scene.draw(target, pose, car, (render.BACKDROP, render.GROUND, render.TRACK))
+    assert painted(scene) == {"chunk", "chunk_far"} and not any(node.visible for node in scene.car_nodes)
+    scene.draw(target, pose, car, (render.PROBES,))
     assert painted(scene) == {"pillar_left", "pillar_right", "mark_right", "mark_nose"} and scene.ground.visible is False
     # 車を隠しても、車の根は、見えたまま（印は、車の根の変換の下に置く）。
     assert scene.car_root.visible is True and scene.marks.visible is True and scene.pillars.visible is True
     with pytest.raises(ValueError):
-        scene.draw(target, pose, x, z, heading, ("backdrop", "sky"))
+        scene.draw(target, pose, car, ("backdrop", "sky"))
 
 
 def test_render_draw_without_the_backdrop_clears_the_target_instead():
     scene, _ = built(probes=True)
-    x, z, heading, pose = start_pose(scene)
+    car, pose = start_pose(scene)
     target = FakeImage(SCREEN_W, SCREEN_H)
-    scene.draw(target, pose, x, z, heading, (render.PROBES,))
+    scene.draw(target, pose, car, (render.PROBES,))
     assert target.calls[0] == ("cls", render.CLEAR_COL) and not [call for call in target.calls if call[0] == "blt"]
     # 消す色は、柱と印の色とも、空の色とも、違う。
     assert render.CLEAR_COL not in {*PILLAR_COLS.values(), *MARK_COLS.values(), *palette.SKY}
@@ -615,29 +698,29 @@ def test_render_probes_are_drawn_unshaded_and_the_pillars_follow_the_car():
     scene, _ = built(probes=True)
     target = FakeImage(SCREEN_W, SCREEN_H)
     seen = []
-    for x, z, heading in ((60.0, 0.0, 0.0), (245.0, 78.0, 2.37)):
-        scene.draw(target, scene.chase(x, z, heading), x, z, heading, (render.PROBES,))
+    for car in (level(60.0, 0.0, 0.0), camera.CarPose(245.0, 4.5, 78.0, 2.37, 0.05, -0.03)):
+        scene.draw(target, scene.chase(car), car, (render.PROBES,))
         for node in (scene.marks, scene.pillars):
             # 陰影を切ってから、形を描く。変換は、掛けない（親のノードの変換の下）。色見本の絵は、場面と同じ。
             assert node.states[0] == ("shaded", False) and [state[0] for state in node.states[1:]] == ["prim"]
             assert node.states[1][1] == FakeMat4.IDENTITY and node.states[1][3] is scene.swatches
         pillars = scene.pillars.primitives[0]
-        want = [vertex for part in camera.pillar_parts(x, z, heading) for vertex in part.vertices]
+        want = [vertex for part in camera.pillar_parts(car) for vertex in part.vertices]
         assert pillars.points() == [(px, py, -pz) for px, py, pz in want]  # 柱は、ロジックの座標（z を反転）
         assert pillars.triangles() == [(0, 2, 1), (0, 3, 2), (4, 6, 5), (4, 7, 6)]
         seen.append(pillars.points())
-    assert seen[0] != seen[1]  # 車の位置と向きから、描くたびに作り直す
+    assert seen[0] != seen[1]  # 車の姿勢から、描くたびに作り直す
     assert len(scene.marks.primitives) == 1  # 印は、作り直さない（模型の座標。車の根に付いていく）
 
 
 # --- 判定用の実描画 ---
 def judged(scene, shown=None, rects=()) -> dict:
-    x, z, heading, pose = start_pose(scene)
+    car, pose = start_pose(scene)
     if shown is None:
         picture = FakeImage(SCREEN_W, SCREEN_H)
-        scene.draw(picture, pose, x, z, heading)
+        scene.draw(picture, pose, car)
         shown = bytes(picture.data)
-    return scene.judge(shown, rects, x, z, heading)
+    return scene.judge(shown, rects, car)
 
 
 def test_render_judge_draws_four_pictures_on_the_scratch_picture_in_the_fixed_order():
@@ -646,7 +729,7 @@ def test_render_judge_draws_four_pictures_on_the_scratch_picture_in_the_fixed_or
     draws = scene.root.draws[1:]  # 頭の1回は、ふだんの実描画の絵
     assert len(draws) == 4 and all(draw[4] is scene.scratch for draw in draws)
     assert [set(draw[5]) for draw in draws] == [
-        set(), {"chunk"}, {"chunk", "body", "wheel"}, {"pillar_left", "pillar_right", "mark_right", "mark_nose"},
+        set(), {"chunk", "chunk_far"}, {"chunk", "chunk_far", "body", "wheel"}, {"pillar_left", "pillar_right", "mark_right", "mark_nose"},
     ]
     assert list(result) == ["sky", "track", "car", "ink_inside", "ink_outside", "probes", "palette", "digest"]
 
@@ -664,81 +747,81 @@ def test_render_judge_counts_the_sky_the_course_the_car_and_the_probes():
     assert result["palette"] == list(scene.palette.colors) == pyxel.colors and all(type(color) is int for color in result["palette"])
     # 3枚目（背景、地面、コース、車）の画素の要約値。渡した絵と、同じ絵。
     picture = FakeImage(SCREEN_W, SCREEN_H)
-    x, z, heading, pose = start_pose(scene)
-    scene.draw(picture, pose, x, z, heading)
+    car, pose = start_pose(scene)
+    scene.draw(picture, pose, car)
     assert result["digest"] == zlib.crc32(bytes(picture.data)) and type(result["digest"]) is int
 
 
 def test_render_judge_splits_the_difference_from_the_shown_picture_by_the_rectangles_of_the_2d_commands():
     scene, _ = built(probes=True)
-    x, z, heading, pose = start_pose(scene)
+    car, pose = start_pose(scene)
     picture = FakeImage(SCREEN_W, SCREEN_H)
-    scene.draw(picture, pose, x, z, heading)
+    scene.draw(picture, pose, car)
     picture.rect(2, 190, 316, 19, palette.BLACK)  # 2Dの描画命令（下地の矩形）
     picture.rect(0, 0, SCREEN_W, 12, palette.NAVY)
     rects = [(2, 190, 316, 19), (0, 0, SCREEN_W, 12)]
-    result = scene.judge(bytes(picture.data), rects, x, z, heading)
+    result = scene.judge(bytes(picture.data), rects, car)
     assert (result["ink_inside"], result["ink_outside"]) == (316 * 19 + SCREEN_W * 12, 0)
     # 3Dを描かない絵（黒1色に、2Dだけ）を渡すと、矩形の外も、違う。
     blank = FakeImage(SCREEN_W, SCREEN_H)
     blank.rect(2, 190, 316, 19, palette.BLACK)
-    result = scene.judge(bytes(blank.data), [(2, 190, 316, 19)], x, z, heading)
+    result = scene.judge(bytes(blank.data), [(2, 190, 316, 19)], car)
     assert result["ink_outside"] > 50_000 and result["ink_inside"] == 316 * 19
     # 車を描かない絵を渡すと、車の画素の分だけ、矩形の外が違う。
     no_car = FakeImage(SCREEN_W, SCREEN_H)
-    scene.draw(no_car, pose, x, z, heading, (render.BACKDROP, render.GROUND, render.TRACK))
-    assert scene.judge(bytes(no_car.data), (), x, z, heading)["ink_outside"] == CAR_PX
+    scene.draw(no_car, pose, car, (render.BACKDROP, render.GROUND, render.TRACK))
+    assert scene.judge(bytes(no_car.data), (), car)["ink_outside"] == CAR_PX
 
 
 def test_render_judge_counts_the_difference_from_the_picture_before_the_redraw_only_when_it_is_given():
     # 描き直す前の絵（アプリは、周期の中の実描画が描いた裏画面）を渡すと、描き直した後の絵との、違う画素の数が、結果の stale に入る。
     scene, _ = built(probes=True)
-    x, z, heading, pose = start_pose(scene)
+    car, pose = start_pose(scene)
     picture = FakeImage(SCREEN_W, SCREEN_H)
-    scene.draw(picture, pose, x, z, heading)
+    scene.draw(picture, pose, car)
     shown = bytes(picture.data)
     # 同じ絵（止まっている回）。違う画素は、無い。
-    result = scene.judge(shown, (), x, z, heading, shown)
+    result = scene.judge(shown, (), car, shown)
     assert result["stale"] == 0 and type(result["stale"]) is int
     assert list(result) == ["sky", "track", "car", "ink_inside", "ink_outside", "stale", "probes", "palette", "digest"]
     # 1度も描いていない裏画面（黒1色）。空、コース、車の、ほぼ全面が、違う。
-    never = scene.judge(shown, (), x, z, heading, bytes(SCREEN_W * SCREEN_H))
+    never = scene.judge(shown, (), car, bytes(SCREEN_W * SCREEN_H))
     assert never["stale"] == SCREEN_W * SCREEN_H - shown.count(0) and never["stale"] > 50_000
     # 車が写っていない、古い絵。車の画素の分だけ、違う。ほかの値（矩形の内と外）は、描き直した後の絵から数える。
     old = FakeImage(SCREEN_W, SCREEN_H)
-    scene.draw(old, pose, x, z, heading, (render.BACKDROP, render.GROUND, render.TRACK))
-    stale = scene.judge(shown, (), x, z, heading, bytes(old.data))
+    scene.draw(old, pose, car, (render.BACKDROP, render.GROUND, render.TRACK))
+    stale = scene.judge(shown, (), car, bytes(old.data))
     assert stale["stale"] == CAR_PX and (stale["ink_inside"], stale["ink_outside"]) == (0, 0)
     # 渡さなければ（巡回の3Dの絵）、鍵を入れない。
-    assert "stale" not in scene.judge(shown, (), x, z, heading)
+    assert "stale" not in scene.judge(shown, (), car)
 
 
 def visible_state(scene) -> tuple:
     return (
         scene.marks.visible, scene.pillars.visible, scene.ground.visible, [node.visible for node in scene.car_nodes],
-        [node.visible for _, node in scene.chunks],
+        [(near.visible, far.visible) for _, near, far in scene.chunks],
     )
 
 
 def test_render_judge_hides_the_probes_and_shows_the_course_and_the_car_again():
     scene, _ = built(probes=True)
-    x, z, heading, pose = start_pose(scene)
-    scene.draw(FakeImage(SCREEN_W, SCREEN_H), pose, x, z, heading)
+    car, pose = start_pose(scene)
+    scene.draw(FakeImage(SCREEN_W, SCREEN_H), pose, car)
     before = visible_state(scene)
-    assert before[:2] == (False, False) and before[2] is True and all(before[3]) and any(before[4])
+    assert before[:2] == (False, False) and before[2] is True and all(before[3]) and any(near or far for near, far in before[4])
     judged(scene)
     # 4枚目は、柱と印だけを描く。その後に、戻してある（ブラウザ版は、結果を出した後も動き続ける）。
     assert visible_state(scene) == before
     # 判定の後の、ふだんの実描画に、柱も印も写らない。
-    scene.draw(FakeImage(SCREEN_W, SCREEN_H), pose, x, z, heading)
-    assert painted(scene) == {"chunk", "body", "wheel"}
+    scene.draw(FakeImage(SCREEN_W, SCREEN_H), pose, car)
+    assert painted(scene) == {"chunk", "chunk_far", "body", "wheel"}
 
 
 @pytest.mark.parametrize("fails_at", [1, 2, 3, 4])
 def test_render_judge_restores_the_scene_even_when_a_picture_fails(fails_at):
     scene, _ = built(probes=True)
-    x, z, heading, pose = start_pose(scene)
-    scene.draw(FakeImage(SCREEN_W, SCREEN_H), pose, x, z, heading)
+    car, pose = start_pose(scene)
+    scene.draw(FakeImage(SCREEN_W, SCREEN_H), pose, car)
     before = visible_state(scene)
     real_draw, calls = scene.root.draw, []
 
@@ -750,7 +833,7 @@ def test_render_judge_restores_the_scene_even_when_a_picture_fails(fails_at):
 
     scene.root.draw = failing_draw
     with pytest.raises(RuntimeError):
-        scene.judge(bytes(SCREEN_W * SCREEN_H), (), x, z, heading)
+        scene.judge(bytes(SCREEN_W * SCREEN_H), (), car)
     assert len(calls) == fails_at
     assert visible_state(scene) == before  # 途中で例外が出ても、柱と印は隠れ、コースと車は、見える
 
@@ -834,24 +917,19 @@ def method_calls_in_app(name: str) -> list:
 
 
 def test_render_app_draws_the_3d_scene_under_the_2d_commands_through_the_one_draw_function():
-    # 守りのテスト。実描画の順は、背景 → 3D（描く口を1回）→ 2Dの描画命令。車の位置と向きは、進めている世界から。
+    # 守りのテスト。実描画の順は、背景 → 3D（描く口を1回）→ 2Dの描画命令。車の姿勢は、進めている世界から写した1つを、カメラと描く口へ渡す。
     render_method = app_method("render")
     draws = calls_to(render_method, "scene", "draw")
-    assert len(draws) == 1 and is_self_attribute(draws[0].args[0], "back") and not draws[0].keywords
-    assert len(draws[0].args) == 5  # 描くもの（layers）は、渡さない（既定＝ふだんの実描画）
+    # 描くもの（layers）は、渡さない（既定＝ふだんの実描画）。カメラは、同じ姿勢の、後方追従。
+    assert len(draws) == 1 and [ast.unparse(arg) for arg in draws[0].args] == ["self.back", "self.scene.chase(car)", "car"] and not draws[0].keywords
     executes = [call for call in ast.walk(render_method) if isinstance(call, ast.Call) and isinstance(call.func, ast.Name) and call.func.id == "execute"]
     assert len(executes) == 1 and is_self_attribute(executes[0].args[1], "back")
     assert draws[0].lineno < executes[0].lineno
-    # カメラは、同じ車の位置と向きの、後方追従。
-    chases = calls_to(render_method, "scene", "chase")
-    assert len(chases) == 1 and draws[0].args[1] is chases[0]
     cars = [
         node for node in ast.walk(render_method)
         if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name) and node.targets[0].id == "car"
     ]
-    assert len(cars) == 1 and isinstance(cars[0].value, ast.Attribute) and cars[0].value.attr == "car" and is_self_attribute(cars[0].value.value, "sim")
-    for call in (draws[0], chases[0]):
-        assert [(arg.value.id, arg.attr) for arg in call.args[-3:]] == [("car", "x"), ("car", "z"), ("car", "heading")]
+    assert [ast.unparse(node.value) for node in cars] == ["camera.car_pose_of(self.sim)"]
     # render() の中で、裏画面を消さない（背景が、全面を埋める）。画面へ写すのは、draw() の1か所。
     assert not [node for node in ast.walk(render_method) if isinstance(node, ast.Attribute) and node.attr in ("cls", "blt")]
     blits = [(name, call) for name, call in method_calls_in_app("blt")]
@@ -890,7 +968,7 @@ def test_render_app_renders_in_every_due_cycle_and_hands_the_back_buffer_before_
     before = [node for node in ast.walk(report) if isinstance(node, ast.Assign) and node.value is first]
     assert len(before) == 1 and isinstance(before[0].targets[0], ast.Name)
     assert judge.args[0] is second and isinstance(judge.args[-1], ast.Name) and judge.args[-1].id == before[0].targets[0].id
-    assert len(judge.args) == 6 and not judge.keywords
+    assert len(judge.args) == 4 and not judge.keywords and ast.unparse(judge.args[2]) == "camera.car_pose_of(self.sim)"  # 描き直した絵と、同じ世界の姿勢
 
 
 def test_render_app_builds_the_probes_and_judges_only_behind_a_verification_switch():

@@ -38,6 +38,7 @@ import sys
 import time
 from dataclasses import dataclass
 
+from cp_core.camera import CarPose, car_pose_at
 from cp_ui import fixtures
 from cp_ui.canvas import SCREEN_H, SCREEN_W, Canvas
 from cp_ui.check import find_violations
@@ -198,11 +199,14 @@ def shoot(screen: str, variant: str, whole, single, shot, shot_dir: str) -> dict
     }
 
 
-def scene_pose(track, sample) -> tuple:
-    """3Dの絵の見本（SCENE_SHOTS の、そのコースの1枚）から、車の位置と向き (x, z, 向き) を引く。ロジックの座標。track は、コースの表。"""
+def scene_pose(track, sample) -> CarPose:
+    """3Dの絵の見本（SCENE_SHOTS の、そのコースの1枚）から、車の姿勢を引く。ロジックの座標。track は、コースの表。
+
+    巡回には、世界が無い。高さと傾きも、コースの表から引く（同じ所へ置いた世界の姿勢と、同じ値になる）。
+    """
     _, s, lateral, turn = sample
     x, z, heading = track.pose_at(s, lateral)
-    return x, z, heading + turn
+    return car_pose_at(track, x, z, heading + turn)
 
 
 def shoot_scene(sample, scene, shot, shot_dir: str) -> dict:
@@ -212,14 +216,14 @@ def shoot_scene(sample, scene, shot, shot_dir: str) -> dict:
     絵は、ふだんの実描画と同じ描く口（Scene.draw。描くものは、既定）で描く。2Dの描画命令は、重ねない。
     """
     name = sample[0]
-    x, z, heading = scene_pose(scene.track, sample)
-    scene.draw(shot, scene.chase(x, z, heading), x, z, heading)
+    car = scene_pose(scene.track, sample)
+    scene.draw(shot, scene.chase(car), car)
     file = f"{SCENE_FILE_HEAD}{name}.png"
     shot.save(os.path.join(shot_dir, file), SHOT_SCALE)
     # 判定。保存した絵の画素を渡す（判定用の3枚目と、同じ絵のはず）。判定は、shot とは別の絵へ描く。
-    judged = scene.judge(read_pixels(shot), (), x, z, heading)
+    judged = scene.judge(read_pixels(shot), (), car)
     return {
-        "name": name, "file": file, "x_mm": round(x * 1000.0), "z_mm": round(z * 1000.0), "heading_mrad": round(heading * 1000.0),
+        "name": name, "file": file, "x_mm": round(car.x * 1000.0), "z_mm": round(car.z * 1000.0), "heading_mrad": round(car.heading * 1000.0),
         "scene": judged, "chunks_drawn": scene.stats.get("chunks_drawn"), "triangles_drawn": scene.stats.get("triangles_drawn"),
     }
 

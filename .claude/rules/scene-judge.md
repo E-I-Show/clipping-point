@@ -1,0 +1,45 @@
+---
+paths:
+  - "clipping_point/cp_app/render.py"
+  - "tools/scene_reference.py"
+  - "tests/test_render.py"
+  - "tests/test_scene_reference.py"
+---
+
+# 3Dの絵の判定（判定用の柱と印、判定用の実描画、道具の下限）
+
+3Dの場面、カメラ、車の姿勢、座標の変換は `.claude/rules/render.md`。
+
+## 約束
+
+- 判定用の柱と印（片面の板。陰影を切る。表は、車の後ろ向き）と、判定用の実描画（`Scene.judge()`）は、検証の口があるときだけ。ふつうの起動では、作らない。
+- 柱は、ロジックの座標で、車の下の路面の高さから、まっすぐ立てる（カメラと同じ高さに上がるので、画面の中の位置は、どこでも同じ）。印は、模型の座標で、車の根の下に置く（路面の傾きに、車と一緒に傾く）。
+- 判定は、結果を書く直前に、裏画面を読んでから（周期の中の実描画が描いた絵。`before`）、描き直して。後で、柱と印を隠し、コースと車を戻す（例外でも）。合否と文は `tools/scene_reference.py` の1か所。
+- 判定の4枚も、ふだんの実描画と同じ描く口、同じ車の姿勢、同じ版（近い版と遠い版の決め方は、状態を持たない）で描く。
+- 測った値は、世界へ戻さない。
+
+## 値を読む口
+
+- 柱と印：`camera.pillar_parts()`、`car_shape.mark_parts()`。部品の名が、結果の `scene` の `probes` の鍵
+- 画素：`read_pixels()`、`count_diff()`、`split_diff()`、`color_centroid()`
+- 結果の `scene` の形、確かめの名、道具の値の鍵：`scene_reference.py` の頭の注、`SCENE_CHECKS`、`BUDGET_KEYS`
+- 三角形の線：`tools/budgets.json` の `scene_triangles_max`（場面の `stats` の `triangles_max` と照らす。1周 × 向き8通りぶんは `test_render.py`）
+
+## Xを足したらYも
+
+- 柱か印、判定の値を足したら、`judge()`、`scene_reference.py`（`PROBES`、`SCENE_CHECKS`）、テスト、`selftest_break.py`。
+- 描く形を足したら（コースの帯、景観物、車のモデル）、三角形を `Scene.show()` の数えに入れ、線を測り直す（最大＋約5%。5,500を超えない）。コースと車の画素の下限も、測り直す。
+
+## テストと道具
+
+- テスト：`test_render.py`（判定の4枚の順、数え方、後の戻し、アプリの配線の守り）、`test_scene_reference.py`（確かめの関数）。
+- 道具 run：確かめ `backdrop`、`scene3d`、`mirror`、`palette`、`scene_same`、`back_ink`、`back_live`、`triangles`。巡回 `tour.py --only scene`（`out/tour/scene_<名>.png`。`NOT_FOR_SHOTS` の2つは回さない）。web-smoke の筋書き `drive`。
+- selftest-break の `run_scene_`、`run_drive_`、`run_akane_`、`tour_scene_`、`tour_heading_`、`test_scene_`、`web_drive_` で始まる件。
+
+## 落とし穴
+
+- 向き0、z=0 のスタート位置では、向きの符号の誤りと、反転の付け忘れが、絵に出ない。拾うのは、車が走る筋書きの回と、巡回。背景をずらす量の誤りは、道具に頼らない（テストで、写す x を固定）。
+- 路面の傾きは小さい（アカネ・ショートで3度まで）ので、傾きの符号の誤りも、高さの足し忘れも、判定の下限を割らないことがある。拾うのは、`test_render_the_car_stands_flat_on_the_sloping_road` と、目で見る絵。
+- 描き直した絵を見る確かめ（`scene_same`、`back_ink`）は、周期の中で描かない回を通す。拾うのは `back_live`（走る回）と、守りのテスト。
+- ふつうの起動（検証の口が無い）を実物で通すのは、web-smoke の `shipped` だけ（色の数）。描く文を、条件の下に置かない。
+- `data_ptr()` は、ブラウザ版でも使える。

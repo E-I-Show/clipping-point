@@ -2,9 +2,13 @@
 
 ここで返す位置は、全部、ロジックの座標（平面が (x, z)、高さが y。+z は、+x の左。向きは +x が 0、+z が +π/2 で、増えると左旋回）。
 Pyxelの3Dへ渡すときの、z の反転は、cp_app/render.py の1つの関数が行う（ここでは、反転しない）。
-  後方追従（chase_pose）  車の後方 back m、高さ height m から、車の前方 look_ahead m、高さ look_height m を見る。
-                          車の位置と向きに、そのまま付いていく（遅れや、ならしは、入れない）
-  見えるかの判定（chunk_visible）  塊の中心までの距離が、奥＋半径より近く、前方への射影が、−半径より大きい（平面で見る）
+  車の姿勢（CarPose）     位置、車の下の路面の高さ、向き、路面の傾き。描く口、カメラ、判定用の柱へは、この1つを渡す。作る口は2つで、
+                          世界から写す car_pose_of と、コースの表と位置から引く car_pose_at（世界の無い、巡回とテスト）
+  後方追従（chase_pose）  車の後方 back m、高さ height m から、車の前方 look_ahead m、高さ look_height m を見る（高さは、車の下の路面から）。
+                          車の位置と向きに、そのまま付いていく（遅れや、ならしは、入れない。路面の傾きも、使わない）
+  見えるかの判定（chunk_visible）  塊の中心までの距離が、奥＋半径より近く、前方への射影が、−半径より大きく、画面の左右の外に出ていない
+                          （平面で見る。画面の縦横比は、引数で受ける）
+  近い版で描くかの判定（chunk_near）  目から塊の円の端までの距離で決める
   背景（backdrop_*、horizon_row）  空と山並みの横長の絵を、カメラの向きで、横にずらして写すための量。画角は、縦の画角
                           （Pyxelの3Dの fov。試作の記録）。焦点距離（画素）は、(画面の高さ÷2)÷tan(画角÷2)
   判定用の柱（pillar_positions、pillar_parts）  検証の口があるときにだけ使う、左右の向きの目印。車の左前と右前に置く
@@ -12,17 +16,22 @@ Pyxelの3Dへ渡すときの、z の反転は、cp_app/render.py の1つの関�
 バンパーの視点、TVカメラ、ヘリは、後の段（段1の「走行画面」、段2）。
 """
 from dataclasses import dataclass
-from math import atan2, cos, floor, hypot, pi, radians, sin, tan
+from math import atan, atan2, cos, floor, hypot, pi, radians, sin, tan
 
 from cp_core import mesh
 
 TWO_PI = 2.0 * pi
 CHASE = "chase"  # 表 cameras の、後方追従の項目の id
+# 画面の左右の外の塊を隠す判定（chunk_visible）の決め。調整する値ではなく、隠しすぎないための、式の側の余裕。
+# 見下ろすカメラでは、目より下にある点の写る幅が、平面で測った画角より、少し広い。広がりは、目より下へ d（m）の点で、d × sin(見下ろす角) × tan θ × cos θ まで。
+# 後方追従（見下ろす角5.6度。目より下は、いちばん深い地面でも約8 m）で約0.5 m。見下ろす角が20度でも、目より下が6 mまでなら、約1.2 m。
+CULL_SIDE_MARGIN_M = 2.0  # 左右の外の判定の余裕（m）
+CULL_STEEP_DEG = 20.0  # 見下ろす角が、これ（度）を超えるカメラでは、左右を見ない
 # 判定用の柱（左右の向きの目印）。調整する値ではなく、検証の決め（道具の判定の余裕 tools/budgets.json と、対で決める）。
 PILLAR_AHEAD_M = 8.0  # 柱を置く所。車の前方へ（m）
 PILLAR_SIDE_M = 3.0  # 同じく、車の横へ（m）。左の柱は左へ、右の柱は右へ
 PILLAR_WIDTH_M = 0.5  # 柱の板の幅（m）
-PILLAR_HEIGHT_M = 2.0  # 柱の板の高さ（m）。地面から立てる
+PILLAR_HEIGHT_M = 2.0  # 柱の板の高さ（m）。車の下の路面の高さから立てる
 PILLAR_LEFT, PILLAR_RIGHT = "pillar_left", "pillar_right"  # 柱の名（部品の名。結果の鍵にも使う）
 PILLAR_ROLES = {PILLAR_LEFT: "red", PILLAR_RIGHT: "blue"}  # 柱の、色の役割の名。2本は、違う色
 
@@ -77,26 +86,61 @@ class CameraPose:
         return atan2(self.target[1] - self.eye[1], flat)
 
 
-def chase_pose(spec: CameraSpec, x: float, z: float, heading: float) -> CameraPose:
-    """後方追従。車の位置 (x, z) と向き heading（rad。ロジックの座標）から、カメラの位置と向きを作る。
+@dataclass(frozen=True, slots=True)
+class CarPose:
+    """車の姿勢。描く口、カメラ、判定用の柱が受ける、ただ1つの値。位置は、ロジックの座標。書き換えられない。
 
-    目は、車の後方 back m、高さ height m。注視点は、車の前方 look_ahead m、高さ look_height m。路面の高さは、いつも0（平地だけ）。
+    作るのは car_pose_of()（世界から）か car_pose_at()（コースの表と、位置と向きから）。高さと傾きは、車の下の路面のもの。
     """
-    fx, fz = cos(heading), sin(heading)
+
+    x: float  # 位置（m）
+    y: float  # 車の中心の下の、路面の高さ（m）
+    z: float
+    heading: float  # 向き（rad。+x が 0、+z が +π/2）
+    pitch: float  # 前後の傾きの角度（rad。前が高いとき正）
+    roll: float  # 左右の傾きの角度（rad。左が高いとき正）
+
+
+def car_pose_of(sim) -> CarPose:
+    """世界（cp_core.sim の Sim）の、いまの車の姿勢。世界が毎tick持つ値を、写すだけ（読むだけで、世界は変えない）。"""
+    car = sim.car
+    return CarPose(car.x, sim.height, car.z, car.heading, sim.pitch, sim.roll)
+
+
+def car_pose_at(course, x: float, z: float, heading: float) -> CarPose:
+    """コースの表（cp_core.track の Track）の、位置 (x, z) に、向き heading（rad）で置いた車の姿勢。世界の無い所（巡回、テスト）が使う。
+
+    同じ所へ置いた世界（Sim.place_car）の姿勢と、同じ値になる（照会、傾き、角度への直し方が、同じ）。
+    """
+    query = course.query(x, z)
+    slope_long, slope_lat = course.slopes(query, heading)
+    return CarPose(x, query.height, z, heading, atan(slope_long), atan(slope_lat))
+
+
+def chase_pose(spec: CameraSpec, car: CarPose) -> CameraPose:
+    """後方追従。車の姿勢から、カメラの位置と向きを作る。
+
+    目は、車の後方 back m、注視点は、車の前方 look_ahead m。高さは、どちらも、車の下の路面の高さ car.y に、カメラの値を足す。
+    路面の傾きは、使わない（カメラは、いつも水平に付いていく）。
+    """
+    fx, fz = cos(car.heading), sin(car.heading)
     return CameraPose(
-        eye=(x - fx * spec.back, spec.height, z - fz * spec.back),
-        target=(x + fx * spec.look_ahead, spec.look_height, z + fz * spec.look_ahead),
+        eye=(car.x - fx * spec.back, car.y + spec.height, car.z - fz * spec.back),
+        target=(car.x + fx * spec.look_ahead, car.y + spec.look_height, car.z + fz * spec.look_ahead),
         fov_deg=spec.fov_deg,
         near=spec.near,
         far=spec.far,
     )
 
 
-def chunk_visible(pose: CameraPose, center_x: float, center_z: float, radius: float) -> bool:
-    """塊（中心 (center_x, center_z)、半径 radius。ロジックの座標の平面）が、見えるか。
+def chunk_visible(pose: CameraPose, center_x: float, center_z: float, radius: float, aspect: float) -> bool:
+    """塊（中心 (center_x, center_z)、半径 radius。ロジックの座標の平面）が、見えるか。aspect は、画面の縦横比（幅 ÷ 高さ）。
 
-    中心までの距離が、奥＋半径より近く、前方への射影が、−半径より大きければ、見える（試作の決め）。
-    真下か真上を見ているとき（前方が、平面で決まらない）は、距離だけで決める。
+    中心までの距離が、奥＋半径より近く、前方への射影が、−半径より大きく（試作の決め）、画面の左右の外に出ていなければ、見える。
+    左右の外：前方の距離 f、横の距離 l、横の画角の半分 θ（tan θ ＝ tan(縦の画角 ÷ 2) × 縦横比）で、|l|cosθ − f sinθ（画面の左右の端の面までの、
+    平面での距離）が、半径＋CULL_SIDE_MARGIN_M より大きいこと。
+    見下ろす角が CULL_STEEP_DEG を超えるカメラでは、左右を見ない（足元の写る幅が、平面の計算より広い）。真下か真上を見ているとき
+    （前方が、平面で決まらない）は、距離だけで決める。
     """
     dx, dz = center_x - pose.eye[0], center_z - pose.eye[2]
     reach = pose.far + radius
@@ -106,7 +150,21 @@ def chunk_visible(pose: CameraPose, center_x: float, center_z: float, radius: fl
     flat = hypot(fx, fz)
     if flat <= 0.0:
         return True
-    return (dx * fx + dz * fz) / flat > -radius
+    ahead = (dx * fx + dz * fz) / flat
+    if ahead <= -radius:
+        return False
+    if pose.pitch < -radians(CULL_STEEP_DEG):
+        return True
+    half = atan(tan(0.5 * radians(pose.fov_deg)) * aspect)
+    return abs(dx * fz - dz * fx) / flat * cos(half) - ahead * sin(half) <= radius + CULL_SIDE_MARGIN_M
+
+
+def chunk_near(pose: CameraPose, center_x: float, center_z: float, radius: float, near_m: float) -> bool:
+    """塊（中心と半径は chunk_visible と同じ）を、近い版で描くか。目から塊の円の端までの、平面での距離が、near_m（m）より近ければ、近い版。
+
+    カメラの位置だけで決める（前に、どちらで描いたかを、覚えない。判定用の描き直しと、ふだんの実描画が、同じ版になる）。
+    """
+    return hypot(center_x - pose.eye[0], center_z - pose.eye[2]) - radius < near_m
 
 
 # --- 背景（空と山並みの横長の絵）を写すための量 ---
@@ -134,27 +192,28 @@ def horizon_row(pose: CameraPose, screen_h: int) -> int:
 
 
 # --- 判定用の柱（検証の口があるときにだけ使う） ---
-def pillar_positions(x: float, z: float, heading: float) -> tuple:
+def pillar_positions(car: CarPose) -> tuple:
     """判定用の柱の位置。返すのは ((左の柱の x, z), (右の柱の x, z))。ロジックの座標。
 
-    車の位置 (x, z) と向き heading（rad）から、前へ PILLAR_AHEAD_M、左（と右）へ PILLAR_SIDE_M。
+    車の位置と向きから、前へ PILLAR_AHEAD_M、左（と右）へ PILLAR_SIDE_M。
     左の向きの単位ベクトルは (−sin h, cos h)（向き0で、左は +z）。
     """
-    fx, fz = cos(heading), sin(heading)
-    ahead_x, ahead_z = x + fx * PILLAR_AHEAD_M, z + fz * PILLAR_AHEAD_M
+    fx, fz = cos(car.heading), sin(car.heading)
+    ahead_x, ahead_z = car.x + fx * PILLAR_AHEAD_M, car.z + fz * PILLAR_AHEAD_M
     left_x, left_z = -fz * PILLAR_SIDE_M, fx * PILLAR_SIDE_M
     return (ahead_x + left_x, ahead_z + left_z), (ahead_x - left_x, ahead_z - left_z)
 
 
-def pillar_parts(x: float, z: float, heading: float) -> tuple:
+def pillar_parts(car: CarPose) -> tuple:
     """判定用の柱の形。返すのは (左の柱, 右の柱)。どちらも、片面の板（cp_core.mesh の MeshPart）。ロジックの座標。
 
-    板は、地面から立ち、表が、車の後ろの側（カメラの側）を向く：(b−a)×(c−a) が (−cos h, 0, −sin h)。
+    板は、車の下の路面の高さ car.y から、まっすぐ上へ立ち（傾きは使わない）、表が、車の後ろの側（カメラの側）を向く：
+    (b−a)×(c−a) が (−cos h, 0, −sin h)。カメラと同じ高さに立つので、画面の中の位置は、どこでも同じ。
     ロジックの座標の形なので、Pyxelの3Dへは、コースと同じ変換（z の反転と、頂点の順の入れ替え）を通す。
     """
-    facing = (-cos(heading), -sin(heading))
+    facing = (-cos(car.heading), -sin(car.heading))
     parts = []
-    for name, (px, pz) in zip((PILLAR_LEFT, PILLAR_RIGHT), pillar_positions(x, z, heading)):
-        vertices, triangles = mesh.board((px, 0.5 * PILLAR_HEIGHT_M, pz), facing, PILLAR_WIDTH_M, PILLAR_HEIGHT_M)
+    for name, (px, pz) in zip((PILLAR_LEFT, PILLAR_RIGHT), pillar_positions(car)):
+        vertices, triangles = mesh.board((px, car.y + 0.5 * PILLAR_HEIGHT_M, pz), facing, PILLAR_WIDTH_M, PILLAR_HEIGHT_M)
         parts.append(mesh.MeshPart(name, PILLAR_ROLES[name], vertices, triangles))
     return tuple(parts)

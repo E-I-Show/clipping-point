@@ -152,6 +152,7 @@ def test_datadefs_shipped_data_loads_with_no_warnings():
     assert loop["mesh"] == {
         "step_m": 4.0, "road_strips": 4, "line_m": 0.2, "kerb_stripe_m": 4.0, "start_line_m": 2.0, "seam_gap_m": 25.0, "seam_m": 0.6,
         "wall_height_m": 0.9, "wall_stripe_m": 8.0, "chunk_m": 60.0,
+        "far_step_m": 8.0, "far_turn_deg": 12.0, "far_line_m": 0.4, "near_m": 40.0, "slope_ratio": 1.5, "ground_drop_m": 0.05,
     }
     assert chase == {"id": "chase", "back_m": 6.2, "height_m": 2.1, "look_ahead_m": 6.0, "look_height_m": 0.9, "fov_deg": 58.0, "near_m": 0.3, "far_m": 300.0}
     assert len(evening["colors"]) == 32 and evening["colors"][0] == 0x16111D and evening["colors"][31] == 0xE26487 and evening["unshaded"] == [15, 30]
@@ -261,6 +262,7 @@ def test_datadefs_real_table_definitions_are_cars_tracks_assists_cameras_and_pal
     assert list(TABLES["cars"].fields["shape"].fields) == ["height_m", "body_top_m", "roof_front_m", "roof_rear_m", "roof_inset_m", "ground_clearance_m", "tire_width_m"]
     assert list(TABLES["tracks"].fields["mesh"].fields) == [
         "step_m", "road_strips", "line_m", "kerb_stripe_m", "start_line_m", "seam_gap_m", "seam_m", "wall_height_m", "wall_stripe_m", "chunk_m",
+        "far_step_m", "far_turn_deg", "far_line_m", "near_m", "slope_ratio", "ground_drop_m",
     ]
     # パレットの色は、ちょうど32個（0〜16,777,215 の整数）。陰影で暗くしない色の番号は、0〜31 が、1個以上。
     colors, unshaded = TABLES["palettes"].fields["colors"], TABLES["palettes"].fields["unshaded"]
@@ -326,7 +328,9 @@ def test_datadefs_values_that_would_divide_by_zero_cannot_be_zero():
     # 縁石と壁の色、継ぎ目の数は、距離を、これで割って決める。帯の長さが0だと、つぶれた三角形になる。
     assert all(zero_is_outside(mesh[key]) for key in ("kerb_stripe_m", "wall_stripe_m", "seam_gap_m", "start_line_m", "seam_m"))
     assert mesh["seam_m"].high < mesh["seam_gap_m"].low  # 隣の継ぎ目と、重ならない
-    assert 2.0 * mesh["line_m"].high < width.low  # 白線2本は、舗装の幅の下限に収まる（路面の幅が、0にならない）
+    assert 2.0 * mesh["line_m"].high < width.low and 2.0 * mesh["far_line_m"].high < width.low  # 白線2本は、舗装の幅の下限に収まる（路面の幅が、0にならない）
+    # 遠い版の断面の間隔、法面の傾き、地面の板を下げる量。0だと、断面が選べない、法面がつぶれる、板と舗装が同じ高さで競り合う。
+    assert all(zero_is_outside(mesh[key]) for key in ("far_step_m", "far_turn_deg", "far_line_m", "slope_ratio", "ground_drop_m"))
     assert zero_is_outside(car["shape"].fields["tire_width_m"]) and zero_is_outside(car["shape"].fields["height_m"])
     lens = TABLES["cameras"].fields
     assert zero_is_outside(lens["fov_deg"]) and lens["fov_deg"].high < 180.0 and zero_is_outside(lens["back_m"]) and zero_is_outside(lens["near_m"])
@@ -577,6 +581,15 @@ BROKEN = {
     "tracks unknown key in the mesh": ("tracks", None, loop_group("mesh", lod_m=30.0), ["tracks/test_loop.json:mesh.lod_m: unknown key"]),
     "tracks mesh strips that are not an integer": (
         "tracks", "mesh.road_strips", loop_group("mesh", road_strips=4.0), ["tracks/test_loop.json:mesh.road_strips: expected an integer, got float"],
+    ),
+    # 遠い版の断面は、近い版の断面から選ぶ。間隔が、整数倍でない（1.5倍、0.5倍）。
+    "tracks mesh far step that is not a multiple of the step": (
+        "tracks", "mesh.far_step_m", loop_group("mesh", far_step_m=6.0),
+        ["tracks/test_loop.json:mesh.far_step_m: 6.0 is not a whole multiple of step_m (4.0): the far version picks its cross-sections from the near one"],
+    ),
+    "tracks mesh far step shorter than the step": (
+        "tracks", "mesh.far_step_m", loop_group("mesh", far_step_m=2.0),
+        ["tracks/test_loop.json:mesh.far_step_m: 2.0 is not a whole multiple of step_m (4.0): the far version picks its cross-sections from the near one"],
     ),
     "tracks mesh with no strips": ("tracks", "mesh.road_strips", loop_group("mesh", road_strips=0), ["tracks/test_loop.json:mesh.road_strips: 0 is outside 1..16"]),
     # 車の仮の形の、寸法の矛盾（項目をまたぐ検査。cp_core/car_shape.py）。
@@ -1550,9 +1563,9 @@ def test_datadefs_generated_broken_cases_are_built_from_the_key_paths_and_fixed_
             assert {name.rsplit(f" {path} ", 1)[1] for name in GENERATED if name.startswith(f"{table} {path} ")} == want, (table, path)
     # 実物の表の定義の、数の鍵の数（足したら、ここも変える。鍵が、規則ごと消えていないこと）。
     numbers = [path for table in TABLES.values() for path in key_paths(table.fields) if type(rules_along(table.fields, path)[-1][1]) is Num]
-    # 車の71（うち仮の形の7、目標速度の限界の3、ターボの5。変速の長さは、整数）、操作補正の42（固定の値の39と、後退の条件の3）、カメラの7。コースの46は、表の刻み2と壁の寄り方1、路面の種類12、壁2、ライン1、スタートの枠3、路肩の既定3と区間5、
-    # コーナー2、メッシュ9（路面を割る数は、整数）、理想ライン1、制御点5。
-    assert len(numbers) == 71 + 46 + 42 + 7
+    # 車の71（うち仮の形の7、目標速度の限界の3、ターボの5。変速の長さは、整数）、操作補正の42（固定の値の39と、後退の条件の3）、カメラの7。コースの52は、表の刻み2と壁の寄り方1、路面の種類12、壁2、ライン1、スタートの枠3、路肩の既定3と区間5、
+    # コーナー2、メッシュ15（路面を割る数は、整数。遠い版と法面と地面の6を足した）、理想ライン1、制御点5。
+    assert len(numbers) == 71 + 52 + 42 + 7
     # 段階の値の並び（調整項目の17）は、並びとして壊す（中の値の件は、上の BROKEN に、手で書いてある）。
     assert len([path for path in key_paths(TABLES["assists"].fields) if type(rules_along(TABLES["assists"].fields, path)[-1][1]) is ListOf]) == 17
 
@@ -1737,6 +1750,7 @@ def test_datadefs_broken_case_guard_collects_the_key_paths_down_to_the_nested_ke
         "corners", "corners.name", "corners.from_s_m", "corners.to_s_m",
         "mesh", "mesh.step_m", "mesh.road_strips", "mesh.line_m", "mesh.kerb_stripe_m", "mesh.start_line_m", "mesh.seam_gap_m", "mesh.seam_m",
         "mesh.wall_height_m", "mesh.wall_stripe_m", "mesh.chunk_m",
+        "mesh.far_step_m", "mesh.far_turn_deg", "mesh.far_line_m", "mesh.near_m", "mesh.slope_ratio", "mesh.ground_drop_m",
         "ideal", "ideal.margin_m", "ideal.shape_digest", "ideal.offsets_m",
         "control_points", "control_points.x_m", "control_points.z_m", "control_points.y_m", "control_points.width_m", "control_points.bank_deg",
     ]

@@ -8,10 +8,11 @@ Pyxelの型に頼る物（ノードの子クラス）は、関数の中で作る
   ロジックの座標  コース、地面、カメラの目と注視点、車の位置、判定用の柱。to_cube() を通す（z の符号を反転し、三角形は頂点の順も入れ替える）
   模型の座標      車の模型と、模型に付ける印。そのまま渡す（反転も、入れ替えも、しない）。車の根のノードの変換の下に置く
 z の反転と、頂点の順の入れ替えを書くのは、to_cube() の1か所だけ（ほかの所に書くと、打ち消し合って、鏡写しの絵が通る）。
-車の姿勢は Mat4.from_translation(Vec3(x, 0, −z)).rotate_y(degrees(向き))。段0は、ピッチとロールを掛けない。
+車の姿勢は、描く口が、1つの値（cp_core/camera.py の CarPose）で受ける。車の根の変換は、位置（路面の高さつき）、向き、前後の傾き、左右の傾きの順
+（car_transform）。傾きは、車の下の路面のもの。車体の揺れは、段1の「走行画面」の区切り。
 
 場面（Scene）のノード：
-  根 ─ 地面 / 塊ごとのノード / 車の根（位置と向き）─ 車体と屋根、車輪4つ、印（検証の口があるときだけ） / 柱（検証の口があるときだけ）
+  根 ─ 地面 / 塊ごとに2つのノード（近い版、遠い版） / 車の根（車の姿勢）─ 車体と屋根、車輪4つ、印（検証の口があるときだけ） / 柱（検証の口があるときだけ）
 描く口は、1つ（Scene.draw）。ふだんの実描画も、判定用の実描画の4枚も、巡回の3Dの絵も、ここで描く。
   背景を写す（描くものに無ければ、黒で消す）→ カメラと車を置く → 見えない塊と、描かないものを隠す → 根の draw を1回（背景を消さない設定）
 深度の記録は、draw の呼び出しごとに消える。3Dは、1回の呼び出しで描く。2D（仮の表示）は、呼ぶ側が、この後に重ねる。
@@ -41,16 +42,18 @@ from cp_ui.canvas import SCREEN_H, SCREEN_W
 BACKDROP, GROUND, TRACK, CAR, PROBES = "backdrop", "ground", "track", "car", "probes"
 LAYERS = (BACKDROP, GROUND, TRACK, CAR, PROBES)
 NORMAL = (BACKDROP, GROUND, TRACK, CAR)  # ふだんの実描画で描くもの
+ASPECT = SCREEN_W / SCREEN_H  # 画面の縦横比。画面の左右の外の塊を、隠すため
 CLEAR_COL = palette.BLACK  # 背景を写さないとき（判定用の4枚目）に、描き先を消す色。柱と印の色とは、違う色
 # 色見本の絵。256×256の1枚に、32色を、8列で、1色 SWATCH_PX 角の矩形に並べる（UVは、0〜1に切り詰められ、繰り返せない。試作の記録）。
 SWATCH_IMAGE_PX = 256
 SWATCH_COLUMNS = 8
 SWATCH_PX = SWATCH_IMAGE_PX // SWATCH_COLUMNS
-# 地面（コースの外の、遠い地面の色の板）。コースより、少し低く置く。試作の実測では、0.02〜0.2 m 低い板と、コースの間に、深度の競り合いは出ない。
+NEAR_NAME, FAR_NAME = "chunk", "chunk_far"  # 塊のノードの名。近い版と、遠い版
+# 地面（コースの外の、遠い地面の色の板）。高さは、コースの表が決める（Track.mesh_ground_y。コースのいちばん低い所より、少し低い）。
+# 試作の実測では、0.02〜0.2 m 低い板と、コースの間に、深度の競り合いは出ない。
 GROUND_NAME = "ground"
-GROUND_DROP_M = 0.05
 # 割り切り：地面は、コースを囲む範囲（塊の外接の箱に、カメラの奥を足した範囲）を、この大きさの四角に割った板。視点から遠い所も、同じ大きさ。
-# 景観物と、細かい版と粗い版の切り替えを作る段1の「コースの描画」の区切りで、見直す。
+# 寸法を定義データへ出す、段1の「コースの描画」の2回目で、見直す。
 GROUND_TILE_M = 100.0
 # 割り切り：背景は、空の4色の帯（等しい高さ）と、式で作った山並み2本だけの、仮の絵（雲も、時間帯ごとの違いも、景色の形も無い）。
 # 絵の高さ、山並みの高さと波の数、波の重ね方の係数（ridge_heights）は、この絵の作り方の一部。遠景を作り込む段1の「コースの描画」の
@@ -73,6 +76,17 @@ def to_cube(points, triangles=()) -> tuple:
     模型の座標の形（車の模型と、模型に付ける印）は、通さない。
     """
     return tuple((x, y, -z) for x, y, z in points), tuple((a, c, b) for a, b, c in triangles)
+
+
+def car_transform(cube, car: camera.CarPose):
+    """車の根のノードの変換。車の姿勢（ロジックの座標）から：位置へ移す → 向き → 前後の傾き → 左右の傾き。
+
+    模型は、鼻先が +X、上が +Y、右が +Z。だから、前が高い（pitch が正）は、+X を +Y の側へ回す rotate_z の正、左が高い（roll が正）は、
+    右の +Z を下へ回す rotate_x の正。向きは rotate_y の正。3つとも、符号は、そのまま。
+    """
+    (place,), _ = to_cube(((car.x, car.y, car.z),))
+    turned = cube.Mat4.from_translation(cube.Vec3(*place)).rotate_y(degrees(car.heading))
+    return turned.rotate_z(degrees(car.pitch)).rotate_x(degrees(car.roll))
 
 
 # --- パレット。当てるのは、ここだけ ---
@@ -164,8 +178,8 @@ def model_primitive(cube, parts):
     return _primitive(cube, [(part.vertices, part.triangles, palette.number(part.role)) for part in parts])
 
 
-def ground_part(chunks, margin_m: float) -> mesh.MeshPart:
-    """地面の板。塊の外接の箱に、margin_m（カメラの奥）を足した範囲を、GROUND_TILE_M の四角に割る。ロジックの座標。上を向く。"""
+def ground_part(chunks, margin_m: float, height_m: float) -> mesh.MeshPart:
+    """地面の板。塊の外接の箱に、margin_m（カメラの奥）を足した範囲を、GROUND_TILE_M の四角に割る。高さは height_m。ロジックの座標。上を向く。"""
     low_x = min(chunk.center[0] - chunk.radius for chunk in chunks) - margin_m
     high_x = max(chunk.center[0] + chunk.radius for chunk in chunks) + margin_m
     low_z = min(chunk.center[1] - chunk.radius for chunk in chunks) - margin_m
@@ -173,7 +187,7 @@ def ground_part(chunks, margin_m: float) -> mesh.MeshPart:
     columns = max(1, int((high_x - low_x) / GROUND_TILE_M + 0.999))
     rows = max(1, int((high_z - low_z) / GROUND_TILE_M + 0.999))
     step_x, step_z = (high_x - low_x) / columns, (high_z - low_z) / rows
-    vertices = [(low_x + step_x * i, -GROUND_DROP_M, low_z + step_z * k) for k in range(rows + 1) for i in range(columns + 1)]
+    vertices = [(low_x + step_x * i, height_m, low_z + step_z * k) for k in range(rows + 1) for i in range(columns + 1)]
     triangles = []
     across = columns + 1
     for k in range(rows):
@@ -300,10 +314,14 @@ class Scene:
         # 地面と、塊ごとのノード（ロジックの座標の形）。
         mesh_started_s = clock() if clock is not None else 0.0
         chunks = self.track.mesh_chunks()
+        ground = ground_part(chunks, self.camera_spec.far, self.track.mesh_ground_y())
         mesh_s = clock() - mesh_started_s if clock is not None else 0.0
-        ground = ground_part(chunks, self.camera_spec.far)
         self.ground = self._add(self.root, logic_primitive(cube, [ground]), GROUND_NAME)
-        self.chunks = [(chunk, self._add(self.root, logic_primitive(cube, chunk.parts), "chunk")) for chunk in chunks]
+        # 塊ごとに、近い版と遠い版の、2つのノード。描くたびに、多くて、どちらか1つを見せる（show）。
+        self.chunks = [
+            (chunk, self._add(self.root, logic_primitive(cube, chunk.parts), NEAR_NAME), self._add(self.root, logic_primitive(cube, chunk.far_parts), FAR_NAME))
+            for chunk in chunks
+        ]
         # 車（模型の座標の形）。車の根（位置と向き）の下に、車体と屋根。車輪は、車体の子にしない（車の根の下に置く）。
         self.car_root = cube.Node()
         self.root.add_child(self.car_root)
@@ -313,6 +331,7 @@ class Scene:
             self.car_nodes.append(self._add(self.car_root, wheel, "wheel", cube.Mat4.from_translation(cube.Vec3(*center))))
         self.stats = {
             "chunks": len(chunks), "track_triangles": sum(chunk.triangle_count for chunk in chunks),
+            "far_triangles": sum(chunk.far_triangle_count for chunk in chunks),
             "ground_triangles": ground.triangle_count, "car_triangles": shape.triangle_count,
         }
         if probes:
@@ -332,7 +351,7 @@ class Scene:
         """判定用の柱と印と、判定用の絵を作る。検証の口があるときにだけ呼ぶ（ふつうの起動では、作らない）。"""
         cube = self.pyxel.cube
         probe_node = _probe_node_type(cube)
-        # 印は、模型の座標。車の根の変換の下に置く。柱は、ロジックの座標。根の下に置き、形は、描くたびに、車の位置と向きから作り直す。
+        # 印は、模型の座標。車の根の変換の下に置く。柱は、ロジックの座標。根の下に置き、形は、描くたびに、車の姿勢から作り直す。
         self.marks = probe_node(self.swatches)
         self.marks.primitives = [model_primitive(cube, car_shape.mark_parts())]
         self.car_root.add_child(self.marks)
@@ -343,31 +362,35 @@ class Scene:
         self.probes = True
 
     # --- 描く ---
-    def chase(self, x: float, z: float, heading: float) -> camera.CameraPose:
-        """後方追従のカメラの位置と向き。車の位置と向き（ロジックの座標）から。"""
-        return camera.chase_pose(self.camera_spec, x, z, heading)
+    def chase(self, car: camera.CarPose) -> camera.CameraPose:
+        """後方追従のカメラの位置と向き。車の姿勢（ロジックの座標）から。"""
+        return camera.chase_pose(self.camera_spec, car)
 
     def show(self, layers, pose: camera.CameraPose) -> None:
-        """描くもの（layers）だけを、見える状態にする。塊は、カメラから見えないものも隠す。"""
+        """描くもの（layers）だけを、見える状態にする。塊は、カメラから見えないものも隠し、見えるものは、距離で、近い版か遠い版の1つだけを見せる。"""
         self.ground.visible = GROUND in layers
         drawn = self.stats["ground_triangles"] if GROUND in layers else 0
-        shown = 0
-        for chunk, node in self.chunks:
-            node.visible = TRACK in layers and camera.chunk_visible(pose, chunk.center[0], chunk.center[1], chunk.radius)
-            if node.visible:
+        shown = near_shown = 0
+        for chunk, near_node, far_node in self.chunks:
+            place = (pose, chunk.center[0], chunk.center[1], chunk.radius)
+            visible = TRACK in layers and camera.chunk_visible(*place, ASPECT)
+            near = camera.chunk_near(*place, self.track.mesh_near)
+            near_node.visible, far_node.visible = visible and near, visible and not near
+            if visible:
                 shown += 1
-                drawn += chunk.triangle_count
+                near_shown += near
+                drawn += chunk.triangle_count if near else chunk.far_triangle_count
         for node in self.car_nodes:
             node.visible = CAR in layers
         if CAR in layers:
             drawn += self.stats["car_triangles"]
         if self.probes:
             self.marks.visible = self.pillars.visible = PROBES in layers
-        self.stats["chunks_drawn"], self.stats["triangles_drawn"] = shown, drawn
+        self.stats["chunks_drawn"], self.stats["chunks_near"], self.stats["triangles_drawn"] = shown, near_shown, drawn
         self.stats["triangles_max"] = max(drawn, self.stats.get("triangles_max", 0))  # 組んでから、いちばん多く描いた数（道具 run が、線と照らす）
 
-    def draw(self, target, pose: camera.CameraPose, x: float, z: float, heading: float, layers=NORMAL) -> None:
-        """描く口。target（pyxel.Image）へ、layers に並べたものを描く。車の位置 (x, z) と向き heading は、ロジックの座標。
+    def draw(self, target, pose: camera.CameraPose, car: camera.CarPose, layers=NORMAL) -> None:
+        """描く口。target（pyxel.Image）へ、layers に並べたものを描く。pose はカメラ、car は車の姿勢（どちらも、ロジックの座標）。
 
         背景を写し（無ければ、黒で消す）、カメラと車を置き、見えない塊と、描かないものを隠して、根の draw を1回呼ぶ。
         ふだんの実描画も、判定用の実描画も、巡回の3Dの絵も、ここで描く。
@@ -379,7 +402,7 @@ class Scene:
         if PROBES in layers:
             if not self.probes:
                 raise RuntimeError("the probes were not built (they exist only when a verification switch is on)")
-            self.pillars.primitives = [logic_primitive(cube, camera.pillar_parts(x, z, heading))]
+            self.pillars.primitives = [logic_primitive(cube, camera.pillar_parts(car))]
         if BACKDROP in layers:
             self._blit_backdrop(target, pose)
         else:
@@ -387,8 +410,7 @@ class Scene:
         (eye, look), _ = to_cube((pose.eye, pose.target))
         self.camera.transform = cube.Mat4.look_at(cube.Vec3(*eye), cube.Vec3(*look))
         self.camera.fov, self.camera.near, self.camera.far = pose.fov_deg, pose.near, pose.far
-        (place,), _ = to_cube(((x, 0.0, z),))
-        self.car_root.transform = cube.Mat4.from_translation(cube.Vec3(*place)).rotate_y(degrees(heading))
+        self.car_root.transform = car_transform(cube, car)
         self.show(layers, pose)
         self.root.draw(0, 0, SCREEN_W, SCREEN_H, target)
 
@@ -405,10 +427,10 @@ class Scene:
             target.blt(left, top, self.backdrop, 0, 0, period, BACKDROP_ROWS)
 
     # --- 判定用の実描画 ---
-    def judge(self, shown: bytes, rects, x: float, z: float, heading: float, before=None) -> dict:
+    def judge(self, shown: bytes, rects, car: camera.CarPose, before=None) -> dict:
         """判定用の実描画。返すのは、結果の scene（形は tools/scene_reference.py の頭の注。値は、整数と、整数の並び）。
 
-        shown は、ふだんの実描画と同じ道で、同じ車の位置と向きで描いた絵の画素（read_pixels の形。アプリは、3Dと2Dを描いた裏画面）。
+        shown は、ふだんの実描画と同じ道で、同じ車の姿勢で描いた絵の画素（read_pixels の形。アプリは、3Dと2Dを描いた裏画面）。
         rects は、その絵に重ねた、2Dの描画命令の矩形の並び（重ねていなければ、空）。
         before は、描き直す前の、同じ絵の画素（アプリは、周期の中の実描画が描いた裏画面）。渡せば、shown との違う画素の数を、
         結果の stale に入れる（渡さなければ、鍵を入れない。巡回の3Dの絵には、周期の中の実描画が無い）。
@@ -416,11 +438,11 @@ class Scene:
         """
         if not self.probes:
             raise RuntimeError("the probes were not built (they exist only when a verification switch is on)")
-        pose, scratch = self.chase(x, z, heading), self.scratch
+        pose, scratch = self.chase(car), self.scratch
         try:
             pictures = []
             for layers in ((BACKDROP, GROUND), (BACKDROP, GROUND, TRACK), NORMAL, (PROBES,)):
-                self.draw(scratch, pose, x, z, heading, layers)
+                self.draw(scratch, pose, car, layers)
                 pictures.append(read_pixels(scratch))
         finally:
             self.show(NORMAL, pose)

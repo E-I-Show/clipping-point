@@ -732,20 +732,31 @@ SCENE_REFERENCE_PY = "tools/scene_reference.py"
 CAMERAS_JSON = "clipping_point/data/cameras.json"
 PALETTES_JSON = "clipping_point/data/palettes.json"
 MAKE_PALETTE_CHECK = tool("claude/make_palette", "--check")  # 作業の補助：夕方のパレットを、定義データと照らす
-CHASE_EYE = "        eye=(x - fx * spec.back, spec.height, z - fz * spec.back),\n"  # 後方追従の、目の位置
-CHASE_TARGET = "        target=(x + fx * spec.look_ahead, spec.look_height, z + fz * spec.look_ahead),\n"  # 後方追従の、注視点
+CHASE_EYE = "        eye=(car.x - fx * spec.back, car.y + spec.height, car.z - fz * spec.back),\n"  # 後方追従の、目の位置
+CHASE_TARGET = "        target=(car.x + fx * spec.look_ahead, car.y + spec.look_height, car.z + fz * spec.look_ahead),\n"  # 後方追従の、注視点
 # 後方と前方を取り違える（目を、注視点までの距離だけ後ろへ、注視点を、目の距離だけ前へ置く）。
 CAMERA_BACK_AND_AHEAD_SWAPPED = [
     rep(CAMERA_PY, CHASE_EYE, CHASE_EYE.replace("spec.back", "spec.look_ahead")),
     rep(CAMERA_PY, CHASE_TARGET, CHASE_TARGET.replace("spec.look_ahead", "spec.back")),
 ]
-CHASE_FORWARD = "    fx, fz = cos(heading), sin(heading)\n    return CameraPose(\n"  # 後方追従が、車の向きから、前方の向きを作る所
+CHASE_FORWARD = "    fx, fz = cos(car.heading), sin(car.heading)\n    return CameraPose(\n"  # 後方追従が、車の向きから、前方の向きを作る所
+CAR_POSE_OF = "    return CarPose(car.x, sim.height, car.z, car.heading, sim.pitch, sim.roll)\n"  # 世界から、車の姿勢を作る所
 PILLAR_LEFT_SIDE = "    left_x, left_z = -fz * PILLAR_SIDE_M, fx * PILLAR_SIDE_M\n"  # 判定用の柱の、左の向き
-CHUNK_AHEAD = "    return (dx * fx + dz * fz) / flat > -radius\n"  # 塊が見えるかの判定の、前方への射影
+CHUNK_AHEAD = "    if ahead <= -radius:\n"  # 塊が見えるかの判定の、前方への射影
+CHUNK_STEEP = "    if pose.pitch < -radians(CULL_STEEP_DEG):\n"  # 同じく、見下ろすカメラでは、左右を見ない所
+CHUNK_HALF_WIDE = "    half = atan(tan(0.5 * radians(pose.fov_deg)) * aspect)\n"  # 同じく、横の画角の半分
 BACKDROP_SHIFT = "    return int(floor(heading / TWO_PI * period_px)) % period_px\n"  # 背景を、右へずらす量
 MESH_ROAD_QUAD = "                road_triangles += quad(a, a + 1, b + 1, b)\n"  # コースのメッシュの、路面の四角形（上向き）
 MESH_WALL_QUADS = "            wall_triangles[wall_colour].extend(quad(a, b, b + 1, a + 1) + quad(a + 2, a + 3, b + 3, b + 2))\n"  # 同じく、右の壁と左の壁
-MESH_SEAM = "            parts = self._chunk_parts([rows[k % count] for k in range(first, last + 1)], stripes[first:last])\n"  # 最後の断面を、頭の断面へつなぐ所
+# 最後の断面を、頭の断面へつなぐ所。
+MESH_SEAM = "            near = self._ribbon_parts([rows[k % count] for k in inside], [outlines[k % count] for k in inside], stripes[first:last], self.mesh_strips, self.mesh_line)\n"
+MESH_POINT = "        return self.x + self.nx * lateral, self.y + lateral * self.bank + lift_m, self.z + self.nz * lateral\n"  # 断面の点の、位置と高さ
+MESH_GROUND_LOW = "min(min(row.height(row.left[2]), row.height(-row.right[2])) for row in rows)"  # 遠い地面の板の高さを決める、いちばん低い所
+MESH_SLOPE_PART = ", (MESH_SLOPE, slope, slope_triangles),\n"  # 法面の部品を、並びに入れる所
+MESH_BAR_BED = "                bed = row._replace(y=here.y + share * (there.y - here.y), bank=here.bank + share * (there.bank - here.bank))\n"  # 横切る帯の下の、路面の面
+MESH_FAR_ENDS = "if k % stride == 0 or k in (first, last)]"  # 遠い版の断面を選ぶ所
+MESH_FAR_WALL = "int(0.5 * (a + b) * spacing / self.mesh_wall_stripe) % 2"  # 遠い版の、壁の色を決める所
+MESH_FAR_STEP_CHECK = "    if times < 1 or abs(far_step - times * step) > MESH_STEP_ROUNDING_M:\n"  # 遠い版の断面の間隔の検査
 BOX_FIRST_FACE = "BOX_FACES = ((1, 2, 6, 5), "  # 箱の面の表の、頭の面（+x）
 MARK_RIGHT_CENTER = "MARK_RIGHT: (0.0, 1.0, 1.5)"  # 判定用の、模型の右の印の中心（模型の座標。右が +Z）
 FRONT_WHEELS = '        "front_left": (front_x, radius, -half_track), "front_right": (front_x, radius, half_track),\n'  # 車の仮の形の、前の2輪の中心
@@ -762,7 +773,8 @@ PALETTE_UNSHADED = '"unshaded": [15, 30]'  # 実物のパレットの、陰影�
 # コースの、メッシュの寸法（どのコースも同じ値。作るのは tools/claude/track_file.py）。
 LOOP_MESH = (
     '  "mesh": {"step_m": 4.0, "road_strips": 4, "line_m": 0.2, "kerb_stripe_m": 4.0, "start_line_m": 2.0, "seam_gap_m": 25.0, "seam_m": 0.6, '
-    '"wall_height_m": 0.9, "wall_stripe_m": 8.0, "chunk_m": 60.0},\n'
+    '"wall_height_m": 0.9, "wall_stripe_m": 8.0, "chunk_m": 60.0, '
+    '"far_step_m": 8.0, "far_turn_deg": 12.0, "far_line_m": 0.4, "near_m": 40.0, "slope_ratio": 1.5, "ground_drop_m": 0.05},\n'
 )
 CAR_ROOF_FRONT = '"roof_front_m": 0.42'  # 実物の車の、屋根の箱の前の端
 
@@ -773,16 +785,19 @@ TOUR_SCENES = tool("tour", "--only", "scene")  # 3Dの絵だけを回す
 WEB_DRIVE = tool("web_smoke", "--only", "drive")  # 走行の場面の筋書きだけを回す
 FLIP_Z = "tuple((x, y, -z) for x, y, z in points)"  # 座標の変換の、z の反転
 SWAP_ORDER = "tuple((a, c, b) for a, b, c in triangles)"  # 座標の変換の、頂点の順の入れ替え
-CAR_HEADING = ".rotate_y(degrees(heading))"  # 車の姿勢の、向き
+CAR_HEADING = ".rotate_y(degrees(car.heading))"  # 車の姿勢の、向き
+CAR_PITCH, CAR_ROLL = ".rotate_z(degrees(car.pitch))", ".rotate_x(degrees(car.roll))"  # 同じく、前後の傾きと、左右の傾き
+CAR_PLACE = "to_cube(((car.x, car.y, car.z),))"  # 同じく、位置（路面の高さつき）
 CAMERA_FLIP = "        (eye, look), _ = to_cube((pose.eye, pose.target))\n"  # カメラの目と注視点を、座標の変換に通す所
 MODEL_SHAPES = "(part.vertices, part.triangles, palette.number(part.role))"  # 模型の座標の形を、そのまま渡す所
 SHOW_CAR = "            node.visible = CAR in layers\n"  # 描く口が、車を見せるか隠すかを決める所
-SHOW_CHUNK = "            node.visible = TRACK in layers and camera.chunk_visible(pose, chunk.center[0], chunk.center[1], chunk.radius)\n"  # 同じく、塊
+SHOW_CHUNK = "            visible = TRACK in layers and camera.chunk_visible(*place, ASPECT)\n"  # 同じく、塊
+SHOW_NEAR = "            near = camera.chunk_near(*place, self.track.mesh_near)\n"  # 塊を、近い版で描くか、遠い版で描くかを決める所
 BLIT_BACKDROP = "            target.blt(left, top, self.backdrop, 0, 0, period, BACKDROP_ROWS)\n"  # 背景の絵を写す所
 SET_PALETTE = "    pyxel.colors[:] = list(colors.colors)\n"  # パレットを差し替える所
 JUDGE_RESTORE = "        finally:\n            self.show(NORMAL, pose)\n"  # 判定の後に、柱と印を隠して、コースと車を戻す所
-APP_DRAW_SCENE = "        self.scene.draw(self.back, self.scene.chase(car.x, car.z, car.heading), car.x, car.z, car.heading)\n"  # アプリの実描画が、3Dを描く所
-APP_REDRAW = "        self.render()\n        car = self.sim.car\n        rects = "  # 判定の前に、裏画面を、いまの世界で描き直す所
+APP_DRAW_SCENE = "        self.scene.draw(self.back, self.scene.chase(car), car)\n"  # アプリの実描画が、3Dを描く所
+APP_REDRAW = "        self.render()\n        rects = "  # 判定の前に、裏画面を、いまの世界で描き直す所
 APP_BUILD_SCENE = "        self.scene.build(probes=self.checked, clock=time.perf_counter)\n"  # アプリが、場面を組む所
 APP_UPDATE_RING = "        self.update_ring.add(started_s, ended_s)\n"  # アプリが、更新1回の時間を、処理時間の輪へ足す所
 PERF_TEXTS = "        canvas.text(72, 17, times, COL_TEXT)\n        canvas.text(72, 25, rates, COL_TEXT)\n"  # 仮の表示の、処理時間の2行
@@ -800,7 +815,7 @@ DRAW_BACKDROP_SHIFT = "        shift = camera.backdrop_shift_px(pose.heading, pe
 # 背景をずらす量に、度を渡す（単位の取り違え）。
 BACKDROP_SHIFT_IN_DEGREES = rep(RENDER_PY, DRAW_BACKDROP_SHIFT, DRAW_BACKDROP_SHIFT.replace("pose.heading", "degrees(pose.heading)"))
 # 車の向きの符号を、逆にする（描画の試作の決まり。向きが増えると、右旋回）。向き0では、同じ絵になる。
-HEADING_SIGN_FLIPPED = rep(RENDER_PY, CAR_HEADING, ".rotate_y(-degrees(heading))")
+HEADING_SIGN_FLIPPED = rep(RENDER_PY, CAR_HEADING, ".rotate_y(-degrees(car.heading))")
 # カメラの目と注視点だけ、座標の変換を通さない（z を反転しない）。z=0 では、同じ絵になる。
 CAMERA_NOT_FLIPPED = rep(RENDER_PY, CAMERA_FLIP, "        eye, look = pose.eye, pose.target\n")
 # 車を、いつも隠す。
@@ -2026,7 +2041,7 @@ CASES = [
     ("test_camera_back_and_ahead_swapped", CAMERA_BACK_AND_AHEAD_SWAPPED, tool("test", "-k", "camera and chase"), {1}, "reason=failed"),
     # カメラ。向きの符号を逆にする（描画の試作の決まり。向きが増えると、右旋回）。向き0では同じ答えになるので、向きを振ったテストで拾う。
     (
-        "test_camera_heading_grows_to_the_right", [rep(CAMERA_PY, CHASE_FORWARD, CHASE_FORWARD.replace("sin(heading)", "-sin(heading)"))],
+        "test_camera_heading_grows_to_the_right", [rep(CAMERA_PY, CHASE_FORWARD, CHASE_FORWARD.replace("sin(car.heading)", "-sin(car.heading)"))],
         tool("test", "-k", "camera and chase"), {1}, "reason=failed",
     ),
     # 判定用の柱。左と右を取り違える（柱の位置の計算に、右旋回が正の決まりが混ざる。3つの誤りが打ち消し合うと、鏡写しの絵が通る）。
@@ -2035,7 +2050,28 @@ CASES = [
         tool("test", "-k", "camera and pillar"), {1}, "reason=failed",
     ),
     # 見えるかの判定を、逆にする（前の塊を隠し、後ろの塊を見せる）。
-    ("test_camera_hides_the_chunks_ahead", [rep(CAMERA_PY, CHUNK_AHEAD, CHUNK_AHEAD.replace("> -radius", "< -radius"))], tool("test", "-k", "camera and chunk"), {1}, "reason=failed"),
+    ("test_camera_hides_the_chunks_ahead", [rep(CAMERA_PY, CHUNK_AHEAD, CHUNK_AHEAD.replace("<= -radius", ">= -radius"))], tool("test", "-k", "camera and chunk"), {1}, "reason=failed"),
+    # 左右の外を、隠しすぎる（横の画角に、縦の画角を使う。画面の端の塊が、欠ける）。三角形は減るので、道具は通る。隠した塊の点を投影するテストで拾う。
+    (
+        "test_camera_hides_too_much_at_the_sides", [rep(CAMERA_PY, CHUNK_HALF_WIDE, CHUNK_HALF_WIDE.replace(" * aspect", ""))],
+        tool("test", "-k", "camera and no_hidden_chunk"), {1}, "reason=failed",
+    ),
+    # 左右の外を、隠さない。絵は同じ。1周 × 向き8通りの、三角形の数の線で拾う。
+    (
+        "test_camera_does_not_hide_the_sides", [rep(CAMERA_PY, CHUNK_STEEP, "    if True:\n")],
+        tool("test", "-k", "render and under_the_line"), {1}, "reason=failed",
+    ),
+    # 路面の高さを、カメラだけに足し忘れる（坂の上で、カメラが、路面の下へ潜る）。
+    (
+        "test_camera_forgets_the_height_of_the_road",
+        [rep(CAMERA_PY, CHASE_EYE, CHASE_EYE.replace("car.y + ", "")), rep(CAMERA_PY, CHASE_TARGET, CHASE_TARGET.replace("car.y + ", ""))],
+        tool("test", "-k", "camera and rides_on_the_height"), {1}, "reason=failed",
+    ),
+    # 世界から車の姿勢を作る所が、路面の高さを写さない。巡回の口（コースの表から作る）だけが、正しい高さになる。
+    (
+        "test_camera_car_pose_of_the_world_has_no_height", [rep(CAMERA_PY, CAR_POSE_OF, CAR_POSE_OF.replace("sim.height", "0.0"))],
+        tool("test", "-k", "camera and pose_of_a_world"), {1}, "reason=failed",
+    ),
     # 背景を、逆へ流す（向きが増えると、絵が左へ流れる）。
     (
         "test_camera_backdrop_flows_the_other_way", [rep(CAMERA_PY, BACKDROP_SHIFT, BACKDROP_SHIFT.replace("heading / TWO_PI", "-heading / TWO_PI"))],
@@ -2054,8 +2090,43 @@ CASES = [
     ),
     # 1周の継ぎ目を、つながない（最後の断面が、頭の断面へ戻らない）。
     (
-        "test_track_mesh_seam_is_left_open", [rep(TRACK_PY, MESH_SEAM, MESH_SEAM.replace("rows[k % count]", "rows[min(k, count - 1)]"))],
+        "test_track_mesh_seam_is_left_open", [rep(TRACK_PY, MESH_SEAM, MESH_SEAM.replace("k % count", "min(k, count - 1)"))],
         tool("test", "-k", "track_mesh"), {1}, "reason=failed",
+    ),
+    # 路面の高さを、コースだけに足し忘れる（平らなまま。車とカメラだけが、上がる）。
+    (
+        "test_track_mesh_is_flat", [rep(TRACK_PY, MESH_POINT, MESH_POINT.replace("self.y + lateral * self.bank + lift_m", "lift_m"))],
+        tool("test", "-k", "track_mesh and and_the_height"), {1}, "reason=failed",
+    ),
+    # 遠い地面の板の高さを、中心線だけから決める（バンクの低い側を見ない）。T9の右の舗装と路肩が、板の下に沈む。
+    (
+        "test_track_mesh_ground_plate_is_too_high", [rep(TRACK_PY, MESH_GROUND_LOW, "min(row.y for row in rows)")],
+        tool("test", "-k", "track_mesh and ground_plate"), {1}, "reason=failed",
+    ),
+    # 法面を作らない（高さのある所で、壁の下が浮いて見える）。
+    (
+        "test_track_mesh_has_no_slopes", [rep(TRACK_PY, MESH_SLOPE_PART, ",\n")],
+        tool("test", "-k", "track_mesh and slopes_run"), {1}, "reason=failed",
+    ),
+    # 継ぎ目とスタート線を、照会の高さから浮かせる（路面のメッシュの面からでなく）。バンクが急に変わる所で、片側が沈む。
+    (
+        "test_track_mesh_bars_follow_the_query_height", [rep(TRACK_PY, MESH_BAR_BED, "                bed = row\n")],
+        tool("test", "-k", "track_mesh and bars_float"), {1}, "reason=failed",
+    ),
+    # 遠い版の断面に、塊の終わりを入れない（隣の塊との間に、すき間が開く）。
+    (
+        "test_track_mesh_far_version_misses_the_end", [rep(TRACK_PY, MESH_FAR_ENDS, MESH_FAR_ENDS.replace("(first, last)", "(first,)"))],
+        tool("test", "-k", "track_mesh and share_the_outline"), {1}, "reason=failed",
+    ),
+    # 遠い版の壁の色を、4 m ずらす（版が替わる瞬間に、壁の縞が動く）。
+    (
+        "test_track_mesh_far_walls_shift_the_stripes", [rep(TRACK_PY, MESH_FAR_WALL, MESH_FAR_WALL.replace("0.5 * (a + b) * spacing", "(0.5 * (a + b) * spacing + 4.0)"))],
+        tool("test", "-k", "track_mesh and same_colour"), {1}, "reason=failed",
+    ),
+    # 遠い版の断面の間隔が、近い版の整数倍かを、見ない。
+    (
+        "test_track_mesh_far_step_is_not_checked", [rep(TRACK_PY, MESH_FAR_STEP_CHECK, "    if False:\n")],
+        tool("test", "-k", "datadefs and broken_shipped_data and far"), {1}, "reason=failed",
     ),
     # 芝の帯が終わる所で、幅が無い断面の2点を使う三角形も作る（つぶれた三角形になる）。
     (
@@ -2122,6 +2193,11 @@ CASES = [
     ("check_data_car_shape_roof_ahead_of_the_nose", [rep(CARS_JSON, CAR_ROOF_FRONT, '"roof_front_m": 2.5')], CHECK_DATA, {1}, "check: FAILED data=2 problems=1 failed=data"),
     # コースの、メッシュの寸法が無い。出荷するデータのコースと、試験用データのコース（項目ごと差し替える重ね方なので、足りない鍵は、問題になる）。
     ("check_data_track_mesh_left_out", [rep(LOOP_JSON, LOOP_MESH, "")], CHECK_DATA, {1}, "check: FAILED data=2 problems=1 failed=data"),
+    # 遠い版の断面の間隔が、近い版の間隔（4 m）の、整数倍でない。
+    (
+        "check_data_track_mesh_far_step_is_not_a_multiple", [rep(LOOP_JSON, LOOP_MESH, LOOP_MESH.replace('"far_step_m": 8.0', '"far_step_m": 6.0'))],
+        CHECK_DATA, {1}, "check: FAILED data=2 problems=1 failed=data",
+    ),
     ("check_data_test_pack_track_leaves_the_mesh_out", [rep(PACK_LOOP_JSON, LOOP_MESH, "")], CHECK_DATA, {1}, "check: FAILED data=2 problems=1 failed=data"),
     # パレットの色の数が違えば、起動時にも、例外で止まる。出荷物にも、パレットのファイルが要る。
     ("run_data_palette_has_31_colors", [rep(PALETTES_JSON, PALETTE_LAST_COLOR, "\n")], RUN, {1}, "reason=app_exit_code"),
@@ -2178,10 +2254,10 @@ CASES = [
     ("test_render_backdrop_shift_takes_degrees", [BACKDROP_SHIFT_IN_DEGREES], tool("test", "-k", "render and shifts_the_backdrop"), {1}, "reason=failed"),
     ("control_run_passes_when_the_backdrop_shift_takes_degrees", [BACKDROP_SHIFT_IN_DEGREES], RUN, {0}, "run: OK driver=flip input=script"),
     # 判定の前に、裏画面を、いまの世界で描き直さない（1〜2 tick前の世界の絵と比べる）。車が走っている回で、落ちる。
-    ("run_drive_judges_a_stale_back_buffer", [rep(APP_PY, APP_REDRAW, "        car = self.sim.car\n        rects = ")], RUN_DRIVE, {1}, "problems=1 failed=scene_same not_yet="),
+    ("run_drive_judges_a_stale_back_buffer", [rep(APP_PY, APP_REDRAW, "        rects = ")], RUN_DRIVE, {1}, "problems=1 failed=scene_same not_yet="),
     # 車を描かない。コースを描かない。
     ("run_scene_car_is_not_drawn", [CAR_NEVER_SHOWN], RUN, {1}, "problems=1 failed=scene3d not_yet="),
-    ("run_scene_track_is_not_drawn", [rep(RENDER_PY, SHOW_CHUNK, "            node.visible = False\n")], RUN, {1}, "problems=1 failed=scene3d not_yet="),
+    ("run_scene_track_is_not_drawn", [rep(RENDER_PY, SHOW_CHUNK, "            visible = False\n")], RUN, {1}, "problems=1 failed=scene3d not_yet="),
     # 見えない塊を隠す判定を、逆にする（前の塊を隠し、後ろの塊を見せる）。
     (
         "run_scene_chunk_culling_is_inverted", [rep(RENDER_PY, SHOW_CHUNK, SHOW_CHUNK.replace("and camera.chunk_visible(", "and not camera.chunk_visible("))],
@@ -2189,12 +2265,33 @@ CASES = [
     ),
     # 見えない塊を、1つも隠さない。絵は同じ（後ろの塊は、画面の外）。アカネ・ショートの回の、三角形の数の線が拾う（仮の周回路は、全部描いても線の内）。
     (
-        "run_akane_no_chunk_is_hidden", [rep(RENDER_PY, SHOW_CHUNK, "            node.visible = TRACK in layers\n")],
+        "run_akane_no_chunk_is_hidden", [rep(RENDER_PY, SHOW_CHUNK, "            visible = TRACK in layers\n")],
         RUN_AKANE, {1}, "problems=1 failed=triangles not_yet=",
     ),
     (
-        "test_render_no_chunk_is_hidden", [rep(RENDER_PY, SHOW_CHUNK, "            node.visible = TRACK in layers\n")],
+        "test_render_no_chunk_is_hidden", [rep(RENDER_PY, SHOW_CHUNK, "            visible = TRACK in layers\n")],
         tool("test", "-k", "render and under_the_line"), {1}, "reason=failed",
+    ),
+    # いつも、近い版で描く。絵は、ほとんど同じ。アカネ・ショートの回の、三角形の数の線が拾う。
+    ("run_akane_every_chunk_is_near", [rep(RENDER_PY, SHOW_NEAR, "            near = True\n")], RUN_AKANE, {1}, "problems=1 failed=triangles not_yet="),
+    # いつも、遠い版で描く（足元の縁石が1色、継ぎ目が無い）。三角形は減るので、道具は通る。版の決め方のテストで拾う。
+    (
+        "test_render_every_chunk_is_far", [rep(RENDER_PY, SHOW_NEAR, "            near = False\n")],
+        tool("test", "-k", "render and near_version"), {1}, "reason=failed",
+    ),
+    # 車の姿勢。路面の高さを、車だけに足し忘れる。前後の傾きの符号が逆。左右の傾きの符号が逆。傾きは小さいので、道具の下限では分からない。
+    # 車輪の外の点と、鼻先が、真下の路面の高さに載ることを見るテストで拾う。
+    (
+        "test_render_car_forgets_the_height_of_the_road", [rep(RENDER_PY, CAR_PLACE, "to_cube(((car.x, 0.0, car.z),))")],
+        tool("test", "-k", "render and stands_flat"), {1}, "reason=failed",
+    ),
+    (
+        "test_render_car_pitch_sign_flipped", [rep(RENDER_PY, CAR_PITCH, ".rotate_z(-degrees(car.pitch))")],
+        tool("test", "-k", "render and stands_flat"), {1}, "reason=failed",
+    ),
+    (
+        "test_render_car_roll_sign_flipped", [rep(RENDER_PY, CAR_ROLL, ".rotate_x(-degrees(car.roll))")],
+        tool("test", "-k", "render and stands_flat"), {1}, "reason=failed",
     ),
     # 背景の絵を、写さない（遠い地面の色と、画面の上の3行の空だけ）。
     ("run_scene_backdrop_is_not_blitted", [rep(RENDER_PY, BLIT_BACKDROP, "            pass\n")], RUN, {1}, "problems=1 failed=backdrop not_yet="),
@@ -2227,10 +2324,9 @@ CASES = [
         tool("test", "-k", "render and verification_switch"), {1}, "reason=failed",
     ),
     ("control_run_passes_when_the_probes_are_built_on_every_start", [rep(APP_PY, APP_BUILD_SCENE, APP_BUILD_SCENE.replace("probes=self.checked", "probes=True"))], RUN, {0}, "run: OK driver=flip input=script"),
-    # z の反転を、座標の変換のほかの所にも書く（アプリが、車の位置の z を、反転して渡す）。2か所の反転は、打ち消し合うことがある。
+    # z の反転を、座標の変換のほかの所にも書く（世界から車の姿勢を作る所が、位置の z を、反転して渡す）。2か所の反転は、打ち消し合うことがある。
     (
-        "test_render_z_flipped_in_a_second_place",
-        [rep(APP_PY, APP_DRAW_SCENE, APP_DRAW_SCENE.replace("car.x, car.z, car.heading), car.x, car.z, car.heading)", "car.x, car.z, car.heading), car.x, -car.z, car.heading)"))],
+        "test_render_z_flipped_in_a_second_place", [rep(CAMERA_PY, CAR_POSE_OF, CAR_POSE_OF.replace("car.z,", "-car.z,"))],
         tool("test", "-k", "render and flipped_in_one"), {1}, "reason=failed",
     ),
     # 仮の表示に、処理時間の2行を出さない。はみ出しの検査は通る（文字が減るだけ）。画面の組み立てのテストで拾う。
