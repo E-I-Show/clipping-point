@@ -2079,7 +2079,7 @@ CASES = [
     (
         "control_web_script_near_field_within_the_tolerance_passes",
         [rep(APP_PY, IN_UPDATE, IN_UPDATE + ONLY_ON_WEB_AT_THE_END + "            self.sim.car.x += 0.002\n")],
-        WEB_SCRIPT, {0}, "script_gap=2 checks=",
+        WEB_SCRIPT, {0}, "script_gap=2 data_ms_min=",
     ),
     # 世界が、標準の乱数を読む。同じ台本でも、回すたびに、要約が変わる。ブラウザ版の2回の要約が違う（デスクトップ版とも、参照とも違う）。
     ("web_script_world_reads_the_standard_random", [rep(SIM_PY, SIM_TICK, SIM_READS_RANDOM)], WEB_SCRIPT, {1}, "failed=script.sim,script.sim_reference,script.sim_repeat"),
