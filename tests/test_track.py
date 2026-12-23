@@ -1100,7 +1100,7 @@ def test_track_mesh_ground_plate_lies_below_every_road_and_the_slopes_reach_just
     assert loop().mesh_ground_y() == -MESH_GROUND_DROP_M
 
 
-@pytest.mark.parametrize("track_id", ["akane_short", "test_loop"])
+@pytest.mark.parametrize("track_id", sorted(game_data().ids("tracks")))
 def test_track_mesh_slopes_run_from_the_walls_outwards_down_to_the_ground(track_id):
     # 法面。壁の下の端から、外側へ、高さ1に横1.5で下る。長さは、壁の下の端の高さで変わる（平らなコースでは、約0.1 m）。上と、外を向く。
     from cp_core.mesh import face_normal
@@ -1125,7 +1125,7 @@ def test_track_mesh_slopes_run_from_the_walls_outwards_down_to_the_ground(track_
                 assert ny > 0.1, (chunk.s_start, triangle)  # 上を向く。曲がりの内側でも、裏返らない
     if track_id == "test_loop":
         assert lengths == pytest.approx([(MESH_GROUND_DROP_M + MESH_SINK_M) * MESH_SLOPE_RATIO] * len(lengths), abs=1e-9)
-    else:
+    if track_id == "akane_short":
         assert max(lengths) > 8.0 and min(lengths) < 0.2
 
 
@@ -1409,7 +1409,8 @@ def test_track_road_at_finds_every_road_whose_walls_hold_the_point():
         for lateral in (0.0, left - 0.5, 0.5 - right):
             found = course.road_at(*course.pose_at(float(s), lateral)[:2])
             assert found is not None and min(abs(found - s), course.length - abs(found - s)) < 8.0, (s, lateral)
-        assert course.road_at(*course.pose_at(float(s), left + 0.6)[:2]) is None or s in range(1090, 1370)
+        for lateral in (left + 0.6, -right - 0.6):
+            assert course.road_at(*course.pose_at(float(s), lateral)[:2]) is None, (s, lateral)
     # T4の手前の右は、向かいの道（T5の先）の路肩。自分の道の壁の外でも、道の上。
     x, z, _ = course.pose_at(560.0, -19.25)
     assert course.side_at(560.0, "R")[2] < 19.0 and course.road_at(x, z) == pytest.approx(678.0, abs=4.0)

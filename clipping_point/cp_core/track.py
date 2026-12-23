@@ -811,8 +811,9 @@ class Track:
             ((right_points[k + 1], right_points[k], left_points[k], left_points[k + 1]), right[k + 1] - right[k], left[k + 1] - left[k])
             for k in range(len(SIDE_BANDS))
         ]
-        # 法面。壁の下端から、外側へ、地面の板の少し下まで。曲がりの内側で、曲がりの中心へ届くと、面が裏返る（いまのコースでは、届かない。
-        # どのコースでも裏返らないことは、tests/test_track.py が見る）。
+        # 法面。壁の下端から、外側へ、地面の板の少し下まで。
+        # 割り切り：地面が平らな1枚の板なので、法面の長さは、コースの高さに比例する。高低差の大きいコースでは、曲がりの内側で中心へ届いて面が裏返り、
+        # 隣の道にも、かぶさる（裏返りは、tests/test_track.py が、定義データの全部のコースで見る）。見直す時：カスミ・ヒルズを足すとき。
         bottom = ground_y - MESH_SLOPE_SINK_M
         right_m, left_m = ((points[-1][1] - bottom) * self.mesh_slope_ratio for points in (right_points, left_points))
         ends = [(row.x + row.nx * lat, bottom, row.z + row.nz * lat) for lat in (-right[-1] - right_m, left[-1] + left_m)]
