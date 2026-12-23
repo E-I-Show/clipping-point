@@ -804,6 +804,8 @@ TURBO_LAG = '"lag_up_s": 0.55'  # シロガネの、過給が上がる時間（�
 VIEWS_GEAR_CHECK = '    if _whole("gear", value) == 0:\n'  # 表示用の値（HUDと debug）が、ギアを検査する所（cp_core/views.py）
 HUD_SPEED_PLACE = "HUD_SPEED_BOX = (232, 204, 86, 34)"  # HUDの、速度の囲みの、位置と大きさ
 HUD_LAP_PLACE = "LAP_BOX, LAP_AT = (2, 2, 46, 14), 20"  # 同じく、周の囲みと、番号の左端
+# HUDのタイムの囲みを広げて、ポーズの囲みにだけ重ねる（x 214〜224、y 52〜62。逆向きの知らせの囲みは、x が212まで）。
+HUD_TIMES_ON_THE_PAUSE = rep(SCREENS_PY, "TIMES_BOX, TIMES_RIGHT = (240, 2, 78, 31), 316", "TIMES_BOX, TIMES_RIGHT = (214, 2, 104, 60), 316")
 VIEWS_FINISHED = "    if finished is not None and sim.tick - finished.tick < DONE_TICKS:\n"  # 終えた周のタイムを、出し続けるかを決める所
 FLOW_RESYNC = "            elif event.kind == EVENT_RESYNC:\n                self._finished = None\n"  # ライン待ちに戻ったときに、終えた周を消す所
 FLOW_FORGET = "                self._forget_the_run()\n"  # RETURN TO TRACK で、終えた周と、逆向きの数えを消す所
@@ -1517,11 +1519,16 @@ CASES = [
     # 選択の車名の幅を、いちばん長い車名より狭くする。出荷する4台の名では重ならず、試験用データの14字の名で、右の印と重なる。
     ("test_screens_select_is_narrower_than_the_longest_name", [rep(SCREENS_PY, "VALUE_AT, VALUE_CHARS = 84, 14", "VALUE_AT, VALUE_CHARS = 84, 12")], tool("test", "-k", "screens and every_car_of_the_test_pack"), {1}, "passed=0 failed=1 "),
     # 囲みどうしの重なり。はみ出しの検査は、文字どうしの重なりしか数えないので、テストで拾う：ポーズの囲みを、debug の下の帯に重なる所へ下げる。HUDの
-    # タイムの囲みを、ポーズの囲みに重なる所まで広げる。周の番号（大きい字）を、LAP の字に重ねる。
+    # タイムの囲みを、ポーズの囲みにだけ重なる所まで広げる（HUDの中の、逆向きの知らせの囲みには、触れない）。周の番号（大きい字）を、LAP の字に重ねる。
     ("test_screens_pause_box_lies_on_the_debug_band", [rep(SCREENS_PY, "PAUSE_BOX = (96, 52, 128, 104)", "PAUSE_BOX = (96, 92, 128, 104)")], tool("test", "-k", "screens and do_not_touch"), {1}, "passed=0 failed=1 "),
-    ("test_screens_hud_times_lie_on_the_pause_box", [rep(SCREENS_PY, "TIMES_BOX, TIMES_RIGHT = (240, 2, 78, 31), 316", "TIMES_BOX, TIMES_RIGHT = (200, 2, 118, 60), 316")], tool("test", "-k", "screens and do_not_touch"), {1}, "passed=0 failed=1 "),
+    ("test_screens_hud_times_lie_on_the_pause_box", [HUD_TIMES_ON_THE_PAUSE], tool("test", "-k", "screens and do_not_touch"), {1}, "passed=0 failed=1 "),
     ("test_screens_hud_lap_number_lies_on_its_label", [rep(SCREENS_PY, HUD_LAP_PLACE, HUD_LAP_PLACE.replace("20", "12"))], tool("test", "-k", "screens and do_not_touch"), {1}, "passed=0 failed=1 "),
-    ("control_screen_check_passes_when_the_hud_lies_on_the_pause_box", [rep(SCREENS_PY, "TIMES_BOX, TIMES_RIGHT = (240, 2, 78, 31), 316", "TIMES_BOX, TIMES_RIGHT = (200, 2, 118, 60), 316")], SCREEN, {0}, SCREENS_OK),
+    ("control_screen_check_passes_when_the_hud_lies_on_the_pause_box", [HUD_TIMES_ON_THE_PAUSE], SCREEN, {0}, SCREENS_OK),
+    # 無効の周で、タイムのほかの字の色も変える（周の番号）。
+    (
+        "test_screens_lap_number_changes_its_colour_in_a_voided_lap", [rep(SCREENS_PY, "str(view.lap), COL_TEXT, HUD_SCALE)", "str(view.lap), TIME_COLORS[view.time_state], HUD_SCALE)")],
+        tool("test", "-k", "screens and nothing_but_the_colour"), {1}, "passed=0 failed=1 ",
+    ),
     # HUDの周の囲みを、ポーズの題の字の所へ動かす。どちらも単独では収まるので、重ねた組を回さないと、見えない。重ねた組を、道具へ渡さない。
     (
         "screen_check_hud_text_lies_under_the_pause_text", [rep(SCREENS_PY, HUD_LAP_PLACE, "LAP_BOX, LAP_AT = (100, 56, 46, 14), 118")],
@@ -2444,9 +2451,16 @@ CASES = [
     ("test_screens_hud_spreads_over_the_road", [rep(SCREENS_PY, HUD_SPEED_PLACE, HUD_SPEED_PLACE.replace("232, 204, 86", "200, 204, 118"))], tool("test", "-k", "screens and leaves_the_middle"), {1}, "reason=failed"),
     # 大きい速度の数字を、2度並べる。極端な値（999999）のときだけ、囲みの外へ出る（ふつうの値の8787は、収まる）。
     ("screen_check_big_speed_leaves_its_box_only_when_extreme", [rep(SCREENS_PY, 'str(view.car.speed_kmh), SPEED_RIGHT', 'str(view.car.speed_kmh) * 2, SPEED_RIGHT')], SCREEN, {1}, "failed=debug/extreme kinds=out_of_box"),
-    # 点の表の1つを、別の字と同じにする（6を8と読み違える）。無い字を、黙って空ける。
+    # 点の表の1つを、別の字と同じにする（6を8と読み違える）。無い字を、例外にせず、黙って飛ばす（描く口も、幅を引く口も）。
     ("test_digits_six_looks_like_eight", [rep(DIGITS_PY, '"6": ("###", "#..", ', '"6": ("###", "#.#", ')], tool("test", "-k", "digits and all_different"), {1}, "reason=failed"),
-    ("test_digits_unknown_characters_are_skipped", [rep(DIGITS_PY, "    if strange:\n", "    text = ''.join(char for char in text if char in GLYPHS)\n    if False:\n")], tool("test", "-k", "digits and unknown_characters"), {1}, "reason=failed"),
+    (
+        "test_digits_unknown_characters_are_skipped",
+        [
+            rep(DIGITS_PY, "    if strange:\n", "    if False:\n"), rep(DIGITS_PY, "GAP for char in text)", "GAP for char in text if char in GLYPHS)"),
+            rep(DIGITS_PY, "    for char in text:\n", "    for char in (char for char in text if char in GLYPHS):\n"),
+        ],
+        tool("test", "-k", "digits and unknown_characters"), {1}, "passed=0 failed=5 ",
+    ),
     # 時刻の : と . も、数字と同じ幅で並べる（字は合っているが、右にそろえた幅が、描いた幅と違う）。
     ("test_digits_every_character_is_three_dots_wide", [rep(DIGITS_PY, "WIDTHS = {char: len(rows[0]) ", "WIDTHS = {char: 3 ")], tool("test", "-k", "digits and width_that_was_drawn"), {1}, "reason=failed"),
     # HUDの値が、後退のギアを受けない。壁の筋書きの回だけが、後退に入ったtickの実描画で、例外になる（既定の run では、
@@ -2487,6 +2501,11 @@ CASES = [
     ("test_selftest_timed_cases_run_in_the_pool", [rep(SELFTEST_PY, SELFTEST_SPLIT, "    return cases, []\n")], TEST_SELFTEST_TOOL, {1}, "reason=failed"),
     # 壊す所の文字列の定数と、同じ名の定数を、もう1つ足す（前の定数を使う件が、別の所を壊すか、壊す所を見つけられなくなる）。
     ("test_selftest_constant_assigned_twice", [app(SELFTEST_PY, '\nIN_UPDATE = "        pass\\n"\n')], TEST_SELFTEST_TOOL, {1}, "reason=failed"),
+    # 絞る語（-k）を打ち間違えた件を足す（テストを1つも選べない。--plant-only は通る）。
+    (
+        "test_selftest_word_of_a_case_matches_no_test", [app(SELFTEST_PY, '\nCASES.append(("planted", [], tool("test", "-k", "test_sim and zz_no_such_name"), {1}, "reason=failed"))\n')],
+        tool("test", "-k", "selftest_tool and word_of_a_test_name"), {1}, "passed=0 failed=1 ",
+    ),
     # 壊す所が当たるかを見る形（--plant-only）。コードを、意味を変えずに書き直して、壊す所の文字を古くする。当たらない件は、この文字を使う
     # web_gate_gets_seconds と、この件の2つ（全部を並べる）。
     (
@@ -2648,8 +2667,9 @@ CASES = [
         tool("test", "-k", "track_mesh and two_rows"), {1}, "reason=failed",
     ),
     # 印の寸法の検査をしない：間隔より長い印（1本の線につながる）、白線に掛かる印。
-    ("test_track_mesh_long_marks_are_let_through", [rep(TRACK_PY, MESH_MARK_SHORT, "    if False:\n")], tool("test", "-k", "datadefs and broken_shipped_data and as_long_as_the_gap"), {1}, "passed=0 failed=1 "),
-    ("test_track_mesh_marks_over_the_line_are_let_through", [rep(TRACK_PY, MESH_MARK_REACH, "        if False:\n")], tool("test", "-k", "datadefs and broken_shipped_data and over_the_white_line"), {1}, "passed=0 failed=1 "),
+    # 壊した場合の名（tests/test_datadefs.py の BROKEN の鍵）には、空白が入る。語は、空白をまたがずに並べる。
+    ("test_track_mesh_long_marks_are_let_through", [rep(TRACK_PY, MESH_MARK_SHORT, "    if False:\n")], tool("test", "-k", "datadefs and broken_shipped_data and marks and gap"), {1}, "passed=0 failed=1 "),
+    ("test_track_mesh_marks_over_the_line_are_let_through", [rep(TRACK_PY, MESH_MARK_REACH, "        if False:\n")], tool("test", "-k", "datadefs and broken_shipped_data and marks and white"), {1}, "passed=0 failed=1 "),
     # 箱の面を1つ、内向きにする（車のミラーと、羽根の支柱の、前の面。ゲートの柱と梁も）。
     ("test_mesh_box_face_points_inwards", [rep(MESH_PY, BOX_FIRST_FACE, "BOX_FACES = ((1, 5, 6, 2), ")], tool("test", "-k", "test_mesh or car_shape"), {1}, "reason=failed"),
     # 判定用の、模型の右の印を、左（−Z）に置く（模型の座標を、ロジックの座標と取り違える。+z が左）。

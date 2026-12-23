@@ -69,6 +69,22 @@ def test_selftest_tool_no_constant_is_assigned_twice():
     assert sorted({name for name in names if names.count(name) > 1}) == []
 
 
+def test_selftest_tool_every_word_of_a_test_name_is_written_in_the_tests():
+    # 守りのテスト。絞る語（-k）の打ち間違いは、件を回すまで見えない（--plant-only は、壊す所しか見ない。段1 区切り8で、2件が、テストを1つも
+    # 選べないまま残った。場合の名の空白を、下線で書いていた）。どの語も、テストのファイルの名か中身の、どこかにあることを見る。
+    # 語の組み合わせで0件になる誤りは、ここでは見えない（件を回せば、道具 test が2で終わる）。
+    written = "\n".join(f"{path.name}\n{path.read_text(encoding='utf-8')}" for path in sorted(Path(__file__).parent.glob("*.py"))).lower()
+    # わざと、無い語で絞る2件と、テストのファイルを足す1件。
+    meant = {"test_k_matches_nothing", "test_k_one_word_is_a_typo", "test_exception_only_in_thread"}
+    narrowed = {name: cmd[cmd.index("-k") + 1] for name, _, cmd, _, _ in selftest.CASES if "-k" in cmd}
+    assert len(narrowed) > 300 and meant <= set(narrowed)  # 数え方が、空振りしていない
+    lost = {
+        name: word for name, words in narrowed.items() if name not in meant
+        for word in re.findall(r"[^\s()]+", words) if word not in ("and", "or", "not") and word.lower() not in written
+    }
+    assert lost == {}
+
+
 def test_selftest_tool_default_number_of_jobs_is_a_positive_integer():
     jobs = load_budgets()["selftest_jobs"]
     assert type(jobs) is int and jobs >= 1

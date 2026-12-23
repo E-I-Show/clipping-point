@@ -1264,7 +1264,9 @@ def surface_height(triangles: list, x: float, z: float):
 def test_track_mesh_bars_float_over_the_drawn_road_everywhere():
     # 継ぎ目とスタート線は、照会の高さでなく、描いている路面の三角形の面から、浮いていること。バンクが約6 mで3度変わるT4の入口（s = 587.5 の継ぎ目）で、
     # 照会の高さから浮かせると、片側が沈む。帯の四角形の、縦横の途中の点を、下の三角形（前後の塊も）の面と比べる。スタート線は、遠い版の面とも比べる。
-    # 路面の印（長さ2.4 m）は、断面をまたぐので、T4とT7の、入口と出口（バンクが急に変わる所）も、1本ずつ見る。
+    # 路面の印は、T4とT7の、入口と出口（バンクが急に変わる所）も、1本ずつ見る。アカネ・ショートの印は、どれも、断面と断面の間（約4 m）に収まる
+    # （ラインが s = 0 で、印の間隔が、断面の間隔のちょうど2倍。長さ2.4 m の真ん中が、断面の間の真ん中に来る）。断面をまたぐ印があるのは、平らな
+    # 仮の周回路だけなので、バンクや勾配が折れる所をまたぐ印は、まだ見ていない。断面か印の間隔、ラインの位置を変えたら、ここで初めて見ることになる。
     lifts = {"start_line": track.MESH_START_LINE_LIFT_M, "seam": track.MESH_SEAM_LIFT_M, "mark": track.MESH_SEAM_LIFT_M}
     assert lifts == {"start_line": 0.02, "seam": 0.01, "mark": 0.01}
     for course, chunks, highest in ((akane(), akane_mesh(), 0.05), (loop(), loop_mesh(), 0.0201)):
@@ -1289,7 +1291,8 @@ def test_track_mesh_bars_float_over_the_drawn_road_everywhere():
                                     else:
                                         gaps.append(point[1] - under)
         assert len(gaps) > 500 and 0.002 < min(gaps) and max(gaps) < highest, (min(gaps), max(gaps))
-        # 印は、断面をまたぐ長さがあるので、バンクが急に変わる所で、継ぎ目より少し高く浮く（いちばん高いのは、T7の入口の、約5 cm）。
+        # 印は、継ぎ目より少し高く浮く所がある（いちばん高いのは、T7の入口の、約5 cm）。浮かせる高さには、断面の間のねじれの分を足す。印は、
+        # どの断面の間にも1列ずつあるので（内側と外側が、交互）、ねじれのいちばん大きい所にも載る（継ぎ目は、約25 mごと）。
         heights = [height for found in marks.values() for height in found]
         assert len(marks) == 2 * round(course.length / MESH_MARK_GAP_M) and 0.002 < min(heights) and max(heights) < 1.2 * highest, (min(heights), max(heights))
         for name in ("T4", "T7") if course is akane() else ():

@@ -452,6 +452,17 @@ def test_screens_race_shows_the_time_large_in_the_colour_of_its_kind(state, time
     assert set(screens.TIME_COLORS) == set(views.TIME_STATES)
 
 
+def test_screens_race_kind_of_the_time_changes_nothing_but_the_colour_of_the_large_time():
+    # 無効の周と、終えた周は、タイムの色だけを変える。画面の命令の全部を比べ、違うのは、囲み times の大きい字（矩形）の色だけ。
+    running = race_canvas(time_state="run")
+    for state, role in (("void", palette.PINK), ("done", palette.YELLOW)):
+        other = race_canvas(time_state=state)
+        assert other.boxes == running.boxes and len(other.commands) == len(running.commands)
+        changed = [(a, b) for a, b in zip(running.commands, other.commands) if a != b]
+        digits = commands_in(running, "times")[1:1 + len(big_dots(316, 4, "0:34.567", 2, palette.WHITE))]
+        assert [a for a, _ in changed] == digits and all(b == dataclasses.replace(a, col=role) for a, b in changed)
+
+
 @pytest.mark.parametrize("diff_ms, text, role", [
     (-312, "-0.312", palette.GRASS_LIGHT), (1204, "+1.204", palette.ORANGE), (0, "0.000", palette.WHITE), (None, "-", palette.WHITE),
     (-99_999, "-99.999", palette.GRASS_LIGHT), (99_999, "+99.999", palette.ORANGE), (-5, "-0.005", palette.GRASS_LIGHT), (60_000, "+60.000", palette.ORANGE),

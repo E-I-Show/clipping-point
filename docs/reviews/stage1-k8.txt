@@ -1,0 +1,49 @@
+区切り：段1 区切り8（HUDと、路面の印）
+
+== product
+■ product-1 [低/確かめた] 所：/home/user/clipping-point/tests/test_track.py:1267 と 1292、/home/user/clipping-point/docs/worklog.md:1415（照らした実装は /home/user/clipping-point/clipping_point/cp_core/track.py:764-768 の _mesh_rows() と 949-954 の _marks()）
+   直し：2つの注と作業記録を「アカネ・ショートの印は、断面と断面の真ん中に収まり、またがない。高く浮くのは、ねじれの分を両端に足すため」に直す。あわせて、_marks() か _bars_part() の注に「断面をまたぐ印は、バンクのあるコースでは確かめていない。step_m、mark_gap_m、line_s を変えたら、浮きのテストを見る」と1行足す。
+   場合：破る行：test_track.py:1267「路面の印（長さ2.4 m）は、断面をまたぐので、T4とT7の、入口と出口（バンクが急に変わる所）も、1本ずつ見る」、1292「印は、断面をまたぐ長さがあるので、…継ぎ目より少し高く浮く」、worklog.md:1415「印は断面をまたぐので、T7の入口で5.5 cm浮く」。
+実際は、アカネ・ショートの印は、1本も断面をまたがない。断面は450本、印の間隔は225個（同じテストの1069〜1070行が、この数を見ている）で、間隔はちょうど断面2つ分。line_s は0.0（akane_short.json:24）なので、印の真ん中は、断面の間隔の 0.5、1.5、2.5…倍、つまり、いつも断面と断面の真ん中に来る。4 m の間の、0.8〜3.2 m の所に収まる。
+浮きが大きい本当の理由は、_bars_part() のねじれの分（886行の twist）が、印の両端に足されること。
+起きる場合：断面をまたぐ印があるのは、平らな仮の周回路（断面183、印の間隔92）だけ。バンクか勾配が折れる所をまたぐ印は、いまのデータには無く、テストも通していない。段4で、step_m、mark_gap_m、line_s のどれか（どれも仮の値）を動かすと、初めてその形になる。そのとき、注を読んだ人は「またぐ場合は確かめ済み」と読み違える。_bars_part() は両端の高さだけを決めるので、途中の断面で路面が山に折れると、印の真ん中が、浮きの分だけ余裕を失う。いまの絵と走りには、害は無い。
+   反証：引用した行と文は実物どおりで、アカネ・ショートは断面450本、印の間隔225個、line_s 0.0なので、印の真ん中は断面間隔の0.5、1.5、2.5…倍に来る。長さ2.4 mの印は約4 mの間の0.8〜3.2 mに収まって1本も断面をまたがず、2つの注と作業記録の理由（断面をまたぐので高く浮く）は事実と違う。別の文書に正しい理由の記載も無く、確かめた範囲を読み違えるので通すが、重さは低のまま（浮きのテストは実物のコースのデータで回るので、段4で値を動かしてまたぐ形になれば、沈みはこのテストが見る）。直し方の案は少し足りない。ねじれの分は継ぎ目にも同じ式で足されるので、継ぎ目より高い理由は「印はどの断面の間にもあり、ねじれのいちばん大きい所にも必ず載る（継ぎ目は約25 mごと）」まで書く。
+
+== guards
+■ guards-1 [中/確かめた] 所：tools/selftest_break.py:2651 と 2652（test_track_mesh_long_marks_are_let_through、test_track_mesh_marks_over_the_line_are_let_through）
+   直し：-k を、空白をまたがない語に替える（"datadefs and broken_shipped_data and marks and gap" と "datadefs and broken_shipped_data and marks and white"。どちらも1件だけに当たる）。全件の前に `--only test_track_mesh_` で回す。
+   場合：この2件は、テストを1つも選べず、いま回すと必ず不合格になる。-k の語は `as_long_as_the_gap` と `over_the_white_line`（下線つき）。狙いのテストは tests/test_datadefs.py:893 の `parametrize("case", sorted(BROKEN))` で、名は鍵の文字のまま（689行「tracks mesh marks as long as the gap」、693行「tracks mesh marks over the white line」）、空白が入る。pytest は空白を下線に直さず（_pytest/compat.py の ascii_escaped）、tests/ に下線つきの名は無い。→ tools/test.py:176 が reason=k_word_matches_nothing の2で終わり、期待の {1} と合わず NOT CAUGHT。実装役の途中の記録 k8/work/st1.txt の14〜16行にも、この2件が exit=2、wrong=2 で残っていて、いまの木でも式は同じ。--plant-only は壊す所しか見ないので、全体の検証は合格のまま。結果：この後の selftest-break の全件（約1時間）が wrong=2 で落ちて、回し直しになる。印の寸法の2つの検査を外したらテストが落ちることも、まだ1度も確かめられていない。
+   反証：狙いのテストの名は鍵の文字のまま（空白入り）で、pytest は空白を下線に直さない。tests/ に下線つきの名は無いので、2件とも reason=k_word_matches_nothing の終了コード2になり、期待の1と合わない（実装役の記録 st1.txt にも同じ形で残り、st2、st3 に回し直しの記録は無い）。直し方の案の語（marks and gap、marks and white）は、BROKEN の名と、鍵の道から作られる名を読んだ範囲では、それぞれ1件だけに当たる。
+■ guards-2 [低/確かめた] 所：tools/selftest_break.py:1522（test_screens_hud_times_lie_on_the_pause_box）と tests/test_screens.py:542〜547
+   直し：wrong_way に触れず、ポーズの囲み (96, 52, 128, 104) にだけ重なる形にする（例：TIMES_BOX = (214, 2, 104, 60)）。1524行の対の control も、同じ値にそろえる。
+   場合：件の狙いは「HUDの囲みとポーズの囲みの重なりを、テストが拾う」こと。壊し方は TIMES_BOX を (200, 2, 118, 60) に広げる。ところがテストは、HUDだけの絵（alone。逆向きの知らせあり）を先に見る。広げた囲み（x 200〜318、y 2〜62）は、wrong_way の囲み (107, 56, 105, 23)（x 107〜212、y 56〜79）と、x 200〜212、y 56〜62 で重なるので、そこで落ちて、ポーズを重ねた絵まで進まない。→ テストの並びから (paused, 5) を消しても、この件は passed=0 failed=1 のまま合格する。HUDとポーズの重なりを見る守りが効いていることを、どの件も確かめていない（1521行の件は、debug とポーズの側だけ）。
+   反証：壊した囲み（x 200〜318、y 2〜62）は、逆向きの知らせの囲み（x 107〜212、y 56〜79）と重なる。テストは、知らせのある alone を先に見て、そこで落ちるので、(paused, 5) を消してもこの件は合格のまま。案の (214, 2, 104, 60) なら、知らせに触れず、ポーズの囲みとだけ x 214〜224、y 52〜62 で重なるので、直し方も成り立つ。
+■ guards-3 [低/確かめた] 所：tools/selftest_break.py:2449（test_digits_unknown_characters_are_skipped）と clipping_point/cp_ui/digits.py:54〜75
+   直し：壊す所を、big_text() と big_text_width() が字を回す所に替え、無い字を本当に飛ばす形にする（_check の中の raise を外し、2つの関数の `for char in text` を、GLYPHS にある字だけに絞る）。
+   場合：件の狙いは「無い字を、黙って空ける」（2447行の注）。壊し方は `if strange:` の所で、text を、ある字だけに作り直す。区切り8で、この検査が big_text() の中から別の関数 _check(text) へ移ったので、作り直した text は _check の中だけで消え、big_text() は元の text のまま RUNS[char] を引く。→ 黙って空けるのではなく KeyError になり、テストは「ValueError でない例外」で落ちる。期待の語が reason=failed だけなので、件は合格のまま。「黙って飛ばす誤り」をテストが拾うことは、もう確かめられていない。
+   反証：検査が _check() へ移ったので、壊す件が作り直す text は _check の中だけで消え、big_text() は元の text で RUNS を引いて KeyError になる。件の注「無い字を、黙って空ける」と、実際の壊れ方が違う。ただしテストは pytest.raises(ValueError) なので、黙って飛ばす誤りでも落ちるはずで、害は小さい（重さは低のまま）。
+■ guards-4 [低/確かめた] 所：tests/test_screens.py:443〜452（消えた test_screens_race_changes_only_the_colour_of_the_time_in_a_voided_lap の代わり）
+   直し：RACE の time_state だけを run、void、done に替えた3枚の命令を比べ、違うのが、囲み times の大きい字の色だけであることを見るテストを1つ戻す。
+   場合：消えたテストは、有効な周と無効の周の、走行の画面の命令を全部比べ、違うのがタイムの色だけであることを見ていた。代わりのテストは、囲み times の中の矩形（大きい字）の色しか見ない。周の番号（435行）、BEST と DIFF（459行）、速度（493行）のテストは、どれも time_state="run" の見本だけを使う。→ たとえば _hud_lap() の周の番号の色を TIME_COLORS[view.time_state] に変えると、無効の周で LAP の番号まで桃色になるのに、全部のテストが通る。破る決まり：.claude/rules/ui.md:31「無効の周と、終えた周は、タイムの色だけを変える」。
+   反証：消えたテストは、無効の周で変わるのがタイムの色だけであることを、画面の命令の全部で見ていた。いま time_state を替えて色を見るテストは、囲み times の矩形だけを見る1つで、周の番号、BEST と DIFF、速度のテストは、どれも time_state が run の見本だけを使う。ui.md:31 の決まり「タイムの色だけを変える」を見る守りが、この区切りで無くなっている。
+■ guards-6 [低/確かめた] 所：docs/glossary.md:287、.claude/rules/ui.md:31、docs/design/stage1.md:677、tests/test_verify.py:339、CLAUDE.md:179
+   直し：(a) 287行から速度を外すか KM/H にそろえる。(b) 31行に「wrong_way だけは例外。ポーズ中は出さない」を足す。(c)(d)(e) は、差し替え、HUDの値、大きい字に直す。
+   場合：いまのコードと食い違う文が残っている。(a) glossary.md:287 は、HUDの速度の表記を「km/h」とする。同じ表の291行は「KM/H」で、画面に出るのも KM/H（screens.py:283）。1つの表の中で、画面の表記が2通りになっている。(b) ui.md:31 は「HUDとポーズは、1画素も重ねない」「道路の真ん中（x が80〜232）を隠さない」と言い切るが、wrong_way の囲み (107, 56, 105, 23) は、ポーズの囲み (96, 52, 128, 104) の中で、x も80〜232の内。例外は screens.py:19〜20 の注とテストにだけある。規則だけを読んだ人は、置き場の誤りと読む。(c) stage1.md:677 は「`debug` の値…は、アプリが最後に足す」とするが、いまは `race` と同じ所で差し替える（app.py:378、同じ文書の736行）。(d) test_verify.py:339 の注は「後退のギアが、debug の値になる道」を run-wall などが通すとするが、いま通すのはHUDの値（ui.md:60）。(e) CLAUDE.md:179 は「大きい数字」のまま（ui.md:36 と digits.py は「大きい字」）。
+   反証：(a) 同じ表の中で、速度の画面の表記が km/h と KM/H の2通り（画面に出るのは KM/H）、(b) ui.md:31 に wrong_way の例外が無く、囲み (107, 56, 105, 23) が文のとおりだと決まりの破れに見える、(d) 注が debug のまま、(e) 目次の語が古い、は実物のとおり。(c) だけは弱い：677行は区切り7の節（8.3）の文で、736行（8.4）が後の形を決めているので、直すなら「区切り8で差し替えに替えた」と添える程度でよい。
+
+== 退けた指摘
+□ guards-5 [低] 符号を逆にしても落ちないのは事実だが、いまの式は正しく、いまの2本のコースはどちらもラインの所の向きが0なので、符号が逆でも絵は変わらない。間違った結果が出るのは、ラインの所が斜めの、まだ無いコースを足し、かつ式を誤って変えたときだけで、いま起きる場面が無い。頼みの文の細目8が求めるのも、印が line_s の所の線の上にあることまで。
+□ guards-7 [低] HUDの置き場は、主が実物の絵に重ねて決めた値で（頼みの文の細目1）、置く所が screens.py の定数であることも ui.md:47 に決めてある。見直す時は、コードの注（66行）と、設計の9章の表（808行）の両方に書いてあるので、「合わせ忘れる」は起きにくい。残るのは、808行の「仮の値」という分類の語だけ。
+
+== 役が書いた、見られなかった所
+・product（レビュー役）: 直線の途中の点を外しても、略図の画素が変わらないこと（views.py の _corners() の注「絵は変わらない」）。点の計算は追ったが、Pyxel の line の画素の決め方は読んでいない。
+・product（レビュー役）: 動かしての確かめ。道具もテストも回さない約束なので、どの所見も、コードを読んで追ったもの。ブラウザ版の動きと重さも、見ていない。
+・product（レビュー役）: 絵のうち、s3.png〜s5.png、shots/ の17枚、marks/ の路面の印の絵、見本の絵 docs/requests/stage1-k8-hud.png は開いていない。見たのは s1.png と s2.png だけ。
+・product（レビュー役）: tests.diff、tools.diff、removed_tests.txt は、通しては読んでいない（この観点の外。印に関わる所だけを検索で見た）。壊す件の当て先と期待も、評価していない。
+・product（レビュー役）: 規則ファイル scene-judge.md、web-smoke.md、verify.md、正本のHUDの所の全文、設計の2.6と10章は、通しては読んでいない。正本は、HUDの置き場の行を検索で見ただけ。
+・guards（レビュー役）: 道具とテストは回していない（決まりのため）。guards-1 は、pytest のソースと、実装役の途中の記録（st1.txt）で確かめた。guards-2 と guards-3 は、コードを追った結果で、壊した複製では回していない。
+・guards（レビュー役）: 煙テスト play の、環境が遅い回での合否の揺れ。F2 を離してから撮るまでの260 msは、選択の画面の右のキーと同じ間であることだけを見た。走行中の重い絵で、その間に debug が描かれない回があるかは、測らないと分からない。
+・guards（レビュー役）: selftest-break の全件の結果。替わった件の期待の数は、巡回の2件だけを手で数えた。st2.txt で理由が違って落ちていた3件（web_play_draws_no_3d、巡回の2件）は、いまの期待と数が合うことまでを見た。直した後に回した記録は、置き場に見つからなかった。
+・guards（レビュー役）: HUDの絵は、s1.png と見本だけを見た。s2.png〜s5.png と shots/ の17枚は見ていない。
+・guards（レビュー役）: tests/test_render.py、test_datadefs.py、test_track.py、test_flow.py は、差分と、引いた所だけを読んだ。区切り8で変わっていない所は、全部は読んでいない。
+review_summary: OK lenses=2 findings=8 passed=6 rejected=2 unevaluated=0 role_notes=10

@@ -336,7 +336,7 @@ def test_verify_run_with_the_defaults_of_the_app_is_a_step_of_the_full_verificat
 
 
 def test_verify_runs_of_the_driving_scenarios_are_steps_of_the_full_verification():
-    # 車が走る筋書きを、アプリに通す回。変速、芝、壁、後退のギアが、debug の値になる道と、アカネ・ショートとターボの車を、毎回通す。
+    # 車が走る筋書きを、アプリに通す回。変速、芝、壁、後退のギアが、HUDの値になる道と、アカネ・ショートとターボの車を、毎回通す。
     names = list(verify.STEPS)
     assert names[names.index("run-pack") + 1:names.index("run-pack") + 4] == ["run-drive", "run-akane", "run-wall"]
     # 渡すのは、筋書きの名だけ（台本、tick数、車、コースは、道具 run が、筋書きから引く）。名が筋書きにあることは tests/test_fingerprint.py。
