@@ -144,8 +144,8 @@ def test_run_tool_passes_the_pack_by_the_variable_the_app_reads_and_counts_by_it
     assert run_tool.data_files.PACK_ENV == "CP_DATA_PACK"
     assert run_tool.data_files.PACK_ENV.startswith(_common.APP_ENV_PREFIXES)
     # 結果の data と照らす件数は、道具が、定義データのファイルを自分で読んで数える（数え方のテストは tests/test_data_reference.py）。
-    assert run_tool.data_reference.expected_tables() == ({"cars": 4, "tracks": 2, "assists": 1, "cameras": 1, "palettes": 1}, "")
-    assert run_tool.data_reference.expected_tables("extreme") == ({"cars": 5, "tracks": 3, "assists": 1, "cameras": 1, "palettes": 1}, "")
+    assert run_tool.data_reference.expected_tables() == ({"cars": 4, "tracks": 2, "assists": 1, "cameras": 2, "palettes": 1}, "")
+    assert run_tool.data_reference.expected_tables("extreme") == ({"cars": 5, "tracks": 3, "assists": 1, "cameras": 2, "palettes": 1}, "")
 
 
 def test_run_tool_result_data_of_a_plain_run_and_of_a_pack_run():
@@ -175,7 +175,7 @@ BUDGETS = run_tool.load_budgets()
 PALETTE = run_tool.scene_reference.expected_palette()[0]
 # 実物のアプリの、既定の run（道具の台本。120 tick）の値。
 SCENE = {
-    "sky": 24585, "track": 43204, "car": 5082, "ink_inside": 20806, "ink_outside": 0, "stale": 33,
+    "view": "chase", "sky": 24585, "track": 43204, "car": 5082, "ink_inside": 20806, "ink_outside": 0, "stale": 33,
     "probes": {
         "pillar_left": {"pixels": 229, "x10": 1138}, "pillar_right": {"pixels": 211, "x10": 2052},
         "mark_right": {"pixels": 292, "x10": 2111}, "mark_nose": {"pixels": 132, "x10": 1595},
@@ -190,7 +190,7 @@ def scene_failed(scene, pack=None) -> list:
 
 def test_run_tool_scene_checks_are_those_of_the_scene_reference_in_their_order():
     checks = run_tool.scene_checks_of({"scene": SCENE}, BUDGETS)
-    assert list(checks) == ["backdrop", "scene3d", "mirror", "palette", "scene_same", "back_ink", "back_live"] == list(run_tool.scene_reference.SCENE_CHECKS)
+    assert list(checks) == ["view", "backdrop", "scene3d", "mirror", "palette", "scene_same", "back_ink", "back_live"] == list(run_tool.scene_reference.SCENE_CHECKS)
     assert scene_failed(SCENE) == []
     assert all(type(message) is str and message for _, message in checks.values())
     # まだ無い確かめの一覧から、scene3d と mirror は、外れた。
@@ -201,6 +201,7 @@ def test_run_tool_scene_checks_are_those_of_the_scene_reference_in_their_order()
 @pytest.mark.parametrize(
     "changes, names",
     [
+        ({"view": "bumper"}, ["view"]),  # アプリの視点は、後方追従（道具の側が、いつも、そう決めている）
         ({"sky": 960}, ["backdrop"]),  # 背景を写さない（画面の上の3行だけが、空の色）
         ({"track": 0}, ["scene3d"]),  # コースを描かない。車だけの絵
         ({"car": 0}, ["scene3d"]),  # 車を描かない

@@ -23,7 +23,7 @@ from test_screens import APP_PY, app_method, is_attribute_of, is_self_attribute,
 CAR, TRACK, ASSIST, CAMERA, PALETTE = real_car(), real_loop(), real_assist(), real_camera(), real_palette()
 PACKS = ROOT / "testpacks"
 ONE_OF_EACH = {"cars": 1, "tracks": 1, "assists": 1, "cameras": 1, "palettes": 1}  # 一時の置き場（good_data）の、表ごとの件数
-SHIPPED = {**ONE_OF_EACH, "cars": 4, "tracks": 2}  # 出荷するデータの、表ごとの件数（車は4台。コースは、アカネ・ショートと、仮の周回路）
+SHIPPED = {**ONE_OF_EACH, "cars": 4, "tracks": 2, "cameras": 2}  # 出荷するデータの、表ごとの件数（車は4台。コースは、アカネ・ショートと、仮の周回路。視点は2つ）
 # 表のファイルが1つも無いときに並ぶ行（表の定義の順）。
 ALL_MISSING = ["cars.json: missing file", "tracks/: no entry files", "assists.json: missing file", "cameras.json: missing file", "palettes.json: missing file"]
 

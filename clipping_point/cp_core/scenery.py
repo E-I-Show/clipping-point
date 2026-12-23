@@ -5,7 +5,9 @@
   sign_100、sign_50  ブレーキの目印。コーナーの、100 m手前と50 m手前。size_m は、板の高さ。板の幅は、その SIGN_WIDTH_RATIO 倍
                      板の下端は、壁の上端より SIGN_GAP_M 上（低いと、後方追従の視点では、板が丸ごと、壁に隠れる）。支柱2本。走ってくる車の側だけに表がある
   gate               スタートのゲート。size_m は、路面（中心線）から、梁の下までの高さ。lateral_m は0。柱は、左右の壁の GATE_OUTSIDE_M 外
+                     scenery の1行から、3つの物（左の柱、右の柱、梁）を作る。見え隠れは、物ごとに決まる（梁だけが、道の上をまたぐ。over_road）
   tree               木。size_m は、高さ。いつもカメラを向く板（cp_app/render.py が、Node.sprite で描く）
+後方追従のカメラと車の間に来た物は、描く側が隠す（cp_core/camera.py の blocks_car）。
 足元の高さは、その場所の、法面か、遠い地面の高さ（Track.outside_height）。
 形は、ロジックの座標（コースと同じ。Pyxelの3Dへは、z の反転と、頂点の順の入れ替えを通す）。面の向きの決まりは cp_core/mesh.py。
 看板の数字は、点の表（SIGN_DOTS）を、色見本の絵の空きに描いて、板に貼る（描くのは cp_app/render.py）。板の、どの角に、絵のどの角を
@@ -61,6 +63,7 @@ class Item:
     radius: float  # 円の半径（m）。どの頂点までも届く
     parts: tuple  # 部品（cp_core.mesh の MeshPart）。木は、空
     sprite: Sprite | None = None  # 木の板。木のほかは None
+    over_road: bool = False  # 道の上をまたぐ物か（ゲートの梁）。平面では、くぐる間、カメラと車の間に来るが、上にあるので、車を隠さない
 
     @property
     def triangle_count(self) -> int:
@@ -108,10 +111,16 @@ def _gate(row: dict, course, ground_y: float) -> tuple:
     )
 
 
+def _item(kind: str, center: tuple, parts: tuple, over_road: bool = False) -> Item:
+    """部品のある景観物1つ。円の半径は、中心から、いちばん遠い頂点まで。"""
+    radius = max(((px - center[0]) ** 2 + (pz - center[1]) ** 2) ** 0.5 for part in parts for px, _, pz in part.vertices)
+    return Item(kind, center, radius, parts, over_road=over_road)
+
+
 def place(rows, course, ground_y: float) -> tuple:
     """コースの項目の scenery（読み込み検査を通ったもの）を、コースの表 course（cp_core.track の Track）の上に置く。返すのは Item の並び。
 
-    ground_y は、遠い地面の板の高さ（Track.mesh_ground_y()）。
+    並びは、行の順。1行から1つ（ゲートだけ、左の柱、右の柱、梁の3つ）。ground_y は、遠い地面の板の高さ（Track.mesh_ground_y()）。
     """
     items = []
     for row in rows:
@@ -122,9 +131,13 @@ def place(rows, course, ground_y: float) -> tuple:
             foot = course.outside_height(s, lateral, ground_y)
             items.append(Item(kind, (x, z), 0.5 * width, (), Sprite(TREE, (x, foot + 0.5 * size, z), width, size)))
             continue
-        parts = (_gate if kind == GATE else _sign)(row, course, ground_y)
-        radius = max(((px - x) ** 2 + (pz - z) ** 2) ** 0.5 for part in parts for px, _, pz in part.vertices)
-        items.append(Item(kind, (x, z), radius, parts))
+        if kind == GATE:
+            *pillars, beam = _gate(row, course, ground_y)
+            for pillar, at in zip(pillars, _gate_laterals(course, s), strict=True):
+                items.append(_item(kind, course.pose_at(s, at)[:2], (pillar,)))
+            items.append(_item(kind, (x, z), (beam,), over_road=True))
+            continue
+        items.append(_item(kind, (x, z), _sign(row, course, ground_y)))
     return tuple(items)
 
 

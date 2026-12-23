@@ -100,13 +100,15 @@ STALE_JUNIT = (
 # 前回の実行が残した、合格の形の、3Dの絵の判定の値（結果の scene）。読まれたら合格になる形（パレットは、道具が、いまの定義データから
 # 自分で読んだ32色。柱と印は、正しい側）。
 STALE_SCENE = {
-    "sky": 22000, "track": 43000, "car": 5000, "ink_inside": 20000, "ink_outside": 0, "stale": 100,
+    "view": "chase", "sky": 22000, "track": 43000, "car": 5000, "ink_inside": 20000, "ink_outside": 0, "stale": 100,
     "probes": {
         "pillar_left": {"pixels": 229, "x10": 1138}, "pillar_right": {"pixels": 211, "x10": 2052},
         "mark_right": {"pixels": 292, "x10": 2111}, "mark_nose": {"pixels": 132, "x10": 1595},
     },
     "palette": scene_reference.expected_palette()[0], "digest": 1,
 }
+# 同じく、バンパーの見本の値（車の画素も、模型の右の印の画素も、0）。
+STALE_BUMPER_SCENE = {**STALE_SCENE, "view": "bumper", "car": 0, "probes": {**STALE_SCENE["probes"], "mark_right": {"pixels": 0, "x10": 0}}}
 # いまの結果の形に合わせる（入力の出どころ、入力アダプタと直読みを呼んだ回数、種と乱数の流れの状態つきの世界の要約、3Dの絵の判定の値、
 # 保存の往復、定義データ）。読まれたら合格になる形。保存の往復が残したファイル（STALE_SAVE）も、一緒に置く。
 STALE_FIELDS = {
@@ -169,13 +171,13 @@ def snapshot_with_another_environment() -> str:
 OTHER_ENVIRONMENT_SNAPSHOT = snapshot_with_another_environment()
 
 
-SCENE_SHOT_NAMES, _, SCENE_FILE_HEAD = tour_tool.load_scene_plan()  # 巡回の、3Dの絵の見本の名と、画像の名の頭
+SCENE_SHOT_VIEWS, _, SCENE_FILE_HEAD = tour_tool.load_scene_plan()  # 巡回の、3Dの絵の見本の {名: 視点の名} と、画像の名の頭
 
 
 def stale_tour_result() -> str:
     """前回の実行が残した、合格の形の、巡回の結果ファイル。命令の数は、いまの画面と見本データから数える（読まれたら合格になる形）。
 
-    3Dの絵の件（scenes）も、いまの見本の名で、合格の形の値を入れる。
+    3Dの絵の件（scenes）も、いまの見本の名と視点で、合格の形の値を入れる。
     """
     screens, variants, build, canvas_type, _ = screen_check.load_ui()
     shots = []
@@ -187,8 +189,11 @@ def stale_tour_result() -> str:
             "margin_ink": 0, "screen_ink": 5000, "command_problems": [], "violations": [], "check_ms": 1.0,
         })
     scenes = [
-        {"name": name, "file": f"{SCENE_FILE_HEAD}{name}.png", "x_mm": 0, "z_mm": 0, "heading_mrad": 0, "scene": {**STALE_SCENE, "ink_inside": 0}}
-        for name in SCENE_SHOT_NAMES
+        {
+            "name": name, "file": f"{SCENE_FILE_HEAD}{name}.png", "x_mm": 0, "z_mm": 0, "heading_mrad": 0,
+            "scene": {**(STALE_BUMPER_SCENE if view == "bumper" else STALE_SCENE), "ink_inside": 0},
+        }
+        for name, view in SCENE_SHOT_VIEWS.items()
     ]
     return json.dumps({"shots": shots, "scenes": scenes, "margin": 16, "scale": 2, "wall_s": 0.1}) + "\n"
 
@@ -732,14 +737,18 @@ SCENE_REFERENCE_PY = "tools/scene_reference.py"
 CAMERAS_JSON = "clipping_point/data/cameras.json"
 PALETTES_JSON = "clipping_point/data/palettes.json"
 MAKE_PALETTE_CHECK = tool("claude/make_palette", "--check")  # 作業の補助：夕方のパレットを、定義データと照らす
-CHASE_EYE = "        eye=(car.x - fx * spec.back, car.y + spec.height, car.z - fz * spec.back),\n"  # 後方追従の、目の位置
-CHASE_TARGET = "        target=(car.x + fx * spec.look_ahead, car.y + spec.look_height, car.z + fz * spec.look_ahead),\n"  # 後方追従の、注視点
+VIEW_EYE = "        eye=(car.x - fx * spec.back, car.y + spec.height - climb * spec.back, car.z - fz * spec.back),\n"  # カメラの、目の位置
+VIEW_TARGET = "        target=(car.x + fx * spec.look_ahead, car.y + spec.look_height + climb * spec.look_ahead, car.z + fz * spec.look_ahead),\n"  # 同じく、注視点
 # 後方と前方を取り違える（目を、注視点までの距離だけ後ろへ、注視点を、目の距離だけ前へ置く）。
 CAMERA_BACK_AND_AHEAD_SWAPPED = [
-    rep(CAMERA_PY, CHASE_EYE, CHASE_EYE.replace("spec.back", "spec.look_ahead")),
-    rep(CAMERA_PY, CHASE_TARGET, CHASE_TARGET.replace("spec.look_ahead", "spec.back")),
+    rep(CAMERA_PY, VIEW_EYE, VIEW_EYE.replace("spec.back", "spec.look_ahead")),
+    rep(CAMERA_PY, VIEW_TARGET, VIEW_TARGET.replace("spec.look_ahead", "spec.back")),
 ]
-CHASE_FORWARD = "    fx, fz = cos(car.heading), sin(car.heading)\n    return CameraPose(\n"  # 後方追従が、車の向きから、前方の向きを作る所
+VIEW_CLIMB = "    climb = spec.pitch_share * tan(car.pitch)\n"  # カメラに、路面の前後の傾きを足す所
+VIEW_FORWARD = "    fx, fz = cos(car.heading), sin(car.heading)\n" + VIEW_CLIMB  # カメラが、車の向きから、前方の向きを作る所
+BLOCKS_NEAR = "    return hypot(px - share * dx, pz - share * dz) < radius + half_width\n"  # 景観物の円が、車を隠すかを決める所
+CAMERA_CHECK = "TableDef(ONE_TABLE, CAMERA_FIELDS, camera.camera_problems)"  # 読み込み検査が、カメラの項目をまたぐ検査を持つ所
+BUMPER_LOOK_AHEAD = '"look_ahead_m": 30.0'  # 実物のカメラの、バンパーの注視点
 CAR_POSE_OF = "    return CarPose(car.x, sim.height, car.z, car.heading, sim.pitch, sim.roll)\n"  # 世界から、車の姿勢を作る所
 PILLAR_LEFT_SIDE = "    left_x, left_z = -fz * PILLAR_SIDE_M, fx * PILLAR_SIDE_M\n"  # 判定用の柱の、左の向き
 CHUNK_AHEAD = "    if ahead <= -radius:\n"  # 塊が見えるかの判定の、前方への射影
@@ -819,7 +828,11 @@ TOUR_LOOK = "SCENE_LOOKS.get(name, REST)"  # 巡回が、見本の、車の見�
 SHOW_CAR = "            node.visible = CAR in layers\n"  # 描く口が、車を見せるか隠すかを決める所
 SHOW_CHUNK = "            visible = TRACK in layers and camera.chunk_visible(*place, ASPECT)\n"  # 同じく、塊
 SHOW_NEAR = "            near = camera.chunk_near(*place, self.track.mesh_near)\n"  # 塊を、近い版で描くか、遠い版で描くかを決める所
-BLIT_BACKDROP = "            target.blt(left, top, self.backdrop, 0, 0, period, rows)\n"  # 背景の絵を写す所
+BLIT_BACKDROP = "            target.blt(left, top, backdrop, 0, 0, period, rows)\n"  # 背景の絵を写す所
+VIEW_BACKDROP = "self._blit_backdrop(target, self.views[view].backdrop, pose)"  # 描く口が、視点ごとの背景の絵を選ぶ所
+VIEW_SPEC = 'camera.spec_from_entry(self.data.entry("cameras", name))'  # 場面が、視点ごとのカメラの値を引く所
+BUMPER_LAYERS = "    camera.BUMPER: (BACKDROP, GROUND, TRACK),\n"  # バンパーで、ふだん描くもの
+BUMPER_DRAWS_THE_CAR = rep(RENDER_PY, BUMPER_LAYERS, BUMPER_LAYERS.replace("TRACK)", "TRACK, CAR)"))
 # 景観物（cp_core/scenery.py と、cp_app/render.py の、置く所、見え隠れ、三角形の数え）。
 SCENERY_PY = "clipping_point/cp_core/scenery.py"
 AKANE_TREE = '{"kind": "tree", "s_m": 1735.0, "lateral_m": 16.0, '  # アカネ・ショートの、頭の木
@@ -831,12 +844,24 @@ SIGN_FACING = "    facing = (-cos(heading), -sin(heading))  # 走ってくる車
 SIGN_LOW = " + course.mesh_wall_height + SIGN_GAP_M  # 板の下端\n"  # 看板の板の、下端の高さ
 TREE_PLACE = "            (place,), _ = to_cube((item.sprite.position,))\n"  # 木の位置を、座標の変換に通す所
 SPRITE_KEY = ", colkey=palette.BLACK)"  # カメラを向く板を、番号0を抜いて描く所
-SHOW_SCENERY = "            node.visible = TRACK in layers and camera.chunk_visible(pose, item.center[0], item.center[1], item.radius, ASPECT)\n"  # 景観物を見せるか隠すか
+SHOW_SCENERY = "            seen = TRACK in layers and camera.chunk_visible(pose, *item.center, item.radius, ASPECT)\n"  # 景観物が、画面の内かを決める所
+SCENERY_HIDES_CAR = "            node.visible = seen and not self._hides_car(item, view, pose, car)\n"  # 同じく、車を隠す物を、隠す所
+SPARES_THE_BEAM = "not item.over_road and "  # 車を隠すかの判定から、ゲートの梁を外す所
 COUNT_SCENERY = "                drawn += item.triangle_count\n"  # 見えている景観物の三角形を、数えに入れる所
 BACKDROP_WAVES = '"waves": 3, '  # 実物のパレットの、遠い尾根の、1周の波の数
 SET_PALETTE = "    pyxel.colors[:] = list(colors.colors)\n"  # パレットを差し替える所
-JUDGE_RESTORE = "        finally:\n            self.show(NORMAL, pose)\n"  # 判定の後に、柱と印を隠して、コースと車を戻す所
-APP_DRAW_SCENE = "        self.scene.draw(self.back, self.scene.chase(car), car, self.car_look())\n"  # アプリの実描画が、3Dを描く所
+JUDGE_RESTORE = "        finally:\n            self.show(normal, view, self.pose(view, car), car)\n"  # 判定の後に、柱と印を隠して、コースと車を戻す所
+APP_DRAW_SCENE = "        self.scene.draw(self.back, camera.CHASE, camera.car_pose_of(self.sim), self.car_look())\n"  # アプリの実描画が、3Dを描く所
+APP_JUDGE_VIEW = "rects, camera.CHASE, camera.car_pose_of(self.sim)"  # アプリが、判定用の実描画へ、視点を渡す所
+APP_DRAWS_FROM_THE_BUMPER = rep(APP_PY, APP_DRAW_SCENE, APP_DRAW_SCENE.replace("camera.CHASE", "camera.BUMPER"))
+APP_JUDGES_FROM_THE_BUMPER = rep(APP_PY, APP_JUDGE_VIEW, APP_JUDGE_VIEW.replace("camera.CHASE", "camera.BUMPER"))
+TOUR_VIEW = "    name, view = sample[:2]\n"  # 巡回が、見本の視点を引く所
+TOUR_DRAW_VIEW = "    scene.draw(shot, view, car, look)\n"  # 巡回が、3Dの絵を描く所
+TOUR_JUDGE_VIEW = "    judged = scene.judge(read_pixels(shot), (), view, car, look)\n"  # 巡回が、3Dの絵を判定用に描く所
+TOUR_PLAN_VIEW = "{sample[0]: sample[1] for sample in "  # 道具 tour が、見本の視点（期待を引く視点）を読む所
+VIEW_CHECK = "    return view in VIEW_WANTS and seen == view, "  # 判定が、結果の視点と、道具の側の視点を比べる所
+SCENE_BUMPER_NO_CAR = "(car >= car_low if want.car else car == 0)"  # 判定が、車の写らない視点で、車の画素が0かを見る所
+NOT_SEEN_PROBE = "            if type(pixels) is not int or pixels != 0:\n"  # 判定が、写らないはずの印の、画素が0かを見る所
 APP_REDRAW = "        self.render()\n        rects = "  # 判定の前に、裏画面を、いまの世界で描き直す所
 APP_BUILD_SCENE = "        self.scene.build(probes=self.checked, clock=time.perf_counter)\n"  # アプリが、場面を組む所
 APP_UPDATE_RING = "        self.update_ring.add(started_s, ended_s)\n"  # アプリが、更新1回の時間を、処理時間の輪へ足す所
@@ -872,10 +897,11 @@ COMMANDS = {
     variant: sum(shot["commands"] for shot in json.loads(STALE_TOUR_RESULT)["shots"] if shot["variant"] == variant) for variant in ("typical", "extreme")
 }
 ALL_COMMANDS = sum(COMMANDS.values())
-SCENE_COUNT = len(SCENE_SHOT_NAMES)  # 巡回の、3Dの絵の枚数
+SCENE_COUNT = len(SCENE_SHOT_VIEWS)  # 巡回の、3Dの絵の枚数
+BUMPER_COUNT = list(SCENE_SHOT_VIEWS.values()).count("bumper")  # そのうち、バンパーの視点の枚数（車を描かない）
 # 道具 run の確かめの数。道具の側に、数の定数は無い（確かめは、回しながら組み立てる）。確かめを足したら、ここだけを直す。
 # どの回にもある確かめが、CHECKS_PACK。指紋の写しと照らす回は、1つ多い。走行の下限のある筋書きの回も、1つ多い。
-CHECKS_PACK = 27  # 試験用データを重ねた回（指紋は照らさない）
+CHECKS_PACK = 28  # 試験用データを重ねた回（指紋は照らさない）
 CHECKS_RUN = CHECKS_PACK + 1  # 既定の回
 CHECKS_DRIVE = CHECKS_PACK + 2  # 車が走る筋書きの回、壁の筋書きの回
 CHECKS_PACK_DRIVE = CHECKS_PACK + 1  # 試験用データを重ねて、走る筋書きを回す回
@@ -1333,7 +1359,7 @@ CASES = [
             add("out/tour/result.json", STALE_TOUR_RESULT),
             add_bytes("out/tour/placeholder_typical.png", STALE_TOUR_PNG),
             add_bytes("out/tour/placeholder_extreme.png", STALE_TOUR_PNG),
-            *(add_bytes(f"out/tour/{SCENE_FILE_HEAD}{name}.png", STALE_TOUR_PNG) for name in SCENE_SHOT_NAMES),
+            *(add_bytes(f"out/tour/{SCENE_FILE_HEAD}{name}.png", STALE_TOUR_PNG) for name in SCENE_SHOT_VIEWS),
             rep(TOUR_APP_PY, TOUR_READY, TOUR_READY + "    pyxel.quit()\n"),
         ],
         TOUR, {2}, "reason=no_result_file",
@@ -2082,8 +2108,20 @@ CASES = [
     ("test_camera_back_and_ahead_swapped", CAMERA_BACK_AND_AHEAD_SWAPPED, tool("test", "-k", "camera and chase"), {1}, "reason=failed"),
     # カメラ。向きの符号を逆にする（描画の試作の決まり。向きが増えると、右旋回）。向き0では同じ答えになるので、向きを振ったテストで拾う。
     (
-        "test_camera_heading_grows_to_the_right", [rep(CAMERA_PY, CHASE_FORWARD, CHASE_FORWARD.replace("sin(car.heading)", "-sin(car.heading)"))],
+        "test_camera_heading_grows_to_the_right", [rep(CAMERA_PY, VIEW_FORWARD, VIEW_FORWARD.replace("sin(car.heading)", "-sin(car.heading)"))],
         tool("test", "-k", "camera and chase"), {1}, "reason=failed",
+    ),
+    # バンパーに、路面の前後の傾きを足さない。傾きの符号が逆（上りで、カメラが、路面へ下を向く）。傾きは小さいので、道具は通る。テストで拾う。
+    ("test_camera_bumper_ignores_the_slope", [rep(CAMERA_PY, VIEW_CLIMB, "    climb = 0.0\n")], tool("test", "-k", "camera and bumper"), {1}, "reason=failed"),
+    ("test_camera_bumper_slope_sign_flipped", [rep(CAMERA_PY, VIEW_CLIMB, VIEW_CLIMB.replace("tan(", "-tan("))], tool("test", "-k", "camera and bumper"), {1}, "reason=failed"),
+    # バンパーの、手前の切り取り面を、設計の値（0.3）へ戻す。T4の外の壁に正面から当たると、壁が消えて、コースの外が見える。
+    ("test_camera_bumper_near_plane_cuts_the_wall", [rep(CAMERAS_JSON, '"near_m": 0.15', '"near_m": 0.3')], tool("test", "-k", "camera and head_on"), {1}, "reason=failed"),
+    # 景観物が車を隠すかの判定に、車の半幅を足さない（車の片側を隠す柱が、残る）。
+    ("test_camera_blocks_only_the_middle_of_the_car", [rep(CAMERA_PY, BLOCKS_NEAR, BLOCKS_NEAR.replace(" + half_width", ""))], tool("test", "-k", "camera and blocks"), {1}, "reason=failed"),
+    # 読み込み検査が、注視点が目より前にあることを見ない（後ろ向きのカメラを、通す）。
+    (
+        "test_data_camera_check_is_not_called", [rep(DATADEFS_PY, CAMERA_CHECK, "TableDef(ONE_TABLE, CAMERA_FIELDS)")],
+        tool("test", "-k", "datadefs and broken_shipped"), {1}, "reason=failed",
     ),
     # 判定用の柱。左と右を取り違える（柱の位置の計算に、右旋回が正の決まりが混ざる。3つの誤りが打ち消し合うと、鏡写しの絵が通る）。
     (
@@ -2105,7 +2143,7 @@ CASES = [
     # 路面の高さを、カメラだけに足し忘れる（坂の上で、カメラが、路面の下へ潜る）。
     (
         "test_camera_forgets_the_height_of_the_road",
-        [rep(CAMERA_PY, CHASE_EYE, CHASE_EYE.replace("car.y + ", "")), rep(CAMERA_PY, CHASE_TARGET, CHASE_TARGET.replace("car.y + ", ""))],
+        [rep(CAMERA_PY, VIEW_EYE, VIEW_EYE.replace("car.y + ", "")), rep(CAMERA_PY, VIEW_TARGET, VIEW_TARGET.replace("car.y + ", ""))],
         tool("test", "-k", "camera and rides_on_the_height"), {1}, "reason=failed",
     ),
     # 世界から車の姿勢を作る所が、路面の高さを写さない。巡回の口（コースの表から作る）だけが、正しい高さになる。
@@ -2243,7 +2281,9 @@ CASES = [
     ("check_data_palette_color_beyond_24_bits", [rep(PALETTES_JSON, PALETTE_WHITE, "16777216")], CHECK_DATA, {1}, "check: FAILED data=2 problems=1 failed=data"),
     ("check_data_palettes_file_deleted", [rm(PALETTES_JSON)], CHECK_DATA, {1}, "check: FAILED data=2 problems=1 failed=data"),
     # カメラの、手前の切り取り面が、1.0 を超える（足元が欠ける）。
-    ("check_data_camera_near_plane_too_far", [rep(CAMERAS_JSON, '"near_m": 0.3', '"near_m": 3.0')], CHECK_DATA, {1}, "check: FAILED data=2 problems=1 failed=data"),
+    ("check_data_camera_near_plane_too_far", [rep(CAMERAS_JSON, '"fov_deg": 58.0,\n      "near_m": 0.3', '"fov_deg": 58.0,\n      "near_m": 3.0')], CHECK_DATA, {1}, "check: FAILED data=2 problems=1 failed=data"),
+    # バンパーの注視点が、目（車の前方1.6 m）より手前（カメラが、後ろを向く）。
+    ("check_data_camera_looks_backwards", [rep(CAMERAS_JSON, BUMPER_LOOK_AHEAD, '"look_ahead_m": 1.0')], CHECK_DATA, {1}, "check: FAILED data=2 problems=1 failed=data"),
     ("check_data_cameras_file_deleted", [rm(CAMERAS_JSON)], CHECK_DATA, {1}, "check: FAILED data=2 problems=1 failed=data"),
     # 車の形の、寸法の矛盾。断面の並びが前後する。半幅が、試作の幅のままで、車輪が車体に埋まる。全高が、屋根と違う。羽根の付く車で、三角形が270を超える。
     # 車体の色が、灯火の色（決めた役割の外）。
@@ -2411,8 +2451,59 @@ CASES = [
     ("tour_scene_budget_left_out", [rep(BUDGETS_JSON, SCENE_CAR_BUDGET, "")], TOUR, {2}, "reason=no_scene_budgets"),
     ("web_scene_budget_left_out", [rep(BUDGETS_JSON, SCENE_CAR_BUDGET, "")], WEB_DRIVE, {2}, "scenarios=0 reason=no_scene_budgets"),
     # --- 縦切りの描画：tour（3Dの絵） ---
-    # 車を描かない。どの絵も、車の画素が0。
-    ("tour_scene_car_is_not_drawn", [CAR_NEVER_SHOWN], TOUR, {1}, f"shots=2/2 commands={ALL_COMMANDS} scenes={SCENE_COUNT}/{SCENE_COUNT} problems={SCENE_COUNT} failed=scene3d"),
+    # 車を描かない。後方追従の、どの絵も、車の画素が0。バンパーの絵は、もともと0なので、通る。
+    (
+        "tour_scene_car_is_not_drawn", [CAR_NEVER_SHOWN],
+        TOUR, {1}, f"shots=2/2 commands={ALL_COMMANDS} scenes={SCENE_COUNT}/{SCENE_COUNT} problems={SCENE_COUNT - BUMPER_COUNT} failed=scene3d",
+    ),
+    # 視点の取り違え（段1 区切り6）。期待は、見本の視点の欄（道具の側）で引く。バンパーの見本を：
+    # 描くのも判定も、後方追従で行う。絵の中では、つじつまが合っている（結果の申告だけで期待を引くと、通る）。
+    (
+        "tour_scene_bumper_is_drawn_and_judged_as_chase", [rep(TOUR_APP_PY, TOUR_VIEW, "    name, view = sample[0], CHASE\n")],
+        TOUR_SCENES, {1}, f"scenes={SCENE_COUNT}/{SCENE_COUNT} problems={3 * BUMPER_COUNT} failed=view,scene3d,mirror",
+    ),
+    # 描くのだけ、後方追従。申告と、判定用の絵は、バンパー。保存した絵と、判定用の3枚目が、違う。
+    (
+        "tour_scene_bumper_is_drawn_as_chase", [rep(TOUR_APP_PY, TOUR_DRAW_VIEW, TOUR_DRAW_VIEW.replace("view", "CHASE"))],
+        TOUR_SCENES, {1}, f"scenes={SCENE_COUNT}/{SCENE_COUNT} problems={BUMPER_COUNT} failed=scene_same",
+    ),
+    # 判定だけ、後方追従。
+    (
+        "tour_scene_bumper_is_judged_as_chase", [rep(TOUR_APP_PY, TOUR_JUDGE_VIEW, TOUR_JUDGE_VIEW.replace("view", "CHASE"))],
+        TOUR_SCENES, {1}, f"scenes={SCENE_COUNT}/{SCENE_COUNT} problems={4 * BUMPER_COUNT} failed=view,scene3d,mirror,scene_same",
+    ),
+    # 道具の期待だけ、後方追従。
+    (
+        "tour_scene_tool_expects_chase_everywhere", [rep(TOUR_TOOL_PY, TOUR_PLAN_VIEW, '{sample[0]: "chase" for sample in ')],
+        TOUR_SCENES, {1}, f"scenes={SCENE_COUNT}/{SCENE_COUNT} problems={3 * BUMPER_COUNT} failed=view,scene3d,mirror",
+    ),
+    # 場面が、どちらの視点にも、後方追従のカメラの値を使う。申告も、描くものも、バンパーのもの。模型の右の印が、写ってしまうことで拾う。
+    (
+        "tour_scene_bumper_camera_is_the_chase_camera", [rep(RENDER_PY, VIEW_SPEC, VIEW_SPEC.replace("name", "camera.CHASE"))],
+        TOUR_SCENES, {1}, f"scenes={SCENE_COUNT}/{SCENE_COUNT} problems={BUMPER_COUNT} failed=mirror",
+    ),
+    # アプリの視点の取り違え。描くのだけ。判定だけ。両方（ふだんの実描画も、判定も、バンパー）。run と web-smoke の期待は、いつも後方追従。
+    ("run_scene_app_draws_from_the_bumper", [APP_DRAWS_FROM_THE_BUMPER], RUN, {1}, "problems=1 failed=scene_same not_yet="),
+    ("run_scene_app_judges_from_the_bumper", [APP_JUDGES_FROM_THE_BUMPER], RUN, {1}, "problems=4 failed=view,scene3d,mirror,scene_same not_yet="),
+    ("run_scene_app_runs_in_the_bumper_view", [APP_DRAWS_FROM_THE_BUMPER, APP_JUDGES_FROM_THE_BUMPER], RUN, {1}, "problems=3 failed=view,scene3d,mirror not_yet="),
+    # 判定の側。結果の視点を見ない。バンパーで、車の画素と、右の印の画素が、0でなくても通す。
+    ("test_scene_reference_does_not_compare_the_view", [rep(SCENE_REFERENCE_PY, VIEW_CHECK, "    return True, ")], tool("test", "-k", "scene_reference and wants_come"), {1}, "reason=failed"),
+    (
+        "test_scene_reference_lets_a_car_into_the_bumper_view", [rep(SCENE_REFERENCE_PY, SCENE_BUMPER_NO_CAR, "(car >= car_low if want.car else True)")],
+        tool("test", "-k", "scene_reference and wants_come"), {1}, "reason=failed",
+    ),
+    (
+        "test_scene_reference_lets_the_right_mark_into_the_bumper_view", [rep(SCENE_REFERENCE_PY, NOT_SEEN_PROBE, "            if False:\n")],
+        tool("test", "-k", "scene_reference and wants_come"), {1}, "reason=failed",
+    ),
+    # バンパーで、車も描く。目が車体の中にあるので、面の裏が捨てられて、いまの車の形では、1画素も写らない（道具は、通る）。偽の Pyxel のテストで拾う。
+    ("test_render_bumper_view_draws_the_car", [BUMPER_DRAWS_THE_CAR], tool("test", "-k", "render and bumper"), {1}, "reason=failed"),
+    ("control_tour_passes_when_the_bumper_view_draws_the_car", [BUMPER_DRAWS_THE_CAR], TOUR_SCENES, {0}, f"scenes={SCENE_COUNT}/{SCENE_COUNT} problems=0"),
+    # バンパーの背景に、後方追従の絵を写す（1周の幅が違い、山並みが、曲がる速さと合わない）。画素の数は、ほぼ同じ。写す絵を見るテストで拾う。
+    (
+        "test_render_bumper_takes_the_backdrop_of_the_chase_view", [rep(RENDER_PY, VIEW_BACKDROP, VIEW_BACKDROP.replace("[view]", "[camera.CHASE]"))],
+        tool("test", "-k", "render and backdrop"), {1}, "reason=failed",
+    ),
     # 3Dの絵を、1枚飛ばす。3Dの絵を、保存しない。
     (
         "tour_scene_one_is_skipped", [rep(TOUR_APP_PY, TOUR_SCENE_LOOP, TOUR_SCENE_LOOP.replace("track_id]:", "track_id][1:]:"))],
@@ -2466,8 +2557,11 @@ CASES = [
     # 木の絵の、まわりの色（番号0）を抜かない（黒い四角が立つ）。
     ("test_render_tree_is_a_black_box", [rep(RENDER_PY, SPRITE_KEY, ")")], tool("test", "-k", "render and scenery_nodes"), {1}, "reason=failed"),
     # 景観物を、いつも隠す。逆に、画面の外の物も、隠さない。
-    ("test_render_scenery_is_always_hidden", [rep(RENDER_PY, SHOW_SCENERY, "            node.visible = False\n")], tool("test", "-k", "render and scenery_hides"), {1}, "reason=failed"),
-    ("test_render_no_scenery_is_hidden", [rep(RENDER_PY, SHOW_SCENERY, "            node.visible = TRACK in layers\n")], tool("test", "-k", "render and scenery_hides"), {1}, "reason=failed"),
+    ("test_render_scenery_is_always_hidden", [rep(RENDER_PY, SHOW_SCENERY, "            seen = False\n")], tool("test", "-k", "render and scenery_hides"), {1}, "reason=failed"),
+    ("test_render_no_scenery_is_hidden", [rep(RENDER_PY, SHOW_SCENERY, "            seen = TRACK in layers\n")], tool("test", "-k", "render and scenery_hides"), {1}, "reason=failed"),
+    # 車を隠す景観物を、隠さない（壁ぎわで横を向くと、車が見えなくなる）。ゲートの梁まで隠す（ゲートをくぐる間、梁が消える）。どちらも、道具は通る。
+    ("test_render_scenery_hides_the_car", [rep(RENDER_PY, SCENERY_HIDES_CAR, "            node.visible = seen\n")], tool("test", "-k", "render and vanish"), {1}, "reason=failed"),
+    ("test_render_the_beam_of_the_gate_vanishes", [rep(RENDER_PY, SPARES_THE_BEAM, "")], tool("test", "-k", "render and beam_of_the_gate"), {1}, "reason=failed"),
     # 見えている景観物の三角形を、数えに入れない（線と照らす数が、少なく出る）。
     ("test_render_scenery_is_not_counted", [rep(RENDER_PY, COUNT_SCENERY, "")], tool("test", "-k", "render and scenery_hides"), {1}, "reason=failed"),
     # 仮の表示に、処理時間の2行を出さない。はみ出しの検査は通る（文字が減るだけ）。画面の組み立てのテストで拾う。

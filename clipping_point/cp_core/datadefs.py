@@ -17,7 +17,7 @@
   項目をまたぐ検査（車の値の矛盾、コースの形の誤り）。表の定義が、関数（項目 → [(鍵の道, 問題の文)]）として持つ（TableDef.check）。
   呼ぶのは、鍵ごとの規則を全部通った項目だけ。関数が、計算の例外（0で割る、など）を出したら、その項目の問題の行に直す。
   車の検査は cp_core/vehicle.py と cp_core/car_shape.py（車の形の寸法）、コースの検査は cp_core/track.py、操作補正の検査は
-  cp_core/controls.py に置く（そちらからは、ここを読み込まない）。
+  cp_core/controls.py、カメラの検査は cp_core/camera.py に置く（そちらからは、ここを読み込まない）。
 問題の行の形：「cars.json:cars[0].name: …」「tracks/test_loop.json:name: …」。試験用データの中の問題は、頭に testpacks/<名>/ が付く。
 警告：参照される側の表で、どこからも参照されていない定義。出荷するデータは0件（テストと道具 check が見張る）。
 注：_ で始まる鍵は、どの階でも注。検査の外で、使う側へも渡さない。根拠の薄い値は、同じファイルの頭の _notes に
@@ -34,7 +34,7 @@ import json
 import math
 from dataclasses import dataclass
 
-from cp_core import car_shape, controls, options, palette, scenery, storage, track, vehicle
+from cp_core import camera, car_shape, controls, options, palette, scenery, storage, track, vehicle
 from cp_core.input_frame import MASK_32
 
 NAME_MAX = 14  # 表示名（車名、コース名）の字数の上限。変えるときは、画面と一緒に変える
@@ -333,12 +333,12 @@ ASSIST_FIELDS = {
     }),
     "reverse": Obj({"stop_speed_m_s": Num(0.01, 10.0), "brake_hold_s": Num(0.0, 10.0), "pedal_press_min": Num(0.001, 1.0)}),
 }
-# カメラの項目の鍵。意味は cp_core/camera.py の CameraSpec。いまは、後方追従（chase）だけ。手前は、1.0 を超えない
+# カメラの項目の鍵。意味は cp_core/camera.py の CameraSpec。目は、車の前方にも置く（back_m が負。バンパー）。手前は、1.0 を超えない
 # （超えると、足元が欠ける。試作の実測）。奥は、手前より、いつも大きい（範囲が、重ならない）。
 CAMERA_FIELDS = {
     ID_KEY: Ident(),
-    "back_m": Num(0.5, 50.0), "height_m": Num(0.1, 50.0), "look_ahead_m": Num(0.5, 200.0), "look_height_m": Num(0.0, 50.0),
-    "fov_deg": Num(10.0, 120.0), "near_m": Num(0.01, 1.0), "far_m": Num(10.0, 5000.0),
+    "back_m": Num(-5.0, 50.0), "height_m": Num(0.1, 50.0), "look_ahead_m": Num(0.5, 200.0), "look_height_m": Num(0.0, 50.0),
+    "pitch_share": Num(0.0, 1.0), "fov_deg": Num(10.0, 120.0), "near_m": Num(0.01, 1.0), "far_m": Num(10.0, 5000.0),
 }
 # パレットの項目の鍵。意味は cp_core/palette.py。色は、ちょうど32個（番号の役割は、palette.ROLES）。
 PALETTE_FIELDS = {
@@ -374,7 +374,7 @@ TABLES = {
     "cars": TableDef(ONE_TABLE, CAR_FIELDS, car_problems),
     "tracks": TableDef(ONE_ENTRY, TRACK_FIELDS, track_problems),
     "assists": TableDef(ONE_TABLE, ASSIST_FIELDS, controls.assist_problems),
-    "cameras": TableDef(ONE_TABLE, CAMERA_FIELDS),
+    "cameras": TableDef(ONE_TABLE, CAMERA_FIELDS, camera.camera_problems),
     "palettes": TableDef(ONE_TABLE, PALETTE_FIELDS),
 }
 

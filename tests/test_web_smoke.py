@@ -51,7 +51,7 @@ DATA_TABLES = web_smoke.data_reference.expected_tables()[0]
 WANT_PALETTE = web_smoke.scene_reference.expected_palette()[0]
 # 正しく写った、判定用の実描画の値（実物のアプリの、スタート位置の値）。
 SCENE = {
-    "sky": 24565, "track": 43207, "car": 5082, "ink_inside": 20806, "ink_outside": 0, "stale": 30,
+    "view": "chase", "sky": 24565, "track": 43207, "car": 5082, "ink_inside": 20806, "ink_outside": 0, "stale": 30,
     "probes": {
         "pillar_left": {"pixels": 229, "x10": 1138}, "pillar_right": {"pixels": 211, "x10": 2052},
         "mark_right": {"pixels": 292, "x10": 2111}, "mark_nose": {"pixels": 132, "x10": 1595},
@@ -60,7 +60,7 @@ SCENE = {
 }
 # 開始の指定。検証の口を通す筋書きが渡す値と、渡さない筋書き（storage_blocked）での、アプリの既定。
 GIVEN_START, APP_START = input_reference.tool_start().as_value(), input_reference.app_start().as_value()
-SCENE_CHECKS = ["backdrop", "scene3d", "mirror", "palette", "scene_same", "back_ink", "back_live"]
+SCENE_CHECKS = ["view", "backdrop", "scene3d", "mirror", "palette", "scene_same", "back_ink", "back_live"]
 
 
 @pytest.fixture(autouse=True)
@@ -555,7 +555,7 @@ def test_web_smoke_probe_data_checks_come_right_after_the_storage_checks():
     at = names.index("storage_main")
     assert names[at + 1:at + 5] == DATA_CHECKS == list(web_smoke.data_reference.DATA_CHECKS)
     assert all(names.count(name) == 1 for name in DATA_CHECKS)
-    assert DATA_TABLES == {"cars": 4, "tracks": 2, "assists": 1, "cameras": 1, "palettes": 1}  # 実物の定義データを、道具が自分で数えた件数
+    assert DATA_TABLES == {"cars": 4, "tracks": 2, "assists": 1, "cameras": 2, "palettes": 1}  # 実物の定義データを、道具が自分で数えた件数
 
 
 @pytest.mark.parametrize(
@@ -589,7 +589,7 @@ def test_web_smoke_probe_data_that_the_tool_could_not_count_does_not_pass():
 def test_web_smoke_probe_scene_checks_come_right_after_the_data_checks_and_before_the_lines():
     names = [name for name, _, _ in web_smoke.judge_probe(probe_page(), SHA, result(), {"tick": TICKS}, TICKS, WARMUP, BUDGETS, DATA_TABLES)]
     at, count = names.index("data_namespace"), len(SCENE_CHECKS)
-    assert count == 7 and names[at + 1:at + 1 + count] == SCENE_CHECKS == list(web_smoke.scene_reference.SCENE_CHECKS)
+    assert count == 8 and names[at + 1:at + 1 + count] == SCENE_CHECKS == list(web_smoke.scene_reference.SCENE_CHECKS)
     assert names[at + 1 + count:] == ["gate_mismatch", "gate_clock", "perf_renders", *web_smoke.TIMING_CHECKS, "data_ms"]
     assert all(names.count(name) == 1 for name in SCENE_CHECKS)
 
@@ -597,6 +597,7 @@ def test_web_smoke_probe_scene_checks_come_right_after_the_data_checks_and_befor
 @pytest.mark.parametrize(
     "res, names",
     [
+        (with_scene(view="bumper"), ["view"]),  # アプリの視点は、後方追従（道具の側が、いつも、そう決めている）
         (with_scene(sky=960), ["backdrop"]),  # 背景を写していない
         (with_scene(track=0), ["scene3d"]),  # コースを描いていない（車だけの絵）
         (with_scene(car=0), ["scene3d"]),
@@ -1441,8 +1442,8 @@ DRIVE_CYCLES = frame_rate.steady_cycles(WARMUP + 1, DRIVE_TICKS - 1)
 
 
 def drive_result(**changes) -> dict:
-    """問題の無い、走行の場面の筋書きの結果。台本から読み、慣らしの後の1,040 tickを測っている。"""
-    measured = {"updates": DRIVE_TICKS - WARMUP, "renders": (DRIVE_TICKS - WARMUP) // 2, "span_s": 17.32, "updates_per_s": 60.0, "renders_per_s": 29.97, "update_ms_p95": 0.3, "render_ms_p95": 6.0}
+    """問題の無い、走行の場面の筋書きの結果。台本から読み、慣らしの後の974 tickを測っている。"""
+    measured = {"updates": DRIVE_TICKS - WARMUP, "renders": (DRIVE_TICKS - WARMUP) // 2, "span_s": 16.22, "updates_per_s": 60.0, "renders_per_s": 29.97, "update_ms_p95": 0.3, "render_ms_p95": 6.0}
     base = result(
         ticks=DRIVE_TICKS, renders=DRIVE_TICKS // 2, sim=dict(DRIVE_SIM),
         perf={**measured, "with_warmup": {**measured, "renders": DRIVE_TICKS // 2}, "cycles": DRIVE_CYCLES},
@@ -1461,10 +1462,10 @@ def test_web_smoke_clean_drive_passes():
 
 
 def test_web_smoke_drive_is_the_head_of_the_fingerprint_scenario_on_the_course_of_the_app():
-    # アプリが走るコースの、指紋の筋書き akane_2400 の、頭の1,100 tick。
+    # アプリが走るコースの、指紋の筋書き akane_2400 の、頭の1,034 tick。
     whole = fingerprint.scenario_named(web_smoke.DRIVE_SCENARIO)
     assert web_smoke.DRIVE_SCENARIO == "akane_2400" and whole.recipe is scripted.AKANE
-    assert DRIVE_TICKS == web_smoke.DRIVE_TICKS == 1100 == DRIVE_SCRIPT.total_ticks < whole.ticks
+    assert DRIVE_TICKS == web_smoke.DRIVE_TICKS == 1034 == DRIVE_SCRIPT.total_ticks < whole.ticks
     assert DRIVE.start == whole.start and DRIVE.start.track == input_reference.APP_TRACK_ID
     # 短く作った台本は、長い台本の頭と、全tickで同じ。
     full = fingerprint.script_of(whole)[1]
@@ -1541,6 +1542,7 @@ def test_web_smoke_drive_summary_is_compared_field_by_field_with_the_desktop_and
         (drive_result(perf={**drive_result()["perf"], "update_ms_p95": 4.1}), "update_ms_p95"),
         (drive_result(perf={**drive_result()["perf"], "render_ms_p95": 12.1}), "render_ms_p95"),
         (drive_result(scene={**SCENE, "track": 0}), "scene3d"),
+        (drive_result(scene={**SCENE, "view": "bumper"}), "view"),
         (drive_result(scene={**SCENE, "sky": 960}), "backdrop"),
         (drive_result(scene={**SCENE, "probes": {**SCENE["probes"], "mark_nose": {"pixels": 132, "x10": 600}}}), "mirror"),  # 車の向きの符号が、逆
         (drive_result(scene={**SCENE, "ink_outside": 1}), "scene_same"),

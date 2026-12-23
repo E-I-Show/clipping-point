@@ -14,7 +14,7 @@ import pytest
 import input_reference
 from cp_app import tour
 from cp_app.canvas_pyxel import execute
-from cp_core import car_shape
+from cp_core import camera, car_shape
 from cp_core.car_shape import REST
 from cp_ui import fixtures
 from cp_ui.canvas import FONT_H, FONT_W, SCREEN_H, SCREEN_W, Canvas, LineCommand, RectCommand, TextCommand
@@ -250,26 +250,22 @@ class FakeScene:
         self.track = input_reference.make_sim(start=input_reference.tool_start(track_id=track_id)).track
         self.log = [] if log is None else log
         self.stats = {"chunks": 12}
-        self.judged = []  # judge() へ渡された (絵の画素, 矩形の並び, 車の姿勢)。車の見た目は、log に残す
+        self.judged = []  # judge() へ渡された (絵の画素, 矩形の並び, 車の姿勢)。視点と車の見た目は、log に残す
 
     def build(self, probes=False, clock=None) -> None:
         self.log.append(("build", probes, clock is not None))
 
-    def chase(self, car):
-        return ("pose", car)
-
-    def draw(self, target, pose, car, look, layers=None) -> None:
-        assert pose == ("pose", car)
-        self.log.append(("draw", car, look, layers))
+    def draw(self, target, view, car, look, layers=None) -> None:
+        self.log.append(("draw", view, car, look, layers))
         target.cls(GROUND_COL)
         target.rect(0, 0, SCREEN_W, 100, SKY_COL)
         target.pset(int(car.x) % SCREEN_W, 120 + int(car.z) % 100, 7)  # 見本ごとに、違う絵になるように
         self.stats = {**self.stats, "chunks_drawn": 9, "triangles_drawn": 2972}
 
-    def judge(self, shown, rects, car, look) -> dict:
-        self.log.append(("judge", car, look))
+    def judge(self, shown, rects, view, car, look) -> dict:
+        self.log.append(("judge", view, car, look))
         self.judged.append((shown, tuple(rects), car))
-        return {"sky": shown.count(SKY_COL), "track": 40000, "car": 5000, "ink_inside": 0, "ink_outside": 0, "probes": {}, "palette": [], "digest": 1}
+        return {"view": view, "sky": shown.count(SKY_COL), "track": 40000, "car": 5000, "ink_inside": 0, "ink_outside": 0, "probes": {}, "palette": [], "digest": 1}
 
 
 def run_tour(tmp_path, pyxel=None, only: str = "", scene=None):
@@ -417,10 +413,19 @@ def test_tour_run_shoots_every_scene_sample_after_the_screens(tmp_path):
     assert [entry[0] for entry in steps] == ["draw", "judge"] * 3
     for sample, draw, judge, entry in zip(tour.SCENE_SHOTS["test_loop"], steps[0::2], steps[1::2], result["scenes"], strict=True):
         car = tour.scene_pose(scene.track, sample)
-        assert draw == ("draw", car, REST, None) and judge == ("judge", car, REST)
+        assert draw == ("draw", "chase", car, REST, None) and judge == ("judge", "chase", car, REST) and entry["scene"]["view"] == "chase"
         assert (entry["x_mm"], entry["z_mm"], entry["heading_mrad"]) == (round(car.x * 1000), round(car.z * 1000), round(car.heading * 1000))
         assert (entry["chunks_drawn"], entry["triangles_drawn"]) == (9, 2972)
     assert result["scene_stats"]["chunks"] == 12
+
+
+def test_tour_run_draws_and_judges_each_sample_from_the_view_of_the_sample(tmp_path):
+    # 見本の視点の欄で、描くのと、判定の、両方を行う。
+    scene = FakeScene(track_id="akane_short")
+    _, result = run_tour(tmp_path, only=tour.SCENE_ONLY, scene=scene)
+    views = [sample[1] for sample in tour.SCENE_SHOTS["akane_short"]]
+    assert [entry[1] for entry in scene.log if entry[0] == "draw"] == [entry[1] for entry in scene.log if entry[0] == "judge"] == views
+    assert [entry["scene"]["view"] for entry in result["scenes"]] == views and set(views) == set(camera.VIEWS)
 
 
 def test_tour_run_judges_the_very_picture_it_saved(tmp_path):
@@ -441,7 +446,7 @@ def test_tour_run_can_be_limited_to_the_scenes_or_to_one_screen(tmp_path):
     # 別のコースの場面なら、そのコースの見本。
     akane = FakeScene(track_id="akane_short")
     _, result = run_tour(tmp_path, only=tour.SCENE_ONLY, scene=akane)
-    assert [entry["name"] for entry in result["scenes"]] == ["start_line", "t4_entry", "t1_wall", "t9_valley", "t4_edge"]
+    assert [entry["name"] for entry in result["scenes"]] == ["start_line", "t4_entry", "t1_wall", "t9_valley", "t4_edge", "bumper_t3"]
     scene = FakeScene()
     _, result = run_tour(tmp_path, only="placeholder", scene=scene)
     assert len(result["shots"]) == 2 and result["scenes"] == []
@@ -450,10 +455,10 @@ def test_tour_run_can_be_limited_to_the_scenes_or_to_one_screen(tmp_path):
 
 def test_tour_run_writes_no_result_file_when_a_scene_fails_midway(tmp_path):
     class FailsOnTheSecondJudge(FakeScene):
-        def judge(self, shown, rects, car, look):
+        def judge(self, shown, rects, view, car, look):
             if self.judged:
                 raise RuntimeError("planted")
-            return super().judge(shown, rects, car, look)
+            return super().judge(shown, rects, view, car, look)
 
     with pytest.raises(RuntimeError):
         run_tour(tmp_path, scene=FailsOnTheSecondJudge())
@@ -470,7 +475,7 @@ def sample_poses(track_id: str) -> tuple:
     track = input_reference.make_sim(start=input_reference.tool_start(track_id=track_id)).track
     cars = {sample[0]: tour.scene_pose(track, sample) for sample in tour.SCENE_SHOTS[track_id]}
     # 高さは、コースの表の、その場所の路面のもの（渡し忘れると、車が、路面に沈むか、浮く）。
-    for name, s, lateral, _ in tour.SCENE_SHOTS[track_id]:
+    for name, _, s, lateral, _ in tour.SCENE_SHOTS[track_id]:
         assert cars[name].y == pytest.approx(track.height_at(s, lateral), abs=1e-6), name
     poses = {name: (car.x, car.z, car.heading) for name, car in cars.items()}
     return track, poses, {name: track.query(x, z, None) for name, (x, z, _) in poses.items()}
@@ -479,7 +484,15 @@ def sample_poses(track_id: str) -> tuple:
 def test_tour_scene_samples_belong_to_the_shipped_courses_and_their_names_never_repeat():
     assert set(tour.SCENE_SHOTS) == set(input_reference.load_data().ids("tracks"))
     names = [sample[0] for samples in tour.SCENE_SHOTS.values() for sample in samples]
-    assert len(names) == len(set(names)) == 5 + 3  # アカネ・ショートと、仮の周回路。別のコースの絵を、同じ名で取り違えない
+    assert len(names) == len(set(names)) == 6 + 3  # アカネ・ショートと、仮の周回路。別のコースの絵を、同じ名で取り違えない
+
+
+def test_tour_scene_samples_name_a_known_view_and_one_or_more_are_from_the_bumper():
+    # 巡回が撮るコースに、どちらの視点の見本もある（バンパーの絵と、その期待を、毎回の検証で通す）。
+    views = [sample[1] for samples in tour.SCENE_SHOTS.values() for sample in samples]
+    assert set(views) <= set(camera.VIEWS)
+    here = [sample[1] for sample in tour.SCENE_SHOTS[input_reference.APP_TRACK_ID]]
+    assert here.count("bumper") >= 1 and here.count("chase") >= 5
 
 
 def test_tour_run_shoots_the_entry_of_t4_with_the_car_braking_and_turning_in(tmp_path):
@@ -487,7 +500,7 @@ def test_tour_run_shoots_the_entry_of_t4_with_the_car_braking_and_turning_in(tmp
     scene = FakeScene(track_id="akane_short")
     run_tour(tmp_path, only=tour.SCENE_ONLY, scene=scene)
     names = [sample[0] for sample in tour.SCENE_SHOTS["akane_short"]]
-    looks = {name: (draw[2], judge[2]) for name, draw, judge in zip(names, scene.log[1::2], scene.log[2::2], strict=True)}
+    looks = {name: (draw[3], judge[3]) for name, draw, judge in zip(names, scene.log[1::2], scene.log[2::2], strict=True)}
     braking = tour.SCENE_LOOKS["t4_entry"]
     assert looks == {name: (braking, braking) if name == "t4_entry" else (REST, REST) for name in names}
     # ランプが点き、前が沈み（前後が負）、右へ切り（舵が負）、左が沈む（左右が負）。揺れは、実物の車の上限の内。
@@ -522,6 +535,13 @@ def test_tour_scene_samples_of_akane_show_the_start_line_a_kerb_with_gravel_the_
     assert queries["t4_edge"].surface == "asphalt" and 0.0 < queries["t4_edge"].half_right + queries["t4_edge"].lateral < 1.5
     assert track.height_at(s - 5.0, 4.0) - track.height_at(s - 5.0, -4.0) < 0.05 < 0.4 < track.height_at(s + 5.0, 4.0) - track.height_at(s + 5.0, -4.0)
     assert math.degrees(cars["t4_edge"].roll) > 1.0 and math.degrees(cars["t4_edge"].pitch) < -1.0
+    # バンパー。T3の出口の、舗装の真ん中。T4の 50 の看板が、35〜45 m先の、左の、画面の内（横の画角の半分は、約38.7度）。
+    x, z, heading = poses["bumper_t3"]
+    assert queries["bumper_t3"].surface == "asphalt" and abs(queries["bumper_t3"].lateral) < 0.1
+    sign = next(row for row in input_reference.load_data().entry("tracks", "akane_short")["scenery"] if abs(row["s_m"] - (t4["from_s_m"] - 50.0)) < 0.2)
+    sx, sz, _ = track.pose_at(sign["s_m"], sign["lateral_m"])
+    beside = (math.atan2(sz - z, sx - x) - heading + math.pi) % (2.0 * math.pi) - math.pi
+    assert sign["kind"] == "sign_50" and 35.0 < math.hypot(sx - x, sz - z) < 45.0 and 5.0 < math.degrees(beside) < 25.0
     # 直線のほかは、z が0でなく、向きが、0、±π/2、π のどれからも、0.3 rad以上離れている（向きの符号の誤りと、反転の付け忘れが、絵に出る）。
     for name in set(poses) - {"start_line"}:
         assert abs(poses[name][1]) > 10.0 and all(distance_from(poses[name][2], angle) >= 0.3 for angle in (0.0, math.pi / 2, math.pi, -math.pi / 2)), name

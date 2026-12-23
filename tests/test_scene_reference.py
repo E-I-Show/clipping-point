@@ -1,8 +1,8 @@
 """3Dの絵の参照（tools/scene_reference.py）のテスト。判定用の実描画の結果（結果の scene）の確かめと、パレットを自分で読む所。
 
 Pyxelは使わない。道具 run、tour、web-smoke が、この関数を使う（アプリを別プロセスで回して、絵を壊したら落ちることは、道具 selftest-break が見る）。
-ここでは、確かめが、合っている場合に通り、合わない場合に、その名で落ちることを見る。
-  backdrop（空の画素）、scene3d（コースの画素と車の画素）、mirror（柱と印の重心）、palette（読み戻した32色）、
+ここでは、確かめが、合っている場合に通り、合わない場合に、その名で落ちることを見る。期待は、道具の側が持つ視点（後方追従か、バンパー）で引く。
+  view（描いた視点の名）、backdrop（空の画素）、scene3d（コースの画素と車の画素）、mirror（柱と印の重心）、palette（読み戻した32色）、
   scene_same（2Dの描画命令の矩形の外の、違う画素）、back_ink（矩形の内の、違う画素）、
   back_live（描き直す前と後の、裏画面の違う画素）
 """
@@ -14,6 +14,7 @@ import scene_reference
 from conftest import ROOT
 from cp_app import data_files
 from cp_core import camera, car_shape, palette
+from cp_core.camera import BUMPER, CHASE
 from cp_ui.canvas import SCREEN_W
 
 # 判定の値の見本。
@@ -25,9 +26,15 @@ PROBES = {
     "mark_right": {"pixels": 300, "x10": 2119}, "mark_nose": {"pixels": 130, "x10": 1595},
 }
 SCENE = {
-    "sky": 21000, "track": 30000, "car": 2400, "ink_inside": 3500, "ink_outside": 0, "stale": 150, "probes": PROBES, "palette": PALETTE,
+    "view": "chase", "sky": 21000, "track": 30000, "car": 2400, "ink_inside": 3500, "ink_outside": 0, "stale": 150, "probes": PROBES, "palette": PALETTE,
     "digest": 123456789,
 }
+# バンパーの、正しく写った絵。車は描かない。模型の右の印は、目の後ろ。
+BUMPER_PROBES = {
+    "pillar_left": {"pixels": 945, "x10": 660}, "pillar_right": {"pixels": 945, "x10": 2530},
+    "mark_right": {"pixels": 0, "x10": 0}, "mark_nose": {"pixels": 5109, "x10": 1632},
+}
+BUMPER_SCENE = {**SCENE, "view": "bumper", "car": 0, "probes": BUMPER_PROBES}
 
 
 def scene(**values) -> dict:
@@ -40,24 +47,71 @@ def probes(**values) -> dict:
     return scene(probes={**PROBES, **{name: {"pixels": pixels, "x10": x10} for name, (pixels, x10) in values.items()}})
 
 
-def failed(result, names=scene_reference.SCENE_CHECKS, want_palette=PALETTE) -> list:
-    return [name for name, ok, _ in scene_reference.scene_checks(result, BUDGETS, want_palette, "", names) if not ok]
+def failed(result, names=scene_reference.SCENE_CHECKS, want_palette=PALETTE, view=CHASE) -> list:
+    return [name for name, ok, _ in scene_reference.scene_checks(result, view, BUDGETS, want_palette, "", names) if not ok]
 
 
 # --- 合っている場合 ---
-def test_scene_reference_good_scene_passes_every_check():
-    checks = scene_reference.scene_checks({"scene": SCENE, "ticks": 120}, BUDGETS, PALETTE)
+@pytest.mark.parametrize("view, good", [(CHASE, SCENE), (BUMPER, BUMPER_SCENE)])
+def test_scene_reference_good_scene_passes_every_check(view, good):
+    checks = scene_reference.scene_checks({"scene": good, "ticks": 120}, view, BUDGETS, PALETTE)
     assert [name for name, _, _ in checks] == list(scene_reference.SCENE_CHECKS)
-    assert list(scene_reference.SCENE_CHECKS) == ["backdrop", "scene3d", "mirror", "palette", "scene_same", "back_ink", "back_live"]
+    assert list(scene_reference.SCENE_CHECKS) == ["view", "backdrop", "scene3d", "mirror", "palette", "scene_same", "back_ink", "back_live"]
     assert [name for name, ok, _ in checks if not ok] == []
     assert all(type(message) is str and message for _, _, message in checks)
+
+
+# --- 視点 ---
+def test_scene_reference_wants_are_kept_for_both_views_and_name_every_probe():
+    # 期待の表は、道具の側に、1か所。どの視点も、4つの柱と印の全部について、側を決めておく。
+    wants = scene_reference.VIEW_WANTS
+    assert tuple(wants) == camera.VIEWS and all(tuple(want.sides) == scene_reference.PROBES for want in wants.values())
+    assert [want.car for want in wants.values()] == [True, False]
+    assert wants[CHASE].sides == {"pillar_left": "left", "pillar_right": "right", "mark_right": "right", "mark_nose": "center"}
+    assert wants[BUMPER].sides == {"pillar_left": "left", "pillar_right": "right", "mark_right": "none", "mark_nose": "center"}
+
+
+@pytest.mark.parametrize(
+    "view, seen, names",
+    [
+        # 判定だけ、または、描くのも判定も、違う視点：結果の view が、道具の側の視点と違う。
+        (BUMPER, SCENE, ["view", "scene3d", "mirror"]),  # バンパーの見本を、後方追従で描いて、後方追従と申告した
+        (CHASE, BUMPER_SCENE, ["view", "scene3d", "mirror"]),
+        # 申告だけは正しくて、絵が後方追従（描くものは、バンパー。車は無いが、模型の右の印が、目の前に写る）。
+        (BUMPER, {**BUMPER_SCENE, "probes": PROBES}, ["mirror"]),
+        # バンパーで、車を描いた。1画素でも、問題。
+        (BUMPER, {**BUMPER_SCENE, "car": 1}, ["scene3d"]),
+        (BUMPER, {**BUMPER_SCENE, "car": 5000}, ["scene3d"]),
+        (BUMPER, {**BUMPER_SCENE, "car": None}, ["scene3d"]),  # 数えていない（0 とみなさない）
+        (BUMPER, {**BUMPER_SCENE, "car": False}, ["scene3d"]),
+        (BUMPER, {**BUMPER_SCENE, "track": 7999}, ["scene3d"]),
+        # 右の印が、1画素でも写れば、問題。
+        (BUMPER, {**BUMPER_SCENE, "probes": {**BUMPER_PROBES, "mark_right": {"pixels": 1, "x10": 2100}}}, ["mirror"]),
+        (BUMPER, {**BUMPER_SCENE, "probes": {**BUMPER_PROBES, "mark_right": {"pixels": None, "x10": 0}}}, ["mirror"]),
+        (BUMPER, {**BUMPER_SCENE, "probes": {name: value for name, value in BUMPER_PROBES.items() if name != "mark_right"}}, ["mirror"]),
+        (BUMPER, {**BUMPER_SCENE, "probes": {**BUMPER_PROBES, "pillar_left": {"pixels": 945, "x10": 2530}}}, ["mirror"]),  # 鏡写し
+        # 結果に、視点が無い（古い形）か、知らない名。
+        (CHASE, {key: value for key, value in SCENE.items() if key != "view"}, ["view"]),
+        (CHASE, {**SCENE, "view": "helicopter"}, ["view"]),
+        (CHASE, {**SCENE, "view": None}, ["view"]),
+        # 道具の側の視点が、知らない名。結果と同じ名でも、合格にしない（期待が無い）。
+        ("helicopter", {**SCENE, "view": "helicopter"}, ["view", "scene3d", "mirror"]),
+        (None, {**SCENE, "view": None}, ["view", "scene3d", "mirror"]),
+    ],
+)
+def test_scene_reference_the_wants_come_from_the_view_the_tool_holds(view, seen, names):
+    assert failed({"scene": seen}, view=view) == names
+
+
+def test_scene_reference_the_view_has_no_default():
+    with pytest.raises(TypeError):
+        scene_reference.scene_checks({"scene": SCENE}, budgets=BUDGETS, want_palette=PALETTE)
 
 
 def test_scene_reference_names_of_the_probes_come_from_the_shipped_code():
     # 柱と印の名は、出荷するコードの、部品の名。アプリが、結果の鍵に使う名と、道具が見る名が、同じ。
     assert scene_reference.PROBES == ("pillar_left", "pillar_right", "mark_right", "mark_nose")
     assert [part.name for part in camera.pillar_parts(camera.CarPose(0.0, 0.0, 0.0, 0.0, 0.0, 0.0))] + [part.name for part in car_shape.mark_parts()] == list(scene_reference.PROBES)
-    assert scene_reference.PROBE_SIDES == {"pillar_left": "left", "pillar_right": "right", "mark_right": "right", "mark_nose": "center"}
     assert scene_reference.CENTER_X10 == (SCREEN_W - 1) * 5 == 1595 and scene_reference.MAX_X10 == 3190
 
 
@@ -66,13 +120,13 @@ def test_scene_reference_a_subset_of_the_checks_can_be_asked_for():
     # scene_same は、渡した絵と、判定用の3枚目が同じことを見るので、巡回でも回す。
     assert scene_reference.NOT_FOR_SHOTS == ("back_ink", "back_live")
     names = tuple(name for name in scene_reference.SCENE_CHECKS if name not in scene_reference.NOT_FOR_SHOTS)
-    assert names == ("backdrop", "scene3d", "mirror", "palette", "scene_same")
+    assert names == ("view", "backdrop", "scene3d", "mirror", "palette", "scene_same")
     shot = {"scene": {**{key: value for key, value in SCENE.items() if key != "stale"}, "ink_inside": 0}}  # 巡回の結果には、stale が無い
-    assert [name for name, _, _ in scene_reference.scene_checks(shot, BUDGETS, PALETTE, "", names)] == list(names)
+    assert [name for name, _, _ in scene_reference.scene_checks(shot, CHASE, BUDGETS, PALETTE, "", names)] == list(names)
     assert failed(shot, names) == [] and failed(shot) == ["back_ink", "back_live"]
     assert failed(scene(ink_outside=999), names) == ["scene_same"]
     with pytest.raises(ValueError):
-        scene_reference.scene_checks(shot, BUDGETS, PALETTE, "", ("backdrop", "mirorr"))
+        scene_reference.scene_checks(shot, CHASE, BUDGETS, PALETTE, "", ("backdrop", "mirorr"))
 
 
 # --- 合わない場合。確かめごとに、その名で落ちる ---
@@ -179,24 +233,27 @@ def test_scene_reference_probes_just_beyond_the_margin_pass():
     assert failed(probes(pillar_left=(1, 0), pillar_right=(1, 3190))) == []  # 画面の端
     # 余裕を変えると、線が動く。
     wide = {**BUDGETS, "scene_mirror_margin_px": 60}
-    assert [name for name, ok, _ in scene_reference.scene_checks({"scene": SCENE}, wide, PALETTE) if not ok] == ["mirror"]
+    assert [name for name, ok, _ in scene_reference.scene_checks({"scene": SCENE}, CHASE, wide, PALETTE) if not ok] == ["mirror"]
     none = {**BUDGETS, "scene_mirror_margin_px": 0}
-    assert [name for name, ok, _ in scene_reference.scene_checks(probes(pillar_left=(1, 1594), mark_nose=(1, 1595)), none, PALETTE) if not ok] == []
+    assert [name for name, ok, _ in scene_reference.scene_checks(probes(pillar_left=(1, 1594), mark_nose=(1, 1595)), CHASE, none, PALETTE) if not ok] == []
 
 
 def test_scene_reference_messages_say_what_was_seen():
     seen = scene(sky=12, track=34, car=56, ink_outside=78, ink_inside=0, stale=65432)
-    by_name = {name: message for name, _, message in scene_reference.scene_checks(seen, BUDGETS, PALETTE)}
+    by_name = {name: message for name, _, message in scene_reference.scene_checks(seen, CHASE, BUDGETS, PALETTE)}
+    assert "'chase'" in by_name["view"] and "'chase'" in dict((name, text) for name, _, text in scene_reference.scene_checks(seen, BUMPER, BUDGETS, PALETTE))["view"]
     assert "12" in by_name["backdrop"] and "5000" in by_name["backdrop"]
     assert "34" in by_name["scene3d"] and "56" in by_name["scene3d"] and "8000" in by_name["scene3d"] and "300" in by_name["scene3d"]
     assert "78" in by_name["scene_same"] and "0" in by_name["back_ink"]
     assert "65432" in by_name["back_live"] and "2000" in by_name["back_live"]
-    problems = scene_reference.probe_problems(probes(pillar_left=(180, 2052), mark_nose=(0, 0))["scene"], 15)
+    problems = scene_reference.probe_problems(probes(pillar_left=(180, 2052), mark_nose=(0, 0))["scene"], CHASE, 15)
     assert len(problems) == 2 and "pillar_left" in problems[0] and "+45.7" in problems[0] and "中央より左" in problems[0]
     assert "mark_nose" in problems[1] and "写っていない" in problems[1]
-    assert scene_reference.probe_problems(SCENE, 15) == []
+    assert scene_reference.probe_problems(SCENE, CHASE, 15) == [] == scene_reference.probe_problems(BUMPER_SCENE, BUMPER, 15)
+    (problem,) = scene_reference.probe_problems({"probes": {**BUMPER_PROBES, "mark_right": {"pixels": 7, "x10": 2100}}}, BUMPER, 15)
+    assert "mark_right" in problem and "写っている" in problem and "7" in problem
     wrong = PALETTE[:7] + [0] + PALETTE[8:]
-    message = dict((name, text) for name, _, text in scene_reference.scene_checks(scene(palette=wrong), BUDGETS, PALETTE))["palette"]
+    message = dict((name, text) for name, _, text in scene_reference.scene_checks(scene(palette=wrong), CHASE, BUDGETS, PALETTE))["palette"]
     assert "[7]" in message  # 違う番号
 
 
@@ -208,7 +265,7 @@ def test_scene_reference_result_without_the_scene_fails_every_check(result):
 
 def test_scene_reference_palette_that_could_not_be_read_never_passes():
     # 道具が、定義データのパレットを読めなかったら、アプリの申告が、どんな値でも、合格にしない。
-    checks = scene_reference.scene_checks({"scene": SCENE}, BUDGETS, None, "（読めなかった：no such file）")
+    checks = scene_reference.scene_checks({"scene": SCENE}, CHASE, BUDGETS, None, "（読めなかった：no such file）")
     assert [name for name, ok, _ in checks if not ok] == ["palette"]
     assert "読めなかった" in dict((name, message) for name, _, message in checks)["palette"]
     assert failed(scene(palette=None), want_palette=None) == ["palette"]
@@ -224,7 +281,7 @@ def test_scene_reference_budgets_it_needs_are_named_and_checked():
     assert scene_reference.missing_budgets({**BUDGETS, "scene_car_min_px": 2.5}) == ["scene_car_min_px"]
     assert scene_reference.missing_budgets({**BUDGETS, "scene_sky_min_px": True, "scene_mirror_margin_px": -1}) == ["scene_sky_min_px", "scene_mirror_margin_px"]
     with pytest.raises(KeyError):  # 値が無いまま、判定しない（黙って、0 を下限にしない）
-        scene_reference.scene_checks({"scene": SCENE}, {}, PALETTE)
+        scene_reference.scene_checks({"scene": SCENE}, CHASE, {}, PALETTE)
 
 
 @pytest.mark.parametrize("most, ok", [(1, True), (9000, True), (9001, False), (0, False), (None, False), (True, False), (5000.0, False)])
@@ -283,8 +340,8 @@ def test_scene_reference_missing_palette_file_or_id_gives_no_colours_and_a_reaso
 
 # --- 最後の1行に出す値 ---
 def test_scene_reference_words_for_the_last_line():
-    assert scene_reference.scene_words({"scene": SCENE}) == "sky=21000 track=30000 car=2400 ink=3500/0 stale=150 digest=123456789"
-    assert scene_reference.scene_words({}) == "sky=None track=None car=None ink=None/None stale=None digest=None"
+    assert scene_reference.scene_words({"scene": SCENE}) == "view=chase sky=21000 track=30000 car=2400 ink=3500/0 stale=150 digest=123456789"
+    assert scene_reference.scene_words({}) == "view=None sky=None track=None car=None ink=None/None stale=None digest=None"
 
 
 def test_scene_reference_words_for_the_probes():

@@ -30,11 +30,11 @@ FLOOR = TESTS / "count_floor.txt"
 REPORTS = OUT / "test"  # 組ごとの報告（junit_1.xml、junit_2.xml、…）の置き場
 FORBIDDEN_MARK = "FORBIDDEN MODULES LOADED"  # tests/conftest.py が出す行の目印
 MAX_JOBS = 4  # 同時に回す組の数の、既定の上限
-# 時間のかかるテストのファイル。かかる順（段1 区切り3の実測。ここだけで、全体の約9割）。組へ、この順に配る。順が古くなっても、合否は変わらず、
-# 組の時間が偏るだけ。名を変えたら、ここも直す（tests/test_test_tool.py が見る）。
+# 時間のかかるテストのファイル。ほぼ、かかる順（段1 区切り3の実測。ここだけで、全体の約9割。区切り6で、test_render.py を、3組の時間がそろう所へ足した）。
+# 組へ、この順に配る。順が古くなっても、合否は変わらず、組の時間が偏るだけ。名を変えたら、ここも直す（tests/test_test_tool.py が見る）。
 HEAVY = (
     "test_datadefs.py", "test_vehicle_handling.py", "test_control_scenes.py", "test_fingerprint.py", "test_web_smoke.py", "test_vehicle.py", "test_track.py",
-    "test_sim.py", "test_verify.py",
+    "test_render.py", "test_sim.py", "test_verify.py",
 )
 
 

@@ -36,9 +36,10 @@ def course():
 
 @functools.cache
 def placed() -> tuple:
-    """実物の景観物の、(コースの項目の行, 置いたもの) の並び。"""
+    """実物の景観物の、(コースの項目の行, 置いたもの) の並び。ゲートの1行には、3つの物（左の柱、右の柱、梁）が当たる。"""
     rows = akane_entry()["scenery"]
-    return tuple(zip(rows, scenery.place(rows, course(), course().mesh_ground_y()), strict=True))
+    owners = [row for row in rows for _ in range(3 if row["kind"] == scenery.GATE else 1)]
+    return tuple(zip(owners, scenery.place(rows, course(), course().mesh_ground_y()), strict=True))
 
 
 def of_kind(*kinds) -> list:
@@ -59,7 +60,7 @@ def wall_top(row: dict) -> float:
 def approach_pose(row: dict, before_m: float, lateral: float = 0.0) -> camera.CameraPose:
     """看板の before_m 手前を、コースの向きに走る車の、後方追従のカメラ。"""
     spec = camera.spec_from_entry(loaded().entry("cameras", camera.CHASE))
-    return camera.chase_pose(spec, camera.car_pose_at(course(), *course().pose_at(row["s_m"] - before_m, lateral)))
+    return camera.view_pose(spec, camera.car_pose_at(course(), *course().pose_at(row["s_m"] - before_m, lateral)))
 
 
 def crosses(eye, target, corners) -> bool:
@@ -95,7 +96,7 @@ def test_scenery_of_akane_marks_the_braking_points_the_start_and_the_straights()
         assert course().query(*middle[:2]).curvature * row["lateral_m"] < 0.0, name
     assert found == want
     # ゲートは、スタートラインの上。
-    (gate, _), = of_kind(scenery.GATE)
+    gate, = (row for row in rows if row["kind"] == scenery.GATE)
     assert (gate["s_m"], gate["lateral_m"]) == (course().line_s, 0.0)
     # 木は、どれも左の壁の外。隣どうしで、壁からの距離と、高さを変える（同じ間隔で並んだ柵に見えない）。
     trees = sorted((row for row, _ in of_kind(scenery.TREE)), key=lambda row: row["s_m"])
@@ -118,7 +119,8 @@ def test_scenery_shapes_stay_outside_the_walls_of_every_road():
 def test_scenery_circles_hold_every_vertex_and_the_tree_board():
     for row, item in placed():
         cx, cz = item.center
-        assert (cx, cz) == pytest.approx(course().pose_at(row["s_m"], row["lateral_m"])[:2])
+        if row["kind"] != scenery.GATE:  # ゲートの物の中心は、下の、ゲートのテスト
+            assert (cx, cz) == pytest.approx(course().pose_at(row["s_m"], row["lateral_m"])[:2])
         assert all(math.hypot(x - cx, z - cz) <= item.radius + 1e-9 for part in item.parts for x, _, z in part.vertices)
         if item.sprite is not None:
             assert item.radius >= 0.5 * item.sprite.width
@@ -233,11 +235,20 @@ def test_scenery_sign_dots_are_wider_than_a_pixel_fifty_metres_away():
 
 # --- ゲート ---
 def test_scenery_gate_spans_the_road_on_two_pillars_outside_the_walls():
-    (row, item), = of_kind(scenery.GATE)
-    assert [part.name for part in item.parts] == [scenery.PILLAR, scenery.PILLAR, scenery.BEAM]
-    left, right, beam = item.parts
+    # 1行から、3つの物。物ごとに、見え隠れが決まる（車を隠す柱だけを、描かないため）。道の上をまたぐのは、梁だけ。
+    row, *_ = (row for row, _ in of_kind(scenery.GATE))
+    items = [item for _, item in of_kind(scenery.GATE)]
+    parts = [part for item in items for part in item.parts]
+    assert [part.name for part in parts] == [scenery.PILLAR, scenery.PILLAR, scenery.BEAM] and [len(item.parts) for item in items] == [1, 1, 1]
+    assert [item.over_road for item in items] == [False, False, True] and not [item for _, item in placed() if item.over_road and item.kind != scenery.GATE]
+    left, right, beam = parts
     road = course().height_at(row["s_m"])
-    laterals = [[course().query(x, z).lateral for x, _, z in part.vertices] for part in item.parts]
+    laterals = [[course().query(x, z).lateral for x, _, z in part.vertices] for part in parts]
+    # 柱の円は、柱の真ん中を中心に、柱の太さ（0.6 m角）だけ（1つの大きい円だと、道の上の車が、いつも、円の中に入る）。梁の円の中心は、中心線の上。
+    for item, part in zip(items[:2], parts[:2], strict=True):
+        assert item.center == pytest.approx([sum(vertex[axis] for vertex in part.vertices) / 8.0 for axis in (0, 2)], abs=1e-6)
+        assert item.radius == pytest.approx(0.3 * math.sqrt(2.0))
+    assert items[2].center == pytest.approx(course().pose_at(row["s_m"])[:2]) and items[2].radius > 8.0
     # 柱の中心は、左右の壁の 0.5 m 外。足元は、法面か地面。梁の下は、路面から、size_m の高さ。
     for pillar, across, side in ((left, laterals[0], "L"), (right, laterals[1], "R")):
         wall = course().side_at(row["s_m"], side)[2]
@@ -246,7 +257,7 @@ def test_scenery_gate_spans_the_road_on_two_pillars_outside_the_walls():
     assert min(y for _, y, _ in beam.vertices) == pytest.approx(road + row["size_m"]) and row["size_m"] > 4.0  # 後方追従のカメラ（路面から 2.1 m）より、ずっと上
     assert max(laterals[2]) == pytest.approx(max(laterals[0]), abs=1e-3) and min(laterals[2]) == pytest.approx(min(laterals[1]), abs=1e-3)
     # どの面も、箱の外を向く。
-    for part in item.parts:
+    for part in parts:
         middle = [sum(vertex[axis] for vertex in part.vertices) / 8.0 for axis in range(3)]
         for triangle in part.triangles:
             face = [sum(part.vertices[index][axis] for index in triangle) / 3.0 - middle[axis] for axis in range(3)]

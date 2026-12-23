@@ -23,7 +23,7 @@
            定義データ：結果の data の、表ごとの件数が、道具が定義データのファイルを自分で読んで数えた件数と同じ、警告が0件、
            試験用データを重ねていない（null）、設定を読んだ保存の口の名前空間が main。数え方と確かめは tools/data_reference.py。
            読み込みと検査にかかった時間（結果の scene_stats の data_ms。確かめの名も data_ms）が、budgets の web_data_ms_max 以内。
-           3Dの絵：結果の scene（アプリが、結果を出す直前に、判定用の実描画で数えた値）の確かめ7つ（backdrop、scene3d、mirror、palette、
+           3Dの絵：結果の scene（アプリが、結果を出す直前に、判定用の実描画で数えた値）の確かめ8つ（view、backdrop、scene3d、mirror、palette、
            scene_same、back_ink、back_live。判定の関数は tools/scene_reference.py。道具 run と同じ）。何も押さないので、車は、スタート位置のまま。
   script   window.CP_PROBE に、回すtick数、道具の台本（tools/input_script_smoke.json）、入力の跡の件数の上限を置いて開く。
            見るもの：ブラウザ版であること、回したtick、入力の出どころが台本で、入力アダプタも直読みも呼んでいない、
@@ -39,11 +39,11 @@
   storage_blocked  差し込むスクリプト（tools/web/block_storage.js）で、localStorage に触れると例外になるようにして開く。
            見るもの：ブラウザ版であること、回したtick、入力の出どころ、保存先の名が memory（試し書きが通らず、切り替えた）、
            知らせの1行が、メモリへ切り替えた文と同じ（空でない）、メモリの上での保存の往復が通っている。
-  drive    走行の場面（アプリが走るコース）。window.CP_PROBE に、運転役の台本（指紋の筋書き akane_2400 の、頭の1,100 tick。シロガネ、
+  drive    走行の場面（アプリが走るコース）。window.CP_PROBE に、運転役の台本（指紋の筋書き akane_2400 の、頭の1,034 tick。シロガネ、
            アカネ・ショート。tools/scripted.py が、その場で作る）と、慣らしを置いて開く。入力の跡は、取らない。見るもの：ブラウザ版であること、
            回したtick、入力の出どころが台本、世界の要約がデスクトップ版（同じ台本を渡して回した）と合い、参照とも合う（項目ごとの比べ方）、
            走行の下限（切った長さ用。DRIVE_FLOORS）、アプリの間引きの判断、更新と実描画の毎秒の回数、更新1回と実描画1回の時間（95%点）、
-           3Dの絵の確かめ7つ（車が、T2の途中まで走った所。向きは約−1.05 rad、z は約−163 m。向きの符号の誤りと、反転の付け忘れを拾う）。
+           3Dの絵の確かめ8つ（車が、T2の入口まで走った所。向きは約−1.36 rad、z は約−144 m。向きの符号の誤りと、反転の付け忘れを拾う）。
            画面の絵は out/web_smoke/drive.png（目で見る）。
 script、gamepad、storage_blocked は、処理時間と回数の線を見ない（見るのは probe と drive）。慣らしは0。
 開始の指定（車、コース、走らせ方）：probe、script、gamepad、drive は、window.CP_PROBE の start で渡し、世界が実際に使った値（結果の start）が、
@@ -112,7 +112,7 @@ for extra_path in (str(TOOLS / "web"), str(APP)):
 
 import fetch_runtime  # noqa: E402
 from cp_app import input_trace, input_web, storage_select, storage_web, web_bridge  # noqa: E402
-from cp_core import profile, storage  # noqa: E402
+from cp_core import camera, profile, storage  # noqa: E402
 from cp_core.input_frame import BUTTONS, QUANTIZED_FIELDS, button_bits  # noqa: E402
 
 WORK = OUT / "web_smoke"
@@ -125,11 +125,11 @@ SCENARIOS = ("shipped", "probe", "script", "gamepad", "storage_blocked", "drive"
 # 35秒かかる）。切った長さ用の、走行の下限を、別に持つ。走る距離が違うので、指紋の筋書きの下限は、そのままでは掛からない。
 DRIVE_SCENARIO = "akane_2400"
 # 終わりのtickは、絵の変わり方の小さい所を選ぶ。ブラウザ版は、結果を書く時の裏画面が、1〜3 tick前の絵のことがあり、変わり方が大きい所で終えると、
-# 正しく描いていても、確かめ back_live（上限は tools/budgets.json の scene_stale_max_px）が落ちうる。1,200 tickでは、3 tick前の絵との違いが、計算で
-# 2,278画素（上限を超える）。1,100 tickなら、4 tick前でも1,751画素。
-DRIVE_TICKS = 1100
-# 仮の値：およそ9割（いまの値：373.0 m、毎秒29.9 m。T2の途中）。指紋の筋書きの下限と、同じ時に置き直す。
-DRIVE_FLOORS = (("odometer_mm", ">=", 335_000), ("top_speed_mm_s", ">=", 26_900), *fingerprint.NO_ACCIDENT)
+# 正しく描いていても、確かめ back_live（上限は tools/budgets.json の scene_stale_max_px）が落ちうる。段1 区切り6で、1,100 tickから替えた：車の形、影、
+# 揺れを足した後は、1,100 tickでは、3 tick前の絵との違いが2,917画素（計算も実測も。上限を超える）。1,034 tickなら、1〜4 tick前で612、1,074、1,477、1,963画素。
+DRIVE_TICKS = 1034
+# 仮の値：およそ9割（いまの値：351.8 m、毎秒29.9 m。T2の入口）。指紋の筋書きの下限と、同じ時に置き直す。
+DRIVE_FLOORS = (("odometer_mm", ">=", 316_000), ("top_speed_mm_s", ">=", 26_900), *fingerprint.NO_ACCIDENT)
 DRIVE_SCRIPT_FILE = "drive_script.json"  # その筋書きの台本を、デスクトップ版へ渡すために書く、置き場（WORK）の中のファイルの名
 # 保存の往復が残す値の、localStorage での鍵（clippingpoint/selfcheck.settings）と、ふつうの保存の鍵の頭（clippingpoint/main.）。
 SELFCHECK_STORAGE_KEY = f"{storage_web.PREFIX}{profile.SELFCHECK_NAMESPACE}{storage.NAMESPACE_SEPARATOR}{profile.SETTINGS_KEY}"
@@ -305,11 +305,11 @@ def summary_fields_without_rule(*summaries) -> list:
 
 
 def scene_checks(result: dict, budgets: dict, want_palette, palette_why: str = "") -> list:
-    """3Dの絵の確かめ7つ（結果の scene。判定の関数は tools/scene_reference.py）。probe と drive が、同じ関数で見る。
+    """3Dの絵の確かめ8つ（結果の scene。判定の関数は tools/scene_reference.py）。probe と drive が、同じ関数で見る。視点の期待は、いつも後方追従。
 
     want_palette は、道具が定義データのファイルを自分で読んだ32色（読めなかったら None。palette_why は、その理由）。
     """
-    return scene_reference.scene_checks(result, budgets, want_palette, f"（読めなかった：{palette_why}）" if palette_why else "")
+    return scene_reference.scene_checks(result, camera.CHASE, budgets, want_palette, f"（読めなかった：{palette_why}）" if palette_why else "")
 
 
 def timing_checks(result: dict, budgets: dict) -> list:

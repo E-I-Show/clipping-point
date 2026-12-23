@@ -4,16 +4,18 @@
 Pyxelの3Dへ渡すときの、z の反転は、cp_app/render.py の1つの関数が行う（ここでは、反転しない）。
   車の姿勢（CarPose）     位置、車の下の路面の高さ、向き、路面の傾き。描く口、カメラ、判定用の柱へは、この1つを渡す。作る口は2つで、
                           世界から写す car_pose_of と、コースの表と位置から引く car_pose_at（世界の無い、巡回とテスト）
-  後方追従（chase_pose）  車の後方 back m、高さ height m から、車の前方 look_ahead m、高さ look_height m を見る（高さは、車の下の路面から）。
-                          車の位置と向きに、そのまま付いていく（遅れや、ならしは、入れない。路面の傾きも、使わない）
+  カメラの位置（view_pose）  どの視点も、この1つの口で作る。車の後方 back m（負なら前方）、高さ height m から、車の前方 look_ahead m、
+                          高さ look_height m を見る（高さは、車の下の路面から）。車の位置と向きに、そのまま付いていく（遅れや、ならしは、入れない）。
+                          路面の前後の傾きは、割合 pitch_share だけ足す（後方追従は0、バンパーは1）。左右の傾きと、車体の揺れは、足さない
   見えるかの判定（chunk_visible）  塊の中心までの距離が、奥＋半径より近く、前方への射影が、−半径より大きく、画面の左右の外に出ていない
                           （平面で見る。画面の縦横比は、引数で受ける）
   近い版で描くかの判定（chunk_near）  目から塊の円の端までの距離で決める
+  車を隠すかの判定（blocks_car）  景観物の円が、目と車の間に来ているか（平面で見る）。後方追従で、壁ぎわで横を向いたとき、車を隠す物を描かないため
   背景（backdrop_*、horizon_row）  空と山並みの横長の絵を、カメラの向きで、横にずらして写すための量。画角は、縦の画角
                           （Pyxelの3Dの fov。試作の記録）。焦点距離（画素）は、(画面の高さ÷2)÷tan(画角÷2)
   判定用の柱（pillar_positions、pillar_parts）  検証の口があるときにだけ使う、左右の向きの目印。車の左前と右前に置く
-カメラの値（CameraSpec）は、定義データの表 cameras の項目から作る（spec_from_entry）。いまは、後方追従（CHASE）だけ。
-バンパーの視点、TVカメラ、ヘリは、後の段（段1の「走行画面」、段2）。
+カメラの値（CameraSpec）は、定義データの表 cameras の項目から作る（spec_from_entry）。項目の id は、視点の名（VIEWS）。
+走行の視点は、後方追従（CHASE）と、バンパー（BUMPER）。TVカメラとヘリは、段2で足す。
 """
 from dataclasses import dataclass
 from math import atan, atan2, cos, floor, hypot, pi, radians, sin, tan
@@ -21,7 +23,9 @@ from math import atan, atan2, cos, floor, hypot, pi, radians, sin, tan
 from cp_core import mesh
 
 TWO_PI = 2.0 * pi
-CHASE = "chase"  # 表 cameras の、後方追従の項目の id
+# 視点の名。表 cameras の項目の id で、保存する設定 view の値（cp_core/profile.py の VIEWS）と同じ。
+CHASE, BUMPER = "chase", "bumper"  # 後方追従と、バンパー
+VIEWS = (CHASE, BUMPER)
 # 画面の左右の外の塊を隠す判定（chunk_visible）の決め。調整する値ではなく、隠しすぎないための、式の側の余裕。
 # 見下ろすカメラでは、目より下にある点の写る幅が、平面で測った画角より、少し広い。広がりは、目より下へ d（m）の点で、d × sin(見下ろす角) × tan θ × cos θ まで。
 # 後方追従（見下ろす角5.6度。目より下は、いちばん深い地面でも約8 m）で約0.5 m。見下ろす角が20度でも、目より下が6 mまでなら、約1.2 m。
@@ -43,10 +47,11 @@ class CameraSpec:
     """カメラの値。定義データの表 cameras の項目から作る（spec_from_entry）。書き換えられない。"""
 
     camera_id: str  # カメラの id
-    back: float  # 目の位置。車の後方へ（m）
+    back: float  # 目の位置。車の中心から、後方へ（m。負なら、前方）
     height: float  # 目の高さ（m）
     look_ahead: float  # 注視点。車の前方へ（m）
     look_height: float  # 注視点の高さ（m）
+    pitch_share: float  # 路面の前後の傾きを、目と注視点の高さに足す割合（0〜1。0なら、いつも水平に付いていく。1なら、路面と一緒に傾く）
     fov_deg: float  # 画角（度。縦）
     near: float  # 手前の切り取り面（m）
     far: float  # 奥の切り取り面（m）
@@ -60,10 +65,22 @@ def spec_from_entry(entry: dict) -> CameraSpec:
         height=float(entry["height_m"]),
         look_ahead=float(entry["look_ahead_m"]),
         look_height=float(entry["look_height_m"]),
+        pitch_share=float(entry["pitch_share"]),
         fov_deg=float(entry["fov_deg"]),
         near=float(entry["near_m"]),
         far=float(entry["far_m"]),
     )
+
+
+def camera_problems(entry: dict) -> list:
+    """カメラの項目をまたぐ検査。返すのは [(鍵の道, 問題の文)]。呼ぶのは、読み込み検査（cp_core/datadefs.py）。
+
+    注視点が、目より前にあること。目は、車の前方にも置ける（back_m が負）ので、鍵ごとの範囲だけでは、後ろ向きのカメラを通す。
+    """
+    eye = -entry["back_m"]  # 目の、車の中心から前方への距離
+    if entry["look_ahead_m"] > eye:
+        return []
+    return [(("look_ahead_m",), f"{entry['look_ahead_m']} is not ahead of the eye, which is {eye} m ahead of the car (back_m)")]
 
 
 @dataclass(frozen=True, slots=True)
@@ -119,16 +136,18 @@ def car_pose_at(course, x: float, z: float, heading: float) -> CarPose:
     return CarPose(x, query.height, z, heading, atan(slope_long), atan(slope_lat))
 
 
-def chase_pose(spec: CameraSpec, car: CarPose) -> CameraPose:
-    """後方追従。車の姿勢から、カメラの位置と向きを作る。
+def view_pose(spec: CameraSpec, car: CarPose) -> CameraPose:
+    """車に付いていくカメラの位置と向き。後方追従も、バンパーも、カメラの値 spec だけの違いで、ここで作る。
 
-    目は、車の後方 back m、注視点は、車の前方 look_ahead m。高さは、どちらも、車の下の路面の高さ car.y に、カメラの値を足す。
-    路面の傾きは、使わない（カメラは、いつも水平に付いていく）。
+    目は、車の後方 back m（負なら前方）、注視点は、車の前方 look_ahead m。高さは、どちらも、車の下の路面の高さ car.y に、カメラの値を足す。
+    さらに、路面の前後の傾き（前へ1 m進むごとの、高さの増し）の pitch_share 倍を、車の中心からの距離の分だけ足す（前が高ければ、前方の点が上がる）。
+    左右の傾きと、車体の揺れは、使わない。
     """
     fx, fz = cos(car.heading), sin(car.heading)
+    climb = spec.pitch_share * tan(car.pitch)
     return CameraPose(
-        eye=(car.x - fx * spec.back, car.y + spec.height, car.z - fz * spec.back),
-        target=(car.x + fx * spec.look_ahead, car.y + spec.look_height, car.z + fz * spec.look_ahead),
+        eye=(car.x - fx * spec.back, car.y + spec.height - climb * spec.back, car.z - fz * spec.back),
+        target=(car.x + fx * spec.look_ahead, car.y + spec.look_height + climb * spec.look_ahead, car.z + fz * spec.look_ahead),
         fov_deg=spec.fov_deg,
         near=spec.near,
         far=spec.far,
@@ -167,6 +186,19 @@ def chunk_near(pose: CameraPose, center_x: float, center_z: float, radius: float
     カメラの位置だけで決める（前に、どちらで描いたかを、覚えない。判定用の描き直しと、ふだんの実描画が、同じ版になる）。
     """
     return hypot(center_x - pose.eye[0], center_z - pose.eye[2]) - radius < near_m
+
+
+def blocks_car(pose: CameraPose, car: CarPose, center_x: float, center_z: float, radius: float, half_width: float) -> bool:
+    """景観物の円（中心 (center_x, center_z)、半径 radius。ロジックの座標の平面）が、目と車の間に来て、車を隠すか。half_width は、車の半幅（m）。
+
+    目から車の中心までの線分と、円の中心との、平面での距離が、radius ＋ half_width より小さければ、隠す。半幅を足さないと、車の片側だけを隠す柱が残る。
+    カメラと車の位置だけで決める（前の呼び出しを、覚えない）。高さは見ない（道の上をまたぐ物には、使わない）。
+    """
+    dx, dz = car.x - pose.eye[0], car.z - pose.eye[2]
+    px, pz = center_x - pose.eye[0], center_z - pose.eye[2]
+    long2 = dx * dx + dz * dz
+    share = min(1.0, max(0.0, (px * dx + pz * dz) / long2)) if long2 > 0.0 else 0.0  # 線分の上の、円の中心にいちばん近い点（目が0、車が1）
+    return hypot(px - share * dx, pz - share * dz) < radius + half_width
 
 
 # --- 背景（空と山並みの横長の絵）を写すための量 ---

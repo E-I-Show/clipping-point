@@ -45,6 +45,7 @@ tool_options()）。参照の世界も、同じ車、コース、走らせ方で
 fingerprint=skipped と出す。運転役の台本と、壁の手順の台本（tools/scripted.py）は、道具が作って out/run/script.json に書き、アプリへ渡す。
 最後の1行の scenario= は、名指しした筋書き（無ければ none）。start= は、開始の指定を渡したか（given）、渡さなかったか（app_default）と、期待した車とコース。
 3Dの絵の判定（結果の scene。アプリが、結果を書く直前に、判定用の実描画で数えた値。判定の関数と、値の形は tools/scene_reference.py）：
+  view        描いた視点が、後方追従（アプリの視点。ほかの確かめの期待も、後方追従のもので見る）
   backdrop    背景が写っている（空の役割の色の画素が、下限以上）
   scene3d     3Dが描かれている（コースの画素と、車の画素が、どちらも下限以上。車だけの絵、コースだけの絵を、通さない）
   mirror      左右と前後が、正しく写っている（判定用の柱と印の重心）。スタート位置（向き0、z=0）では、向きの符号の誤りと、
@@ -74,7 +75,7 @@ import scripted
 from _common import APP, FAIL, INCOMPLETE, OK, OUT, ROOT, child_env, finish, load_budgets, run, show_tail
 
 from cp_app import data_files, storage_file, storage_select  # noqa: E402 - cp_app への道は、input_reference が足す。pyxel を読み込まないモジュールだけ
-from cp_core import profile, storage  # noqa: E402
+from cp_core import camera, profile, storage  # noqa: E402
 
 DEFAULT_TICKS = 120  # 回すtick数の既定
 SCRIPT_FILE = "script.json"  # 名指しした筋書きの台本を書く、置き場の中のファイルの名
@@ -111,10 +112,11 @@ def main_namespace_files(save_dir: Path) -> list:
 def scene_checks_of(data: dict, budgets: dict, pack=None) -> dict:
     """3Dの絵の判定。返すのは {確かめの名: (合っているか, 合わないときの文)}。並びは scene_reference.SCENE_CHECKS の順。
 
-    data は、アプリの結果。budgets は、道具の値（下限と余裕がそろっていること）。pack は、重ねた試験用データの名（無ければ None）。
+    視点の期待は、いつも後方追従。data は、アプリの結果。budgets は、道具の値（下限と余裕がそろっていること）。
+    pack は、重ねた試験用データの名（無ければ None）。
     """
     want_palette, why = scene_reference.expected_palette(pack=pack)
-    checks = scene_reference.scene_checks(data, budgets, want_palette, f"（読めなかった：{why}）" if why else "")
+    checks = scene_reference.scene_checks(data, camera.CHASE, budgets, want_palette, f"（読めなかった：{why}）" if why else "")
     return {name: (ok, message) for name, ok, message in checks}
 
 

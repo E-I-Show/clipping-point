@@ -331,25 +331,36 @@ def test_tour_tool_kinds_are_listed_once_in_the_order_they_appear():
 
 
 # --- tour：3Dの絵の判定 ---
-SCENE_NAMES = ["start_line", "t4_entry", "t1_wall", "t9_valley", "t4_edge"]  # アプリの既定のコース（アカネ・ショート）の見本
+# アプリの既定のコース（アカネ・ショート）の見本。名と、視点（期待は、この視点で引く）。
+SCENE_VIEWS = {**dict.fromkeys(["start_line", "t4_entry", "t1_wall", "t9_valley", "t4_edge"], "chase"), "bumper_t3": "bumper"}
+SCENE_NAMES = list(SCENE_VIEWS)
 SCENES = len(SCENE_NAMES)
 SCENE_SIZES = {name: (640, 480) for name in SCENE_NAMES}
 TOOL_BUDGETS = _common.load_budgets()
 PALETTE = tour_tool.scene_reference.expected_palette()[0]
 # 実物のアプリの、巡回の値（スタート位置）。2Dの描画命令は、重ねていない（矩形の内も外も、違う画素は0）。
 SCENE = {
-    "sky": 24565, "track": 43207, "car": 5082, "ink_inside": 0, "ink_outside": 0,
+    "view": "chase", "sky": 24565, "track": 43207, "car": 5082, "ink_inside": 0, "ink_outside": 0,
     "probes": {
         "pillar_left": {"pixels": 229, "x10": 1138}, "pillar_right": {"pixels": 211, "x10": 2052},
         "mark_right": {"pixels": 292, "x10": 2111}, "mark_nose": {"pixels": 132, "x10": 1595},
     },
     "palette": list(PALETTE), "digest": 3123312044,
 }
+# 同じく、バンパーの見本の値。車は描かない。模型の右の印は、目の後ろ。
+BUMPER_SCENE = {
+    **SCENE, "view": "bumper", "car": 0,
+    "probes": {
+        "pillar_left": {"pixels": 945, "x10": 660}, "pillar_right": {"pixels": 945, "x10": 2530},
+        "mark_right": {"pixels": 0, "x10": 0}, "mark_nose": {"pixels": 5109, "x10": 1632},
+    },
+}
 
 
 def scene_entry(name: str = "start_line", **changes) -> dict:
     """問題の無い、結果ファイルの、3Dの絵の1件。changes は、判定用の実描画の値（scene）を置き換える。"""
-    return {"name": name, "file": f"scene_{name}.png", "x_mm": 60000, "z_mm": 0, "heading_mrad": 0, "scene": {**SCENE, **changes}}
+    good = BUMPER_SCENE if SCENE_VIEWS.get(name) == "bumper" else SCENE
+    return {"name": name, "file": f"scene_{name}.png", "x_mm": 60000, "z_mm": 0, "heading_mrad": 0, "scene": {**good, **changes}}
 
 
 def scene_result(*entries) -> dict:
@@ -362,13 +373,13 @@ def scenes_with(**changed) -> dict:
     return scene_result(*(entry for entry in entries if entry is not None))
 
 
-def judge_scenes(data, planned=SCENE_NAMES, sizes=SCENE_SIZES, want_palette=PALETTE) -> tuple:
+def judge_scenes(data, planned=SCENE_VIEWS, sizes=SCENE_SIZES, want_palette=PALETTE) -> tuple:
     return tour_tool.judge_scenes(planned, data, sizes, TOOL_BUDGETS, want_palette)
 
 
 def test_tour_tool_scene_plan_comes_from_the_tour_port_of_the_app():
-    names, only, head = tour_tool.load_scene_plan()
-    assert list(names) == SCENE_NAMES == [sample[0] for sample in app_tour.SCENE_SHOTS["akane_short"]]
+    views, only, head = tour_tool.load_scene_plan()
+    assert list(views.items()) == list(SCENE_VIEWS.items()) == [sample[:2] for sample in app_tour.SCENE_SHOTS["akane_short"]]
     assert (only, head) == (app_tour.SCENE_ONLY, app_tour.SCENE_FILE_HEAD) == ("scene", "scene_")
     assert only not in SCREENS  # 画面の名と、重ならない
 
@@ -376,14 +387,28 @@ def test_tour_tool_scene_plan_comes_from_the_tour_port_of_the_app():
 def test_tour_tool_scene_shots_skip_only_the_check_that_needs_2d_commands():
     # 3Dの絵には、2Dの描画命令を重ねない。周期の中の実描画も、無い。矩形の内の画素（back_ink）と、描き直す前の裏画面（back_live）
     # だけを外す。scene_same は、回す（保存した絵が、判定用の3枚目と同じ＝ふだんの描く道が、判定と同じ3Dを描いている）。
-    assert tour_tool.SCENE_SHOT_CHECKS == ("backdrop", "scene3d", "mirror", "palette", "scene_same")
+    assert tour_tool.SCENE_SHOT_CHECKS == ("view", "backdrop", "scene3d", "mirror", "palette", "scene_same")
     assert set(tour_tool.scene_reference.SCENE_CHECKS) - set(tour_tool.SCENE_SHOT_CHECKS) == set(tour_tool.scene_reference.NOT_FOR_SHOTS)
     assert set(tour_tool.SCENE_SHOT_CHECKS) < set(tour_tool.scene_reference.SCENE_CHECKS)
 
 
 def test_tour_tool_clean_scenes_pass():
-    assert judge_scenes(scene_result()) == ([], [], SCENES) and SCENES == 5
-    assert judge_scenes(scene_result(), planned=[]) == ([], [], 0)
+    assert judge_scenes(scene_result()) == ([], [], SCENES) and SCENES == 6
+    assert judge_scenes(scene_result(), planned={}) == ([], [], 0)
+
+
+def test_tour_tool_judges_a_scene_by_the_view_of_the_sample_not_by_the_view_in_the_result():
+    # バンパーの見本を、描くのも判定も後方追従で行った結果。絵の中では、つじつまが合っている（結果の申告だけで期待を引くと、通る）。
+    drawn_as_chase = {**scene_entry("bumper_t3"), "scene": SCENE}
+    incomplete, problems, done = judge_scenes(scenes_with(bumper_t3=drawn_as_chase))
+    assert incomplete == [] and kinds(problems) == ["view", "scene3d", "mirror"] and done == SCENES
+    # 逆も。
+    drawn_as_bumper = {**scene_entry("start_line"), "scene": BUMPER_SCENE}
+    assert kinds(judge_scenes(scenes_with(start_line=drawn_as_bumper))[1]) == ["view", "scene3d", "mirror"]
+    # 道具の側の視点が、知らない名なら、結果が何でも、合格にしない。
+    unknown = {**SCENE_VIEWS, "start_line": "helicopter"}
+    assert kinds(judge_scenes(scene_result(), planned=unknown)[1]) == ["view", "scene3d", "mirror"]
+    assert kinds(judge_scenes(scenes_with(start_line=scene_entry("start_line", view="helicopter")), planned=unknown)[1]) == ["view", "scene3d", "mirror"]
 
 
 @pytest.mark.parametrize(
@@ -419,7 +444,7 @@ def test_tour_tool_result_without_a_list_of_scenes_is_incomplete(data):
     incomplete, problems, done = judge_scenes(data)
     assert kinds(incomplete) == ["result_shape"] and problems == [] and done == 0
     # 3Dの絵を回さない予定（--only 画面の名）なら、一覧が無くても、欠けにしない。
-    assert judge_scenes(data, planned=[]) == ([], [], 0)
+    assert judge_scenes(data, planned={}) == ([], [], 0)
 
 
 @pytest.mark.parametrize("scene", [None, [], "scene", 5])

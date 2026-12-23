@@ -123,9 +123,9 @@ def test_datadefs_shipped_data_loads_with_no_warnings():
     data = load_game_data(real_sources())
     assert type(data) is GameData
     assert data.warnings == ()  # 出荷するデータは、警告0件
-    assert data.counts() == {"cars": 4, "tracks": 2, "assists": 1, "cameras": 1, "palettes": 1}
+    assert data.counts() == {"cars": 4, "tracks": 2, "assists": 1, "cameras": 2, "palettes": 1}
     assert data.ids("cars") == CAR_IDS and data.ids("tracks") == ("akane_short", "test_loop") and data.ids("assists") == ("default",)
-    assert data.ids("cameras") == ("chase",) and data.ids("palettes") == ("evening",)
+    assert data.ids("cameras") == ("chase", "bumper") and data.ids("palettes") == ("evening",)
     car, loop, assist = data.entry("cars", "kazane"), data.entry("tracks", "test_loop"), data.entry("assists", "default")
     chase, evening = data.entry("cameras", "chase"), data.entry("palettes", "evening")
     assert (car["id"], car["name"], car["data_version"]) == ("kazane", "KAZANE", 1)
@@ -167,7 +167,12 @@ def test_datadefs_shipped_data_loads_with_no_warnings():
             {"low_px": 14, "span_px": 16, "waves": 3, "phases_rad": [0.4, 2.1, 4.4]}, {"low_px": 5, "span_px": 8, "waves": 7, "phases_rad": [1.3, 5.2, 3.0]},
         ],
     }
-    assert chase == {"id": "chase", "back_m": 6.2, "height_m": 2.1, "look_ahead_m": 6.0, "look_height_m": 0.9, "fov_deg": 58.0, "near_m": 0.3, "far_m": 300.0}
+    assert chase == {
+        "id": "chase", "back_m": 6.2, "height_m": 2.1, "look_ahead_m": 6.0, "look_height_m": 0.9, "pitch_share": 0.0, "fov_deg": 58.0, "near_m": 0.3, "far_m": 300.0,
+    }
+    assert data.entry("cameras", "bumper") == {
+        "id": "bumper", "back_m": -1.6, "height_m": 0.62, "look_ahead_m": 30.0, "look_height_m": 0.5, "pitch_share": 1.0, "fov_deg": 62.0, "near_m": 0.15, "far_m": 300.0,
+    }
     assert len(evening["colors"]) == 32 and evening["colors"][0] == 0x16111D and evening["colors"][31] == 0xE26487 and evening["unshaded"] == [15, 30]
     assert data.pack is None and data.save_namespace == "main" == storage.DEFAULT_NAMESPACE
 
@@ -220,7 +225,7 @@ def test_datadefs_shipped_entries_build_the_car_the_track_and_the_controls():
     # 描画の側（車の形、メッシュ用の数値、カメラの値、パレット）も、読み込んだ項目から作れる。使う項目の id は、使う側の定数。
     assert [car_shape.build_car_shape(data.entry("cars", ident)).triangle_count for ident in data.ids("cars")] == [248, 248, 270, 270]
     assert len(track.build_track(data.entry("tracks", "test_loop")).mesh_chunks()) == 12
-    assert camera.spec_from_entry(data.entry("cameras", camera.CHASE)).camera_id == "chase"
+    assert [camera.spec_from_entry(data.entry("cameras", view)).camera_id for view in camera.VIEWS] == ["chase", "bumper"]
     assert len(palette.palette_from_entry(data.entry("palettes", palette.EVENING)).colors) == palette.COLOR_COUNT == 32
 
 
@@ -281,7 +286,10 @@ def test_datadefs_real_table_definitions_are_cars_tracks_assists_cameras_and_pal
         assert tuple(preset.fields) == controls.ITEMS and all(type(rule) is Int and (rule.low, rule.high) == (1, 5) for rule in preset.fields.values())
     groups = [assist, *(rule.fields for rule in assist.values() if type(rule) is Obj), *(item.fields for item in assist["items"].fields.values())]
     assert all(type(rule) is not Opt for group in groups for rule in group.values())  # 省ける鍵は、無い
-    assert list(TABLES["cameras"].fields) == ["id", "back_m", "height_m", "look_ahead_m", "look_height_m", "fov_deg", "near_m", "far_m"]
+    lens = TABLES["cameras"].fields
+    assert list(lens) == ["id", "back_m", "height_m", "look_ahead_m", "look_height_m", "pitch_share", "fov_deg", "near_m", "far_m"]
+    # 目は、車の後方50 mから、前方5 mまで（バンパー）。路面の前後の傾きを足す割合は、0〜1。
+    assert (lens["back_m"].low, lens["back_m"].high) == (-5.0, 50.0) and (lens["pitch_share"].low, lens["pitch_share"].high) == (0.0, 1.0)
     assert list(TABLES["palettes"].fields) == ["id", "colors", "unshaded", "backdrop"]
     assert type(TABLES["cameras"].fields["id"]) is Ident and type(TABLES["palettes"].fields["id"]) is Ident
     look = TABLES["cars"].fields["shape"].fields
@@ -311,11 +319,11 @@ def test_datadefs_real_table_definitions_are_cars_tracks_assists_cameras_and_pal
     colors, unshaded = TABLES["palettes"].fields["colors"], TABLES["palettes"].fields["unshaded"]
     assert type(colors) is ListOf and (colors.min_len, colors.max_len) == (32, 32) and type(colors.item) is Int and (colors.item.low, colors.item.high) == (0, 16777215)
     assert type(unshaded) is ListOf and (unshaded.min_len, unshaded.max_len) == (1, 32) and type(unshaded.item) is Int and (unshaded.item.low, unshaded.item.high) == (0, 31)
-    # 項目をまたぐ検査は、車とコースが持つ。検査の関数は、使う側のモジュールに置く（datadefs が読み込む向き）。
+    # 項目をまたぐ検査は、車、コース、操作補正、カメラが持つ。検査の関数は、使う側のモジュールに置く（datadefs が読み込む向き）。
     # 車は、車の値の矛盾（vehicle）と、車の形の寸法の矛盾（car_shape）を、続けて並べる。
     # コースは、形（track）を見て、問題が1件も無いときだけ、景観物の置き場所（scenery）を見る。
     assert TABLES["cars"].check is datadefs.car_problems and TABLES["tracks"].check is datadefs.track_problems
-    assert TABLES["assists"].check is controls.assist_problems and TABLES["cameras"].check is None and TABLES["palettes"].check is None
+    assert TABLES["assists"].check is controls.assist_problems and TABLES["cameras"].check is camera.camera_problems and TABLES["palettes"].check is None
     entry = real_car()
     entry["drivetrain"]["gears"] = [1.0, 2.0]
     entry["shape"]["height_m"] = 1.0
@@ -385,7 +393,7 @@ def test_datadefs_values_that_would_divide_by_zero_cannot_be_zero():
     assert zero_is_outside(mesh["ground_tile_m"]) and zero_is_outside(loop["scenery"].item.fields["size_m"])
     assert zero_is_outside(car["shape"].fields["tire_width_m"]) and zero_is_outside(car["shape"].fields["height_m"])
     lens = TABLES["cameras"].fields
-    assert zero_is_outside(lens["fov_deg"]) and lens["fov_deg"].high < 180.0 and zero_is_outside(lens["back_m"]) and zero_is_outside(lens["near_m"])
+    assert zero_is_outside(lens["fov_deg"]) and lens["fov_deg"].high < 180.0 and zero_is_outside(lens["near_m"])  # 目と注視点が、同じ所に来ないことは、項目をまたぐ検査が見る
     assert lens["near_m"].high <= 1.0 < lens["far_m"].low  # 手前は 1.0 を超えない（足元が欠ける）。奥は、いつも、手前より遠い
 
 
@@ -718,6 +726,11 @@ BROKEN = {
     "cameras empty table": ("cameras", None, edited(CAMERAS, lambda doc: doc["cameras"].clear()), ["cameras.json:cameras: no entries"]),
     "cameras near plane beyond one metre": ("cameras", "near_m", chase_camera(near_m=3.0), ["cameras.json:cameras[0].near_m: 3.0 is outside 0.01..1.0"]),
     "cameras field of view of a half turn": ("cameras", "fov_deg", chase_camera(fov_deg=180.0), ["cameras.json:cameras[0].fov_deg: 180.0 is outside 10.0..120.0"]),
+    # バンパーの目は、車の前方1.6 m。注視点が、それより手前だと、後ろを向く。
+    "cameras target behind the eye": (
+        "cameras", "look_ahead_m", edited(CAMERAS, lambda doc: doc["cameras"][1].update(look_ahead_m=1.0)),
+        ["cameras.json:cameras[1].look_ahead_m: 1.0 is not ahead of the eye, which is 1.6 m ahead of the car (back_m)"],
+    ),
     # パレット。色は、ちょうど32個の、0〜16,777,215 の整数。
     "palettes unknown key": ("palettes", None, evening_palette(colours=[]), ["palettes.json:palettes[0].colours: unknown key"]),
     "palettes bad id": ("palettes", "id", evening_palette(id="Evening"), ["palettes.json:palettes[0].id: 'Evening' is not an id (lowercase ASCII, digits, _)"]),
@@ -1442,7 +1455,7 @@ def test_datadefs_pack_replaces_the_same_id_and_appends_a_new_id():
     assert replaced == PACK_CARS["cars"][0] and (replaced["name"], replaced["data_version"]) == ("KAZANE RS TEST", 3)
     assert replaced["body"]["mass_kg"] == 1234.5  # 項目ごと差し替える（入れ子の中の値も、試験用データの値）
     assert data.entry("cars", "wide_test_car")["name"] == "W" * 14
-    assert data.counts() == {"cars": 5, "tracks": 2, "assists": 1, "cameras": 1, "palettes": 1}  # 重ねなかった表は、そのまま
+    assert data.counts() == {"cars": 5, "tracks": 2, "assists": 1, "cameras": 2, "palettes": 1}  # 重ねなかった表は、そのまま
     # 元のデータは変わらない。
     plain = load_game_data(sources)
     assert plain.pack is None and plain.ids("cars") == CAR_IDS and plain.entry("cars", "kazane")["name"] == "KAZANE"
@@ -1475,7 +1488,7 @@ def test_datadefs_pack_of_one_entry_files_replaces_the_same_name_and_adds_a_new_
     data = load_game_data(real_sources(), ("extreme", pack))
     assert data.ids("tracks") == ("akane_short", "test_loop", "another_loop", "wide_test_loop")  # 元の順のあとに、新しい名（名を整列した順）
     assert data.entry("tracks", "test_loop") == replaced and data.entry("tracks", "test_loop")["wall"]["restitution"] == 0.5
-    assert data.counts() == {"cars": 4, "tracks": 4, "assists": 1, "cameras": 1, "palettes": 1}
+    assert data.counts() == {"cars": 4, "tracks": 4, "assists": 1, "cameras": 2, "palettes": 1}
     assert load_game_data(real_sources()).entry("tracks", "test_loop")["name"] == "TEST LOOP"
 
 
@@ -1690,9 +1703,9 @@ def test_datadefs_generated_broken_cases_are_built_from_the_key_paths_and_fixed_
             assert {name.rsplit(f" {path} ", 1)[1] for name in GENERATED if name.startswith(f"{table} {path} ")} == want, (table, path)
     # 実物の表の定義の、数の鍵の数（足したら、ここも変える。鍵が、規則ごと消えていないこと）。
     numbers = [path for table in TABLES.values() for path in key_paths(table.fields) if type(rules_along(table.fields, path)[-1][1]) is Num]
-    # 車の78（うち形の8と、断面の中の6、目標速度の限界の3、ターボの5。変速の長さは、整数）、操作補正の42（固定の値の39と、後退の条件の3）、カメラの7。パレットには無い（背景の寸法は整数で、波の始まりの角度は並び）。コースの56は、表の刻み2と壁の寄り方1、路面の種類12、壁2、ライン1、スタートの枠3、路肩の既定3と区間5、
+    # 車の78（うち形の8と、断面の中の6、目標速度の限界の3、ターボの5。変速の長さは、整数）、操作補正の42（固定の値の39と、後退の条件の3）、カメラの8。パレットには無い（背景の寸法は整数で、波の始まりの角度は並び）。コースの56は、表の刻み2と壁の寄り方1、路面の種類12、壁2、ライン1、スタートの枠3、路肩の既定3と区間5、
     # コーナー2、メッシュ16（路面を割る数は、整数。遠い版と法面と地面の7を含む）、景観物3、理想ライン1、制御点5。
-    assert len(numbers) == 78 + 56 + 42 + 7
+    assert len(numbers) == 78 + 56 + 42 + 8
     # 段階の値の並び（調整項目の17）は、並びとして壊す（中の値の件は、上の BROKEN に、手で書いてある）。
     assert len([path for path in key_paths(TABLES["assists"].fields) if type(rules_along(TABLES["assists"].fields, path)[-1][1]) is ListOf]) == 17
 
@@ -1882,7 +1895,7 @@ def test_datadefs_broken_case_guard_collects_the_key_paths_down_to_the_nested_ke
         "ideal", "ideal.margin_m", "ideal.shape_digest", "ideal.offsets_m",
         "control_points", "control_points.x_m", "control_points.z_m", "control_points.y_m", "control_points.width_m", "control_points.bank_deg",
     ]
-    assert key_paths(TABLES["cameras"].fields) == ["id", "back_m", "height_m", "look_ahead_m", "look_height_m", "fov_deg", "near_m", "far_m"]
+    assert key_paths(TABLES["cameras"].fields) == ["id", "back_m", "height_m", "look_ahead_m", "look_height_m", "pitch_share", "fov_deg", "near_m", "far_m"]
     assert key_paths(TABLES["palettes"].fields) == [  # 並びの中が、数だけなら、鍵の道は、並びまで
         "id", "colors", "unshaded", "backdrop", "backdrop.rows_px",
         "backdrop.ridges", "backdrop.ridges.low_px", "backdrop.ridges.span_px", "backdrop.ridges.waves", "backdrop.ridges.phases_rad",

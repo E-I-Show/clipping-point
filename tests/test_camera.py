@@ -1,7 +1,7 @@
-"""カメラ（cp_core.camera）のテスト。後方追従、塊が見えるかの判定、背景をずらす量、判定用の柱。pyxel は読み込まない。
+"""カメラ（cp_core.camera）のテスト。後方追従とバンパー、塊が見えるかの判定、車を隠すかの判定、背景をずらす量、判定用の柱。pyxel は読み込まない。
 
 位置は、全部、ロジックの座標（平面が (x, z)。+z は、+x の左。向きは +x が 0、+z が +π/2 で、増えると左旋回）。
-カメラの値は、実物の定義データ（clipping_point/data/cameras.json の chase）を、アプリと同じ読み方で読んで作る。
+カメラの値は、実物の定義データ（clipping_point/data/cameras.json の chase と bumper）を、アプリと同じ読み方で読んで作る。
 Pyxelの3Dへ渡すときの、z の反転は、cp_app/render.py が行う（ここでは、見ない）。
 """
 import dataclasses
@@ -12,8 +12,8 @@ import pytest
 
 import input_reference
 from cp_app import data_files
-from cp_core import camera, palette, track
-from cp_core.camera import CameraPose, CameraSpec, CarPose, car_pose_at, car_pose_of, chase_pose, chunk_near, chunk_visible
+from cp_core import camera, palette, profile, track
+from cp_core.camera import CameraPose, CameraSpec, CarPose, blocks_car, camera_problems, car_pose_at, car_pose_of, chunk_near, chunk_visible, view_pose
 from cp_core.mesh import MeshPart, face_normal
 
 CAR_X, CAR_Z = 60.0, 5.0  # 車の位置の見本
@@ -24,8 +24,16 @@ HALF_WIDE = 36.467  # 後方追従の、横の画角の半分（度）。tan 29�
 
 
 @functools.cache
+def spec_of(view: str) -> CameraSpec:
+    return camera.spec_from_entry(data_files.load({}, None).entry("cameras", view))
+
+
 def chase() -> CameraSpec:
-    return camera.spec_from_entry(data_files.load({}, None).entry("cameras", camera.CHASE))
+    return spec_of(camera.CHASE)
+
+
+def bumper() -> CameraSpec:
+    return spec_of(camera.BUMPER)
 
 
 def level(x: float, z: float, heading: float, y: float = 0.0) -> CarPose:
@@ -35,7 +43,7 @@ def level(x: float, z: float, heading: float, y: float = 0.0) -> CarPose:
 
 def chased(x: float, z: float, heading: float, y: float = 0.0) -> CameraPose:
     """傾いていない路面の上の車を、後方から追う、カメラの位置と向き。"""
-    return chase_pose(chase(), level(x, z, heading, y))
+    return view_pose(chase(), level(x, z, heading, y))
 
 
 def seen(pose: CameraPose, x: float, z: float, radius: float) -> bool:
@@ -69,15 +77,36 @@ def along(point: tuple, heading: float) -> tuple:
 def test_camera_chase_values_come_from_the_shipped_entry():
     spec = chase()
     assert type(spec) is CameraSpec and camera.CHASE == "chase"
-    assert dataclasses.astuple(spec) == ("chase", BACK_M, HEIGHT_M, LOOK_AHEAD_M, LOOK_HEIGHT_M, FOV_DEG, NEAR_M, FAR_M)
-    assert [field.name for field in dataclasses.fields(CameraSpec)] == ["camera_id", "back", "height", "look_ahead", "look_height", "fov_deg", "near", "far"]
+    assert dataclasses.astuple(spec) == ("chase", BACK_M, HEIGHT_M, LOOK_AHEAD_M, LOOK_HEIGHT_M, 0.0, FOV_DEG, NEAR_M, FAR_M)
+    assert [field.name for field in dataclasses.fields(CameraSpec)] == [
+        "camera_id", "back", "height", "look_ahead", "look_height", "pitch_share", "fov_deg", "near", "far",
+    ]
     with pytest.raises(dataclasses.FrozenInstanceError):
         spec.back = 3.0
 
 
+def test_camera_bumper_values_come_from_the_shipped_entry():
+    # 段1の設計の値。目は、車の中心の前方1.6 m（back が負）、高さ0.62 m。路面の前後の傾きを、全部足す。手前の切り取り面だけ、設計の0.3から下げた（下のテスト）。
+    assert dataclasses.astuple(bumper()) == ("bumper", -1.6, 0.62, 30.0, 0.5, 1.0, 62.0, 0.15, 300.0)
+
+
+def test_camera_view_names_are_the_values_of_the_saved_setting_and_the_ids_of_the_entries():
+    # 視点の名は、保存する設定 view の値と、表 cameras の id の、どちらとも同じ（区切り7で、設定から、そのまま渡す）。
+    assert camera.VIEWS == (camera.CHASE, camera.BUMPER) == ("chase", "bumper") == profile.VIEWS == data_files.load({}, None).ids("cameras")
+
+
 def test_camera_values_are_floats_even_when_the_entry_has_integers():
-    spec = camera.spec_from_entry({"id": "wide", "back_m": 6, "height_m": 2, "look_ahead_m": 6, "look_height_m": 1, "fov_deg": 58, "near_m": 1, "far_m": 300})
+    spec = camera.spec_from_entry(
+        {"id": "wide", "back_m": 6, "height_m": 2, "look_ahead_m": 6, "look_height_m": 1, "pitch_share": 1, "fov_deg": 58, "near_m": 1, "far_m": 300}
+    )
     assert all(type(value) is float for value in dataclasses.astuple(spec)[1:]) and spec.camera_id == "wide"
+
+
+@pytest.mark.parametrize("back, ahead, fine", [(6.2, 6.0, True), (-1.6, 30.0, True), (-1.6, 1.61, True), (-1.6, 1.6, False), (-5.0, 0.5, False), (0.0, 0.5, True)])
+def test_camera_entry_whose_target_is_not_ahead_of_the_eye_is_a_problem(back, ahead, fine):
+    # 目を車の前方に置けるので、鍵ごとの範囲を通っても、注視点が、目と同じ所か、後ろに来ることがある（カメラの向きが決まらないか、後ろ向きになる）。
+    found = camera_problems({"back_m": back, "look_ahead_m": ahead})
+    assert [path for path, _ in found] == ([] if fine else [("look_ahead_m",)])
 
 
 # --- 後方追従 ---
@@ -130,7 +159,71 @@ def test_camera_chase_rides_on_the_height_of_the_road_and_ignores_its_slope():
         assert (up.heading, up.pitch) == pytest.approx((base.heading, base.pitch))
         assert camera.horizon_row(up, SCREEN_H) == camera.horizon_row(base, SCREEN_H)  # 地平線の行は、高さによらない
         # 路面の傾き（前後、左右）は、カメラに足さない。
-        assert chase_pose(chase(), CarPose(CAR_X, y, CAR_Z, 0.7, 0.3, -0.2)) == up
+        assert view_pose(chase(), CarPose(CAR_X, y, CAR_Z, 0.7, 0.3, -0.2)) == up
+
+
+# --- バンパー ---
+@pytest.mark.parametrize("heading", [0.0, math.pi / 2.0, 0.7, 2.37, -2.0])
+def test_camera_bumper_puts_the_eye_in_the_nose_and_looks_far_ahead(heading):
+    # 目は、車の中心の前方 1.6 m、高さ 0.62 m。注視点は、30 m先、高さ 0.5 m。横へは、ずれない。ほぼ水平（わずかに、見下ろす）。
+    pose = view_pose(bumper(), level(CAR_X, CAR_Z, heading, 5.0))
+    assert along(pose.eye, heading) == pytest.approx((1.6, 0.0), abs=1e-9) and pose.eye[1] == pytest.approx(5.62)
+    assert along(pose.target, heading) == pytest.approx((30.0, 0.0), abs=1e-9) and pose.target[1] == pytest.approx(5.5)
+    assert (pose.fov_deg, pose.near, pose.far) == (62.0, 0.15, 300.0)
+    assert math.cos(pose.heading - heading) == pytest.approx(1.0) and pose.pitch == pytest.approx(math.atan2(-0.12, 28.4))
+
+
+@pytest.mark.parametrize("pitch", [0.05, -0.03])
+def test_camera_bumper_follows_the_slope_of_the_road_ahead_but_not_the_bank(pitch):
+    # 路面の前後の傾きだけ、目と注視点が、路面と一緒に上がる（前が高ければ、前方の点が上がる）。左右の傾きは、足さない。
+    flat, tilted = (view_pose(bumper(), CarPose(CAR_X, 5.0, CAR_Z, 0.7, angle, 0.1)) for angle in (0.0, pitch))
+    assert tilted.eye == pytest.approx((flat.eye[0], flat.eye[1] + 1.6 * math.tan(pitch), flat.eye[2]))
+    assert tilted.target == pytest.approx((flat.target[0], flat.target[1] + 30.0 * math.tan(pitch), flat.target[2]))
+    assert (tilted.pitch - flat.pitch) * pitch > 0.0 and tilted.pitch - flat.pitch == pytest.approx(pitch, abs=1e-4)
+    # 割合が半分なら、半分だけ。
+    half = view_pose(dataclasses.replace(bumper(), pitch_share=0.5), CarPose(CAR_X, 5.0, CAR_Z, 0.7, pitch, 0.1))
+    assert half.target[1] - flat.target[1] == pytest.approx(15.0 * math.tan(pitch))
+
+
+def test_camera_bumper_keeps_its_height_over_the_road_all_the_way_round():
+    # 実物のコースで。目の真下の路面から、目までの高さが、どこでも、約0.62 m（傾きの符号が逆なら、上り下りで、路面へ寄るか、離れる）。
+    akane = course("akane_short")
+    heights = []
+    for k in range(360):
+        pose = view_pose(bumper(), car_pose_at(akane, *akane.pose_at(5.0 * k)))
+        heights.append(pose.eye[1] - akane.query(pose.eye[0], pose.eye[2]).height)
+    assert min(heights) > 0.60 and max(heights) < 0.64
+
+
+def test_camera_bumper_sees_the_wall_it_hits_head_on():
+    # 壁に正面から当たって止まった車（中心が、壁から車体の半長）。目の正面の、描いた壁が、手前の切り取り面より先にあること（近いと、壁が消えて、外が見える）。
+    # 描いた壁は、断面の間を弦で結ぶので、曲がりの外側では、当たりの壁より内にある（いちばん近いのは、T4の外側で約0.22 m）。
+    akane = course("akane_short")
+    half_length = data_files.load({}, None).entry("cars", "kazane")["body"]["half_length_m"]
+    # 描いた壁の、平面での線分（断面の間の弦）。三角形の辺のうち、縦でないもの。
+    chords = set()
+    for part in (part for chunk in akane.mesh_chunks() for part in chunk.parts if part.name in (track.MESH_WALL, track.MESH_WALL_DARK)):
+        for triangle in part.triangles:
+            one, two, three = ((part.vertices[index][0], part.vertices[index][2]) for index in triangle)
+            chords |= {tuple(sorted(edge)) for edge in ((one, two), (two, three)) if edge[0] != edge[1]}
+    gaps = []
+    for side, sign in (("L", 1.0), ("R", -1.0)):
+        for k in range(0, 1800, 2):
+            x, z, heading = akane.pose_at(float(k), sign * (akane.side_at(float(k), side)[2] - half_length))
+            pose = view_pose(bumper(), car_pose_at(akane, x, z, heading + sign * math.pi / 2.0))
+            ex, _, ez = pose.eye
+            fx, fz = forward(heading + sign * math.pi / 2.0)
+            for (ax, az), (bx, bz) in chords:
+                if abs(ax - ex) + abs(az - ez) > 12.0:
+                    continue  # 近くの壁だけ
+                across = fx * (az - bz) - fz * (ax - bx)
+                if abs(across) < 1e-9:
+                    continue
+                share = (fx * (az - ez) - fz * (ax - ex)) / across  # 弦の上の、正面の線が当たる所（0〜1）
+                ahead = (ax - ex) * fx + (az - ez) * fz + share * ((bx - ax) * fx + (bz - az) * fz)
+                if 0.0 <= share <= 1.0 and ahead > 0.0:
+                    gaps.append(ahead)
+    assert len(gaps) >= 1800 and 0.2 < min(gaps) < 0.24 and min(gaps) > bumper().near + 0.05
 
 
 # --- 車の姿勢 ---
@@ -254,38 +347,39 @@ def test_camera_sees_the_chunks_ahead_on_the_test_loop_and_hides_the_ones_behind
     assert behind != ahead and any(a and not b for a, b in zip(ahead, behind))
 
 
-def test_camera_no_hidden_chunk_has_a_point_on_the_screen():
-    # 隠しすぎていないこと。式の写しではなく、隠した塊の外形の点を、画面へ投影して見る。アプリが走るコースの1周（10 mごと）× 向き8通り。
+@pytest.mark.parametrize("view", camera.VIEWS)
+def test_camera_no_hidden_chunk_has_a_point_on_the_screen(view):
+    # 隠しすぎていないこと。式の写しではなく、隠した塊の外形の点を、画面へ投影して見る。アプリが走るコースの1周（10 mごと）× 向き8通り × 2つの視点。
     # 見るのは、目からの平面の距離が、奥（far_m）より近い点。画面の内に、1つも入らないこと。
-    akane = course("akane_short")
+    akane, spec = course("akane_short"), spec_of(view)
     chunks = akane.mesh_chunks()
     outlines = [
         tuple({point for part in (*chunk.parts, *chunk.far_parts) if part.name != "road" for point in part.vertices}) for chunk in chunks
     ]
-    tall = math.tan(math.radians(0.5 * FOV_DEG))  # 画面の上の端の傾き。右の端は、これ × 縦横比
+    tall = math.tan(math.radians(0.5 * spec.fov_deg))  # 画面の上の端の傾き。右の端は、これ × 縦横比
     wide = tall * ASPECT
     hidden = beside = 0  # 調べた、隠した塊の数。うち、前に点がある（後ろにあるから隠れたのではない）塊の数
     for k in range(180):
         x, z, heading = akane.pose_at(10.0 * k)
         for turn in range(8):
-            pose = chase_pose(chase(), car_pose_at(akane, x, z, heading + turn * math.pi / 4.0))
+            pose = view_pose(spec, car_pose_at(akane, x, z, heading + turn * math.pi / 4.0))
             (ex, ey, ez), (tx, ty, tz) = pose.eye, pose.target
             long = math.dist(pose.eye, pose.target)
             fx, fy, fz = (tx - ex) / long, (ty - ey) / long, (tz - ez) / long  # 視線
             flat = math.hypot(fx, fz)
             sx, sz = -fz / flat, fx / flat  # 画面の左の向き（水平）
             for chunk, points in zip(chunks, outlines):
-                if seen(pose, *chunk.center, chunk.radius) or math.hypot(chunk.center[0] - ex, chunk.center[1] - ez) - chunk.radius >= FAR_M:
+                if seen(pose, *chunk.center, chunk.radius) or math.hypot(chunk.center[0] - ex, chunk.center[1] - ez) - chunk.radius >= spec.far:
                     continue  # 見せる塊と、どの点も奥より遠い塊は、見ない
                 hidden += 1
                 in_front = False
                 for px, py, pz in points:
                     dx, dy, dz = px - ex, py - ey, pz - ez
                     depth = dx * fx + dy * fy + dz * fz
-                    if depth <= NEAR_M:
+                    if depth <= spec.near:
                         continue
                     in_front = True
-                    if abs(dx * sx + dz * sz) <= wide * depth and dx * dx + dz * dz < FAR_M * FAR_M:
+                    if abs(dx * sx + dz * sz) <= wide * depth and dx * dx + dz * dz < spec.far * spec.far:
                         # 横は、画面の内。縦は、視線にも左の向きにも垂直な向きで測る。
                         up = dy * flat - (dx * fx + dz * fz) / flat * fy
                         assert abs(up) > tall * depth, (10 * k, turn, chunk.s_start, (px, py, pz))
@@ -300,6 +394,26 @@ def test_camera_draws_the_near_version_by_the_distance_to_the_edge_of_the_circle
     assert chunk_near(pose, 0.0, 0.0, 30.0, 0.0) is True  # 円が、目をまたぐ塊は、いつも近い版
     # 前の呼び出しを覚えない（行ったり来たりしても、同じ所では、同じ答え）。
     assert [chunk_near(pose, x, 0.0, 30.0, 40.0) for x in (50.0, 90.0, 50.0, 90.0)] == [True, False, True, False]
+
+
+# --- 車を隠すかの判定 ---
+@pytest.mark.parametrize("heading", [0.0, 0.7, -2.0])
+def test_camera_circle_between_the_eye_and_the_car_blocks_the_car(heading):
+    # 半径0.4 m、車の半幅0.85 m なら、目から車の中心までの線分から、1.25 m より近い円が、車を隠す。
+    car, pose = level(CAR_X, CAR_Z, heading), chased(CAR_X, CAR_Z, heading)
+    (fx, fz), (lx, lz) = forward(heading), left(heading)
+
+    def blocks(ahead: float, aside: float) -> bool:
+        return blocks_car(pose, car, CAR_X + ahead * fx + aside * lx, CAR_Z + ahead * fz + aside * lz, 0.4, 0.85)
+
+    for side in (1.0, -1.0):
+        assert [blocks(-3.0, side * aside) for aside in (0.0, 1.24, 1.26)] == [True, True, False]  # 目と車の、真ん中
+        assert [blocks(0.0, side * aside) for aside in (1.24, 1.26)] == [True, False]  # 車の真横
+    # 線分の先（目の後ろ、車の前方）は、端からの距離で見る。
+    assert [blocks(ahead, 0.0) for ahead in (-7.44, -7.46, 1.24, 1.26)] == [True, False, True, False]
+    # 目と車の中心が、平面で同じ所でも、止まらない（真上から見るカメラ）。
+    above = dataclasses.replace(pose, eye=(CAR_X, 9.0, CAR_Z))
+    assert blocks_car(above, car, CAR_X + 1.2, CAR_Z, 0.4, 0.85) is True and blocks_car(above, car, CAR_X + 1.3, CAR_Z, 0.4, 0.85) is False
 
 
 # --- 背景をずらす量 ---

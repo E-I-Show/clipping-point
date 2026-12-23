@@ -8,8 +8,9 @@
 out/tour/ を消して作り直し、アプリの巡回の口（clipping_point/cp_app/tour.py。環境変数 CP_TOUR、CP_TOUR_DIR、CP_TOUR_ONLY）を回す。
 アプリは、画面 × 変種ごとに、画像（out/tour/<画面の名>_<変種>.png。画面の2倍）を保存し、数えた値を結果ファイルに書く。
 3Dの絵は、見本ごとに、画像（out/tour/scene_<見本の名>.png）を保存し、判定用の実描画の値（結果の scenes の scene）を書く。
-合否は、ここで決める。3Dの絵の判定は tools/scene_reference.py（確かめは backdrop、scene3d、mirror、palette、scene_same。
-2Dの描画命令を重ねず、周期の中の実描画も無い絵なので、back_ink と back_live は外す）。下限と余裕は tools/budgets.json。
+合否は、ここで決める。3Dの絵の判定は tools/scene_reference.py（確かめは view、backdrop、scene3d、mirror、palette、scene_same。
+2Dの描画命令を重ねず、周期の中の実描画も無い絵なので、back_ink と back_live は外す）。期待は、見本の視点の欄（後方追従か、バンパー）で引く
+（結果の申告では、引かない）。下限と余裕は tools/budgets.json。
 終了コード：
   2＝回り切れない。予定が0件、--only の名が無い、画面の登録と見本データを読み込めない・組み立てられない、時間切れ、
      アプリの終了コードが0でない、結果ファイルが無い・読めない、予定のどれかが結果に無い（missing_shot）、
@@ -122,19 +123,19 @@ def judge(planned: list, want_commands: dict, data, sizes: dict) -> tuple:
 
 
 def load_scene_plan() -> tuple:
-    """出荷するコード（巡回の口）から、3Dの絵の見本の名の並び、3Dの絵だけを回す名、画像の名の頭を読む。pyxel は読み込まない。
+    """出荷するコード（巡回の口）から、3Dの絵の見本の {名: 視点の名}（撮る順）、3Dの絵だけを回す名、画像の名の頭を読む。pyxel は読み込まない。
 
     見本は、アプリの既定のコースのもの（コースの id は、道具の側の期待する値。名は、コースごとに違うので、別のコースを撮れば missing_shot になる）。
     """
     from cp_app import tour as tour_port  # cp_app への道は、input_reference が足す
 
-    return tuple(sample[0] for sample in tour_port.SCENE_SHOTS[input_reference.APP_TRACK_ID]), tour_port.SCENE_ONLY, tour_port.SCENE_FILE_HEAD
+    return {sample[0]: sample[1] for sample in tour_port.SCENE_SHOTS[input_reference.APP_TRACK_ID]}, tour_port.SCENE_ONLY, tour_port.SCENE_FILE_HEAD
 
 
-def judge_scenes(planned: list, data, sizes: dict, budgets: dict, want_palette, why: str = "") -> tuple:
+def judge_scenes(planned: dict, data, sizes: dict, budgets: dict, want_palette, why: str = "") -> tuple:
     """結果ファイルの、3Dの絵の件（scenes）と、画像の大きさから、判定する。
 
-    planned は、見本の名の並び。sizes は、画像の (幅, 高さ)（無ければ None。鍵は、見本の名）。budgets は、道具の値。
+    planned は、見本の {名: 視点の名}（期待は、この視点で引く）。sizes は、画像の (幅, 高さ)（無ければ None。鍵は、見本の名）。budgets は、道具の値。
     want_palette は、道具が定義データから自分で読んだ32色（読めなかったら None。why は、その理由）。
     返すのは (回り切れなかった所の一覧, 問題の一覧, 回り切った枚数)。一覧の中身は (種類, 文)。問題の種類は、確かめの名。
     """
@@ -143,7 +144,7 @@ def judge_scenes(planned: list, data, sizes: dict, budgets: dict, want_palette, 
         return ([("result_shape", "結果ファイルに、3Dの絵の件の一覧（scenes）が無い")] if planned else []), [], 0
     by_name = {entry.get("name"): entry for entry in scenes if isinstance(entry, dict)}
     incomplete, problems, done = [], [], 0
-    for name in planned:
+    for name, view in planned.items():
         label = f"scene/{name}"
         entry = by_name.get(name)
         if entry is None:
@@ -161,7 +162,7 @@ def judge_scenes(planned: list, data, sizes: dict, budgets: dict, want_palette, 
         incomplete += gaps
         if not gaps:
             done += 1
-        for check, ok, message in scene_reference.scene_checks(entry, budgets, want_palette, why, SCENE_SHOT_CHECKS):
+        for check, ok, message in scene_reference.scene_checks(entry, view, budgets, want_palette, why, SCENE_SHOT_CHECKS):
             if not ok:
                 problems.append((check, f"{label}: {message}"))
     return incomplete, problems, done
@@ -185,7 +186,7 @@ def main() -> int:
     timeout = args.timeout if args.timeout is not None else budgets["tour_timeout_s"]
     try:
         screens, variants, build, canvas_type, _ = screen_check.load_ui()
-        scene_names, scene_only, scene_file_head = load_scene_plan()
+        scene_views, scene_only, scene_file_head = load_scene_plan()
     except Exception as exc:  # noqa: BLE001 - 読み込めなければ、何も調べていない
         print(f"  tour: 画面の登録と見本データを読み込めない：{type(exc).__name__}: {exc}")
         return finish("tour", INCOMPLETE, "shots=0/0 commands=0 scenes=0/0 problems=0 reason=cannot_load")
@@ -194,7 +195,7 @@ def main() -> int:
         return finish("tour", INCOMPLETE, f"shots=0/0 commands=0 scenes=0/0 problems=0 reason=unknown_screen only={args.only!r}")
     # 予定。画面（--only が scene なら、回さない）と、3Dの絵（--only が画面の名なら、回さない）。
     planned = [] if args.only == scene_only else screen_check.plan(screens, variants, args.only)
-    planned_scenes = list(scene_names) if args.only in ("", scene_only) else []
+    planned_scenes = scene_views if args.only in ("", scene_only) else {}
     none_done = f"shots=0/{len(planned)} commands=0 scenes=0/{len(planned_scenes)} problems=0"
     if (args.only != scene_only and not planned) or (args.only in ("", scene_only) and not planned_scenes):
         return finish("tour", INCOMPLETE, f"{none_done} reason=nothing_planned")

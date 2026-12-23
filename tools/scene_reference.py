@@ -3,9 +3,10 @@
 tools/run.py、tools/tour.py、tools/web_smoke.py が使う。同じ判定を、道具ごとに書かない。pyxel は読み込まない。
 アプリは、検証の口があるときだけ、結果を書く直前に、裏画面とは別の絵へ4枚描いて、画素を数え、結果の scene に入れる。
   scene = {
+    "view"         描いた視点の名（cp_core/camera.py の VIEWS。chase か bumper）
     "sky"          1枚目（背景と地面）の、空の役割の色の画素の数
     "track"        1枚目と、2枚目（1枚目＋コース）の、違う画素の数（コースの画素。地面は、1枚目に入れるので、含まない）
-    "car"          2枚目と、3枚目（2枚目＋車）の、違う画素の数（車の画素）
+    "car"          2枚目と、3枚目（その視点で、ふだん描くもの。後方追従なら、2枚目＋車）の、違う画素の数（車の画素）
     "ink_inside"   裏画面（3Dと2D）と、3枚目の、違う画素のうち、2Dの描画命令の矩形の内の数
     "ink_outside"  同じく、矩形の外の数
     "stale"        描き直す前の裏画面（周期の中の実描画が描いた絵。1〜2 tick前の世界）と、描き直した後の裏画面の、違う画素の数。
@@ -14,12 +15,17 @@ tools/run.py、tools/tour.py、tools/web_smoke.py が使う。同じ判定を、
     "palette"      当てたパレットを読み戻した32色（0xRRGGBB の整数）
     "digest"       3枚目の画素の要約値（デスクトップ版とブラウザ版の絵の違いを、報告に書くための値。合否には、使わない）
   }
-  値は、どれも整数（bool と小数は、受けない）。
+  値は、視点の名のほかは、どれも整数（bool と小数は、受けない）。
+期待は、視点ごとに違う（VIEW_WANTS）。どの視点の期待で見るかは、呼ぶ側（道具）が、名で渡す（既定は無い）：run と web-smoke は、いつも後方追従、
+tour は、見本の視点の欄。結果の view では、引かない（結果の申告だけで引くと、バンパーの見本を、描くのも判定も後方追従で行った絵を、通す）。
 確かめ（SCENE_CHECKS）：
+  view        結果の view が、道具の側の視点と同じ（知らない視点の名は、通さない）
   backdrop    sky が、下限以上（背景を写していない絵を、通さない）
-  scene3d     track と car が、どちらも、下限以上（車だけが描かれた絵、コースだけの絵を、通さない）
-  mirror      柱と印の、どの色も、画素が1つ以上。左の柱の重心が、画面の中央より左、右の柱と、模型の右の印の重心が、右、
-              鼻先の印の重心が、中央の近く（どれも、余裕つき）。鏡写しの絵と、車だけが鏡写しの絵を、通さない
+  scene3d     track が、下限以上。car は、後方追従なら、下限以上、バンパーなら、ちょうど0（車だけが描かれた絵、コースだけの絵、
+              バンパーなのに車が描かれた絵を、通さない）
+  mirror      柱と印が、視点ごとに決めた側に写っている。左の柱の重心が、画面の中央より左、右の柱の重心が、右、鼻先の印の重心が、中央の近く
+              （どれも、画素が1つ以上。余裕つき）。模型の右の印は、後方追従なら、右、バンパーなら、写っていない（目より後ろにあるので、
+              画素が0）。鏡写しの絵と、車だけが鏡写しの絵、車の後ろから描いたバンパーの絵を、通さない
   palette     palette が、道具が定義データから自分で読んだ32色と同じ（パレットを当てていない絵を、通さない）
   scene_same  ink_outside が 0（ふだんの実描画が、判定と同じ3Dを描いている）
   back_ink    ink_inside が 1 以上（2Dの描画命令が、裏画面に描かれている）
@@ -33,6 +39,7 @@ tools/run.py、tools/tour.py、tools/web_smoke.py が使う。同じ判定を、
 """
 import json
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 
 from _common import APP
@@ -44,17 +51,34 @@ import data_reference  # noqa: E402
 from cp_core import camera, car_shape, datadefs, palette  # noqa: E402 - pyxel を読み込まないモジュール
 from cp_ui.canvas import SCREEN_W  # noqa: E402
 
-SCENE_CHECKS = ("backdrop", "scene3d", "mirror", "palette", "scene_same", "back_ink", "back_live")  # 結果の scene の確かめの名
+SCENE_CHECKS = ("view", "backdrop", "scene3d", "mirror", "palette", "scene_same", "back_ink", "back_live")  # 結果の scene の確かめの名
 NOT_FOR_SHOTS = ("back_ink", "back_live")  # 巡回の3Dの絵では、回さない確かめ（2Dの描画命令の画素と、周期の中の実描画）
 # 柱と印の名（結果の scene の probes の鍵）。左の柱、右の柱、模型の右の印、鼻先の印。
 PROBES = (camera.PILLAR_LEFT, camera.PILLAR_RIGHT, car_shape.MARK_RIGHT, car_shape.MARK_NOSE)
-LEFT_OF_CENTER, RIGHT_OF_CENTER, NEAR_CENTER = "left", "right", "center"
-# 柱と印が、写るはずの側。
-PROBE_SIDES = {
-    camera.PILLAR_LEFT: LEFT_OF_CENTER, camera.PILLAR_RIGHT: RIGHT_OF_CENTER,
-    car_shape.MARK_RIGHT: RIGHT_OF_CENTER, car_shape.MARK_NOSE: NEAR_CENTER,
-}
+LEFT_OF_CENTER, RIGHT_OF_CENTER, NEAR_CENTER, NOT_SEEN = "left", "right", "center", "none"
 SIDE_WORDS = {LEFT_OF_CENTER: "中央より左", RIGHT_OF_CENTER: "中央より右", NEAR_CENTER: "中央の近く"}
+
+
+@dataclass(frozen=True)
+class ViewWant:
+    """視点1つの、絵の期待。"""
+
+    car: bool  # 車が写るか。写るなら、車の画素は、下限以上。写らないなら、ちょうど0
+    sides: dict  # 柱と印の名 → 写るはずの側（NOT_SEEN なら、画素が0）
+
+
+# 視点ごとの期待（道具の側の、ここの1か所）。場面の側の表（cp_app/render.py の VIEW_LAYERS）からは、引かない（同じ誤りを、通すため）。
+VIEW_WANTS = {
+    camera.CHASE: ViewWant(True, {
+        camera.PILLAR_LEFT: LEFT_OF_CENTER, camera.PILLAR_RIGHT: RIGHT_OF_CENTER,
+        car_shape.MARK_RIGHT: RIGHT_OF_CENTER, car_shape.MARK_NOSE: NEAR_CENTER,
+    }),
+    # バンパーの目は、車の中心から前方1.6 m。模型の右の印（車の中心の真横）は、目の後ろ。
+    camera.BUMPER: ViewWant(False, {
+        camera.PILLAR_LEFT: LEFT_OF_CENTER, camera.PILLAR_RIGHT: RIGHT_OF_CENTER,
+        car_shape.MARK_RIGHT: NOT_SEEN, car_shape.MARK_NOSE: NEAR_CENTER,
+    }),
+}
 CENTER_X10 = (SCREEN_W - 1) * 5  # 画面の中央の x（0.1画素の単位。画素の番号は 0〜幅−1）
 MAX_X10 = (SCREEN_W - 1) * 10  # 重心の x の上限（0.1画素の単位）
 BUDGET_SKY, BUDGET_TRACK, BUDGET_CAR = "scene_sky_min_px", "scene_track_min_px", "scene_car_min_px"  # 空、コース、車の画素の下限
@@ -103,39 +127,54 @@ def _count(value) -> bool:
     return type(value) is int and value >= 0
 
 
+def check_view(scene: dict, view: str) -> tuple:
+    """結果の視点の名が、道具の側の視点 view と同じか。view が、期待の表に無い名なら、合格にしない。返すのは (合っているか, 合わないときの文)。"""
+    seen = scene.get("view")
+    return view in VIEW_WANTS and seen == view, f"視点が違う（結果は {seen!r}、道具の側は {view!r}。知っている視点は {list(VIEW_WANTS)}）"
+
+
 def check_backdrop(scene: dict, budgets: dict) -> tuple:
-    """空の画素が、下限以上か。返すのは (合っているか, 合わないときの文)。"""
+    """空の画素が、下限以上か。"""
     sky, low = scene.get("sky"), budgets[BUDGET_SKY]
     return _count(sky) and sky >= low, f"背景が写っていない（空の役割の色の画素が {sky!r}。{low} 以上のはず）"
 
 
-def check_scene3d(scene: dict, budgets: dict) -> tuple:
-    """コースの画素と、車の画素が、どちらも下限以上か。"""
-    track, car = scene.get("track"), scene.get("car")
+def check_scene3d(scene: dict, view: str, budgets: dict) -> tuple:
+    """コースの画素が、下限以上か。車の画素が、車の写る視点なら、下限以上、写らない視点なら、ちょうど0か。知らない視点は、合格にしない。"""
+    track, car, want = scene.get("track"), scene.get("car"), VIEW_WANTS.get(view)
+    if want is None:
+        return False, f"知らない視点 {view!r} の、3Dの期待は、無い"
     track_low, car_low = budgets[BUDGET_TRACK], budgets[BUDGET_CAR]
-    ok = _count(track) and track >= track_low and _count(car) and car >= car_low
-    return ok, f"3Dが描かれていない（コースの画素が {track!r}（{track_low} 以上のはず）、車の画素が {car!r}（{car_low} 以上のはず））"
+    ok = _count(track) and track >= track_low and _count(car) and (car >= car_low if want.car else car == 0)
+    car_words = f"{car_low} 以上のはず" if want.car else "0 のはず。この視点では、車を描かない"
+    return ok, f"3Dの絵が違う（コースの画素が {track!r}（{track_low} 以上のはず）、車の画素が {car!r}（{car_words}））"
 
 
-def probe_problems(scene: dict, margin_px: int) -> list:
+def probe_problems(scene: dict, view: str, margin_px: int) -> list:
     """柱と印の、合わない所の文の一覧。空なら、左右と前後が、正しく写っている。
 
-    どの色も、画素が1つ以上。左の柱の重心は、中央より margin_px を超えて左。右の柱と、模型の右の印は、margin_px を超えて右。
-    鼻先の印は、中央から margin_px の内。
+    写るはずの側は、視点 view の期待（VIEW_WANTS の sides）。どの色も、画素が1つ以上。左なら、重心が、中央より margin_px を超えて左。右なら、
+    margin_px を超えて右。中央の近くなら、中央から margin_px の内。写らないはずの物は、画素が、ちょうど0。知らない視点は、それを問題にする。
     """
+    if view not in VIEW_WANTS:
+        return [f"知らない視点 {view!r} の、柱と印の期待は、無い"]
     probes = scene.get("probes") if isinstance(scene.get("probes"), dict) else {}
     margin10 = margin_px * 10
     problems = []
     for name in PROBES:
+        side = VIEW_WANTS[view].sides[name]
         seen = probes.get(name) if isinstance(probes.get(name), dict) else {}
         pixels, x10 = seen.get("pixels"), seen.get("x10")
+        if side == NOT_SEEN:
+            if type(pixels) is not int or pixels != 0:
+                problems.append(f"{name} が写っている（画素が {pixels!r}。この視点では、0 のはず）")
+            continue
         if not _count(pixels) or pixels < 1:
             problems.append(f"{name} が写っていない（画素が {pixels!r}）")
             continue
         if not _count(x10) or x10 > MAX_X10:
             problems.append(f"{name} の重心の x が {x10!r}（0.1画素の単位で 0〜{MAX_X10} のはず）")
             continue
-        side = PROBE_SIDES[name]
         offset10 = x10 - CENTER_X10
         placed = offset10 < -margin10 if side == LEFT_OF_CENTER else offset10 > margin10 if side == RIGHT_OF_CENTER else -margin10 <= offset10 <= margin10
         if not placed:
@@ -146,9 +185,9 @@ def probe_problems(scene: dict, margin_px: int) -> list:
     return problems
 
 
-def check_mirror(scene: dict, budgets: dict) -> tuple:
+def check_mirror(scene: dict, view: str, budgets: dict) -> tuple:
     """左右と前後が、正しく写っているか（柱と印の重心）。"""
-    problems = probe_problems(scene, budgets[BUDGET_MIRROR])
+    problems = probe_problems(scene, view, budgets[BUDGET_MIRROR])
     return not problems, "左右か前後が、正しく写っていない：" + "。".join(problems)
 
 
@@ -186,9 +225,10 @@ def check_triangles(result: dict, budgets: dict) -> tuple:
     return _count(most) and 1 <= most <= high, f"描いた三角形の数の最大が {most!r}（1〜{high} のはず。見えない塊を隠していないか、メッシュが細かくなった）"
 
 
-def scene_checks(result: dict, budgets: dict, want_palette, why: str = "", names=SCENE_CHECKS) -> list:
+def scene_checks(result: dict, view: str, budgets: dict, want_palette, why: str = "", names=SCENE_CHECKS) -> list:
     """結果の scene の確かめ。返すのは [(名前, 合っているか, 合わないときの文)]。並びは names の順。
 
+    view は、道具の側の視点の名（期待を引く。既定は無い。知らない名は、合格にしない）。
     budgets は、道具の値（tools/budgets.json。BUDGET_KEYS が要る。無ければ KeyError。先に missing_budgets で見る）。
     want_palette は、道具が自分で読んだ32色（expected_palette。読めなかったら None。合格にしない）。why は、読めなかった理由。
     names は、回す確かめ（既定は、全部。巡回の3Dの絵では、NOT_FOR_SHOTS の2つだけを外す。scene_same は、渡した絵と3枚目が
@@ -199,9 +239,10 @@ def scene_checks(result: dict, budgets: dict, want_palette, why: str = "", names
         raise ValueError(f"unknown scene checks: {strange}")
     scene = _scene(result)
     checks = {
+        "view": lambda: check_view(scene, view),
         "backdrop": lambda: check_backdrop(scene, budgets),
-        "scene3d": lambda: check_scene3d(scene, budgets),
-        "mirror": lambda: check_mirror(scene, budgets),
+        "scene3d": lambda: check_scene3d(scene, view, budgets),
+        "mirror": lambda: check_mirror(scene, view, budgets),
         "palette": lambda: check_palette(scene, want_palette, why),
         "scene_same": lambda: check_scene_same(scene),
         "back_ink": lambda: check_back_ink(scene),
@@ -243,9 +284,9 @@ def stats_words(result: dict) -> str:
 
 
 def scene_words(result: dict) -> str:
-    """最後の1行に出す、結果の scene の値（空、コース、車の画素。矩形の内と外の違う画素。描き直す前と後の違う画素。3枚目の画素の要約値）。"""
+    """最後の1行に出す、結果の scene の値（視点、空、コース、車の画素。矩形の内と外の違う画素。描き直す前と後の違う画素。3枚目の画素の要約値）。"""
     scene = _scene(result)
     return (
-        f"sky={scene.get('sky')} track={scene.get('track')} car={scene.get('car')} "
+        f"view={scene.get('view')} sky={scene.get('sky')} track={scene.get('track')} car={scene.get('car')} "
         f"ink={scene.get('ink_inside')}/{scene.get('ink_outside')} stale={scene.get('stale')} digest={scene.get('digest')}"
     )
