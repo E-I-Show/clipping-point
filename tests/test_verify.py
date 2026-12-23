@@ -113,7 +113,7 @@ def test_verify_flow_files_map_to_the_camera_and_screen_state_area():
 
 
 def test_verify_palette_mesh_and_car_shape_files_map_to_the_render_area():
-    # 計画の表の「描画」：色の役割、メッシュ用の数値の型と面の向きの決まり、車の仮の形、景観物、Pyxelの3Dに触れる所（3Dの場面）。
+    # 計画の表の「描画」：色の役割、メッシュ用の数値の型と面の向きの決まり、車の形、景観物、Pyxelの3Dに触れる所（3Dの場面）。
     for path in (
         "clipping_point/cp_core/palette.py", "clipping_point/cp_core/mesh.py", "clipping_point/cp_core/car_shape.py",
         "clipping_point/cp_core/scenery.py", "clipping_point/cp_app/render.py",

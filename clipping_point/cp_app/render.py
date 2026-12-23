@@ -9,15 +9,19 @@ Pyxelの型に頼る物（ノードの子クラス）は、関数の中で作る
   模型の座標      車の模型と、模型に付ける印。そのまま渡す（反転も、入れ替えも、しない）。車の根のノードの変換の下に置く
 z の反転と、頂点の順の入れ替えを書くのは、to_cube() の1か所だけ（ほかの所に書くと、打ち消し合って、鏡写しの絵が通る）。
 車の姿勢は、描く口が、1つの値（cp_core/camera.py の CarPose）で受ける。車の根の変換は、位置（路面の高さつき）、向き、前後の傾き、左右の傾きの順
-（car_transform）。傾きは、車の下の路面のもの。車体の揺れは、段1の「走行画面」の区切り。
+（car_transform）。傾きは、車の下の路面のもの。車の見た目（舵、車輪の回転、ブレーキランプ、車体の揺れ）も、描く口が、1つの値（cp_core/car_shape.py
+の CarLook）で受ける。車体の変換（揺れ。body_transform）と、車輪の変換（位置、舵、回転。wheel_transform）は、どちらも、車の根の変換の下。
 
 場面（Scene）のノード：
-  根 ─ 地面 / 塊ごとに2つのノード（近い版、遠い版） / 景観物ごとに1つのノード / 車の根（車の姿勢）─ 車体と屋根、車輪4つ、印（検証の口があるときだけ） / 柱（検証の口があるときだけ）
+  根 ─ 地面 / 塊ごとに2つのノード（近い版、遠い版） / 景観物ごとに1つのノード / 車の根（車の姿勢）─ 影、車体、車輪4つ、印（検証の口があるときだけ） / 柱（検証の口があるときだけ）
+ノードは、足した順に描かれる。影は、もう描いてある面の色を塗り替える（貼る絵。decal）ので、コースの後、車体と車輪の前に置く。
 描く口は、1つ（Scene.draw）。ふだんの実描画も、判定用の実描画の4枚も、巡回の3Dの絵も、ここで描く。
   背景を写す（描くものに無ければ、黒で消す）→ カメラと車を置く → 見えない塊と景観物と、描かないものを隠す → 根の draw を1回（背景を消さない設定）
 深度の記録は、draw の呼び出しごとに消える。3Dは、1回の呼び出しで描く。2D（仮の表示）は、呼ぶ側が、この後に重ねる。
 色は、256×256の1枚の色見本の絵（32色の矩形）を、三角形ごとに、矩形の中の1点をUVで指して出す。部品の中は、1色（模様は入れない）。
-絵を貼るのは、景観物だけ（看板の数字と、木）。その絵は、色見本の絵の空きに描く（PICTURES）。
+絵を貼るのは、景観物（看板の数字と、木）と、車輪の外を向く面だけ。景観物の絵は、色見本の絵の空きに描く（PICTURES）。
+車の色は、別の絵（車の色見本の絵。32×32。車ごとに1枚。make_skin）から出す。面の名ごとの矩形と、車輪の面の絵を持つ。尾灯の矩形は、描くたびに、
+点いた色か、消えた色で塗る（車ごとに点けるため）。判定用の印は、共用の色見本の絵のまま。
 パレットを当てる所は apply_palette() の1か所（パレットの差し替え、陰影の表の作り直し、灯火の手直し）。巡回の口も、Scene.build() を通して、ここで当てる。
 
 判定用の実描画（Scene.judge）は、検証の口（画面なしで回す口、巡回の口、ブラウザ版の外から渡す値）があるときだけ、結果を書く直前に呼ぶ。
@@ -37,6 +41,7 @@ from math import degrees, pi, sin
 
 from cp_core import camera, car_shape, mesh, palette, scenery
 from cp_core.track import build_track
+from cp_core.vehicle import WHEELS
 from cp_ui.canvas import SCREEN_H, SCREEN_W
 
 # 描くもの（描く口の引数 layers に並べる名）。
@@ -75,6 +80,11 @@ TREE_RECTS = (
     *((16 - TREE_CROWN[row], TREE_ROW_PX * row, TREE_CROWN[row] // 2, TREE_ROW_PX, palette.GRASS_MID) for row in TREE_LIT_ROWS),
 )
 SPRITE_SPOTS = ((0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0))  # カメラを向く板の、4隅の、絵の中の位置（左上、右上、左下、右下の順。Pyxelの3Dの決まり）
+# 車の色見本の絵（車ごとに1枚）。上に、面の名（car_shape.FACES の順）ごとの、SKIN_FACE_PX 角の矩形。左下に、車輪の外を向く面の絵。
+SKIN_IMAGE_PX, SKIN_FACE_PX = 32, 4
+SKIN_COLUMNS = SKIN_IMAGE_PX // SKIN_FACE_PX
+SKIN_PICTURES = {car_shape.WHEEL_FACE: (0, SKIN_IMAGE_PX // 2, len(car_shape.WHEEL_DOTS[0]), len(car_shape.WHEEL_DOTS))}  # {名: (左, 上, 幅, 高さ)}（画素）
+SHADOW_NAME, BODY_NAME, WHEEL_NAME = "shadow", "body", "wheel"  # 車のノードの名
 TWO_PI = 2.0 * pi
 NONZERO_TO_ONE = bytes([0] + [1] * 255)  # 色の番号の差（0は同じ）を、「違う＝1」に直す表
 
@@ -100,6 +110,29 @@ def car_transform(cube, car: camera.CarPose):
     (place,), _ = to_cube(((car.x, car.y, car.z),))
     turned = cube.Mat4.from_translation(cube.Vec3(*place)).rotate_y(degrees(car.heading))
     return turned.rotate_z(degrees(car.pitch)).rotate_x(degrees(car.roll))
+
+
+def body_transform(cube, look: car_shape.CarLook, pivot_y: float):
+    """車体のノードの変換（車体の揺れ。車の根の変換の下）。模型の座標。符号は、car_transform() と同じで、そのまま。
+
+    揺れの中心は、車の真ん中の、高さ pivot_y（車軸の高さ）。車の下の端を中心にすると、左右の揺れで、車体の側面が横へ動いて、車輪の外の面を隠す。
+    """
+    swung = cube.Mat4.from_translation(cube.Vec3(0.0, pivot_y, 0.0)).rotate_z(degrees(look.pitch)).rotate_x(degrees(look.roll))
+    return swung.translate(cube.Vec3(0.0, -pivot_y, 0.0))
+
+
+def wheel_transform(cube, look: car_shape.CarLook, center: tuple, front: bool):
+    """車輪1つのノードの変換（車の根の変換の下）：位置 → 舵（前輪だけ）→ 左の車輪は裏返す → 回転。模型の座標。
+
+    舵は、左が正。上から見て、前の縁が、左（−Z）へ動く rotate_y の正。車輪の形は、外を向く面が +Z なので、左の車輪は、半回転させて置く。
+    前へ回る向きは、上の縁が、前（+X）へ動く向き：右の車輪では rotate_z の負、裏返した左の車輪では、正。
+    """
+    placed = cube.Mat4.from_translation(cube.Vec3(*center))
+    if front:
+        placed = placed.rotate_y(degrees(look.steer))
+    if center[2] < 0.0:
+        return placed.rotate_y(180.0).rotate_z(degrees(look.spin))
+    return placed.rotate_z(-degrees(look.spin))
 
 
 # --- パレット。当てるのは、ここだけ ---
@@ -140,8 +173,13 @@ def picture_uv(name: str, spots) -> tuple:
 
     絵の端では、いちばん外の画素の中心を指す（隣の絵の色を、拾わない）。
     """
-    x, y, w, h = PICTURES[name]
-    return tuple(((x + 0.5 + across * (w - 1)) / SWATCH_IMAGE_PX, (y + 0.5 + down * (h - 1)) / SWATCH_IMAGE_PX) for across, down in spots)
+    return _spots_uv(PICTURES[name], spots, SWATCH_IMAGE_PX)
+
+
+def _spots_uv(place: tuple, spots, image_px: int) -> tuple:
+    """image_px 角の絵の中の、矩形 place（左, 上, 幅, 高さ）の中の位置の並びの、UV。"""
+    x, y, w, h = place
+    return tuple(((x + 0.5 + across * (w - 1)) / image_px, (y + 0.5 + down * (h - 1)) / image_px) for across, down in spots)
 
 
 def paint_pictures(image) -> None:
@@ -157,6 +195,42 @@ def paint_pictures(image) -> None:
     left, top, _, _ = PICTURES[scenery.TREE]
     for x, y, w, h, col in TREE_RECTS:
         image.rect(left + x, top + y, w, h, col)
+
+
+# --- 車の色見本の絵（車ごとに1枚）と、UV ---
+def _skin_cell(face: str) -> tuple:
+    """車の色見本の絵の、面の名 face の矩形の、左上（画素）。知らない名は ValueError。"""
+    index = car_shape.FACES.index(face)
+    return index % SKIN_COLUMNS * SKIN_FACE_PX, index // SKIN_COLUMNS * SKIN_FACE_PX
+
+
+def paint_face(skin, face: str, role: str) -> None:
+    """車の色見本の絵の、面の名 face の矩形を、色の役割 role の色で塗る。"""
+    skin.rect(*_skin_cell(face), SKIN_FACE_PX, SKIN_FACE_PX, palette.number(role))
+
+
+def make_skin(pyxel, paint: str):
+    """車の色見本の絵。面の名ごとの矩形（車体の色は paint）と、車輪の外を向く面の絵。尾灯は、消えた色。"""
+    skin = pyxel.Image(SKIN_IMAGE_PX, SKIN_IMAGE_PX)
+    skin.cls(palette.BLACK)
+    for face in car_shape.FACES:
+        paint_face(skin, face, paint if face == car_shape.PAINT else car_shape.FACE_ROLES[face])
+    left, top, _, _ = SKIN_PICTURES[car_shape.WHEEL_FACE]
+    for down, row in enumerate(car_shape.WHEEL_DOTS):
+        for across, dot in enumerate(row):
+            skin.rect(left + across, top + down, 1, 1, palette.number(car_shape.WHEEL_DOT_ROLES[dot]))
+    return skin
+
+
+def _skin_uvs(part: mesh.MeshPart) -> tuple:
+    """車の部品の、頂点ごとの UV（車の色見本の絵の中）。絵を貼る部品（車輪の外を向く面）は、絵の中の位置。ほかは、面の名の矩形の中心。
+
+    共用の色見本の絵の UV（_part_uvs）とは、別の並び。取り違えると、どの面も、車の絵の、違う矩形を指す（車が、真っ黒になる）。
+    """
+    if part.picture:
+        return _spots_uv(SKIN_PICTURES[part.picture], part.spots, SKIN_IMAGE_PX)
+    x, y = _skin_cell(part.name)
+    return (((x + SKIN_FACE_PX // 2) / SKIN_IMAGE_PX, (y + SKIN_FACE_PX // 2) / SKIN_IMAGE_PX),) * len(part.vertices)
 
 
 # --- 背景 ---
@@ -219,9 +293,12 @@ def logic_primitive(cube, parts):
     return _primitive(cube, [(*to_cube(part.vertices, part.triangles), _part_uvs(part)) for part in parts])
 
 
-def model_primitive(cube, parts):
-    """模型の座標の部品（車の模型と、模型に付ける印）を、Primitive にする。そのまま渡す（反転も、頂点の順の入れ替えも、しない）。"""
-    return _primitive(cube, [(part.vertices, part.triangles, _part_uvs(part)) for part in parts])
+def model_primitive(cube, parts, uvs_of=_part_uvs):
+    """模型の座標の部品（車の模型と、模型に付ける印）を、Primitive にする。そのまま渡す（反転も、頂点の順の入れ替えも、しない）。
+
+    uvs_of は、部品の UV を作る関数。省けば、共用の色見本の絵（印）。車の部品は、車の色見本の絵の _skin_uvs。
+    """
+    return _primitive(cube, [(part.vertices, part.triangles, uvs_of(part)) for part in parts])
 
 
 def ground_part(chunks, margin_m: float, height_m: float, tile_m: float) -> mesh.MeshPart:
@@ -263,6 +340,27 @@ def _plain_node_type(cube):
                 self.sprite(position, self.swatches, uvs, width, height, colkey=palette.BLACK)
 
     return PlainNode
+
+
+def _shadow_node(cube):
+    """車の影のノード。もう描いてある面（路面、縁石、グラベル、芝）の色を、楕円の形に、市松で黒く塗り替える（貼る絵）。深度は、変えない。
+
+    車の根の下に置くので、路面の傾きに、車と一緒に傾く。車体の揺れは、掛からない。楕円は、三角形の数に数えない（Pyxelが、描くときに作る）。
+    """
+
+    class ShadowNode(cube.Node):
+        def on_draw(self) -> None:
+            self.shaded(False)
+            self.decal(car_shape.SHADOW_REACH_M)
+            self.dither(car_shape.SHADOW_DITHER)
+            flat = cube.Mat4.from_translation(cube.Vec3(0.0, car_shape.SHADOW_LIFT_M, 0.0)).rotate_x(-90.0)  # 楕円は、縦の面。上を向くように寝かせる
+            self.elli(flat, car_shape.SHADOW_LENGTH_M, car_shape.SHADOW_WIDTH_M, palette.BLACK)
+            self.dither(1.0)
+            self.decal()
+
+    node = ShadowNode()
+    node.name = SHADOW_NAME
+    return node
 
 
 # --- 画素を数える計算。Pyxelに触れない ---
@@ -350,7 +448,7 @@ class Scene:
         self.camera_spec = camera.spec_from_entry(data.entry("cameras", camera.CHASE))
         course = data.entry("tracks", self.track_id)
         self.track = build_track(course)  # 世界と同じ表（同じ中身の項目からは、同じ表が返る）
-        shape = car_shape.build_car_shape(data.entry("cars", self.car_id))
+        self.shape = car_shape.build_car_shape(data.entry("cars", self.car_id))  # 車の形。見た目の値（car_look_of）も、これから作る
         self.shading = apply_palette(pyxel, self.palette)
         self.swatches = make_swatches(pyxel)
         self.backdrop_period = camera.backdrop_period_px(self.camera_spec.fov_deg, SCREEN_H)
@@ -375,18 +473,12 @@ class Scene:
             for chunk in chunks
         ]
         self.scenery = [(item, self._add_scenery(item)) for item in items]
-        # 車（模型の座標の形）。車の根（車の姿勢）の下に、車体と屋根。車輪は、車体の子にしない（車の根の下に置く）。
-        self.car_root = cube.Node()
-        self.root.add_child(self.car_root)
-        wheel = model_primitive(cube, [shape.wheel])
-        self.car_nodes = [self._add(self.car_root, model_primitive(cube, shape.body), "body")]
-        for center in shape.wheel_centers:
-            self.car_nodes.append(self._add(self.car_root, wheel, "wheel", cube.Mat4.from_translation(cube.Vec3(*center))))
+        self._build_car(self.shape)
         self.stats = {
             "chunks": len(chunks), "track_triangles": sum(chunk.triangle_count for chunk in chunks),
             "far_triangles": sum(chunk.far_triangle_count for chunk in chunks),
             "scenery": len(items), "scenery_triangles": sum(item.triangle_count for item in items),
-            "ground_triangles": ground.triangle_count, "car_triangles": shape.triangle_count,
+            "ground_triangles": ground.triangle_count, "car_triangles": self.shape.triangle_count,
         }
         if probes:
             self._build_probes()
@@ -394,12 +486,35 @@ class Scene:
             self.stats["mesh_ms"], self.stats["build_ms"] = round(mesh_s * 1000.0, 3), round((clock() - started_s) * 1000.0, 3)
         self.built = True
 
-    def _add(self, parent, primitive, name: str, transform=None):
-        """形1つのノードを作って、parent の下に置く。"""
+    def _add(self, parent, primitive, name: str, image=None):
+        """形1つのノードを作って、parent の下に置く。image は、UV が指す絵（省けば、共用の色見本の絵）。
+
+        動かすときは、返したノードの transform に書く。from_mesh() が返すのは、形のノードを1つ持つ包みで、Mesh へ渡す変換は、中のノードに
+        入る（実物で確かめた）。Mesh の側は、いつも動かない変換にする（両方に書くと、二重に掛かる）。
+        """
         cube = self.pyxel.cube
-        node = cube.Node.from_mesh(cube.Mesh([primitive], [cube.Mat4.IDENTITY if transform is None else transform], [-1], [name], self.swatches))
+        node = cube.Node.from_mesh(cube.Mesh([primitive], [cube.Mat4.IDENTITY], [-1], [name], self.swatches if image is None else image))
         parent.add_child(node)
         return node
+
+    def _build_car(self, shape: car_shape.CarShape) -> None:
+        """車のノード（模型の座標の形）。車の根（車の姿勢）の下に、影、車体、車輪4つ。車輪は、車体の子にしない（揺れで、浮かない）。
+
+        影は、最初の子にする（コースの後、車体と車輪の前に描かれる）。後ろに置くと、車輪と裾の下の方にも、影の網目が付く。
+        """
+        cube = self.pyxel.cube
+        self.skin = make_skin(self.pyxel, shape.paint)
+        self.car_root = cube.Node()
+        self.root.add_child(self.car_root)
+        self.shadow = _shadow_node(cube)
+        self.car_root.add_child(self.shadow)
+        self.car_body = self._add(self.car_root, model_primitive(cube, shape.body, _skin_uvs), BODY_NAME, self.skin)
+        wheel = model_primitive(cube, shape.wheel, _skin_uvs)  # 1つの形を、4輪で共有する
+        self.wheels = [
+            (self._add(self.car_root, wheel, WHEEL_NAME, self.skin), center, name.startswith("front"))
+            for name, center in zip(WHEELS, shape.wheel_centers, strict=True)
+        ]
+        self.car_nodes = [self.shadow, self.car_body, *(node for node, _, _ in self.wheels)]
 
     def _add_scenery(self, item: scenery.Item):
         """景観物1つのノードを作って、根の下に置く。ゲートは、ふつうの形（陰影あり）。看板は、数字が読めるように、木は、向きで色が変わらないように、
@@ -465,8 +580,16 @@ class Scene:
         self.stats["triangles_drawn"] = drawn
         self.stats["triangles_max"] = max(drawn, self.stats.get("triangles_max", 0))  # 組んでから、いちばん多く描いた数（道具 run が、線と照らす）
 
-    def draw(self, target, pose: camera.CameraPose, car: camera.CarPose, layers=NORMAL) -> None:
-        """描く口。target（pyxel.Image）へ、layers に並べたものを描く。pose はカメラ、car は車の姿勢（どちらも、ロジックの座標）。
+    def _dress_car(self, look: car_shape.CarLook) -> None:
+        """車の見た目（尾灯、車体の揺れ、車輪の舵と回転）を、ノードと、車の色見本の絵へ写す。毎回、look だけで決める（前の値を持たない）。"""
+        cube = self.pyxel.cube
+        paint_face(self.skin, car_shape.TAIL, car_shape.TAIL_ON_ROLE if look.brake else car_shape.TAIL_OFF_ROLE)
+        self.car_body.transform = body_transform(cube, look, self.shape.wheel_radius)
+        for node, center, front in self.wheels:
+            node.transform = wheel_transform(cube, look, center, front)
+
+    def draw(self, target, pose: camera.CameraPose, car: camera.CarPose, look: car_shape.CarLook, layers=NORMAL) -> None:
+        """描く口。target（pyxel.Image）へ、layers に並べたものを描く。pose はカメラ、car は車の姿勢（どちらも、ロジックの座標）、look は車の見た目。
 
         背景を写し（無ければ、黒で消す）、カメラと車を置き、見えない塊と、描かないものを隠して、根の draw を1回呼ぶ。
         ふだんの実描画も、判定用の実描画も、巡回の3Dの絵も、ここで描く。
@@ -483,10 +606,11 @@ class Scene:
             self._blit_backdrop(target, pose)
         else:
             target.cls(CLEAR_COL)
-        (eye, look), _ = to_cube((pose.eye, pose.target))
-        self.camera.transform = cube.Mat4.look_at(cube.Vec3(*eye), cube.Vec3(*look))
+        (eye, aim), _ = to_cube((pose.eye, pose.target))
+        self.camera.transform = cube.Mat4.look_at(cube.Vec3(*eye), cube.Vec3(*aim))
         self.camera.fov, self.camera.near, self.camera.far = pose.fov_deg, pose.near, pose.far
         self.car_root.transform = car_transform(cube, car)
+        self._dress_car(look)
         self.show(layers, pose)
         self.root.draw(0, 0, SCREEN_W, SCREEN_H, target)
 
@@ -504,10 +628,10 @@ class Scene:
             target.blt(left, top, self.backdrop, 0, 0, period, rows)
 
     # --- 判定用の実描画 ---
-    def judge(self, shown: bytes, rects, car: camera.CarPose, before=None) -> dict:
+    def judge(self, shown: bytes, rects, car: camera.CarPose, look: car_shape.CarLook, before=None) -> dict:
         """判定用の実描画。返すのは、結果の scene（形は tools/scene_reference.py の頭の注。値は、整数と、整数の並び）。
 
-        shown は、ふだんの実描画と同じ道で、同じ車の姿勢で描いた絵の画素（read_pixels の形。アプリは、3Dと2Dを描いた裏画面）。
+        shown は、ふだんの実描画と同じ道で、同じ車の姿勢と見た目で描いた絵の画素（read_pixels の形。アプリは、3Dと2Dを描いた裏画面）。
         rects は、その絵に重ねた、2Dの描画命令の矩形の並び（重ねていなければ、空）。
         before は、描き直す前の、同じ絵の画素（アプリは、周期の中の実描画が描いた裏画面）。渡せば、shown との違う画素の数を、
         結果の stale に入れる（渡さなければ、鍵を入れない。巡回の3Dの絵には、周期の中の実描画が無い）。
@@ -519,7 +643,7 @@ class Scene:
         try:
             pictures = []
             for layers in ((BACKDROP, GROUND), (BACKDROP, GROUND, TRACK), NORMAL, (PROBES,)):
-                self.draw(scratch, pose, car, layers)
+                self.draw(scratch, pose, car, look, layers)
                 pictures.append(read_pixels(scratch))
         finally:
             self.show(NORMAL, pose)

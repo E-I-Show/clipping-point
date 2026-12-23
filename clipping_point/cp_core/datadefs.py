@@ -16,7 +16,7 @@
   例外：JSONでない文、重複した鍵、NaN と Infinity のあるファイルは、項目を検査へ渡さない（並ぶのは、そのファイルの問題の行だけ）。
   項目をまたぐ検査（車の値の矛盾、コースの形の誤り）。表の定義が、関数（項目 → [(鍵の道, 問題の文)]）として持つ（TableDef.check）。
   呼ぶのは、鍵ごとの規則を全部通った項目だけ。関数が、計算の例外（0で割る、など）を出したら、その項目の問題の行に直す。
-  車の検査は cp_core/vehicle.py と cp_core/car_shape.py（仮の形の寸法）、コースの検査は cp_core/track.py、操作補正の検査は
+  車の検査は cp_core/vehicle.py と cp_core/car_shape.py（車の形の寸法）、コースの検査は cp_core/track.py、操作補正の検査は
   cp_core/controls.py に置く（そちらからは、ここを読み込まない）。
 問題の行の形：「cars.json:cars[0].name: …」「tracks/test_loop.json:name: …」。試験用データの中の問題は、頭に testpacks/<名>/ が付く。
 警告：参照される側の表で、どこからも参照されていない定義。出荷するデータは0件（テストと道具 check が見張る）。
@@ -229,10 +229,16 @@ CAR_FIELDS = {
         "slip_min_speed_m_s": Num(0.0, 10.0), "slip_speed_floor_m_s": Num(0.01, 10.0),
         "limit_min_speed_m_s": Num(0.0, 10.0), "yaw_ref_min_speed_m_s": Num(0.0, 50.0),
     }),
-    # 仮の形の寸法（描画用。走りには効かない）。意味は cp_core/car_shape.py。寸法どうしの矛盾は、項目をまたぐ検査（car_shape.shape_problems）。
+    # 車の形と、車体の揺れ（描画用。走りには効かない）。意味は cp_core/car_shape.py。寸法どうしの矛盾は、項目をまたぐ検査（car_shape.shape_problems）。
+    # 断面の数は固定（面の名の表が、断面の間の数で決まる）。揺れの上限は10度まで（車体の端が、路面に届く手前）。
     "shape": Obj({
-        "height_m": Num(0.3, 3.0), "body_top_m": Num(0.2, 2.5), "roof_front_m": Num(-5.0, 5.0), "roof_rear_m": Num(-5.0, 5.0),
-        "roof_inset_m": Num(0.0, 1.5), "ground_clearance_m": Num(0.0, 1.0), "tire_width_m": Num(0.05, 1.0),
+        "height_m": Num(0.3, 3.0), "ground_clearance_m": Num(0.0, 1.0), "sill_y_m": Num(0.05, 2.0), "tire_width_m": Num(0.05, 1.0),
+        "paint": Enum(*car_shape.PAINTS), "wing": Bool(),
+        "pitch_deg_per_g": Num(0.0, 10.0), "roll_deg_per_g": Num(0.0, 10.0), "pitch_max_deg": Num(0.0, 10.0), "roll_max_deg": Num(0.0, 10.0),
+        "sections": ListOf(Obj({
+            "x_m": Num(-5.0, 5.0), "sill_half_m": Num(0.05, 2.0), "belt_y_m": Num(0.05, 3.0), "belt_half_m": Num(0.05, 2.0),
+            "top_y_m": Num(0.05, 3.0), "top_half_m": Num(0.05, 2.0),
+        }), car_shape.SECTION_COUNT, car_shape.SECTION_COUNT),
     }),
 }
 # コースの項目の鍵。意味は cp_core/track.py。鍵は、どれも必須（省ける鍵は、置かない）。鍵の名の終わりは単位。
@@ -351,7 +357,7 @@ PALETTE_FIELDS = {
 
 
 def car_problems(entry: dict) -> list:
-    """車の項目をまたぐ検査。車の値の矛盾（cp_core/vehicle.py）と、仮の形の寸法の矛盾（cp_core/car_shape.py）を、続けて並べる。"""
+    """車の項目をまたぐ検査。車の値の矛盾（cp_core/vehicle.py）と、車の形の寸法の矛盾（cp_core/car_shape.py）を、続けて並べる。"""
     return vehicle.spec_problems(entry) + car_shape.shape_problems(entry)
 
 

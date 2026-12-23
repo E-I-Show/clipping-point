@@ -14,6 +14,8 @@ import pytest
 import input_reference
 from cp_app import tour
 from cp_app.canvas_pyxel import execute
+from cp_core import car_shape
+from cp_core.car_shape import REST
 from cp_ui import fixtures
 from cp_ui.canvas import FONT_H, FONT_W, SCREEN_H, SCREEN_W, Canvas, LineCommand, RectCommand, TextCommand
 from cp_ui.screens import COL_BACK, SCREENS
@@ -248,7 +250,7 @@ class FakeScene:
         self.track = input_reference.make_sim(start=input_reference.tool_start(track_id=track_id)).track
         self.log = [] if log is None else log
         self.stats = {"chunks": 12}
-        self.judged = []  # judge() へ渡された (絵の画素, 矩形の並び, 車の姿勢)
+        self.judged = []  # judge() へ渡された (絵の画素, 矩形の並び, 車の姿勢)。車の見た目は、log に残す
 
     def build(self, probes=False, clock=None) -> None:
         self.log.append(("build", probes, clock is not None))
@@ -256,16 +258,16 @@ class FakeScene:
     def chase(self, car):
         return ("pose", car)
 
-    def draw(self, target, pose, car, layers=None) -> None:
+    def draw(self, target, pose, car, look, layers=None) -> None:
         assert pose == ("pose", car)
-        self.log.append(("draw", car, layers))
+        self.log.append(("draw", car, look, layers))
         target.cls(GROUND_COL)
         target.rect(0, 0, SCREEN_W, 100, SKY_COL)
         target.pset(int(car.x) % SCREEN_W, 120 + int(car.z) % 100, 7)  # 見本ごとに、違う絵になるように
         self.stats = {**self.stats, "chunks_drawn": 9, "triangles_drawn": 2972}
 
-    def judge(self, shown, rects, car) -> dict:
-        self.log.append(("judge", car))
+    def judge(self, shown, rects, car, look) -> dict:
+        self.log.append(("judge", car, look))
         self.judged.append((shown, tuple(rects), car))
         return {"sky": shown.count(SKY_COL), "track": 40000, "car": 5000, "ink_inside": 0, "ink_outside": 0, "probes": {}, "palette": [], "digest": 1}
 
@@ -410,12 +412,12 @@ def test_tour_run_shoots_every_scene_sample_after_the_screens(tmp_path):
     # 画像は、画面の絵の後ろに、同じ拡大率で保存する。
     saved = pyxel.images[2].saved
     assert [(path, scale) for path, scale, _ in saved[2:]] == [(str(tmp_path / f"scene_{name}.png"), 2) for name in names]
-    # 見本ごとに、描く（ふだんの実描画と同じ描く口。描くものは、既定）→ 判定、の順。車の姿勢は、コースの表から引いた、同じ1つ。
+    # 見本ごとに、描く（ふだんの実描画と同じ描く口。描くものは、既定）→ 判定、の順。車の姿勢は、コースの表から引いた、同じ1つ。見た目は、止まった車。
     steps = [entry for entry in scene.log if entry[0] in ("draw", "judge")]
     assert [entry[0] for entry in steps] == ["draw", "judge"] * 3
     for sample, draw, judge, entry in zip(tour.SCENE_SHOTS["test_loop"], steps[0::2], steps[1::2], result["scenes"], strict=True):
         car = tour.scene_pose(scene.track, sample)
-        assert draw == ("draw", car, None) and judge == ("judge", car)
+        assert draw == ("draw", car, REST, None) and judge == ("judge", car, REST)
         assert (entry["x_mm"], entry["z_mm"], entry["heading_mrad"]) == (round(car.x * 1000), round(car.z * 1000), round(car.heading * 1000))
         assert (entry["chunks_drawn"], entry["triangles_drawn"]) == (9, 2972)
     assert result["scene_stats"]["chunks"] == 12
@@ -448,10 +450,10 @@ def test_tour_run_can_be_limited_to_the_scenes_or_to_one_screen(tmp_path):
 
 def test_tour_run_writes_no_result_file_when_a_scene_fails_midway(tmp_path):
     class FailsOnTheSecondJudge(FakeScene):
-        def judge(self, shown, rects, car):
+        def judge(self, shown, rects, car, look):
             if self.judged:
                 raise RuntimeError("planted")
-            return super().judge(shown, rects, car)
+            return super().judge(shown, rects, car, look)
 
     with pytest.raises(RuntimeError):
         run_tour(tmp_path, scene=FailsOnTheSecondJudge())
@@ -478,6 +480,21 @@ def test_tour_scene_samples_belong_to_the_shipped_courses_and_their_names_never_
     assert set(tour.SCENE_SHOTS) == set(input_reference.load_data().ids("tracks"))
     names = [sample[0] for samples in tour.SCENE_SHOTS.values() for sample in samples]
     assert len(names) == len(set(names)) == 5 + 3  # アカネ・ショートと、仮の周回路。別のコースの絵を、同じ名で取り違えない
+
+
+def test_tour_run_shoots_the_entry_of_t4_with_the_car_braking_and_turning_in(tmp_path):
+    # 見本の1枚だけは、制動しながら、右へ切り始めた車。道具の回に、ブレーキランプの点いた絵が、1枚ある。描くのと、判定で、同じ見た目。
+    scene = FakeScene(track_id="akane_short")
+    run_tour(tmp_path, only=tour.SCENE_ONLY, scene=scene)
+    names = [sample[0] for sample in tour.SCENE_SHOTS["akane_short"]]
+    looks = {name: (draw[2], judge[2]) for name, draw, judge in zip(names, scene.log[1::2], scene.log[2::2], strict=True)}
+    braking = tour.SCENE_LOOKS["t4_entry"]
+    assert looks == {name: (braking, braking) if name == "t4_entry" else (REST, REST) for name in names}
+    # ランプが点き、前が沈み（前後が負）、右へ切り（舵が負）、左が沈む（左右が負）。揺れは、実物の車の上限の内。
+    assert braking.brake is True and braking.pitch < 0.0 and braking.steer < 0.0 and braking.roll < 0.0
+    sway = car_shape.build_car_shape(input_reference.load_data().entry("cars", input_reference.APP_CAR_ID)).sway
+    assert abs(braking.pitch) < sway.pitch_max and abs(braking.roll) < sway.roll_max
+    assert set(tour.SCENE_LOOKS) <= {sample[0] for samples in tour.SCENE_SHOTS.values() for sample in samples}  # 見本に無い名を、置かない
 
 
 def test_tour_scene_samples_of_akane_show_the_start_line_a_kerb_with_gravel_the_wall_and_the_sloping_road():

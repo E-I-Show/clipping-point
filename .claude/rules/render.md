@@ -4,7 +4,6 @@ paths:
   - "clipping_point/cp_core/camera.py"
   - "clipping_point/cp_core/palette.py"
   - "clipping_point/cp_core/mesh.py"
-  - "clipping_point/cp_core/car_shape.py"
   - "clipping_point/data/cameras.json"
   - "clipping_point/data/palettes.json"
   - "tools/claude/make_palette.py"
@@ -12,12 +11,11 @@ paths:
   - "tests/test_camera.py"
   - "tests/test_palette.py"
   - "tests/test_mesh.py"
-  - "tests/test_car_shape.py"
 ---
 
-# 3Dの描画（3Dの場面、車の姿勢、カメラ、色の役割、メッシュ用の数値の型、車の仮の形）
+# 3Dの描画（3Dの場面、車の姿勢、カメラ、色の役割、メッシュ用の数値の型）
 
-3Dの絵の判定（柱と印、判定用の実描画、三角形の線）は `.claude/rules/scene-judge.md`。コースのメッシュの中身（断面、法面、近い版と遠い版）は `track-mesh.md`。
+車の見た目（形、色見本の絵、灯火、舵と回転、揺れ、影）は `.claude/rules/car-look.md`（`render.py` の、車のノードを触る前に読む）。3Dの絵の判定（柱と印、判定用の実描画、三角形の線）は `scene-judge.md`。コースのメッシュの中身（断面、法面、近い版と遠い版）は `track-mesh.md`。
 
 ## 約束
 
@@ -32,13 +30,13 @@ paths:
 - カメラは、目と注視点を、ロジックの座標で返す。高さは、車の下の路面から。路面の傾きは、使わない。前の呼び出しの値を持たない。画角は、縦の画角（度）。
 - 面の向きは、どちらの座標でも、(b−a)×(c−a) が外向き（`mesh.face_normal()`）。新しい形は、純Pythonのテストで見る。裏の面は、捨てる。
 - 実描画の順：背景 → 3D（根の draw を1回。背景を消さない設定）→ 2Dの描画命令 → 画面へ写す。
-- 描く口は `Scene.draw()` の1つ。ふだんの実描画、判定用の4枚、巡回の3Dの絵が、ここを通る。描くものは `layers`。
+- 描く口は `Scene.draw()` の1つ。ふだんの実描画、判定用の4枚、巡回の3Dの絵が、ここを通る。描くものは `layers`。車の姿勢の隣で、車の見た目（`CarLook`）も受ける。
+- ノードは、足した順に描かれる。貼る絵（車の影）は、もう描いてある面を塗り替えるので、足す所に気を付ける。
 - 塊は、画面の外（前後、左右、奥）を隠し、見えるものは、近い版か遠い版の1つだけを見せる（`Scene.show()`）。どちらも、毎回、カメラの位置と向きだけで決める（状態を持たない）。
-- パレットを当てるのは `apply_palette()` の1か所。色の番号は、役割の名（`cp_core/palette.py`）で引く。部品の中は、1色。
+- パレットを当てるのは `apply_palette()` の1か所。色の番号は、役割の名（`cp_core/palette.py`）で引く。部品の中は、1色。共用の色見本の絵を使う（車だけ、車ごとの絵）。
 - 寸法と値は、定義データ：表 `cameras`、表 `palettes`（背景の絵の高さと山並みも、`backdrop`）、車の `shape`、コースの `mesh`（地面の四角の大きさも）。`render.py` に、寸法の定数を戻さない。
 - 景観物（形は `track-mesh.md`）は、1つにつき1つのノードで、`to_cube()` を通す（木の板の位置も）。コースの層（`TRACK`）に入れ（車の画素に混ざらない）、塊と同じ `chunk_visible()` で隠し、三角形を数えに入れる。
 - 看板と木は、陰影を切る。その絵は、色見本の絵の下半分の空き（`PICTURES`）に、起動時に描く。木は、番号0を抜く。
-- 車輪は、車体の子にしない（車の根の下）。
 - 描いた結果は、世界へ戻さない。
 
 ## 値を読む口
@@ -47,26 +45,25 @@ paths:
 - 車の姿勢を作る口：`camera.car_pose_of(世界)`（写すだけ）、`car_pose_at(コースの表, x, z, 向き)`（世界の無い、巡回とテスト）
 - カメラ：`CameraSpec`、`spec_from_entry()`、`chase_pose()` → `CameraPose`（`eye`、`target`、`heading`、`pitch`）。使う項目の id：`CHASE`
 - 塊が見えるか：`chunk_visible()`（画面の縦横比を渡す）。近い版で描くか：`chunk_near()`。背景：`focal_px()`、`backdrop_period_px()`、`backdrop_shift_px()`、`horizon_row()`
-- 形：`mesh.box()`、`board()`、`quad()`、`car_shape.build_car_shape()` → `CarShape`（`body`、`wheel`、`wheel_centers`）
-- 場面：`Scene.chase()`、`draw()`、`stats`（三角形の数と、その最大、塊と景観物の数、組む時間）。描くもの：`LAYERS`、`NORMAL`
+- 形：`mesh.box()`、`board()`、`quad()`
+- 場面：`Scene.chase()`、`draw()`、`shape`（車の形）、`stats`（三角形の数と、その最大、塊と景観物の数、組む時間）。描くもの：`LAYERS`、`NORMAL`
 
 ## Xを足したらYも
 
 - 色の役割を変えたら、`ROLES`、定数、`test_palette.py` の `DESIGN`、`make_palette.py` の昼の色を、一緒に変える。
 - パレットの色は、`make_palette.py` の定数を変え、出た行を `palettes.json` へ写し、`--check` を回す。手で書き換えない。
 - カメラを足したら、表 `cameras` の項目、id の定数、位置を作る関数、テストに足す。
-- 車の `shape` に鍵を足したら、`CAR_FIELDS`、`car_shape.py`、実物と試験用データの車に足す。矛盾しうる値は `shape_problems()` に足す。
 - 描くものを足したら、`LAYERS`、`show()`、`test_render.py` の偽のノード。
 
 ## テストと道具
 
-- テスト：`test_render.py`（偽の Pyxel。変換、描く口、アプリの配線の守り）、`test_mesh.py`、`test_camera.py`、`test_palette.py`、`test_car_shape.py`。
+- テスト：`test_render.py`（偽の Pyxel。変換、描く口、アプリの配線の守り）、`test_mesh.py`、`test_camera.py`、`test_palette.py`。
 - 補助 `python3 tools/claude/make_palette.py [--check]`。
-- selftest-break の `test_render_`、`test_camera_`、`test_mesh_`、`test_car_shape_`、`check_data_palette`、`check_data_camera`、`check_data_car_shape_`、`make_palette_` で始まる件。
+- selftest-break の `test_render_`、`test_camera_`、`test_mesh_`、`check_data_palette`、`check_data_camera`、`make_palette_` で始まる件。
 
 ## 落とし穴
 
-- 模型をロジックの座標と同じ扱いにすると、車だけが鏡写しになる。箱の輪郭は変わらない（片面の印が0画素になる）。
+- 模型をロジックの座標と同じ扱いにすると、車だけが鏡写しになる。車の輪郭は、ほとんど変わらない（片面の印が0画素になる）。
 - 深度の記録は、draw の呼び出しごとに消える。画面外のノードは、自動では捨てられない。
 - UVは0〜1に切り詰められ、繰り返せない。`pyxel.pal` は、3Dに効かない。描画の状態（陰影を切る）は `on_draw` の中で。
 - 陰影は、パレットの近い暗色を選ぶ。主要な色には、1段暗い兄弟色が要る。灯火は `unshaded`。

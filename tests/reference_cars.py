@@ -42,9 +42,21 @@ KAZANE = {
     "aero": {"drag_area_m2": 0.62, "lift_area_m2": 0.3, "front_share": 0.42},
     "rest": {"speed_m_s": 0.01, "yaw_rate_rad_s": 0.01},
     "outputs": {"slip_min_speed_m_s": 0.3, "slip_speed_floor_m_s": 1.0, "limit_min_speed_m_s": 1.0, "yaw_ref_min_speed_m_s": 3.0},
+    # 形と、見た目の揺れの値（描画用）。実物のカザネと同じ値。シロガネとアラシの写しも、これを持つ（どれも、走りの式は読まない）。
     "shape": {
-        "height_m": 1.24, "body_top_m": 0.78, "roof_front_m": 0.42, "roof_rear_m": -1.0,
-        "roof_inset_m": 0.29, "ground_clearance_m": 0.17, "tire_width_m": 0.22,
+        "height_m": 1.24, "ground_clearance_m": 0.17, "sill_y_m": 0.4, "tire_width_m": 0.22, "paint": "red", "wing": False,
+        "pitch_deg_per_g": 1.5, "roll_deg_per_g": 2.0, "pitch_max_deg": 2.0, "roll_max_deg": 3.0,
+        "sections": [
+            {"x_m": -2.1, "sill_half_m": 0.655, "belt_y_m": 0.6, "belt_half_m": 0.655, "top_y_m": 0.7, "top_half_m": 0.543},
+            {"x_m": -1.95, "sill_half_m": 0.786, "belt_y_m": 0.7, "belt_half_m": 0.786, "top_y_m": 0.82, "top_half_m": 0.618},
+            {"x_m": -1.3, "sill_half_m": 0.805, "belt_y_m": 0.76, "belt_half_m": 0.805, "top_y_m": 0.86, "top_half_m": 0.637},
+            {"x_m": -0.7, "sill_half_m": 0.805, "belt_y_m": 0.78, "belt_half_m": 0.805, "top_y_m": 1.22, "top_half_m": 0.524},
+            {"x_m": 0.05, "sill_half_m": 0.805, "belt_y_m": 0.78, "belt_half_m": 0.805, "top_y_m": 1.24, "top_half_m": 0.534},
+            {"x_m": 0.8, "sill_half_m": 0.805, "belt_y_m": 0.76, "belt_half_m": 0.805, "top_y_m": 0.8, "top_half_m": 0.655},
+            {"x_m": 1.65, "sill_half_m": 0.786, "belt_y_m": 0.68, "belt_half_m": 0.786, "top_y_m": 0.7, "top_half_m": 0.637},
+            {"x_m": 2.0, "sill_half_m": 0.749, "belt_y_m": 0.58, "belt_half_m": 0.749, "top_y_m": 0.62, "top_half_m": 0.58},
+            {"x_m": 2.1, "sill_half_m": 0.655, "belt_y_m": 0.5, "belt_half_m": 0.655, "top_y_m": 0.52, "top_half_m": 0.524},
+        ],
     },
 }
 

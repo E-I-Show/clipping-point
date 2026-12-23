@@ -14,7 +14,9 @@
     "aero": "仮の値：drag_area_m2 と lift_area_m2 は、空気抵抗とダウンフォースの係数（Cd×面積、Cl×面積）。front_share は、ダウンフォースの、前軸の取り分。セッティングのウイングは、段1の「セッティングの対応」の区切りで足す。",
     "rest": "仮の値：静止への吸い付き。アクセルを離していて、速さと、ヨーレートの大きさが、この値未満なら、ちょうど0にする。試作の値。傾き約6%までの坂で、止まっていられる。合わせるのは、段4。",
     "outputs": "仮の値：操作補正とアシストへ出す量（滑り角、ヨーレートの目標、限界を超えたか）を計算するときの、速さの下限。試作の値。段1 区切り3で、使う側（カウンターの緩和、アシスト）をつないで、場面のテストの線を満たしたので、変えなかった。合わせるのは、段4。",
-    "shape": "仮の値：車の仮の形（車体の箱、屋根の箱、車輪の箱）の寸法。描画用で、走りには効かない。height_m は全高、body_top_m は車体の箱の上面の高さ、roof_front_m と roof_rear_m は屋根の箱の前後の端（模型の座標の X。鼻先が正）、roof_inset_m は屋根の横の絞り（半幅から引く）、ground_clearance_m は最低地上高、tire_width_m はタイヤの幅。描画の試作（spikes/render/common.py）の箱形クーペの断面の表から、箱に丸めた値。カザネのほかの3台は、カザネを元に、height_m と roof_front_m だけを変えた（車ごとの根拠は、まだ無い）。前後と左右の大きさは body、タイヤの半径は drivetrain の値を使う（cp_core/car_shape.py）。断面の表から作る車のモデルに置き換える、段1の「走行画面」の区切りで消す。"
+    "shape": "仮の値：車の形と、車体の揺れ（作るのは cp_core/car_shape.py）。描画用で、走りには効かない。height_m は全高（いちばん高い断面の上面と同じ）、ground_clearance_m は車体の底の高さ、sill_y_m は腰板の高さ、tire_width_m はタイヤの幅、paint は車体の色の役割の名（cp_core/palette.py）、wing は後ろの羽根の有無（後ろ姿で、車種を見分ける手がかり）。合わせるのは、段4の、車ごとの作り分け。",
+    "shape_sections": "仮の値：sections は、断面の表。後ろから前へ9つ。x_m は模型の座標の X（鼻先が正。両端は、body の half_length_m と同じ）、sill_half_m は腰板の半幅、belt_y_m と belt_half_m は窓の下の線の高さと半幅、top_y_m と top_half_m は上面の高さと半幅。元は、描画の試作（spikes/render/common.py）の箱形クーペ COUPE。4台で同じ表から、次の2つだけを変えた。(1) 半幅3つに、（車輪の外の面 − 0.015）÷ 0.86 を掛けて、小数3桁に丸めた。車輪の外の面は、track_m ÷ 2 ＋ tire_width_m ÷ 2（カザネ 0.82、ツバメ 0.845、シロガネ 0.855、アラシ 0.865。倍率は 0.936、0.965、0.977、0.988）。試作の幅のままだと、車輪が車体に埋まる。(2) 屋根の2つの断面（x が −0.7 と 0.05）の top_y_m は、height_m − 0.02 と、height_m。合わせるのは、段4の、車ごとの作り分け。",
+    "shape_sway": "仮の値：車体の揺れ（見た目だけの傾き。車輪と影には掛けない）。pitch_deg_per_g と roll_deg_per_g は、ならした車体加速度が 1 g のときの、前後と左右の傾き（度）。pitch_max_deg と roll_max_deg は、その上限（度）。設計に値が無いので、段1 区切り6で決めた。4台で同じ。合わせるのは、段4。"
   },
   "cars": [
     {
@@ -115,12 +117,26 @@
       },
       "shape": {
         "height_m": 1.24,
-        "body_top_m": 0.78,
-        "roof_front_m": 0.42,
-        "roof_rear_m": -1.0,
-        "roof_inset_m": 0.29,
         "ground_clearance_m": 0.17,
-        "tire_width_m": 0.22
+        "sill_y_m": 0.4,
+        "tire_width_m": 0.22,
+        "paint": "red",
+        "wing": false,
+        "pitch_deg_per_g": 1.5,
+        "roll_deg_per_g": 2.0,
+        "pitch_max_deg": 2.0,
+        "roll_max_deg": 3.0,
+        "sections": [
+          {"x_m": -2.1, "sill_half_m": 0.655, "belt_y_m": 0.6, "belt_half_m": 0.655, "top_y_m": 0.7, "top_half_m": 0.543},
+          {"x_m": -1.95, "sill_half_m": 0.786, "belt_y_m": 0.7, "belt_half_m": 0.786, "top_y_m": 0.82, "top_half_m": 0.618},
+          {"x_m": -1.3, "sill_half_m": 0.805, "belt_y_m": 0.76, "belt_half_m": 0.805, "top_y_m": 0.86, "top_half_m": 0.637},
+          {"x_m": -0.7, "sill_half_m": 0.805, "belt_y_m": 0.78, "belt_half_m": 0.805, "top_y_m": 1.22, "top_half_m": 0.524},
+          {"x_m": 0.05, "sill_half_m": 0.805, "belt_y_m": 0.78, "belt_half_m": 0.805, "top_y_m": 1.24, "top_half_m": 0.534},
+          {"x_m": 0.8, "sill_half_m": 0.805, "belt_y_m": 0.76, "belt_half_m": 0.805, "top_y_m": 0.8, "top_half_m": 0.655},
+          {"x_m": 1.65, "sill_half_m": 0.786, "belt_y_m": 0.68, "belt_half_m": 0.786, "top_y_m": 0.7, "top_half_m": 0.637},
+          {"x_m": 2.0, "sill_half_m": 0.749, "belt_y_m": 0.58, "belt_half_m": 0.749, "top_y_m": 0.62, "top_half_m": 0.58},
+          {"x_m": 2.1, "sill_half_m": 0.655, "belt_y_m": 0.5, "belt_half_m": 0.655, "top_y_m": 0.52, "top_half_m": 0.524}
+        ]
       }
     },
     {
@@ -222,12 +238,26 @@
       },
       "shape": {
         "height_m": 1.3,
-        "body_top_m": 0.78,
-        "roof_front_m": 0.55,
-        "roof_rear_m": -1.0,
-        "roof_inset_m": 0.29,
         "ground_clearance_m": 0.17,
-        "tire_width_m": 0.22
+        "sill_y_m": 0.4,
+        "tire_width_m": 0.22,
+        "paint": "yellow",
+        "wing": false,
+        "pitch_deg_per_g": 1.5,
+        "roll_deg_per_g": 2.0,
+        "pitch_max_deg": 2.0,
+        "roll_max_deg": 3.0,
+        "sections": [
+          {"x_m": -2.1, "sill_half_m": 0.676, "belt_y_m": 0.6, "belt_half_m": 0.676, "top_y_m": 0.7, "top_half_m": 0.56},
+          {"x_m": -1.95, "sill_half_m": 0.811, "belt_y_m": 0.7, "belt_half_m": 0.811, "top_y_m": 0.82, "top_half_m": 0.637},
+          {"x_m": -1.3, "sill_half_m": 0.83, "belt_y_m": 0.76, "belt_half_m": 0.83, "top_y_m": 0.86, "top_half_m": 0.656},
+          {"x_m": -0.7, "sill_half_m": 0.83, "belt_y_m": 0.78, "belt_half_m": 0.83, "top_y_m": 1.28, "top_half_m": 0.54},
+          {"x_m": 0.05, "sill_half_m": 0.83, "belt_y_m": 0.78, "belt_half_m": 0.83, "top_y_m": 1.3, "top_half_m": 0.55},
+          {"x_m": 0.8, "sill_half_m": 0.83, "belt_y_m": 0.76, "belt_half_m": 0.83, "top_y_m": 0.8, "top_half_m": 0.676},
+          {"x_m": 1.65, "sill_half_m": 0.811, "belt_y_m": 0.68, "belt_half_m": 0.811, "top_y_m": 0.7, "top_half_m": 0.656},
+          {"x_m": 2.0, "sill_half_m": 0.772, "belt_y_m": 0.58, "belt_half_m": 0.772, "top_y_m": 0.62, "top_half_m": 0.598},
+          {"x_m": 2.1, "sill_half_m": 0.676, "belt_y_m": 0.5, "belt_half_m": 0.676, "top_y_m": 0.52, "top_half_m": 0.54}
+        ]
       }
     },
     {
@@ -328,12 +358,26 @@
       },
       "shape": {
         "height_m": 1.28,
-        "body_top_m": 0.78,
-        "roof_front_m": 0.35,
-        "roof_rear_m": -1.0,
-        "roof_inset_m": 0.29,
         "ground_clearance_m": 0.17,
-        "tire_width_m": 0.22
+        "sill_y_m": 0.4,
+        "tire_width_m": 0.22,
+        "paint": "silver",
+        "wing": true,
+        "pitch_deg_per_g": 1.5,
+        "roll_deg_per_g": 2.0,
+        "pitch_max_deg": 2.0,
+        "roll_max_deg": 3.0,
+        "sections": [
+          {"x_m": -2.1, "sill_half_m": 0.684, "belt_y_m": 0.6, "belt_half_m": 0.684, "top_y_m": 0.7, "top_half_m": 0.567},
+          {"x_m": -1.95, "sill_half_m": 0.82, "belt_y_m": 0.7, "belt_half_m": 0.82, "top_y_m": 0.82, "top_half_m": 0.645},
+          {"x_m": -1.3, "sill_half_m": 0.84, "belt_y_m": 0.76, "belt_half_m": 0.84, "top_y_m": 0.86, "top_half_m": 0.664},
+          {"x_m": -0.7, "sill_half_m": 0.84, "belt_y_m": 0.78, "belt_half_m": 0.84, "top_y_m": 1.26, "top_half_m": 0.547},
+          {"x_m": 0.05, "sill_half_m": 0.84, "belt_y_m": 0.78, "belt_half_m": 0.84, "top_y_m": 1.28, "top_half_m": 0.557},
+          {"x_m": 0.8, "sill_half_m": 0.84, "belt_y_m": 0.76, "belt_half_m": 0.84, "top_y_m": 0.8, "top_half_m": 0.684},
+          {"x_m": 1.65, "sill_half_m": 0.82, "belt_y_m": 0.68, "belt_half_m": 0.82, "top_y_m": 0.7, "top_half_m": 0.664},
+          {"x_m": 2.0, "sill_half_m": 0.781, "belt_y_m": 0.58, "belt_half_m": 0.781, "top_y_m": 0.62, "top_half_m": 0.606},
+          {"x_m": 2.1, "sill_half_m": 0.684, "belt_y_m": 0.5, "belt_half_m": 0.684, "top_y_m": 0.52, "top_half_m": 0.547}
+        ]
       }
     },
     {
@@ -434,12 +478,26 @@
       },
       "shape": {
         "height_m": 1.36,
-        "body_top_m": 0.78,
-        "roof_front_m": 0.48,
-        "roof_rear_m": -1.0,
-        "roof_inset_m": 0.29,
         "ground_clearance_m": 0.17,
-        "tire_width_m": 0.22
+        "sill_y_m": 0.4,
+        "tire_width_m": 0.22,
+        "paint": "blue",
+        "wing": true,
+        "pitch_deg_per_g": 1.5,
+        "roll_deg_per_g": 2.0,
+        "pitch_max_deg": 2.0,
+        "roll_max_deg": 3.0,
+        "sections": [
+          {"x_m": -2.1, "sill_half_m": 0.692, "belt_y_m": 0.6, "belt_half_m": 0.692, "top_y_m": 0.7, "top_half_m": 0.573},
+          {"x_m": -1.95, "sill_half_m": 0.83, "belt_y_m": 0.7, "belt_half_m": 0.83, "top_y_m": 0.82, "top_half_m": 0.652},
+          {"x_m": -1.3, "sill_half_m": 0.85, "belt_y_m": 0.76, "belt_half_m": 0.85, "top_y_m": 0.86, "top_half_m": 0.672},
+          {"x_m": -0.7, "sill_half_m": 0.85, "belt_y_m": 0.78, "belt_half_m": 0.85, "top_y_m": 1.34, "top_half_m": 0.553},
+          {"x_m": 0.05, "sill_half_m": 0.85, "belt_y_m": 0.78, "belt_half_m": 0.85, "top_y_m": 1.36, "top_half_m": 0.563},
+          {"x_m": 0.8, "sill_half_m": 0.85, "belt_y_m": 0.76, "belt_half_m": 0.85, "top_y_m": 0.8, "top_half_m": 0.692},
+          {"x_m": 1.65, "sill_half_m": 0.83, "belt_y_m": 0.68, "belt_half_m": 0.83, "top_y_m": 0.7, "top_half_m": 0.672},
+          {"x_m": 2.0, "sill_half_m": 0.791, "belt_y_m": 0.58, "belt_half_m": 0.791, "top_y_m": 0.62, "top_half_m": 0.613},
+          {"x_m": 2.1, "sill_half_m": 0.692, "belt_y_m": 0.5, "belt_half_m": 0.692, "top_y_m": 0.52, "top_half_m": 0.553}
+        ]
       }
     }
   ]

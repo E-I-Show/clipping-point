@@ -11,8 +11,8 @@ Pyxelの描画関数を呼ぶ所は、3つに分ける。背景と3Dは cp_app/r
 ファイルを読むときは、必ず Path(__file__) を基準にする（pyxel.init が作業ディレクトリを変える）。
 
 3Dの場面（cp_app/render.py の Scene）は、main() が作って、アプリと、巡回の口へ渡す。Pyxelの物は、Pyxelを始めた後に、Scene.build() で組む
-（パレットを当てる、色見本の絵、背景、コースと車のノード）。描くのは、世界の車の姿勢（cp_core/camera.py の CarPose）と、後方追従のカメラ。
-3Dの描画は、世界へ、何も戻さない。
+（パレットを当てる、色見本の絵、背景、コースと車のノード）。描くのは、世界の車の姿勢（cp_core/camera.py の CarPose）と、車の見た目（舵、車輪の回転、
+ブレーキランプ、車体の揺れ。cp_core/car_shape.py の CarLook）。カメラは、後方追従。どちらの値も、描くたびに、世界から作る。3Dの描画は、世界へ、何も戻さない。
 
 処理時間。更新1回と実描画1回の時間と、毎秒の回数は、ふつうの起動でも、直近の分だけ測って（cp_app/perf.py の処理時間の輪）、仮の表示に出す。
 起動にかかった時間は、2つ出す。BOOT は、main() の始まりから、最初の更新まで（デスクトップ版もブラウザ版も）。PAGE は、ブラウザ版だけ、
@@ -79,7 +79,7 @@ from dataclasses import dataclass
 
 import pyxel
 
-from cp_core import camera, controls, input_script, profile
+from cp_core import camera, car_shape, controls, input_script, profile
 from cp_core.fixed_loop import TICK_HZ, RenderGate
 from cp_core.flow import Flow, PlaceholderView, car_view
 from cp_core.input_frame import NEUTRAL, InputFrame, quantize
@@ -340,11 +340,16 @@ class App:
         view = PlaceholderView(self.sim.tick, self.renders, self.frame, self.notice, car_view(self.sim), view_of(self.update_ring, self.render_ring, self.boot_s, self.page_s))
         self.view = view
         SCREENS[self.flow.screen](canvas, view)
-        # 背景と3D。世界の車の姿勢（位置、路面の高さ、向き、傾き）を、後方追従のカメラで描く。世界は、読むだけ（何も戻さない）。
+        # 背景と3D。世界の車の姿勢（位置、路面の高さ、向き、傾き）と、見た目（舵、回転、ランプ、揺れ）を、後方追従のカメラで描く。
+        # 世界は、読むだけ（何も戻さない）。
         car = camera.car_pose_of(self.sim)
-        self.scene.draw(self.back, self.scene.chase(car), car)
+        self.scene.draw(self.back, self.scene.chase(car), car, self.car_look())
         execute(canvas.commands, self.back)
         self.canvas = canvas
+
+    def car_look(self) -> car_shape.CarLook:
+        """いまの世界の、車の見た目。ふだんの実描画と、判定用の実描画が、どちらもここから取る（別に作ると、食い違う）。"""
+        return car_shape.car_look_of(self.sim, self.scene.shape)
 
     # --- 判定用の実描画。検証の口があるときだけ、結果を書く直前に呼ぶ ---
     def scene_report(self) -> dict:
@@ -357,7 +362,7 @@ class App:
         before = render.read_pixels(self.back)
         self.render()
         rects = [command.bounds for command in self.canvas.commands]
-        return self.scene.judge(render.read_pixels(self.back), rects, camera.car_pose_of(self.sim), before)
+        return self.scene.judge(render.read_pixels(self.back), rects, camera.car_pose_of(self.sim), self.car_look(), before)
 
     def scene_stats(self) -> dict:
         """結果に足す、場面の数（三角形の数、塊の数、組むのにかかった時間、直近に描いた数）と、起動にかかった時間（ms）。"""

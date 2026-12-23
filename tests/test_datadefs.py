@@ -146,10 +146,14 @@ def test_datadefs_shipped_data_loads_with_no_warnings():
     assert all(loop[key] == akane[key] for key in ("layout", "table", "surfaces", "wall", "mesh"))
     assert loop["surfaces"]["gravel"] == {"mu": 0.45, "roll_extra": 0.1, "bump": 0.5} and loop["layout"] == "forward"
     assert assist["reverse"] == {"stop_speed_m_s": 0.5, "brake_hold_s": 0.5, "pedal_press_min": 0.1}
-    # 描画の値（車の仮の形、メッシュの寸法、カメラ、パレット）も、数字で固定する。
+    # 描画の値（車の形、メッシュの寸法、カメラ、パレット）も、数字で固定する。
+    sections = car["shape"].pop("sections")
     assert car["shape"] == {
-        "height_m": 1.24, "body_top_m": 0.78, "roof_front_m": 0.42, "roof_rear_m": -1.0, "roof_inset_m": 0.29, "ground_clearance_m": 0.17, "tire_width_m": 0.22,
+        "height_m": 1.24, "ground_clearance_m": 0.17, "sill_y_m": 0.4, "tire_width_m": 0.22, "paint": "red", "wing": False,
+        "pitch_deg_per_g": 1.5, "roll_deg_per_g": 2.0, "pitch_max_deg": 2.0, "roll_max_deg": 3.0,
     }
+    assert [section["x_m"] for section in sections] == [-2.1, -1.95, -1.3, -0.7, 0.05, 0.8, 1.65, 2.0, 2.1]
+    assert sections[4] == {"x_m": 0.05, "sill_half_m": 0.805, "belt_y_m": 0.78, "belt_half_m": 0.805, "top_y_m": 1.24, "top_half_m": 0.534}
     assert loop["mesh"] == {
         "step_m": 4.0, "road_strips": 4, "line_m": 0.2, "kerb_stripe_m": 4.0, "start_line_m": 2.0, "seam_gap_m": 25.0, "seam_m": 0.6,
         "wall_height_m": 0.9, "wall_stripe_m": 8.0, "chunk_m": 60.0,
@@ -188,6 +192,18 @@ def test_datadefs_the_four_cars_have_the_same_keys_in_the_same_order_and_the_val
     # 4台で同じにする値。前の制動配分は、どの車も、前軸の重量配分 ＋ 重心の高さ ÷ ホイールベース ＋ 0.02。
     assert all(entry[group] == cars["kazane"][group] for entry in cars.values() for group in ("steering", "lsd", "rest", "outputs"))
     assert {(entry["drivetrain"]["shift_ticks"], entry["suspension"]["bump_loss"], entry["data_version"]) for entry in cars.values()} == {(13, 0.2, 1)}
+    # 車の形：断面の表は、試作の箱形クーペ（COUPE）から作る。半幅は、（車輪の外の面 − 0.015）÷ 0.86 倍（小数3桁）。屋根の2つの断面の上面は、全高から。
+    coupe = (
+        (-2.10, 0.70, 0.60, 0.70, 0.58), (-1.95, 0.84, 0.70, 0.82, 0.66), (-1.30, 0.86, 0.76, 0.86, 0.68), (-0.70, 0.86, 0.78, None, 0.56), (0.05, 0.86, 0.78, None, 0.57),
+        (0.80, 0.86, 0.76, 0.80, 0.70), (1.65, 0.84, 0.68, 0.70, 0.68), (2.00, 0.80, 0.58, 0.62, 0.62), (2.10, 0.70, 0.50, 0.52, 0.56),
+    )  # x、腰板と窓の下の半幅、窓の下の高さ、上面の高さ、上面の半幅
+    for entry in cars.values():
+        shape = entry["shape"]
+        scale, height = (0.5 * entry["body"]["track_m"] + 0.5 * shape["tire_width_m"] - 0.015) / 0.86, shape["height_m"]
+        roof = {3: height - 0.02, 4: height}
+        for index, (section, (x, half, belt_y, top_y, top_half)) in enumerate(zip(shape["sections"], coupe, strict=True)):
+            assert (section["x_m"], section["belt_y_m"], section["top_y_m"]) == pytest.approx((x, belt_y, roof.get(index, top_y))), (entry["id"], index)
+            assert (section["sill_half_m"], section["belt_half_m"], section["top_half_m"]) == pytest.approx((half * scale, half * scale, top_half * scale), abs=0.00051), (entry["id"], index)
     for entry in cars.values():
         body = entry["body"]
         assert entry["brakes"]["front_share"] == pytest.approx(body["front_weight"] + body["cg_height_m"] / body["wheelbase_m"] + 0.02, abs=1e-12)
@@ -201,8 +217,8 @@ def test_datadefs_shipped_entries_build_the_car_the_track_and_the_controls():
     for ident in data.ids("tracks"):
         assert track.build_track(data.entry("tracks", ident)).track_id == ident
         assert list(data.entry("tracks", ident)["surfaces"]) == list(track.SURFACES)  # 路面の種類ごとに、値がある
-    # 描画の側（車の仮の形、メッシュ用の数値、カメラの値、パレット）も、読み込んだ項目から作れる。使う項目の id は、使う側の定数。
-    assert [car_shape.build_car_shape(data.entry("cars", ident)).triangle_count for ident in data.ids("cars")] == [72] * 4
+    # 描画の側（車の形、メッシュ用の数値、カメラの値、パレット）も、読み込んだ項目から作れる。使う項目の id は、使う側の定数。
+    assert [car_shape.build_car_shape(data.entry("cars", ident)).triangle_count for ident in data.ids("cars")] == [248, 248, 270, 270]
     assert len(track.build_track(data.entry("tracks", "test_loop")).mesh_chunks()) == 12
     assert camera.spec_from_entry(data.entry("cameras", camera.CHASE)).camera_id == "chase"
     assert len(palette.palette_from_entry(data.entry("palettes", palette.EVENING)).colors) == palette.COLOR_COUNT == 32
@@ -268,7 +284,14 @@ def test_datadefs_real_table_definitions_are_cars_tracks_assists_cameras_and_pal
     assert list(TABLES["cameras"].fields) == ["id", "back_m", "height_m", "look_ahead_m", "look_height_m", "fov_deg", "near_m", "far_m"]
     assert list(TABLES["palettes"].fields) == ["id", "colors", "unshaded", "backdrop"]
     assert type(TABLES["cameras"].fields["id"]) is Ident and type(TABLES["palettes"].fields["id"]) is Ident
-    assert list(TABLES["cars"].fields["shape"].fields) == ["height_m", "body_top_m", "roof_front_m", "roof_rear_m", "roof_inset_m", "ground_clearance_m", "tire_width_m"]
+    look = TABLES["cars"].fields["shape"].fields
+    assert list(look) == [
+        "height_m", "ground_clearance_m", "sill_y_m", "tire_width_m", "paint", "wing", "pitch_deg_per_g", "roll_deg_per_g", "pitch_max_deg", "roll_max_deg", "sections",
+    ]
+    # 断面は、ちょうど9つ（面の名の表が、断面の間の数で決まる）。車体の色は、決めた役割のどれか。
+    assert type(look["sections"]) is ListOf and (look["sections"].min_len, look["sections"].max_len) == (9, 9) == (len(car_shape.SEGMENT_FACES) + 1,) * 2
+    assert list(look["sections"].item.fields) == ["x_m", "sill_half_m", "belt_y_m", "belt_half_m", "top_y_m", "top_half_m"]
+    assert look["paint"].choices == car_shape.PAINTS and set(car_shape.PAINTS) <= set(palette.ROLES)
     assert list(TABLES["tracks"].fields["mesh"].fields) == [
         "step_m", "road_strips", "line_m", "kerb_stripe_m", "start_line_m", "seam_gap_m", "seam_m", "wall_height_m", "wall_stripe_m", "chunk_m",
         "far_step_m", "far_turn_deg", "far_line_m", "near_m", "slope_ratio", "ground_drop_m", "ground_tile_m",
@@ -289,15 +312,15 @@ def test_datadefs_real_table_definitions_are_cars_tracks_assists_cameras_and_pal
     assert type(colors) is ListOf and (colors.min_len, colors.max_len) == (32, 32) and type(colors.item) is Int and (colors.item.low, colors.item.high) == (0, 16777215)
     assert type(unshaded) is ListOf and (unshaded.min_len, unshaded.max_len) == (1, 32) and type(unshaded.item) is Int and (unshaded.item.low, unshaded.item.high) == (0, 31)
     # 項目をまたぐ検査は、車とコースが持つ。検査の関数は、使う側のモジュールに置く（datadefs が読み込む向き）。
-    # 車は、車の値の矛盾（vehicle）と、仮の形の寸法の矛盾（car_shape）を、続けて並べる。
+    # 車は、車の値の矛盾（vehicle）と、車の形の寸法の矛盾（car_shape）を、続けて並べる。
     # コースは、形（track）を見て、問題が1件も無いときだけ、景観物の置き場所（scenery）を見る。
     assert TABLES["cars"].check is datadefs.car_problems and TABLES["tracks"].check is datadefs.track_problems
     assert TABLES["assists"].check is controls.assist_problems and TABLES["cameras"].check is None and TABLES["palettes"].check is None
     entry = real_car()
     entry["drivetrain"]["gears"] = [1.0, 2.0]
-    entry["shape"]["roof_inset_m"] = 1.0
+    entry["shape"]["height_m"] = 1.0
     assert datadefs.car_problems(entry) == vehicle.spec_problems(entry) + car_shape.shape_problems(entry)
-    assert [path for path, _ in datadefs.car_problems(entry)] == [("drivetrain", "gears", 1), ("shape", "roof_inset_m")]
+    assert [path for path, _ in datadefs.car_problems(entry)] == [("drivetrain", "gears", 1), ("shape", "height_m")]
     assert datadefs.car_problems(real_car()) == []
     course = real_akane()
     course["scenery"][0]["lateral_m"] = 0.0
@@ -389,6 +412,11 @@ def assist_at(*path, **values):
 def car_group(group: str, **values):
     """実物の車の、入れ子の項目（body、engine など）の中の値を、書き換えたもの。"""
     return edited(CARS, lambda doc: doc["cars"][0][group].update(values))
+
+
+def car_section(index: int, **values):
+    """実物の車の形の、断面 index の値を、書き換えたもの。"""
+    return edited(CARS, lambda doc: doc["cars"][0]["shape"]["sections"][index].update(values))
 
 
 def loop_group(group: str, **values):
@@ -641,22 +669,48 @@ BROKEN = {
         "tracks", None, akane(lambda doc: doc["scenery"][0].update(colour="red")), ["tracks/akane_short.json:scenery[0].colour: unknown key"],
     ),
     "tracks mesh with no strips": ("tracks", "mesh.road_strips", loop_group("mesh", road_strips=0), ["tracks/test_loop.json:mesh.road_strips: 0 is outside 1..16"]),
-    # 車の仮の形の、寸法の矛盾（項目をまたぐ検査。cp_core/car_shape.py）。
-    "cars shape body box below the ground clearance": (
-        "cars", "shape.body_top_m", car_group("shape", ground_clearance_m=0.9),
-        ["cars.json:cars[0].shape.body_top_m: 0.78 is not above the ground clearance (0.9)"],
+    # 車の形の、寸法の矛盾（項目をまたぐ検査。cp_core/car_shape.py。決まりの1つずつは tests/test_car_shape.py）。並びの中の値の件は、手で書く。
+    "cars shape sill below the ground clearance": (
+        "cars", "shape.sill_y_m", car_group("shape", ground_clearance_m=0.45), ["cars.json:cars[0].shape.sill_y_m: 0.4 is not above the ground clearance (0.45)"],
     ),
-    "cars shape height below the body box": (
-        "cars", "shape.height_m", car_group("shape", height_m=0.7), ["cars.json:cars[0].shape.height_m: 0.7 is not above the top of the body box (0.78)"],
+    "cars shape height is not the roof": (
+        "cars", "shape.height_m", car_group("shape", height_m=1.3), ["cars.json:cars[0].shape.height_m: 1.3 is not the height of the highest section (1.24)"],
     ),
-    "cars shape roof ahead of the nose": (
-        "cars", "shape.roof_front_m", car_group("shape", roof_front_m=2.5), ["cars.json:cars[0].shape.roof_front_m: 2.5 is ahead of the nose (half length 2.1)"],
+    "cars shape section ahead of the next one": (
+        "cars", "shape.sections.x_m", car_section(3, x_m=-1.4),
+        ["cars.json:cars[0].shape.sections[3].x_m: -1.4 is not ahead of the section behind it (-1.3)"],
     ),
-    "cars shape roof behind the tail": (
-        "cars", "shape.roof_rear_m", car_group("shape", roof_rear_m=-2.5), ["cars.json:cars[0].shape.roof_rear_m: -2.5 is behind the tail (half length 2.1)"],
+    "cars shape nose off the length of the car": (
+        "cars", "shape.sections.x_m", car_section(8, x_m=2.3), ["cars.json:cars[0].shape.sections[8].x_m: 2.3 is not at the nose (2.1)"],
     ),
-    "cars shape roof squeezed to nothing": (
-        "cars", "shape.roof_inset_m", car_group("shape", roof_inset_m=0.9), ["cars.json:cars[0].shape.roof_inset_m: 0.9 leaves no roof (half width 0.85)"],
+    "cars shape belt below the sill": (
+        "cars", "shape.sections.belt_y_m", car_section(8, belt_y_m=0.3), ["cars.json:cars[0].shape.sections[8].belt_y_m: 0.3 is not above the sill (0.4)"],
+    ),
+    "cars shape top below the belt": (
+        "cars", "shape.sections.top_y_m", car_section(2, top_y_m=0.7), ["cars.json:cars[0].shape.sections[2].top_y_m: 0.7 is not above the belt line (0.76)"],
+    ),
+    "cars shape sill buries the wheels": (
+        "cars", "shape.sections.sill_half_m", car_section(4, sill_half_m=0.86),
+        ["cars.json:cars[0].shape.sections[4].sill_half_m: 0.86 buries the wheels (their outer faces are 0.820 m from the centre line)"],
+    ),
+    "cars shape belt buries the wheels": (
+        "cars", "shape.sections.belt_half_m", car_section(2, belt_half_m=0.86),
+        ["cars.json:cars[0].shape.sections[2].belt_half_m: 0.86 buries the wheels (their outer faces are 0.820 m from the centre line)"],
+    ),
+    "cars shape roof wider than the wheels": (
+        "cars", "shape.sections.top_half_m", car_section(5, top_half_m=0.9),
+        ["cars.json:cars[0].shape.sections[5].top_half_m: 0.9 buries the wheels (their outer faces are 0.820 m from the centre line)"],
+    ),
+    "cars shape with eight sections": (
+        "cars", "shape.sections", edited(CARS, lambda doc: doc["cars"][0]["shape"]["sections"].pop()), ["cars.json:cars[0].shape.sections: expected a list of 9..9 items, got 8"],
+    ),
+    "cars shape paint is not a colour for a body": (
+        "cars", "shape.paint", car_group("shape", paint="brake_lamp"),
+        [f"cars.json:cars[0].shape.paint: 'brake_lamp' is not one of {list(car_shape.PAINTS)}"],
+    ),
+    "cars shape with a wing and too many triangles": (
+        "cars", "shape", edited(CARS, lambda doc: doc["cars"][2]["shape"]["sections"][3].update(sill_half_m=0.83)),
+        ["cars.json:cars[2].shape: 274 triangles (at most 270 for one car)"],
     ),
     # カメラ。
     "cameras unknown key": ("cameras", None, chase_camera(distance_m=6.2), ["cameras.json:cameras[0].distance_m: unknown key"]),
@@ -1051,9 +1105,12 @@ def test_datadefs_strange_values_anywhere_never_raise_anything_but_data_error():
             assist_at("items", steer_curve=value), assist_at("items", "counter", gain=value), assist_at("items", "counter", gain=[value] * 5),
             assist_at("presets", analog=value), assist_at("presets", "digital", counter=value), assist_at("fixed", slip_from=value),
             with_text(ASSISTS, json.dumps({"assists": [{**real_assist(), "reverse": {"stop_speed_m_s": value}}]})),
-            # 描画の値。車の仮の形と、メッシュの寸法（項目をまたぐ検査と、表を作る計算が読む鍵）、カメラ、パレット。
+            # 描画の値。車の形と、メッシュの寸法（項目をまたぐ検査と、表を作る計算が読む鍵）、カメラ、パレット。
             with_text(CARS, json.dumps({"cars": [{**ENTRY, "shape": value}]})),
-            with_text(CARS, json.dumps({"cars": [{**ENTRY, "shape": {**ENTRY["shape"], "roof_front_m": value}}]})),
+            with_text(CARS, json.dumps({"cars": [{**ENTRY, "shape": {**ENTRY["shape"], "sections": value}}]})),
+            with_text(CARS, json.dumps({"cars": [{**ENTRY, "shape": {**ENTRY["shape"], "sections": [value] * 9}}]})),
+            with_text(CARS, json.dumps({"cars": [{**ENTRY, "shape": {**ENTRY["shape"], "sections": [{**ENTRY["shape"]["sections"][0], "x_m": value}] * 9}}]})),
+            with_text(CARS, json.dumps({"cars": [{**ENTRY, "shape": {**ENTRY["shape"], "paint": value}}]})),
             with_text(LOOP, json.dumps({**LOOP_ENTRY, "mesh": value})),
             with_text(LOOP, json.dumps({**LOOP_ENTRY, "mesh": {**LOOP_ENTRY["mesh"], "road_strips": value}})),
             with_text(CAMERAS, json.dumps(value)),
@@ -1607,8 +1664,9 @@ def test_datadefs_generated_broken_cases_are_built_from_the_key_paths_and_fixed_
     assert GENERATED["assists presets.digital.speed_lock missing"][3] == ["assists.json:assists[0].presets.digital.speed_lock: missing"]
     assert GENERATED["assists fixed.pedal_analog_s out of range"][3] == ["assists.json:assists[0].fixed.pedal_analog_s: 6.0 is outside 0.02..5.0"]
     assert GENERATED["assists reverse.pedal_press_min out of range"][3] == ["assists.json:assists[0].reverse.pedal_press_min: 2.0 is outside 0.001..1.0"]
-    # 描画の値（車の仮の形、メッシュの寸法、カメラ、パレット）。
-    assert GENERATED["cars shape.roof_front_m out of range"][3] == ["cars.json:cars[0].shape.roof_front_m: 6.0 is outside -5.0..5.0"]
+    # 描画の値（車の形、メッシュの寸法、カメラ、パレット）。
+    assert GENERATED["cars shape.sill_y_m out of range"][3] == ["cars.json:cars[0].shape.sill_y_m: 3.0 is outside 0.05..2.0"]
+    assert GENERATED["cars shape.sections.x_m out of range"][3] == ["cars.json:cars[0].shape.sections[0].x_m: 6.0 is outside -5.0..5.0"]
     assert GENERATED["cars shape wrong type"][3] == ["cars.json:cars[0].shape: expected an object, got int"]
     assert GENERATED["tracks mesh.step_m out of range"][3] == ["tracks/akane_short.json:mesh.step_m: 21.0 is outside 1.0..20.0"]
     assert GENERATED["tracks mesh.road_strips missing"][3] == ["tracks/akane_short.json:mesh.road_strips: missing"]
@@ -1632,9 +1690,9 @@ def test_datadefs_generated_broken_cases_are_built_from_the_key_paths_and_fixed_
             assert {name.rsplit(f" {path} ", 1)[1] for name in GENERATED if name.startswith(f"{table} {path} ")} == want, (table, path)
     # 実物の表の定義の、数の鍵の数（足したら、ここも変える。鍵が、規則ごと消えていないこと）。
     numbers = [path for table in TABLES.values() for path in key_paths(table.fields) if type(rules_along(table.fields, path)[-1][1]) is Num]
-    # 車の71（うち仮の形の7、目標速度の限界の3、ターボの5。変速の長さは、整数）、操作補正の42（固定の値の39と、後退の条件の3）、カメラの7。パレットには無い（背景の寸法は整数で、波の始まりの角度は並び）。コースの56は、表の刻み2と壁の寄り方1、路面の種類12、壁2、ライン1、スタートの枠3、路肩の既定3と区間5、
+    # 車の78（うち形の8と、断面の中の6、目標速度の限界の3、ターボの5。変速の長さは、整数）、操作補正の42（固定の値の39と、後退の条件の3）、カメラの7。パレットには無い（背景の寸法は整数で、波の始まりの角度は並び）。コースの56は、表の刻み2と壁の寄り方1、路面の種類12、壁2、ライン1、スタートの枠3、路肩の既定3と区間5、
     # コーナー2、メッシュ16（路面を割る数は、整数。遠い版と法面と地面の7を含む）、景観物3、理想ライン1、制御点5。
-    assert len(numbers) == 71 + 56 + 42 + 7
+    assert len(numbers) == 78 + 56 + 42 + 7
     # 段階の値の並び（調整項目の17）は、並びとして壊す（中の値の件は、上の BROKEN に、手で書いてある）。
     assert len([path for path in key_paths(TABLES["assists"].fields) if type(rules_along(TABLES["assists"].fields, path)[-1][1]) is ListOf]) == 17
 
@@ -1741,21 +1799,21 @@ def test_datadefs_real_cross_checks_run_only_when_the_key_rules_pass_and_list_ev
     # 実物の表の定義で。変速比の順と、足りない鍵を、同じ車に仕込む。並ぶのは、足りない鍵だけ（規則を通らない値で、検査を始めない）。
     both = edited(CARS, lambda doc: (doc["cars"][0]["drivetrain"].update(gears=[1.0, 2.0]), doc["cars"][0]["body"].pop("mass_kg")))
     assert problems_of(both) == ["cars.json:cars[0].body.mass_kg: missing"]
-    # 車の矛盾2つ、車の仮の形の矛盾2つ、コースの形の誤り2つ。6つとも並ぶ（車は、車の値の矛盾が先、仮の形の寸法が後）。
+    # 車の矛盾2つ、車の形の矛盾2つ、コースの形の誤り2つ。6つとも並ぶ（車は、車の値の矛盾が先、形の寸法が後）。
     sources = edited(CARS, lambda doc: (
         doc["cars"][0]["drivetrain"].update(gears=[3.0, 3.5, 1.0]), doc["cars"][0]["engine"]["torque_curve"][1].update(rpm=900.0),
-        doc["cars"][0]["shape"].update(height_m=0.5, roof_rear_m=-3.0),
+        doc["cars"][0]["shape"].update(height_m=0.5), doc["cars"][0]["shape"]["sections"][0].update(x_m=-3.0),
     ))
     sources = edited(LOOP, lambda doc: (doc["sides_default"].update(grass_m=34.0), doc["line"].update(s_m=900.0)), sources)
     assert problems_of(sources) == [
         "cars.json:cars[0].drivetrain.gears[1]: gear ratio 3.5 is not below the gear before it (3.0)",
         "cars.json:cars[0].engine.torque_curve[1].rpm: rpm 900.0 is not above the point before it (1000.0)",
-        "cars.json:cars[0].shape.height_m: 0.5 is not above the top of the body box (0.78)",
-        "cars.json:cars[0].shape.roof_rear_m: -3.0 is behind the tail (half length 2.1)",
+        "cars.json:cars[0].shape.sections[0].x_m: -3.0 is not at the tail (-2.1)",
+        "cars.json:cars[0].shape.height_m: 0.5 is not the height of the highest section (1.24)",
         "tracks/test_loop.json:control_points: the inner wall (40.0 m from the centre line) folds over at s=679 m (radius 44.8 m)",
         "tracks/test_loop.json:line.s_m: 900.0 is beyond the lap length 732.7 m",
     ]
-    # 仮の形の寸法の矛盾と、足りない鍵を、同じ車に仕込む。並ぶのは、足りない鍵だけ。
+    # 車の形の寸法の矛盾と、足りない鍵を、同じ車に仕込む。並ぶのは、足りない鍵だけ。
     both = edited(CARS, lambda doc: (doc["cars"][0]["shape"].update(height_m=0.5), doc["cars"][0]["shape"].pop("tire_width_m")))
     assert problems_of(both) == ["cars.json:cars[0].shape.tire_width_m: missing"]
 
@@ -1856,14 +1914,15 @@ def test_datadefs_broken_case_guard_collects_the_key_paths_down_to_the_nested_ke
         "reverse", "reverse.stop_speed_m_s", "reverse.brake_hold_s", "reverse.pedal_press_min",
     ]
     car_paths = key_paths(TABLES["cars"].fields)
-    assert car_paths[:5] == ["id", "name", "data_version", "body", "body.mass_kg"] and len(car_paths) == 72 + 8 + 4 + 6 + 1  # 仮の形（shape）と、その7つの寸法。目標速度の限界（pace）と、その3つ。ターボと、その5つ。荒れで下がる割合
+    assert car_paths[:5] == ["id", "name", "data_version", "body", "body.mass_kg"] and len(car_paths) == 72 + 18 + 4 + 6 + 1  # 車の形（shape）と、その11の鍵と、断面の中の6つ。目標速度の限界（pace）と、その3つ。ターボと、その5つ。荒れで下がる割合
     assert [path for path in car_paths if path.startswith("engine.turbo")] == ["engine.turbo", *(f"engine.turbo.{key}" for key in ("base", "lag_up_s", "lag_down_s", "spool_low_rpm", "spool_high_rpm"))]
     assert "suspension.bump_loss" in car_paths and "drivetrain.shift_ticks" in car_paths
     assert [path for path in car_paths if path.startswith("pace")] == ["pace", "pace.lateral_g", "pace.brake_g", "pace.traction_g"]
     assert {"engine.torque_curve", "engine.torque_curve.rpm", "engine.torque_curve.ratio", "drivetrain.gears", "outputs.yaw_ref_min_speed_m_s"} <= set(car_paths)
-    assert car_paths[-8:] == [
-        "shape", "shape.height_m", "shape.body_top_m", "shape.roof_front_m", "shape.roof_rear_m", "shape.roof_inset_m",
-        "shape.ground_clearance_m", "shape.tire_width_m",
+    assert car_paths[-18:] == [
+        "shape", "shape.height_m", "shape.ground_clearance_m", "shape.sill_y_m", "shape.tire_width_m", "shape.paint", "shape.wing",
+        "shape.pitch_deg_per_g", "shape.roll_deg_per_g", "shape.pitch_max_deg", "shape.roll_max_deg",
+        "shape.sections", *(f"shape.sections.{key}" for key in ("x_m", "sill_half_m", "belt_y_m", "belt_half_m", "top_y_m", "top_half_m")),
     ]
     # 問題の行の場所を、鍵の道にする。
     assert key_path_of("cars.json:cars[0].engine.curve[1].rpm: -1 is outside 0..9000", "cars", GUARD_TABLES) == "engine.curve.rpm"

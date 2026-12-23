@@ -155,7 +155,7 @@ AREAS = (
     ),
     Area(
         # 計画の表の「描画」（段0 区切り10）。色の役割（cp_core/palette.py）、メッシュ用の数値の型と面の向きの決まり（cp_core/mesh.py）、
-        # 車の仮の形（cp_core/car_shape.py）、景観物の形と置き場所の検査（cp_core/scenery.py）、Pyxelの3Dに触れる所（cp_app/render.py。3Dの場面、座標の変換、描く口、判定用の実描画）。
+        # 車の形と見た目の値（cp_core/car_shape.py）、景観物の形と置き場所の検査（cp_core/scenery.py）、Pyxelの3Dに触れる所（cp_app/render.py。3Dの場面、座標の変換、描く口、判定用の実描画）。
         # コースのメッシュ用の数値は、上の「コース」（cp_core/track.py）、カメラは、下の「カメラと画面の状態」。
         # パレットとカメラの値（clipping_point/data/ の下）は、下の「メインループと世界の状態」に並べてある（全部を回す）。
         "描画",
@@ -164,7 +164,7 @@ AREAS = (
             "clipping_point/cp_core/scenery.py", "clipping_point/cp_app/render.py",
             "tests/test_palette.py", "tests/test_mesh.py", "tests/test_car_shape.py", "tests/test_scenery.py", "tests/test_render.py",
         ),
-        # 計画の表のテストの絞りは「画面」。画面（2D）の語に、ここのテスト（色の役割、面の向き、車の仮の形、3Dの場面）と、
+        # 計画の表のテストの絞りは「画面」。画面（2D）の語に、ここのテスト（色の役割、面の向き、車の形、3Dの場面）と、
         # メッシュ用の数値とカメラ（どちらも、面の向きの決まりと、色の役割の名を使う）を足した。
         "palette or mesh or car_shape or scenery or camera or render or canvas or screens or ui_check or fixtures or tour or digits",
         # 計画の表のとおり。

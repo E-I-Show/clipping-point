@@ -723,7 +723,7 @@ CAR_VIEW_GEAR_CHECK = '        if _whole("gear", self.gear) == 0:\n'  # 仮の�
 # （回すtick数は tools/budgets.json の web_script_ticks。最後の更新の中では、回した更新の数は、まだ、それより1つ少ない）。
 ONLY_ON_WEB_AT_THE_END = f"        if sys.platform == 'emscripten' and self.ticks == {load_budgets()['web_script_ticks'] - 1}:\n"
 
-# --- 縦切りの描画の、純Pythonの部品と定義データ（段0 区切り10の前半。カメラ、メッシュ用の数値、色の役割、車の仮の形、処理時間の輪、3Dの絵の判定） ---
+# --- 縦切りの描画の、純Pythonの部品と定義データ（段0 区切り10の前半。カメラ、メッシュ用の数値、色の役割、車の形、処理時間の輪、3Dの絵の判定） ---
 CAMERA_PY = "clipping_point/cp_core/camera.py"
 MESH_PY = "clipping_point/cp_core/mesh.py"
 CAR_SHAPE_PY = "clipping_point/cp_core/car_shape.py"
@@ -759,7 +759,15 @@ MESH_FAR_WALL = "int(0.5 * (a + b) * spacing / self.mesh_wall_stripe) % 2"  # �
 MESH_FAR_STEP_CHECK = "    if times < 1 or abs(far_step - times * step) > MESH_STEP_ROUNDING_M:\n"  # 遠い版の断面の間隔の検査
 BOX_FIRST_FACE = "BOX_FACES = ((1, 2, 6, 5), "  # 箱の面の表の、頭の面（+x）
 MARK_RIGHT_CENTER = "MARK_RIGHT: (0.0, 1.0, 1.5)"  # 判定用の、模型の右の印の中心（模型の座標。右が +Z）
-FRONT_WHEELS = '        "front_left": (front_x, radius, -half_track), "front_right": (front_x, radius, half_track),\n'  # 車の仮の形の、前の2輪の中心
+FRONT_WHEELS = '        "front_left": (front_x, radius, -half_track), "front_right": (front_x, radius, half_track),\n'  # 車の形の、前の2輪の中心
+# 車の形（cp_core/car_shape.py）と、見た目の値を作る所。
+CAR_CAP_FORWARD = "if forward else (low_left, low_right, high_right, high_left)"  # 前後の蓋の、面の向きを決める所
+CAR_FLOOR = "    _add_floor(faces, rings)\n"  # 床を作る所
+CAR_MIRRORED_SPLIT = "                faces.quad(face, behind[k + 1], ahead[k + 1], ahead[k], behind[k])\n"  # 右の側面の、割る対角線を、左と鏡写しにする所
+CAR_BURIES = "            if not section[key] < outer:\n"  # 断面の半幅が、車輪の外の面より小さいことを見る所
+CAR_LAMP = "brake=sim.command.brake > BRAKE_LAMP_FROM"  # 世界から、ブレーキランプの値を作る所
+CAR_SPIN = "spin=(sim.laps.progress / shape.wheel_radius) % TWO_PI"  # 同じく、車輪の回転
+CAR_SWAY_PITCH, CAR_SWAY_ROLL = "_limited(sway.pitch_per_g * car.axf", "_limited(sway.roll_per_g * car.ayf"  # 同じく、車体の揺れ（前後、左右）
 CAR_CHECKS = "    return vehicle.spec_problems(entry) + car_shape.shape_problems(entry)\n"  # 読み込み検査が、車の項目をまたぐ検査を、2つ続けて呼ぶ所
 RING_RATE = "        return (self.count - 1) / span_s if span_s > 0 else None\n"  # 処理時間の輪が、区間が0以下なら「測れていない」を返す所
 CAP_TENTHS = "    if value * 10 >= top:  # 無限大も、ここで頭打ちになる（丸める前に比べる。無限大は、整数に丸められない）\n        return top\n"  # 表示の桁の頭打ち
@@ -776,7 +784,10 @@ LOOP_MESH = (
     '"wall_height_m": 0.9, "wall_stripe_m": 8.0, "chunk_m": 60.0, '
     '"far_step_m": 8.0, "far_turn_deg": 12.0, "far_line_m": 0.4, "near_m": 40.0, "slope_ratio": 1.5, "ground_drop_m": 0.05, "ground_tile_m": 100.0},\n'
 )
-CAR_ROOF_FRONT = '"roof_front_m": 0.42'  # 実物の車の、屋根の箱の前の端
+KAZANE_ROOF_SECTION = '{"x_m": 0.05, "sill_half_m": 0.805, '  # 実物の車（カザネ）の、屋根の前の断面
+SHIROGANE_REAR_ROOF_SECTION = '{"x_m": -0.7, "sill_half_m": 0.84, '  # 同じく、羽根の付く車（シロガネ）の、屋根の後ろの断面
+KAZANE_HEIGHT = '"height_m": 1.24,'  # 同じく、カザネの全高
+KAZANE_PAINT = '"paint": "red"'  # 同じく、カザネの車体の色
 
 # --- 縦切りの描画（段0 区切り10の後半。3Dの場面、座標の変換、アプリの実描画、判定用の実描画、巡回の3Dの絵、走行の場面の筋書き） ---
 RENDER_PY = "clipping_point/cp_app/render.py"
@@ -788,8 +799,23 @@ SWAP_ORDER = "tuple((a, c, b) for a, b, c in triangles)"  # 座標の変換の�
 CAR_HEADING = ".rotate_y(degrees(car.heading))"  # 車の姿勢の、向き
 CAR_PITCH, CAR_ROLL = ".rotate_z(degrees(car.pitch))", ".rotate_x(degrees(car.roll))"  # 同じく、前後の傾きと、左右の傾き
 CAR_PLACE = "to_cube(((car.x, car.y, car.z),))"  # 同じく、位置（路面の高さつき）
-CAMERA_FLIP = "        (eye, look), _ = to_cube((pose.eye, pose.target))\n"  # カメラの目と注視点を、座標の変換に通す所
-MODEL_SHAPES = "(part.vertices, part.triangles, _part_uvs(part))"  # 模型の座標の形を、そのまま渡す所
+CAMERA_FLIP = "        (eye, aim), _ = to_cube((pose.eye, pose.target))\n"  # カメラの目と注視点を、座標の変換に通す所
+MODEL_SHAPES = "(part.vertices, part.triangles, uvs_of(part))"  # 模型の座標の形を、そのまま渡す所
+# 車の見た目（cp_app/render.py）。舵、左右の車輪の回転、尾灯の色、揺れ、車輪を車の根に置く所、車体の色と UV、影。
+WHEEL_STEER = "        placed = placed.rotate_y(degrees(look.steer))\n"  # 前輪に、舵を掛ける所
+WHEEL_LEFT = "        return placed.rotate_y(180.0).rotate_z(degrees(look.spin))\n"  # 左の車輪を裏返して、回す所
+WHEEL_RIGHT = "    return placed.rotate_z(-degrees(look.spin))\n"  # 右の車輪を、回す所
+LAMP_ROLE = "car_shape.TAIL_ON_ROLE if look.brake else car_shape.TAIL_OFF_ROLE"  # 尾灯の色を決める所
+BODY_PITCH, BODY_ROLL = ".rotate_z(degrees(look.pitch))", ".rotate_x(degrees(look.roll))"  # 車体の揺れの、前後と、左右
+WHEEL_PARENT = "            (self._add(self.car_root, wheel, WHEEL_NAME, self.skin), center, name.startswith(\"front\"))\n"  # 車輪を、車の根の下に置く所
+CAR_SKIN = "        self.skin = make_skin(self.pyxel, shape.paint)\n"  # 車の色見本の絵を作る所
+BODY_UVS = "model_primitive(cube, shape.body, _skin_uvs)"  # 車体の UV を、車の色見本の絵から取る所
+SHADOW_ELLIPSE = "            self.elli(flat, car_shape.SHADOW_LENGTH_M, car_shape.SHADOW_WIDTH_M, palette.BLACK)\n"  # 影の楕円を描く所
+SHADOW_FIRST = "        self.car_root.add_child(self.shadow)\n"  # 影を、車の根の最初の子にする所
+CAR_NODES = "        self.car_nodes = [self.shadow, self.car_body, *(node for node, _, _ in self.wheels)]\n"  # 車のノードを、並べる所（車輪を足した後）
+APP_LOOK = "        return car_shape.car_look_of(self.sim, self.scene.shape)\n"  # アプリが、世界から、車の見た目を作る所
+APP_LOOK_ALWAYS_AT_REST = rep(APP_PY, APP_LOOK, "        return car_shape.REST\n")
+TOUR_LOOK = "SCENE_LOOKS.get(name, REST)"  # 巡回が、見本の、車の見た目を引く所
 SHOW_CAR = "            node.visible = CAR in layers\n"  # 描く口が、車を見せるか隠すかを決める所
 SHOW_CHUNK = "            visible = TRACK in layers and camera.chunk_visible(*place, ASPECT)\n"  # 同じく、塊
 SHOW_NEAR = "            near = camera.chunk_near(*place, self.track.mesh_near)\n"  # 塊を、近い版で描くか、遠い版で描くかを決める所
@@ -810,7 +836,7 @@ COUNT_SCENERY = "                drawn += item.triangle_count\n"  # 見えてい
 BACKDROP_WAVES = '"waves": 3, '  # 実物のパレットの、遠い尾根の、1周の波の数
 SET_PALETTE = "    pyxel.colors[:] = list(colors.colors)\n"  # パレットを差し替える所
 JUDGE_RESTORE = "        finally:\n            self.show(NORMAL, pose)\n"  # 判定の後に、柱と印を隠して、コースと車を戻す所
-APP_DRAW_SCENE = "        self.scene.draw(self.back, self.scene.chase(car), car)\n"  # アプリの実描画が、3Dを描く所
+APP_DRAW_SCENE = "        self.scene.draw(self.back, self.scene.chase(car), car, self.car_look())\n"  # アプリの実描画が、3Dを描く所
 APP_REDRAW = "        self.render()\n        rects = "  # 判定の前に、裏画面を、いまの世界で描き直す所
 APP_BUILD_SCENE = "        self.scene.build(probes=self.checked, clock=time.perf_counter)\n"  # アプリが、場面を組む所
 APP_UPDATE_RING = "        self.update_ring.add(started_s, ended_s)\n"  # アプリが、更新1回の時間を、処理時間の輪へ足す所
@@ -831,7 +857,7 @@ BACKDROP_SHIFT_IN_DEGREES = rep(RENDER_PY, DRAW_BACKDROP_SHIFT, DRAW_BACKDROP_SH
 # 車の向きの符号を、逆にする（描画の試作の決まり。向きが増えると、右旋回）。向き0では、同じ絵になる。
 HEADING_SIGN_FLIPPED = rep(RENDER_PY, CAR_HEADING, ".rotate_y(-degrees(car.heading))")
 # カメラの目と注視点だけ、座標の変換を通さない（z を反転しない）。z=0 では、同じ絵になる。
-CAMERA_NOT_FLIPPED = rep(RENDER_PY, CAMERA_FLIP, "        eye, look = pose.eye, pose.target\n")
+CAMERA_NOT_FLIPPED = rep(RENDER_PY, CAMERA_FLIP, "        eye, aim = pose.eye, pose.target\n")
 # 車を、いつも隠す。
 CAR_NEVER_SHOWN = rep(RENDER_PY, SHOW_CAR, "            node.visible = False\n")
 
@@ -2173,17 +2199,32 @@ CASES = [
         "test_track_mesh_a_seam_lies_under_the_start_line", [rep(TRACK_PY, MESH_SEAMS_AT, MESH_SEAMS_AT.replace("(k + 0.5)", "k"))],
         tool("test", "-k", "track_mesh and seams_cross"), {1}, "reason=failed",
     ),
-    # 箱の面を1つ、内向きにする（車体、屋根、車輪の箱の、前の面）。
+    # 箱の面を1つ、内向きにする（車のミラーと、羽根の支柱の、前の面。ゲートの柱と梁も）。
     ("test_mesh_box_face_points_inwards", [rep(MESH_PY, BOX_FIRST_FACE, "BOX_FACES = ((1, 5, 6, 2), ")], tool("test", "-k", "test_mesh or car_shape"), {1}, "reason=failed"),
     # 判定用の、模型の右の印を、左（−Z）に置く（模型の座標を、ロジックの座標と取り違える。+z が左）。
     ("test_car_shape_right_mark_on_the_left", [rep(CAR_SHAPE_PY, MARK_RIGHT_CENTER, "MARK_RIGHT: (0.0, 1.0, -1.5)")], tool("test", "-k", "car_shape and marks"), {1}, "reason=failed"),
-    # 車の仮の形の、前の左右の車輪を、取り違える。
+    # 車の形の、前の左右の車輪を、取り違える。
     (
         "test_car_shape_front_wheels_on_the_wrong_sides",
         [rep(CAR_SHAPE_PY, FRONT_WHEELS, FRONT_WHEELS.replace("radius, -half_track), \"front_right\": (front_x, radius, half_track)", "radius, half_track), \"front_right\": (front_x, radius, -half_track)"))],
         tool("test", "-k", "car_shape and wheels"), {1}, "reason=failed",
     ),
-    # 読み込み検査が、車の仮の形の、寸法の矛盾の検査を呼ばない。
+    # 前後の蓋を、内向きにする（裏の面は捨てるので、前後から、車の中が見える）。床を作らない。右の側面の対角線を、左と鏡写しにしない（陰影が、左右で違う）。
+    ("test_car_shape_caps_face_inwards", [rep(CAR_SHAPE_PY, CAR_CAP_FORWARD, CAR_CAP_FORWARD.replace("if forward", "if not forward"))], tool("test", "-k", "car_shape and outwards"), {1}, "reason=failed"),
+    ("test_car_shape_has_no_floor", [rep(CAR_SHAPE_PY, CAR_FLOOR, "")], tool("test", "-k", "car_shape and no_holes"), {1}, "reason=failed"),
+    (
+        "test_car_shape_sides_are_split_the_same_way", [rep(CAR_SHAPE_PY, CAR_MIRRORED_SPLIT, "                faces.quad(face, behind[k], behind[k + 1], ahead[k + 1], ahead[k])\n")],
+        tool("test", "-k", "car_shape and left_and_on_the_right"), {1}, "reason=failed",
+    ),
+    # 車輪が車体に埋まる断面を、検査が通す。
+    ("test_car_shape_buried_wheels_are_let_through", [rep(CAR_SHAPE_PY, CAR_BURIES, "            if False:\n")], tool("test", "-k", "car_shape and buries"), {1}, "reason=failed"),
+    # 世界から作る見た目の値：ランプがいつも点いている、いつも消えている、回転が逆、揺れの前後が逆、左右が逆。絵の判定には出ない（描き直しも、同じ値で描く）。
+    ("test_car_look_lamps_are_always_on", [rep(CAR_SHAPE_PY, CAR_LAMP, "brake=True")], tool("test", "-k", "car_look and lamps"), {1}, "reason=failed"),
+    ("test_car_look_lamps_are_always_off", [rep(CAR_SHAPE_PY, CAR_LAMP, "brake=False")], tool("test", "-k", "car_look and lamps"), {1}, "reason=failed"),
+    ("test_car_look_wheels_spin_backwards", [rep(CAR_SHAPE_PY, CAR_SPIN, CAR_SPIN.replace("(sim", "(-sim"))], tool("test", "-k", "car_look and spin_follows"), {1}, "reason=failed"),
+    ("test_car_look_nose_rises_under_braking", [rep(CAR_SHAPE_PY, CAR_SWAY_PITCH, CAR_SWAY_PITCH.replace("(sway", "(-sway"))], tool("test", "-k", "car_look and sinks_the_nose"), {1}, "reason=failed"),
+    ("test_car_look_leans_into_the_turn", [rep(CAR_SHAPE_PY, CAR_SWAY_ROLL, CAR_SWAY_ROLL.replace("(sway", "(-sway"))], tool("test", "-k", "car_look and leans_out"), {1}, "reason=failed"),
+    # 読み込み検査が、車の形の、寸法の矛盾の検査を呼ばない。
     ("test_data_car_shape_check_is_not_called", [rep(DATADEFS_PY, CAR_CHECKS, "    return vehicle.spec_problems(entry)\n")], tool("test", "-k", "datadefs and broken_shipped"), {1}, "reason=failed"),
     # 処理時間の輪が、区間が0のとき（始まりの時刻が、全部同じ）に、0で割る。
     ("test_perf_ring_divides_by_a_span_of_zero", [rep(PERF_PY, RING_RATE, "        return (self.count - 1) / span_s\n")], tool("test", "-k", "perf and ring"), {1}, "reason=failed"),
@@ -2204,8 +2245,13 @@ CASES = [
     # カメラの、手前の切り取り面が、1.0 を超える（足元が欠ける）。
     ("check_data_camera_near_plane_too_far", [rep(CAMERAS_JSON, '"near_m": 0.3', '"near_m": 3.0')], CHECK_DATA, {1}, "check: FAILED data=2 problems=1 failed=data"),
     ("check_data_cameras_file_deleted", [rm(CAMERAS_JSON)], CHECK_DATA, {1}, "check: FAILED data=2 problems=1 failed=data"),
-    # 車の仮の形の、寸法の矛盾。屋根の箱の前の端が、鼻先より前。
-    ("check_data_car_shape_roof_ahead_of_the_nose", [rep(CARS_JSON, CAR_ROOF_FRONT, '"roof_front_m": 2.5')], CHECK_DATA, {1}, "check: FAILED data=2 problems=1 failed=data"),
+    # 車の形の、寸法の矛盾。断面の並びが前後する。半幅が、試作の幅のままで、車輪が車体に埋まる。全高が、屋根と違う。羽根の付く車で、三角形が270を超える。
+    # 車体の色が、灯火の色（決めた役割の外）。
+    ("check_data_car_shape_sections_out_of_order", [rep(CARS_JSON, KAZANE_ROOF_SECTION, KAZANE_ROOF_SECTION.replace("0.05", "0.9"))], CHECK_DATA, {1}, "check: FAILED data=2 problems=1 failed=data"),
+    ("check_data_car_shape_buries_the_wheels", [rep(CARS_JSON, KAZANE_ROOF_SECTION, KAZANE_ROOF_SECTION.replace("0.805", "0.86"))], CHECK_DATA, {1}, "check: FAILED data=2 problems=1 failed=data"),
+    ("check_data_car_shape_height_is_not_the_roof", [rep(CARS_JSON, KAZANE_HEIGHT, KAZANE_HEIGHT.replace("1.24", "1.3"))], CHECK_DATA, {1}, "check: FAILED data=2 problems=1 failed=data"),
+    ("check_data_car_shape_has_too_many_triangles", [rep(CARS_JSON, SHIROGANE_REAR_ROOF_SECTION, SHIROGANE_REAR_ROOF_SECTION.replace("0.84", "0.83"))], CHECK_DATA, {1}, "check: FAILED data=2 problems=1 failed=data"),
+    ("check_data_car_shape_painted_like_a_lamp", [rep(CARS_JSON, KAZANE_PAINT, '"paint": "brake_lamp"')], CHECK_DATA, {1}, "check: FAILED data=2 problems=1 failed=data"),
     # コースの、メッシュの寸法が無い。出荷するデータのコースと、試験用データのコース（項目ごと差し替える重ね方なので、足りない鍵は、問題になる）。
     ("check_data_track_mesh_left_out", [rep(LOOP_JSON, LOOP_MESH, "")], CHECK_DATA, {1}, "check: FAILED data=2 problems=1 failed=data"),
     # 遠い版の断面の間隔が、近い版の間隔（4 m）の、整数倍でない。
@@ -2239,16 +2285,17 @@ CASES = [
     ("run_scene_z_is_not_flipped", [rep(RENDER_PY, FLIP_Z, "tuple((x, y, z) for x, y, z in points)")], RUN, {1}, "problems=2 failed=scene3d,mirror not_yet="),
     # 座標の変換が、頂点の順を入れ替えない（z の反転だけ）。同じく、コースと柱が、裏返る。
     ("run_scene_vertex_order_is_not_swapped", [rep(RENDER_PY, SWAP_ORDER, "tuple((a, b, c) for a, b, c in triangles)")], RUN, {1}, "problems=2 failed=scene3d,mirror not_yet="),
-    # 模型の座標の形（車と印）にも、頂点の順の入れ替えを掛ける。箱の輪郭は変わらない（車の画素は、下限を超える）。片面の印が、写らなくなる。
+    # 模型の座標の形（車と印）にも、頂点の順の入れ替えを掛ける。車の輪郭は、ほとんど変わらない（車の画素は、下限を超える）。片面の印が、写らなくなる。
     (
         "run_scene_model_vertex_order_is_swapped",
-        [rep(RENDER_PY, MODEL_SHAPES, "(part.vertices, tuple((a, c, b) for a, b, c in part.triangles), _part_uvs(part))")],
+        [rep(RENDER_PY, MODEL_SHAPES, "(part.vertices, tuple((a, c, b) for a, b, c in part.triangles), uvs_of(part))")],
         RUN, {1}, "problems=1 failed=mirror not_yet=",
     ),
     # 車の向きの符号が、逆。既定の run（車は、スタート位置の近く。向きは、ほぼ0）は、通る。走る筋書きの回（drive_900 の終わりの向きは、約2.14 rad）と、
     # 巡回（コーナーの途中と、壁の近く）が、模型の印の位置で拾う。
     ("control_run_passes_with_the_heading_sign_flipped", [HEADING_SIGN_FLIPPED], RUN, {0}, "run: OK driver=flip input=script"),
-    ("run_drive_heading_sign_flipped", [HEADING_SIGN_FLIPPED], RUN_DRIVE, {1}, "problems=1 failed=mirror not_yet="),
+    # 車だけが、逆へ回っていくので、描き直す前との違いも大きい（段1 区切り6の実測で2,027。上限は2,000）。back_live も、一緒に落ちうる。
+    ("run_drive_heading_sign_flipped", [HEADING_SIGN_FLIPPED], RUN_DRIVE, {1}, " failed=mirror"),
     # 巡回では、向き0の1枚（スタート線の手前）のほかの、全部の絵。
     ("tour_heading_sign_flipped", [HEADING_SIGN_FLIPPED], TOUR, {1}, f"shots=2/2 commands={ALL_COMMANDS} scenes={SCENE_COUNT}/{SCENE_COUNT} problems={SCENE_COUNT - 1} failed=mirror"),
     # カメラの目と注視点だけ、z を反転しない。既定の run（z は、ほぼ0）は、通る。走る筋書きの回（drive_900 の終わりの z は、約66 m）は、カメラが、別の所を見る。
@@ -2317,6 +2364,44 @@ CASES = [
         "test_render_car_roll_sign_flipped", [rep(RENDER_PY, CAR_ROLL, ".rotate_x(-degrees(car.roll))")],
         tool("test", "-k", "render and stands_flat"), {1}, "reason=failed",
     ),
+    # 車の見た目の、描く側（段1 区切り6）。どれも、道具の回は通る（描き直しも、判定も、同じ描く口）。点を動かした先と、色見本の絵の画素を見るテストで拾う。
+    # 舵の向きが逆。
+    (
+        "test_render_front_wheels_steer_the_other_way", [rep(RENDER_PY, WHEEL_STEER, WHEEL_STEER.replace("degrees(", "-degrees("))],
+        tool("test", "-k", "render and front_wheels"), {1}, "reason=failed",
+    ),
+    # 車輪の回る向きが、4輪とも逆。左の車輪だけ、逆。左の車輪を、裏返さない（外を向く面が、内を向いて、描かれない）。
+    (
+        "test_render_wheels_spin_backwards",
+        [rep(RENDER_PY, WHEEL_LEFT, WHEEL_LEFT.replace("(degrees(", "(-degrees(")), rep(RENDER_PY, WHEEL_RIGHT, WHEEL_RIGHT.replace("-degrees(", "degrees("))],
+        tool("test", "-k", "render and roll_forwards"), {1}, "reason=failed",
+    ),
+    ("test_render_left_wheels_spin_backwards", [rep(RENDER_PY, WHEEL_LEFT, WHEEL_LEFT.replace("(degrees(", "(-degrees("))], tool("test", "-k", "render and roll_forwards"), {1}, "reason=failed"),
+    ("test_render_left_wheels_face_inwards", [rep(RENDER_PY, WHEEL_LEFT, WHEEL_RIGHT.replace("    return", "        return"))], tool("test", "-k", "render and front_wheels"), {1}, "reason=failed"),
+    # ブレーキランプが、いつも消えている。いつも点いている。
+    ("test_render_brake_lamps_never_light", [rep(RENDER_PY, LAMP_ROLE, "car_shape.TAIL_OFF_ROLE")], tool("test", "-k", "render and brake_lamps"), {1}, "reason=failed"),
+    ("test_render_brake_lamps_are_always_lit", [rep(RENDER_PY, LAMP_ROLE, "car_shape.TAIL_ON_ROLE")], tool("test", "-k", "render and brake_lamps"), {1}, "reason=failed"),
+    # 揺れの前後が逆、左右が逆。揺れが、車輪にも掛かる（車輪を、車体の子にする）。
+    ("test_render_body_pitches_the_other_way", [rep(RENDER_PY, BODY_PITCH, ".rotate_z(-degrees(look.pitch))")], tool("test", "-k", "render and body_sways"), {1}, "reason=failed"),
+    ("test_render_body_rolls_the_other_way", [rep(RENDER_PY, BODY_ROLL, ".rotate_x(-degrees(look.roll))")], tool("test", "-k", "render and body_sways"), {1}, "reason=failed"),
+    (
+        "test_render_wheels_sway_with_the_body", [rep(RENDER_PY, WHEEL_PARENT, WHEEL_PARENT.replace("self.car_root", "self.car_body"))],
+        tool("test", "-k", "render and under_one_root"), {1}, "reason=failed",
+    ),
+    # 車の色が、4台とも同じ。車体の UV を、共用の色見本の絵の並びで作る（車が、真っ黒になる）。
+    ("test_render_every_car_is_red", [rep(RENDER_PY, CAR_SKIN, CAR_SKIN.replace("shape.paint", '"red"'))], tool("test", "-k", "render and four_different"), {1}, "reason=failed"),
+    ("test_render_car_takes_the_shared_swatches", [rep(RENDER_PY, BODY_UVS, "model_primitive(cube, shape.body)")], tool("test", "-k", "render and car_skin"), {1}, "reason=failed"),
+    # 影を描かない。影を、車体と車輪の後に描く（車輪と裾に、網目が付く）。
+    ("test_render_car_has_no_shadow", [rep(RENDER_PY, SHADOW_ELLIPSE, "")], tool("test", "-k", "render and shadow_is_pasted"), {1}, "reason=failed"),
+    (
+        "test_render_shadow_is_drawn_over_the_wheels", [rep(RENDER_PY, SHADOW_FIRST, ""), rep(RENDER_PY, CAR_NODES, SHADOW_FIRST + CAR_NODES)],
+        tool("test", "-k", "render and shadow_is_pasted"), {1}, "reason=failed",
+    ),
+    # アプリが、いつも、止まった車の見た目を渡す（ランプも、舵も、揺れも、動かない）。描き直しも、判定も同じ値なので、走る回も通る。守りのテストで拾う。
+    ("test_render_app_always_draws_the_car_at_rest", [APP_LOOK_ALWAYS_AT_REST], tool("test", "-k", "render and takes_the_look"), {1}, "reason=failed"),
+    ("control_run_drive_passes_when_the_car_is_always_at_rest", [APP_LOOK_ALWAYS_AT_REST], RUN_DRIVE, {0}, "run: OK driver=flip input=script"),
+    # 巡回が、T4の入口の1枚も、止まった車で撮る（ランプの点いた絵が、道具の回に1枚も無い）。
+    ("test_tour_scene_braking_car_is_at_rest", [rep(TOUR_APP_PY, TOUR_LOOK, "REST")], tool("test", "-k", "tour and braking"), {1}, "reason=failed"),
     # 背景の絵を、写さない（遠い地面の色と、画面の上の3行の空だけ）。
     ("run_scene_backdrop_is_not_blitted", [rep(RENDER_PY, BLIT_BACKDROP, "            pass\n")], RUN, {1}, "problems=1 failed=backdrop not_yet="),
     # パレットを、当てない（Pyxelの既定の16色を、2度並べた32色のまま）。色の番号は同じなので、画素の数は変わらない。読み戻した色で拾う。

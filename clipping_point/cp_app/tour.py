@@ -13,9 +13,9 @@ CP_TOUR と CP_TOUR_DIR が絶対パスでない、CP_TOUR_ONLY の名の画面�
 3Dの場面（cp_app/render.py の Scene）は、run() の引数で受ける（作るのは main()）。Pyxelを始めた後に、場面を組む
 （Scene.build。パレットも、ここで当たる。保存する画像の色は、アプリと同じ）。判定用の柱と印も作る（巡回の口は、検証の口）。
 
-3Dの絵（見本は SCENE_SHOTS。決めた車の位置と向き）ごとに、次を行う。2Dの描画命令は、重ねない。
+3Dの絵（見本は SCENE_SHOTS。決めた車の位置と向き。車の見た目は SCENE_LOOKS）ごとに、次を行う。2Dの描画命令は、重ねない。
   絵        ふだんの実描画と同じ描く口（Scene.draw）で、走行の絵を描いて、SHOT_SCALE 倍で保存する（scene_<見本の名>.png）。
-  判定      同じ車の位置と向きで、判定用の実描画（Scene.judge）を回し、数えた値を、結果の scenes に入れる（形は tools/scene_reference.py）。
+  判定      同じ車の位置と向きと見た目で、判定用の実描画（Scene.judge）を回し、数えた値を、結果の scenes に入れる（形は tools/scene_reference.py）。
 
 画面 × 変種ごとに、次を行う。入力の注入では進めない（段1の「仮の画面とタイムアタック、MT」の区切りで足す）。
   全体      余白（MARGIN）つきの検査用の裏画面へ、(MARGIN, MARGIN) ずらして全部の命令を描く。
@@ -39,6 +39,7 @@ import time
 from dataclasses import dataclass
 
 from cp_core.camera import CarPose, car_pose_at
+from cp_core.car_shape import REST, CarLook
 from cp_ui import fixtures
 from cp_ui.canvas import SCREEN_H, SCREEN_W, Canvas
 from cp_ui.check import find_violations
@@ -58,7 +59,7 @@ SCENE_FILE_HEAD = "scene_"  # 3Dの絵の、画像の名の頭（scene_<見本�
 # 車の位置と向きは、コースの表から引く（Track.pose_at）。狙った所から外れていないこと（条件）は tests/test_tour.py が見る。
 # アカネ・ショート（akane_short）：
 #   start_line  スタート線の、15 m手前。向き0、z=0（向きの符号の誤りと、z の反転の付け忘れが、絵に出ない所）
-#   t4_entry    T4（ヘアピン）の入口。左にグラベルと壁、先の右に縁石。向きは約−0.70 rad、z は約−240 m
+#   t4_entry    T4（ヘアピン）の入口。左にグラベルと壁、先の右に縁石。向きは約−0.70 rad、z は約−240 m。車の見た目は、制動中（下の SCENE_LOOKS）
 #   t1_wall     T1の、外側（左）の壁の近く。グラベルの上で、壁の側へ向いている。向きは約−0.94 rad
 #   t9_valley   T9の谷（コースのいちばん低い所）の、右の縁石の近く。路面が左上がり（バンク約2度）で、右の壁の外が、遠い地面の板に、いちばん近い。
 #               少し左（外側）へ向いている。向きは約1.92 rad
@@ -75,6 +76,9 @@ SCENE_SHOTS = {
     ),
     "test_loop": (("straight", 60.0, 0.0, 0.0), ("corner", 262.0, 1.5, 0.0), ("wall", 620.0, -11.5, -0.35)),
 }
+# 見本の、車の見た目。巡回には世界が無いので、値を置く。ここに無い見本は、止まった車（REST）。
+# t4_entry だけ、制動しながら、右へ切り始めた所：ブレーキランプが点き、前が沈み（約1.4度）、左が沈み（約0.9度）、前輪が右を向く。
+SCENE_LOOKS = {"t4_entry": CarLook(steer=-0.15, spin=0.6, brake=True, pitch=-0.024, roll=-0.016)}
 
 
 @dataclass(frozen=True)
@@ -222,12 +226,12 @@ def shoot_scene(sample, scene, shot, shot_dir: str) -> dict:
     絵は、ふだんの実描画と同じ描く口（Scene.draw。描くものは、既定）で描く。2Dの描画命令は、重ねない。
     """
     name = sample[0]
-    car = scene_pose(scene.track, sample)
-    scene.draw(shot, scene.chase(car), car)
+    car, look = scene_pose(scene.track, sample), SCENE_LOOKS.get(name, REST)
+    scene.draw(shot, scene.chase(car), car, look)
     file = f"{SCENE_FILE_HEAD}{name}.png"
     shot.save(os.path.join(shot_dir, file), SHOT_SCALE)
     # 判定。保存した絵の画素を渡す（判定用の3枚目と、同じ絵のはず）。判定は、shot とは別の絵へ描く。
-    judged = scene.judge(read_pixels(shot), (), car)
+    judged = scene.judge(read_pixels(shot), (), car, look)
     return {
         "name": name, "file": file, "x_mm": round(car.x * 1000.0), "z_mm": round(car.z * 1000.0), "heading_mrad": round(car.heading * 1000.0),
         "scene": judged, "chunks_drawn": scene.stats.get("chunks_drawn"), "triangles_drawn": scene.stats.get("triangles_drawn"),

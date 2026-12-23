@@ -15,7 +15,7 @@ paths:
 - 判定用の柱と印（片面の板。陰影を切る。表は、車の後ろ向き）と、判定用の実描画（`Scene.judge()`）は、検証の口があるときだけ。ふつうの起動では、作らない。
 - 柱は、ロジックの座標で、車の下の路面の高さから、まっすぐ立てる（カメラと同じ高さに上がるので、画面の中の位置は、どこでも同じ）。印は、模型の座標で、車の根の下に置く（路面の傾きに、車と一緒に傾く）。
 - 判定は、結果を書く直前に、裏画面を読んでから（周期の中の実描画が描いた絵。`before`）、描き直して。後で、柱と印を隠し、コースと車を戻す（例外でも）。合否と文は `tools/scene_reference.py` の1か所。
-- 判定の4枚も、ふだんの実描画と同じ描く口、同じ車の姿勢、同じ版（近い版と遠い版の決め方は、状態を持たない）で描く。
+- 判定の4枚も、ふだんの実描画と同じ描く口、同じ車の姿勢と見た目（`car-look.md`）、同じ版（近い版と遠い版の決め方は、状態を持たない）で描く。車の画素には、影も入る。
 - 測った値は、世界へ戻さない。
 
 ## 値を読む口
@@ -23,7 +23,7 @@ paths:
 - 柱と印：`camera.pillar_parts()`、`car_shape.mark_parts()`。部品の名が、結果の `scene` の `probes` の鍵
 - 画素：`read_pixels()`、`count_diff()`、`split_diff()`、`color_centroid()`
 - 結果の `scene` の形、確かめの名、道具の値の鍵：`scene_reference.py` の頭の注、`SCENE_CHECKS`、`BUDGET_KEYS`
-- 三角形の線：`tools/budgets.json` の `scene_triangles_max`（場面の `stats` の `triangles_max` と照らす。1周 × 向き8通りぶんは `test_render.py`）
+- 三角形の線：`tools/budgets.json` の `scene_triangles_max`（場面の `stats` の `triangles_max` と照らす。1周 × 向き8通り × 4車種ぶんは `test_render.py`）
 
 ## Xを足したらYも
 
