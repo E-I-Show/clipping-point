@@ -230,7 +230,8 @@ CAR_FIELDS = {
         "limit_min_speed_m_s": Num(0.0, 10.0), "yaw_ref_min_speed_m_s": Num(0.0, 50.0),
     }),
     # 車の形と、車体の揺れ（描画用。走りには効かない）。意味は cp_core/car_shape.py。寸法どうしの矛盾は、項目をまたぐ検査（car_shape.shape_problems）。
-    # 断面の数は固定（面の名の表が、断面の間の数で決まる）。揺れの上限は10度まで（車体の端が、路面に届く手前）。
+    # 断面の数は固定（面の名の表が、断面の間の数で決まる）。揺れの上限の範囲は、広めに取ってある
+    # （前後は、約4.6度を超えると、車体の端が路面に届く。出荷する4台が届かないことは、tests/test_car_shape.py が見る）。
     "shape": Obj({
         "height_m": Num(0.3, 3.0), "ground_clearance_m": Num(0.0, 1.0), "sill_y_m": Num(0.05, 2.0), "tire_width_m": Num(0.05, 1.0),
         "paint": Enum(*car_shape.PAINTS), "wing": Bool(),

@@ -22,7 +22,7 @@ tool_options()）。参照の世界も、同じ車、コース、走らせ方で
 置き場にファイルが1つも無い、名の字が違う）・参照の世界を作れない（道具が、定義データを読めない）。
 アプリの終了コードが0でも、それだけでは合格にしない。pyxel.quit() は常に0で終わるため。
 失敗にする条件：アプリの終了コード、結果ファイルが無い、回したtickが違う、世界のtickが違う、
-実描画の回数が範囲の外（tickの半分の前後）、3Dの絵の判定（下の6つ）が合わない、画面が裏画面と違う、回した経路が違う、
+実描画の回数が範囲の外（tickの半分の前後）、3Dの絵の判定（下の一覧）が合わない、画面が裏画面と違う、回した経路が違う、
 入力の出どころが違う（台本か入力アダプタか）、入力アダプタを呼んだ回数と、直読みを呼んだ回数が違う
 （どちらも、台本なら0、入力アダプタなら回したtickと同じ。直読みは、デスクトップ版では値を返さないが、呼んだ回数は数える）、
 世界の要約が参照（tools/input_reference.py。台本なしなら、何も押していない入力。世界は、アプリと同じ読み方で読んだ定義データから作る。
@@ -277,7 +277,7 @@ def main() -> int:
             isinstance(data.get("renders"), int) and abs(data["renders"] - want_renders) <= tolerance,
             f"実描画が {data.get('renders')} 回（{want_renders} 回の前後 {tolerance} 回のはず。毎秒30回）",
         ),
-        # 3Dの絵の判定（backdrop、scene3d、mirror、palette、scene_same、back_ink、back_live）。判定の関数は、道具 tour、web-smoke と同じ。
+        # 3Dの絵の判定（名と順は scene_reference.SCENE_CHECKS）。判定の関数は、道具 tour、web-smoke と同じ。
         # パレットは、道具が、定義データのファイルを自分で読んで照らす（--pack の回は、同じ試験用データを重ねて読む）。
         **scene_checks_of(data, budgets, args.pack),
         "triangles": scene_reference.check_triangles(data, budgets),

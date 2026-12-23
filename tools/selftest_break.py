@@ -1583,7 +1583,7 @@ CASES = [
     # ブラウザ版でだけ、定義データの読み込みが、線（budgets の web_data_ms_max）を超えて遅い（読み込みの直後に、線の1.5倍の空回し）。
     (
         "web_data_load_over_the_time_line", [rep(APP_PY, LOAD_DATA, LOAD_DATA + busy_on_web(load_budgets()["web_data_ms_max"] * 3 // 2, "    "))],
-        WEB_PROBE, {1}, "probe.data_ms",  # 毎秒の回数の線も、環境の抜けで、一緒に外れることがある
+        WEB_PROBE, {1}, "load.data_ms",  # 毎秒の回数の線も、環境の抜けで、一緒に外れることがある
     ),
     # --- 車両モデル：test（狙ったテストに絞る） ---
     # 止める力の頭打ち（タイヤの制動力と横力）を外す。極低速で、ヨーレートが毎tick反転して、静止しない。
@@ -2571,7 +2571,9 @@ CASES = [
     ("test_app_measured_times_are_not_fed", [rep(APP_PY, APP_UPDATE_RING, "")], tool("test", "-k", "screens and app_shows_the_times"), {1}, "reason=failed"),
     # --- 縦切りの描画：web-smoke の筋書き drive（走行の場面。ブラウザ版） ---
     # 車の向きの符号が、逆。ブラウザ版でも、走った後の、模型の印の位置で拾う（デスクトップ版の道具は run_drive_heading_sign_flipped）。
-    ("web_drive_heading_sign_flipped", [HEADING_SIGN_FLIPPED], WEB_DRIVE, {1}, "problems=1 failed=drive.mirror"),
+    # 描き直す前との違いも大きくなる（段1 区切り6の計算。仮の表示に隠れる所も数えて、1〜4 tick前で933、1,787、2,521、3,221。正しい向きなら744、
+    # 1,449、2,056、2,617）。環境の抜けで3 tick以上前の絵が残った回は、back_live も一緒に落ちうるので、最初に落ちる確かめだけを見る。
+    ("web_drive_heading_sign_flipped", [HEADING_SIGN_FLIPPED], WEB_DRIVE, {1}, " failed=drive.mirror"),
     # 筋書きが、台本を渡さない。入力アダプタから、何も押していない入力を読んで、車は動かない。走行の下限で落ちる。
     (
         "web_drive_script_is_not_passed", [rep(WEB_SMOKE_PY, DRIVE_PROBE, DRIVE_PROBE.replace('"script": script_value, ', ""))],

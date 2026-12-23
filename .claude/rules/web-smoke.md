@@ -26,7 +26,7 @@ paths:
 ## 値を読む口
 
 - `tools/budgets.json` の `web_` で始まる値：毎秒の回数と時間の4つは、計画の通過条件の線（仮の値ではない）。回すtick数、慣らし、毎秒の回数の判定の3つ（測る回数、アプリの抜けの上限、時計の差の上限）、見続ける秒数、時間切れ、要約の許容差（`web_summary_tolerance`。量子化の刻みで数える）は、仮の値。
-- 定義データの読み込み（読む、検査する、コースの表を作る）の時間：結果の `scene_stats` の `data_ms`。`probe` が、線（`web_data_ms_max`。仮の値）と照らす。越えたら、環境が遅いのか、データか検査が重くなったのかを、`boot_ms` と並べて見る。線を上げて通さない
+- 定義データの読み込み（読む、検査する、コースの表を作る）の時間：結果の `scene_stats` の `data_ms`。結果を出すページの全部で控え（`note_load()`）、最後に、最小を、線（`web_data_ms_max`。仮の値）と照らす（確かめ `load.data_ms`。環境の揺れは、遅くなる向きにしか効かない）。最後の1行の `data_ms_min=`、`data_ms_all=`。越えたら、データか検査が重くなっている。線を上げて通さない
 - 要約の、デスクトップ版との差の最大（許容差の余裕）：最後の1行の `probe_gap=`、`script_gap=`、`drive_gap=`。比べる関数は `tools/input_reference.py` の `summary_differences()`
 - 測った回数と、抜けの数：最後の1行の `probe_attempts=`、`drive_attempts=`、`env_skips=`、`app_skips=`（drive の値は、頭に `drive_`。回どうしは「/」で並べる）。数え方は `tools/frame_rate.py` の頭の注
 - 結果の `data`（`tables`、`warnings`、`pack`、`namespace`）：筋書き `probe` が、道具が自分で数えた件数（`tools/data_reference.py`）と照らす。ブラウザ版は、試験用データを重ねない（`pack` は null、`namespace` は `main`）。決まりは `.claude/rules/data.md`
@@ -34,7 +34,7 @@ paths:
 
 ## Xを足したらYも
 
-- 筋書きを足したら、`web_smoke.py` の `SCENARIOS` と判定の関数、`tests/test_web_smoke.py`、`tools/selftest_break.py` の壊す件に足す。
+- 筋書きを足したら、`web_smoke.py` の `SCENARIOS` と判定の関数（結果を出すページなら、`note_load()` も）、`tests/test_web_smoke.py`、`tools/selftest_break.py` の壊す件に足す。
 - 世界の要約に項目を足したら、`SUMMARY_FIELDS` に比べ方を書く（無いと、probe と script が2になる）。
 
 ## テストと道具

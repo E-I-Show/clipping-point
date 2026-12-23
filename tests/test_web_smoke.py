@@ -409,10 +409,6 @@ def test_web_smoke_probe_result_line_must_be_exactly_one_and_readable():
         (with_perf(update_ms_p95=None), "update_ms_p95"),
         (with_perf(render_ms_p95=12.1), "render_ms_p95"),
         (with_perf(render_ms_p95=True), "render_ms_p95"),
-        # 定義データを読む時間。測れていない結果（古い形）も、合格にしない。
-        (result(scene_stats={"data_ms": 200.1}), "data_ms"),
-        (result(scene_stats={"data_ms": None}), "data_ms"),
-        (result(scene_stats=None), "data_ms"),
     ],
 )
 def test_web_smoke_probe_each_value_off_the_line_fails_under_its_own_name(res, name):
@@ -421,7 +417,7 @@ def test_web_smoke_probe_each_value_off_the_line_fails_under_its_own_name(res, n
 
 def test_web_smoke_probe_values_on_the_line_pass():
     on_the_line = with_perf(updates_per_s=59, renders_per_s=29, update_ms_p95=4, render_ms_p95=12)
-    assert probe_failed(on_the_line) == [] and probe_failed(result(scene_stats={"data_ms": 200})) == []
+    assert probe_failed(on_the_line) == []
     # 環境の抜けで、実描画の回数が減っていても、毎秒の回数が線の上なら、通る（回数の幅は、置かない）。
     bursts = frozenset(start + step for start in ENV_SKIPS if start < 580 for step in range(3))  # 続けて3回の抜けを、28か所
     fewer = with_cycles(result(), with_skips(bursts), renders_per_s=29)
@@ -590,7 +586,7 @@ def test_web_smoke_probe_scene_checks_come_right_after_the_data_checks_and_befor
     names = [name for name, _, _ in web_smoke.judge_probe(probe_page(), SHA, result(), {"tick": TICKS}, TICKS, WARMUP, BUDGETS, DATA_TABLES)]
     at, count = names.index("data_namespace"), len(SCENE_CHECKS)
     assert count == 8 and names[at + 1:at + 1 + count] == SCENE_CHECKS == list(web_smoke.scene_reference.SCENE_CHECKS)
-    assert names[at + 1 + count:] == ["gate_mismatch", "gate_clock", "perf_renders", *web_smoke.TIMING_CHECKS, "data_ms"]
+    assert names[at + 1 + count:] == ["gate_mismatch", "gate_clock", "perf_renders", *web_smoke.TIMING_CHECKS]
     assert all(names.count(name) == 1 for name in SCENE_CHECKS)
 
 
@@ -1718,8 +1714,12 @@ def test_web_smoke_probe_is_measured_again_under_its_own_name(monkeypatch, capsy
     capsys.readouterr()
 
 
-def main_with_runner(monkeypatch, capsys, tmp_path, outcome: tuple, only: bool = True) -> tuple:
-    """main() を、筋書き drive の関数だけ偽物にして回す。返すのは (終了コード, 最後の1行)。ビルドもブラウザも、使わない。"""
+def main_with_runner(monkeypatch, capsys, tmp_path, outcome: tuple, only: bool = True, drive_load=None) -> tuple:
+    """main() を、筋書き drive の関数だけ偽物にして回す。返すのは (終了コード, 最後の1行)。ビルドもブラウザも、使わない。
+
+    drive_load は、偽物が控える結果（読み込みの時間を、ここから取る）。既定は、線の内の値。
+    """
+    drive_load = {"scene_stats": {"data_ms": 90.5}} if drive_load is None else drive_load
     html = tmp_path / "game.html"
     html.write_text("<html></html>", encoding="utf-8")
     monkeypatch.setattr(web_smoke, "WORK", tmp_path / "work")
@@ -1727,7 +1727,13 @@ def main_with_runner(monkeypatch, capsys, tmp_path, outcome: tuple, only: bool =
     monkeypatch.setattr(web_smoke, "run", lambda cmd, **kwargs: (0, "", ""))
     monkeypatch.setattr(web_smoke.shutil, "which", lambda name: "/usr/bin/node")
     monkeypatch.setattr(fetch_runtime, "check_mirror", lambda sums: ([], []))
-    monkeypatch.setitem(web_smoke.RUNNERS, "drive", lambda args, budgets, html_sha256, context: outcome)
+
+    def runner(args, budgets, html_sha256, context):
+        if outcome[0] is not None:
+            web_smoke.note_load(context, "drive", drive_load)
+        return outcome
+
+    monkeypatch.setitem(web_smoke.RUNNERS, "drive", runner)
     monkeypatch.setattr(sys, "argv", ["web_smoke.py", *(["--only", "drive"] if only else [])])
     return web_smoke.main(), last_line(capsys)
 
@@ -1737,7 +1743,7 @@ def test_web_smoke_slow_environment_is_2_with_its_reason_and_the_values_in_the_l
     assert code == 2 and line.startswith("web_smoke: INCOMPLETE scenarios=1 drive=incomplete drive_attempts=3 ")
     assert line.endswith(" incomplete=drive.slow_environment reason=slow_environment")
     code, line = main_with_runner(monkeypatch, capsys, tmp_path, ([("sim", True, "")], ["drive_attempts=2"], ""))
-    assert code == 0 and line == "web_smoke: OK scenarios=1 drive=ok drive_attempts=2 checks=1 problems=0"
+    assert code == 0 and line == "web_smoke: OK scenarios=1 drive=ok drive_attempts=2 data_ms_min=90.5 data_ms_all=90.5 checks=2 problems=0"
     code, line = main_with_runner(monkeypatch, capsys, tmp_path, (None, [], "no_runner_result"))
     assert code == 2 and "reason=" not in line
 
@@ -1763,7 +1769,42 @@ def test_web_smoke_a_real_problem_is_not_hidden_by_a_slow_environment(monkeypatc
     monkeypatch.setattr(web_smoke, "SCENARIOS", ("probe", "drive"))
     code, line = main_with_runner(monkeypatch, capsys, tmp_path, (None, [], web_smoke.SLOW_ENVIRONMENT), only=False)
     assert code == 1 and line.startswith("web_smoke: FAILED scenarios=2 probe=failed drive=incomplete ")
-    assert line.endswith(" failed=probe.sim incomplete=drive.slow_environment")
+    # 偽の probe は、読み込みの時間を控えない。筋書きが回ったのに控えが無いことも、問題に数える。
+    assert line.endswith(" failed=probe.sim,load.data_ms incomplete=drive.slow_environment")
+
+
+# --- 定義データの読み込みの時間：開いたページの全部の、最小で見る ---
+@pytest.mark.parametrize(
+    "loads, ok",
+    [
+        ({"probe": 200.0}, True),  # 線の上
+        ({"probe": 200.1}, False),
+        ({"probe": 229.3, "script": 98.7, "drive": 241.0}, True),  # 環境の揺れで遅いページがあっても、いちばん速いページが線の内
+        ({"probe": 229.3, "script": 201.0, "drive": 241.0}, False),  # どのページも遅い（重くなった）
+        ({"probe": 90.0, "script": None}, False),  # 測れていないページがある
+        ({"probe": 90.0, "script": True}, False),
+        ({}, False),  # 1つも控えていない
+    ],
+)
+def test_web_smoke_load_time_is_judged_by_the_fastest_page(loads, ok):
+    name, passed, message = web_smoke.load_time_check(loads, BUDGETS)
+    assert BUDGETS["web_data_ms_max"] == 200 and name == "data_ms" and passed is ok and str(loads) in message
+
+
+def test_web_smoke_slow_load_on_every_page_fails_the_run_under_its_own_name(monkeypatch, capsys, tmp_path):
+    good = ([("sim", True, "")], [], "")
+    code, line = main_with_runner(monkeypatch, capsys, tmp_path, good, drive_load={"scene_stats": {"data_ms": 200.1}})
+    assert code == 1 and " data_ms_min=200.1 data_ms_all=200.1 " in line and line.endswith(" checks=2 problems=1 failed=load.data_ms")
+    # 測れていない結果（古い形）も、合格にしない。
+    for old in ({"scene_stats": None}, {"scene_stats": {"data_ms": None}}, {}):
+        code, line = main_with_runner(monkeypatch, capsys, tmp_path, good, drive_load=old)
+        assert code == 1 and " data_ms_min=None data_ms_all=None " in line and line.endswith(" failed=load.data_ms")
+
+
+def test_web_smoke_every_page_with_a_result_notes_its_load_time():
+    # 結果が読めたページの全部で控える。控え忘れた筋書きがあっても、ほかのページの値で通ってしまうため、呼ぶ所の数を、ソースで見る。
+    source = (ROOT / "tools" / "web_smoke.py").read_text(encoding="utf-8")
+    assert source.count(" = open_with_probe(") == source.count("    note_load(context, ") == 6
 
 
 def test_web_smoke_desktop_reference_is_the_summary_of_the_desktop_result(monkeypatch):

@@ -274,8 +274,8 @@ def perf_words(result: dict) -> str:
 
 def stats_words(result: dict) -> str:
     """最後の1行に出す、場面の数（結果の scene_stats。直近に描いた三角形の数と、その回の最大、場面を組む時間、メッシュを作る時間、
-    起動にかかった時間、定義データを読む時間。ms）。ここでは、判定しない（三角形の線は check_triangles、data_ms の線は、ブラウザ版の煙テストの
-    probe が見る）。"""
+    起動にかかった時間、定義データを読む時間。ms）。ここでは、判定しない（三角形の線は check_triangles、data_ms の線は、ブラウザ版の煙テストが、
+    開いたページの最小で見る）。"""
     stats = result.get("scene_stats") if isinstance(result, dict) and isinstance(result.get("scene_stats"), dict) else {}
     return (
         f"triangles={stats.get('triangles_drawn')} triangles_max={stats.get('triangles_max')} build_ms={stats.get('build_ms')} mesh_ms={stats.get('mesh_ms')} "

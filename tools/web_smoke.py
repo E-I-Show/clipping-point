@@ -22,7 +22,6 @@
            往復の見本と比べる。ふつうの保存（名前空間 main）の鍵が、できていないことも見る。
            定義データ：結果の data の、表ごとの件数が、道具が定義データのファイルを自分で読んで数えた件数と同じ、警告が0件、
            試験用データを重ねていない（null）、設定を読んだ保存の口の名前空間が main。数え方と確かめは tools/data_reference.py。
-           読み込みと検査にかかった時間（結果の scene_stats の data_ms。確かめの名も data_ms）が、budgets の web_data_ms_max 以内。
            3Dの絵：結果の scene（アプリが、結果を出す直前に、判定用の実描画で数えた値）の確かめ8つ（view、backdrop、scene3d、mirror、palette、
            scene_same、back_ink、back_live。判定の関数は tools/scene_reference.py。道具 run と同じ）。何も押さないので、車は、スタート位置のまま。
   script   window.CP_PROBE に、回すtick数、道具の台本（tools/input_script_smoke.json）、入力の跡の件数の上限を置いて開く。
@@ -56,6 +55,10 @@ script、gamepad、storage_blocked は、処理時間と回数の線を見ない
   毎秒の回数の線（更新59回、実描画29回）だけが外れ、判断の食い違いが無く、アプリの抜けが少なく、環境の抜けがあるときだけ、測り直す
   （1回目を合わせて web_rate_attempts_max 回まで。結果のファイルは <筋書き>_2.json など）。1回でも線を満たせば合格。
   上限まで測っても届かなければ、2（reason=slow_environment）。ほかの確かめが1つでも外れたら、その場で1。
+定義データの読み込みの時間（確かめの名は load.data_ms。結果の scene_stats の data_ms）：
+  結果を出すページの全部（shipped のほか。script は2度）の値を控え、最後に、いちばん小さい値が、budgets の web_data_ms_max 以内であることを見る。
+  起動ごとに1度だけの値で、環境の揺れは、遅くなる向きにしか効かないため。最後の1行の data_ms_min= が最小、data_ms_all= が、開いた順の全部。
+毎秒の回数の、最後の1行：
   最後の1行の probe_attempts= と drive_attempts= は、測った回数。gate_mismatch=、env_skips=、app_skips=、rates=（更新:実描画の毎秒の回数）は、
   probe の、回ごとの値（回どうしは「/」で並べる）。drive の値は、頭に drive_ が付く。
 世界の要約の突き合わせ（デスクトップ版とブラウザ版。probe の sim、script の sim と sim_reference、drive の sim と sim_reference の
@@ -376,15 +379,27 @@ def judge_probe(
         # 3Dの絵。何も押さないので、車は、スタート位置のまま（向きの符号の誤りを拾うのは、走行の場面の筋書き drive）。
         *scene_checks(result, budgets, want_palette, palette_why),
         *timing_checks(result, budgets),
-        load_time_check(result, budgets),
     ]
 
 
-def load_time_check(result: dict, budgets: dict) -> tuple:
-    """定義データを読んで検査するのにかかった時間（結果の scene_stats の data_ms）の、線の確かめ。起動ごとに1度だけの値なので、probe だけで見る。"""
+def note_load(context: dict, page_name: str, result: dict) -> None:
+    """開いたページの、定義データを読んで検査するのにかかった時間（結果の scene_stats の data_ms）を、context の loads に控える。
+
+    結果が読めたページの全部で呼ぶ（筋書きの関数が、open_with_probe() の後に呼ぶ）。
+    """
     stats = result.get("scene_stats") if isinstance(result.get("scene_stats"), dict) else {}
-    data_ms, data_max = stats.get("data_ms"), budgets["web_data_ms_max"]
-    return "data_ms", is_number(data_ms) and data_ms <= data_max, f"定義データの読み込みが {data_ms} ms（{data_max} ms以内のはず）"
+    context.setdefault("loads", {})[page_name] = stats.get("data_ms")
+
+
+def load_time_check(loads: dict, budgets: dict) -> tuple:
+    """定義データを読んで検査するのにかかった時間の、線の確かめ。loads は {ページの名: ms}（note_load() が控えたもの）。
+
+    起動ごとに1度だけの値で、環境の揺れが大きい（同じ回の中で、98.7〜229.3 ms の実測）。揺れは、遅くなる向きにしか効かないので、開いたページの
+    全部の、最小で見る。データか検査が重くなれば、どのページも遅くなり、最小も線を超える。1つでも測れていなければ、合格にしない。
+    """
+    data_max = budgets["web_data_ms_max"]
+    ok = bool(loads) and all(is_number(value) for value in loads.values()) and min(loads.values()) <= data_max
+    return "data_ms", ok, f"定義データの読み込みが、いちばん速いページでも遅いか、測れていないページがある（{loads} ms。最小が {data_max} ms以内のはず）"
 
 
 def judge_drive(
@@ -413,7 +428,7 @@ def judge_drive(
         summary_check("sim_reference", sim, input_reference.sim_summary(script, ticks, start=scenario.start), tolerance, periods, "参照"),
         # 走行の下限。車が、実際に走っていること（台本が渡っていない、世界へ届いていない、を拾う）。
         ("floor", not below, "。".join(below)),
-        # 3Dの絵。車は、コーナーの中まで走っている（向きが、0、π/2、π から離れ、z が0でない）。
+        # 3Dの絵。車は、T2の入口まで走っている（向きが、0、±π/2、π のどれとも違い、z が0でない）。
         *scene_checks(result, budgets, want_palette, palette_why),
         *timing_checks(result, budgets),
     ]
@@ -775,6 +790,7 @@ def open_probe(page_name: str, args, budgets: dict, html_sha256: str, context: d
     page, result, checks, reason = open_with_probe(page_name, args.timeout, init_script, html_sha256, ("--local-storage", storage_web.PREFIX))
     if result is None:
         return checks, None, [], reason
+    note_load(context, page_name, result)
     # 世界の要約に、比べ方の表に無い項目があれば、見ずに通さない（回り切れない）。
     strange = summary_fields_without_rule(result.get("sim"), desktop_sim)
     if strange:
@@ -810,10 +826,12 @@ def scenario_script(args, budgets: dict, html_sha256: str, context: dict) -> tup
     page, result, checks, reason = open_with_probe("script", args.timeout, init_script, html_sha256)
     if result is None:
         return checks, [], reason
+    note_load(context, "script", result)
     # 同じ値を渡して、もう1度開く。2回の世界の要約が、完全に同じことを見る（設計の「同じ台本を2回回して一致」）。
     _, again, again_checks, again_reason = open_with_probe("script_again", args.timeout, init_script, html_sha256)
     if again is None:
         return again_checks, [], again_reason
+    note_load(context, "script_again", again)
     # 世界の要約に、比べ方の表に無い項目があれば、見ずに通さない（回り切れない）。
     strange = summary_fields_without_rule(result.get("sim"), again.get("sim"), desktop_sim)
     if strange:
@@ -836,6 +854,7 @@ def scenario_gamepad(args, budgets: dict, html_sha256: str, context: dict) -> tu
     page, result, checks, reason = open_with_probe("gamepad", args.timeout, context["pad_init_script"], html_sha256)
     if result is None:
         return checks, [], reason
+    note_load(context, "gamepad", result)
     rows, _ = read_trace(result, pad_ticks(stage_ticks))
     fact = f"pad_lag={None if rows is None else pad_lag(rows, stage_ticks)}"
     return judge_gamepad(page, html_sha256, result, stage_ticks, settle_ticks), [fact], ""
@@ -846,6 +865,7 @@ def scenario_storage_blocked(args, budgets: dict, html_sha256: str, context: dic
     page, result, checks, reason = open_with_probe("storage_blocked", args.timeout, context["blocked_init_script"], html_sha256)
     if result is None:
         return checks, [], reason
+    note_load(context, "storage_blocked", result)
     saved = result.get("storage") if isinstance(result.get("storage"), dict) else {}
     fact = f"blocked_save={saved.get('backend')}"
     return judge_storage_blocked(page, html_sha256, result, budgets["web_blocked_ticks"]), [fact], ""
@@ -891,6 +911,7 @@ def open_drive(page_name: str, args, budgets: dict, html_sha256: str, context: d
     page, result, checks, reason = open_with_probe(page_name, args.timeout, init_script, html_sha256)
     if result is None:
         return checks, None, [], reason
+    note_load(context, page_name, result)
     # 世界の要約に、比べ方の表に無い項目があれば、見ずに通さない（回り切れない）。
     strange = summary_fields_without_rule(result.get("sim"), desktop["sim"])
     if strange:
@@ -1038,6 +1059,16 @@ def main() -> int:
         problems_total += len(bad)
         failed += [f"{name}.{check}" for check, _ in bad]
         states[name] = FAIL if bad else OK
+    # 定義データの読み込みの時間。結果を出すページの全部の、最小で見る。shipped のほかの筋書きが1つでも回り切ったのに、控えが無ければ、不合格。
+    loads = context.get("loads", {})
+    if loads or any(state != INCOMPLETE for name, state in states.items() if name != "shipped"):
+        check, ok, message = load_time_check(loads, budgets)
+        checks_total += 1
+        facts.append(f"{check}_min={min(filter(is_number, loads.values()), default=None)} {check}_all={'/'.join(str(value) for value in loads.values())}")
+        if not ok:
+            print(f"  web_smoke: [load] {message}")
+            problems_total += 1
+            failed.append(f"load.{check}")
 
     word = {OK: "ok", FAIL: "failed", INCOMPLETE: "incomplete"}
     summary = f"scenarios={len(names)} " + " ".join(f"{name}={word[states[name]]}" for name in names)
