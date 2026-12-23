@@ -49,7 +49,7 @@
 | [stage1-k0.md](stage1-k0.md) | 段1 準備 | 実装済み。区切りのレビューの結果は [stage1-k0.txt](../reviews/stage1-k0.txt) |
 | [stage1-k6.md](stage1-k6.md) | 段1 区切り6：走行画面 | 書いた（2回に分ける）。頼みの文のレビュー（結果は [stage1-k6-request.txt](../reviews/stage1-k6-request.txt)）を反映した。2回とも済み、区切りのレビュー（結果は [stage1-k6.txt](../reviews/stage1-k6.txt)）の直しも済み。区切り6を閉じた |
 | [stage1-k7.md](stage1-k7.md) | 段1 区切り7：仮の画面とタイムアタック、MT | 書いた（3回に分ける）。頼みの文のレビュー（結果は [stage1-k7-request.txt](../reviews/stage1-k7-request.txt)）を反映した。1回目と2回目が済み、3回目の細目を1つ足した（32） |
-| [stage1-k11.md](stage1-k11.md) | 段1 区切り11：操作設定 | 下書き（2回に分ける見込み）。区切り10の後のコードと照らし、画面の見本を主が描き、頼みの文のレビューを反映してから頼む |
+| [stage1-k11.md](stage1-k11.md) | 段1 区切り11：操作設定 | 下書き（2回に分ける見込み）。主が、画面の見本（[stage1-k11-options.png](stage1-k11-options.png)）を描いた。区切り10の後のコードと照らし、頼みの文のレビューを反映してから頼む |
 | [stage1-k10.md](stage1-k10.md) | 段1 区切り10：セッティングの対応 | 下書き（1回で頼む）。主が、段階の値と合格の線を、いまの車で測って決めた。区切り9の後のコードと照らし、頼みの文のレビューを反映してから頼む |
 | [stage1-k9.md](stage1-k9.md) | 段1 区切り9：走行音 | 書いた（1回で頼む）。主が、スキールの鳴り始めの線を、いまの走りで測り、タブが隠れたときの止め方を、出音を録って決めた。頼みの文のレビュー（結果は [stage1-k9-request.txt](../reviews/stage1-k9-request.txt)）を反映した。区切り8の後に、もう1度コードと照らしてから頼む |
 | [stage1-k8.md](stage1-k8.md) | 段1 区切り8：HUD | 書いた（1回で頼む）。主が、路面の印を9案、続き絵で比べて決め、HUDの見本（[stage1-k8-hud.png](stage1-k8-hud.png)）を描いた。頼みの文のレビュー（結果は [stage1-k8-request.txt](../reviews/stage1-k8-request.txt)）を反映した。区切り7を閉じた後に、もう1度コードと照らしてから頼む |
