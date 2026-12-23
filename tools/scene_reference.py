@@ -36,7 +36,8 @@ tools/run.py、tools/tour.py、tools/web_smoke.py が使う。同じ判定を、
               結果を書く直前に描き直した絵を見るので、周期の中で1度も描かない、途中から描かない、別の姿勢か視点で描く、を通す）。上限は、道具 run の
               速い経路が FAST_STALE_TICKS（間引きの決まりから、多くて2）、本番と同じ経路とブラウザ版は、環境の抜けがあるので、道具の値（BUDGET_STALE）
   car_paint   車の写る視点なら、期待する車の色（道具が、定義データの車の paint を自分で読む）が、paints の中で、いちばん多く、下限以上。
-              車の写らない視点なら、どの色も、ちょうど0（前の車を見せたままの絵、2台が重なった絵を、通さない）
+              車の写らない視点なら、どの色も、ちょうど0。前の車のままの絵を、通さない。2台とも見えている絵は、前の車が、比べる2枚の両方に写って、
+              差に出ないので、ここでは見えない（tests/test_render.py が見る）
 巡回の3Dの絵（2Dの描画命令を重ねず、周期の中の実描画も無い）では、back_ink と back_live を外す（NOT_FOR_SHOTS）。scene_same は、回す。
 場面の車とコースの id（check_scene_ids）は、結果の scene_stats の car と track を、世界が使った id（結果の start）と照らす。
 三角形の数（check_triangles）は、結果の scene ではなく、scene_stats の triangles_max（その回の実描画の中で、いちばん多かった数）を、上限と照らす。

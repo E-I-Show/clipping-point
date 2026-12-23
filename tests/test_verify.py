@@ -327,7 +327,8 @@ def test_verify_run_with_the_test_pack_is_a_step_of_the_full_verification_right_
 
 
 def test_verify_run_with_the_defaults_of_the_app_is_a_step_of_the_full_verification():
-    # 開始の指定を渡さずに回す、ただ1つの手順。アプリの既定（車、コース、走らせ方）の取り違えは、ここでしか見えない。
+    # 開始の指定を渡さずに回す手順は、3つ（これと、画面を進める筋書きの run-flow-drive、run-flow-menu）。アプリの既定（車、コース、走らせ方）の取り違えは、
+    # 既定のまま走行へ進む、これと run-flow-menu で見える。
     names = list(verify.STEPS)
     assert names[names.index("run") + 1] == "run-default" and "run-default" not in verify.NOT_YET
     assert [str(part) for part in verify.STEPS["run-default"][1:]] == [str(ROOT / "tools" / "run.py"), "--app-default"]

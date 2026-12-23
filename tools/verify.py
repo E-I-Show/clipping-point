@@ -112,7 +112,8 @@ AREAS = (
         # 操作補正の場面（control_scenes）を足した。車両の式を変えると、その合格の線も動く。
         "vehicle or sim or fingerprint or control_scenes",
         # 計画の表は run、drive。計画の表に無い run-drive と run-wall（段0 区切り9）、run-akane（ターボの車。段1 区切り4）を足した。
-        # 既定の run（入力の跡の確かめ用の台本）では、車が、ほとんど動かない。アプリを通して車が走るのは、この3つの回だけ。
+        # 既定の run（世界用の台本）では、車が、ほとんど動かない。アプリを通して、車が長く走るのは、この3つの回（画面を進める筋書き run-flow-drive も、
+        # 短く走る。見るのは、画面を進める道なので、ここには足さない）。
         ("run", "run-drive", "run-akane", "run-wall", "drive"),
     ),
     Area(

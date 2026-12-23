@@ -873,6 +873,10 @@ EVERY_TICK_ON_WEB = "        if sys.platform == 'emscripten':\n"
 NO_THROTTLE_ON_WEB = rep(
     APP_PY, IN_UPDATE, EVERY_TICK_ON_WEB + "            import dataclasses\n\n            frame = dataclasses.replace(frame, throttle_analog=0.0, throttle_digital=0)\n" + IN_UPDATE,
 )
+# ブラウザ版でだけ、右のキーの、押した瞬間が届かない（選択の画面で、車が替わらない）。
+NO_RIGHT_KEY_ON_WEB = rep(
+    APP_PY, IN_UPDATE, EVERY_TICK_ON_WEB + '            import dataclasses\n\n            frame = dataclasses.replace(frame, pressed=frame.pressed - {"right"})\n' + IN_UPDATE,
+)
 PAUSE_OPENS_ON_WEB = rep(
     APP_PY, IN_UPDATE,
     IN_UPDATE + EVERY_TICK_ON_WEB + "            if self.flow.session is not None and self.flow.session.tick == 100:\n                self.flow.request_pause()\n",
@@ -1243,11 +1247,13 @@ CASES = [
     ("web_play_throttle_does_not_reach_the_world", [NO_THROTTLE_ON_WEB], WEB_PLAY, {1}, "problems=1 failed=play.moved"),
     # ブラウザ版でだけ、走っている途中で、ポーズが開く。車は進んだ後なので、進んだことだけを見る形では、通る。
     ("web_play_ends_under_the_pause", [PAUSE_OPENS_ON_WEB], WEB_PLAY, {1}, "problems=1 failed=play.no_overlay"),
+    # ブラウザ版でだけ、右のキーが届かない。既定の車のまま走行へ進むので、走行の絵を見る確かめは、どれも通る。
+    ("web_play_right_key_does_not_reach_the_selection", [NO_RIGHT_KEY_ON_WEB], WEB_PLAY, {1}, "problems=1 failed=play.picked"),
     # ブラウザの実行役が、キーを押さない。タイトルのまま終わる。途中の絵を、1枚撮らない（ほかの絵で、代わりにしない）。
-    ("web_play_keys_are_not_pressed", [rep(WEBRUN_JS, KEY_DOWN, "")], WEB_PLAY, {1}, "problems=2 failed=play.colors,play.moved"),
+    ("web_play_keys_are_not_pressed", [rep(WEBRUN_JS, KEY_DOWN, "")], WEB_PLAY, {1}, "problems=3 failed=play.picked,play.colors,play.moved"),
     (
-        "web_play_one_picture_is_not_taken", [rep(WEBRUN_JS, TAKE_SHOT, '      if (step.shot !== "play_select") shots.push({ name: step.shot,')],
-        WEB_PLAY, {1}, "problems=4 failed=play.shots,play.colors,play.moved,play.no_overlay",
+        "web_play_one_picture_is_not_taken", [rep(WEBRUN_JS, TAKE_SHOT, '      if (step.shot !== "play_select_1") shots.push({ name: step.shot,')],
+        WEB_PLAY, {1}, "problems=5 failed=play.shots,play.picked,play.colors,play.moved,play.no_overlay",
     ),
     # --- web-smoke：全部の筋書きを、道具の回し方（線を見ない筋書きは、同時に2本ずつ）で回す ---
     # 別々の筋書きで落ちる、2つの誤り（知らせが、画面に出ない。直読みの左右のトリガーを取り違える）。同時に回しても、狙いの筋書きの名で落ち、
@@ -1267,7 +1273,10 @@ CASES = [
         tool("test", "-k", "web_smoke_a_missed_rate"), {1}, "reason=failed",
     ),
     ("test_web_smoke_slow_loads_are_not_measured_again", [rep(WEB_SMOKE_PY, 'budgets["web_load_extra_pages"] + 1', "1")], tool("test", "-k", "web_smoke_a_load_over"), {1}, "reason=failed"),
-    # 筋書き play の判定：進んだことを見ない。ポーズの重なりを見ない。撮れていない絵があっても通す。
+    # 筋書き play の判定：右のキーの、2度のうち1度が届けば通す。車の行ごと替わったのを、車を選んだことにする。
+    ("test_web_smoke_play_passes_with_one_key_missed", [rep(WEB_SMOKE_PY, "whole and all(type(car) is int", "whole and any(type(car) is int")], tool("test", "-k", "web_smoke_play_a_car"), {1}, "reason=failed"),
+    ("test_web_smoke_play_takes_another_screen_for_a_car", [rep(WEB_SMOKE_PY, "car_min <= car <= car_max for car", "car_min <= car for car")], tool("test", "-k", "web_smoke_play_a_car"), {1}, "reason=failed"),
+    # 進んだことを見ない。ポーズの重なりを見ない。撮れていない絵があっても通す。
     ("test_web_smoke_play_does_not_look_at_the_movement", [rep(WEB_SMOKE_PY, "type(side) is int and side >= side_min", "True")], tool("test", "-k", "web_smoke_play_each"), {1}, "reason=failed"),
     ("test_web_smoke_play_does_not_look_at_the_pause", [rep(WEB_SMOKE_PY, "type(sky) is int and sky <= sky_max", "True")], tool("test", "-k", "web_smoke_play_each"), {1}, "reason=failed"),
     ("test_web_smoke_play_passes_with_a_picture_missing", [rep(WEB_SMOKE_PY, "    whole = names == PLAY_SHOTS\n", "    whole = bool(names)\n")], tool("test", "-k", "web_smoke_play_without"), {1}, "reason=failed"),
@@ -2286,13 +2295,14 @@ CASES = [
     # ポーズが、世界を止めない。ブラウザ版の筋書き script でも落ちる（デスクトップ版も、参照も、同じ誤りなので、道具の側に書いた数で拾う）。
     ("run_flow_menu_world_moves_while_paused", [WORLD_MOVES_WHILE_PAUSED], RUN_FLOW_MENU, {1}, "problems=2 failed=sim_tick,sim fingerprint=skipped"),
     ("web_script_world_moves_while_paused", [WORLD_MOVES_WHILE_PAUSED], WEB_SCRIPT, {1}, "problems=1 failed=script.end_sim_tick"),
-    # 終わりの画面が違う：RESTART が、走行へ戻らない（ポーズのまま）。視点のボタンが、効かない。AGAIN が、前の走行の世界を使う。
+    # 終わりの画面が違う：RESTART が、走行へ戻らない（ポーズのまま）。視点のボタンが、効かない。AGAIN が、前の走行の世界を使う誤りは、後の RESTART が
+    # 新しい世界を作るので、この筋書きでは見えない（拾うのは、tests/test_flow.py）。
     ("run_flow_menu_restart_stays_in_the_pause", [rep(FLOW_PY, FLOW_RESTART, FLOW_RESTART + "                return\n")], RUN_FLOW_MENU, {1}, "failed=screen,held_ticks,"),
     ("run_flow_menu_view_button_does_nothing", [rep(FLOW_PY, FLOW_VIEW_BUTTON, "            if False:\n")], RUN_FLOW_MENU, {1}, "failed=view,"),
     # 筋書きの側：離すまで0の間を、参照へ入れない。戻す所を、参照から抜く。どちらも、画面の状態と照らすテストで拾う。
     ("test_flow_scenarios_reference_ignores_the_let_go", [rep(FLOW_SCENARIOS_PY, "if tick < free else frame", "if False else frame")], tool("test", "-k", "flow_scenarios_numbers"), {1}, "reason=failed"),
     ("test_flow_scenarios_reference_ignores_the_return", [rep(FLOW_SCENARIOS_PY, "            sim.return_to_center()\n", "            pass\n")], tool("test", "-k", "flow_scenarios_numbers"), {1}, "reason=failed"),
-    # 道具の側：戻した回数、変速の回数を見ない（上の2つの件が、通ってしまう）。
+    # 道具の側：変速の回数を見ない。操作補正が、上げる指示を出さない誤り（run_flow_drive_shift_up_gives_no_order）が、通ってしまう（参照も同じ誤りを写す）。
     (
         "control_run_flow_drive_without_the_numbers_misses_the_shift",
         [rep(CONTROLS_PY, "return SHIFT_UP if car.gear < spec.n_gears else SHIFT_NONE", "return SHIFT_NONE"), rep(RUN_TOOL_PY, "seen_sim.get(\"shifts\") == flow.shifts", "True")],
@@ -2901,7 +2911,8 @@ CASES = [
     ("test_app_measured_times_are_not_fed", [rep(APP_PY, APP_UPDATE_RING, "")], tool("test", "-k", "screens and app_shows_the_times"), {1}, "reason=failed"),
     # --- 縦切りの描画：web-smoke の筋書き drive（走行の場面。ブラウザ版） ---
     # 車の向きの符号が、逆。ブラウザ版でも、走った後の、模型の印の位置で拾う（デスクトップ版の道具は run_drive_heading_sign_flipped）。
-    ("web_drive_heading_sign_flipped", [HEADING_SIGN_FLIPPED], WEB_DRIVE, {1}, "problems=1 failed=drive.mirror"),
+    # 問題の数は、期待に入れない：ほかの確かめが落ちているので、道具は測り直さず、環境の抜けのある時間帯は、毎秒の回数（drive.renders_per_s）も並ぶ。
+    ("web_drive_heading_sign_flipped", [HEADING_SIGN_FLIPPED], WEB_DRIVE, {1}, "failed=drive.mirror"),
     # 筋書きが、台本を渡さない。入力アダプタから、何も押していない入力を読んで、車は動かない。走行の下限で落ちる。
     (
         "web_drive_script_is_not_passed", [rep(WEB_SMOKE_PY, DRIVE_PROBE, DRIVE_PROBE.replace('"script": script_value, ', ""))],

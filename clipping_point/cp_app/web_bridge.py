@@ -6,7 +6,8 @@
 外から渡す値（ブラウザ版の煙テストが、ページを開く前に差し込むスクリプトで置く）：
   window.CP_PROBE = {ticks: 660, warmup_ticks: 60, script: {…}, trace_max: 400, start: {…}}
     ticks         回すtick数。この数の更新の後に、結果の1行と完了の合図をコンソールへ出す
-    start         開始の指定（車、コース、走らせ方。辞書。形は cp_core/options.py）。省くか null なら、アプリの既定で始める
+    start         開始の指定（車、コース、走らせ方。辞書。形は cp_core/options.py）。省くか null なら、タイトルから始まる
+                  （世界は無い。走行へは、画面の操作で進む）
     warmup_ticks  慣らし。頭の、処理時間と回数の線の判定に入れないtick数（省けば0）
     script        台本（辞書。形は cp_core/input_script.py）。省くか null なら、入力アダプタから読む
     trace_max     入力の跡を取る件数の上限（0以上の整数。省けば0）。1以上なら、入力の跡を取り、
@@ -38,7 +39,7 @@ class Probe:
     warmup_ticks: int
     script: input_script.InputScript | None = None  # 台本。無ければ、入力アダプタから読む
     trace_max: int = 0  # 入力の跡を取る件数の上限。0なら取らない
-    start: StartSpec | None = None  # 開始の指定（車、コース、走らせ方）。無ければ、アプリの既定
+    start: StartSpec | None = None  # 開始の指定（車、コース、走らせ方）。無ければ、タイトルから始まる
 
 
 def browser_js(platform: str):

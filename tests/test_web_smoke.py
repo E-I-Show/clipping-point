@@ -1859,14 +1859,19 @@ def test_web_smoke_an_error_in_a_side_by_side_scenario_comes_out():
 PLAY_LAST = {"name": "play_race", "t": 8010, "file": "play_race.png", "colors": 29, "ink": 531019, "changed": {"side": 38_103, "sky": 0}}
 
 
-def play_page(last=None, names=web_smoke.PLAY_SHOTS, **changes) -> dict:
-    shots = [{**PLAY_LAST, "name": name, "colors": 5, "changed": None} for name in names[:-1]] + ([{**PLAY_LAST, "name": names[-1], **(last or {})}] if names else [])
+PLAY_CARS = (495, 621)  # 右のキーを1度押すたびの、車の行の違う画素の数（実測）
+
+
+def play_page(last=None, names=web_smoke.PLAY_SHOTS, cars=PLAY_CARS, **changes) -> dict:
+    changed = {name: {"car": car, "side": 0, "sky": 0} for name, car in zip(web_smoke.PLAY_PICKED, cars)}
+    shots = [{**PLAY_LAST, "name": name, "colors": 5, "changed": changed.get(name)} for name in names[:-1]]
+    shots += [{**PLAY_LAST, "name": names[-1], **(last or {})}] if names else []
     return shipped_page(**{"shots": shots, "localStorage": None, **changes})
 
 
 def test_web_smoke_clean_play_scenario_passes_without_looking_at_the_storage():
     checks = web_smoke.judge_play(play_page(), SHA, BUDGETS)
-    assert failed(checks) == [] and [name for name, _, _ in checks][-5:] == ["started", "shots", "colors", "moved", "no_overlay"]
+    assert failed(checks) == [] and [name for name, _, _ in checks][-6:] == ["started", "shots", "picked", "colors", "moved", "no_overlay"]
     entries = {"clippingpoint/main.settings": stored()}
     assert failed(web_smoke.judge_play(play_page(localStorage=local_storage(entries)), SHA, BUDGETS)) == []  # 後の区切りで、設定を書く
 
@@ -1888,8 +1893,30 @@ def test_web_smoke_play_each_deviation_fails_under_its_own_name(last, names):
     assert failed(web_smoke.judge_play(play_page(last), SHA, BUDGETS)) == names
 
 
+@pytest.mark.parametrize(
+    "cars",
+    [
+        (0, 0),  # 右のキーが、1度も届かない
+        (0, 495), (495, 0),  # 1度だけの取りこぼし
+        (72, 621), (495, 27),  # 何台目かの字だけが替わった
+        (8_712, 495), (495, 7_947),  # 画面か、選んでいる行の帯が替わった（車の名ではない）
+        (None, 621), (495, None), (True, 621), (495, "621"),  # 数えていない
+        (4_357, 621), (249, 621),  # 線の、すぐ外
+    ],
+)
+def test_web_smoke_play_a_car_that_was_not_picked_key_by_key_fails(cars):
+    assert failed(web_smoke.judge_play(play_page(cars=cars), SHA, BUDGETS)) == ["picked"]
+
+
+def test_web_smoke_play_the_line_for_the_picked_car_lies_between_the_number_and_the_name():
+    # 下限は、何台目かの字だけの違い（72）を通さず、いちばん小さい実測（495）を通す値。
+    assert 72 * 2 < BUDGETS["web_play_car_min_px"] < 495 * 2 // 3
+    for cars in ((250, 621), (495, 4_356)):
+        assert failed(web_smoke.judge_play(play_page(cars=cars), SHA, BUDGETS)) == []
+
+
 def test_web_smoke_play_without_all_the_pictures_does_not_pass():
-    want = ["shots", "colors", "moved", "no_overlay"]
+    want = ["shots", "picked", "colors", "moved", "no_overlay"]
     for names in ((), web_smoke.PLAY_SHOTS[:-1], web_smoke.PLAY_SHOTS[1:], tuple(reversed(web_smoke.PLAY_SHOTS))):
         assert failed(web_smoke.judge_play(play_page(names=names), SHA, BUDGETS)) == want, names
     assert failed(web_smoke.judge_play(play_page(shots=None), SHA, BUDGETS)) == want
@@ -1902,7 +1929,15 @@ def test_web_smoke_play_steps_go_forward_with_room_between_them():
     # 手は、前の手（押している間を含む）が終わってから、50 ms 以上後。撮る絵の名は、重ならない。
     ends = [step["at"] + step.get("hold", 0) for step in web_smoke.PLAY_STEPS]
     assert all(step["at"] - end >= 50 for step, end in zip(web_smoke.PLAY_STEPS[1:], ends))
-    assert web_smoke.PLAY_SHOTS == ("play_title", "play_select", "play_start", "play_race") and web_smoke.PLAY_STEPS[-1]["shot"] == "play_race"
+    # 絵を撮った後は、200 ms 以上空ける（撮るのに100〜200 msかかる）。
+    assert all(after["at"] - step["at"] >= 200 for step, after in zip(web_smoke.PLAY_STEPS, web_smoke.PLAY_STEPS[1:]) if "shot" in step)
+    assert web_smoke.PLAY_SHOTS == ("play_title", "play_select_1", "play_select_2", "play_select_3", "play_start", "play_race")
+    assert web_smoke.PLAY_STEPS[-1]["shot"] == "play_race" and web_smoke.PLAY_PICKED == ("play_select_2", "play_select_3")
+    # 車を選んだ絵の、1つ前の絵との間の手は、右のキーを1度押すことだけ。
+    for name in web_smoke.PLAY_PICKED:
+        at = [step.get("shot") for step in web_smoke.PLAY_STEPS].index(name)
+        before, key = web_smoke.PLAY_STEPS[at - 2], web_smoke.PLAY_STEPS[at - 1]
+        assert before.get("shot", "").startswith("play_select_") and key["key"] == "ArrowRight"
     # 踏む時間は、踏む前と後の絵の間で、いちばん長い手。
     (gas,) = [step for step in web_smoke.PLAY_STEPS if step.get("hold", 0) >= 1000]
     assert gas["key"] == "z" and web_smoke.PLAY_STEPS.index(gas) == len(web_smoke.PLAY_STEPS) - 2
@@ -1924,17 +1959,35 @@ def test_web_smoke_play_regions_are_clear_of_the_2d_screens():
     assert pause[0] < sky[0] and sky[0] + sky[2] < pause[0] + pause[2] and pause[1] < sky[1] and sky[1] + sky[3] < pause[1] + pause[3]
 
 
+def test_web_smoke_play_region_of_the_car_holds_the_name_and_the_number_only():
+    # 車の行の範囲：いちばん長い車名と、何台目かの字が入る。左の印（2台目から出る）と、ほかの行の字は、入らない。
+    x, y, w, h = web_smoke.PLAY_REGIONS["car"]
+    view = dataclasses.replace(fixtures.build("select", "typical"), cursor="car", car_name="W" * screens.VALUE_CHARS, car_number=2, car_count=4)
+    canvas = Canvas()
+    SCREENS["select"](canvas, view)
+    texts = {command.text: command.bounds for command in canvas.commands if command.kind == "text"}
+    for text in ("W" * screens.VALUE_CHARS, "2/4"):
+        left, top, width, height = texts[text]
+        assert x <= left and left + width <= x + w and y <= top and top + height <= y + h
+    touching = [
+        command for command in canvas.commands
+        if command.bounds[0] < x + w and x < command.bounds[0] + command.bounds[2] and command.bounds[1] < y + h and y < command.bounds[1] + command.bounds[3]
+    ]
+    assert sorted(command.text for command in touching if command.kind == "text") == sorted(["W" * screens.VALUE_CHARS, "2/4", ">"])  # 右の印は、2台目でも3台目でも出る
+    assert [command.bounds for command in touching if command.kind != "text"] == [(screens.SELECT_LEFT, y, screens.SELECT_W, h)]  # 選んでいる行の帯
+
+
 def test_web_smoke_play_scenario_hands_the_steps_and_the_scaled_regions_to_the_browser_runner(monkeypatch):
     asked = []
     monkeypatch.setattr(web_smoke, "open_page", lambda name, timeout_s, extra: asked.append((name, timeout_s, extra)) or play_page())
     args = argparse.Namespace(timeout=7.0)
     checks, facts, reason = web_smoke.scenario_play(args, BUDGETS, SHA, {})
-    assert failed(checks) == [] and reason == "" and facts == ["play_colors=29", "play_moved=38103", "play_sky=0"]
+    assert failed(checks) == [] and reason == "" and facts == ["play_picked=495/621", "play_colors=29", "play_moved=38103", "play_sky=0"]
     ((name, timeout_s, extra),) = asked
     words = dict(zip(extra[::2], extra[1::2]))
     assert (name, timeout_s) == ("play", 7.0) and set(words) == {"--steps", "--shot-dir", "--regions"}  # 外から渡す値（--init-script）は、無い
     assert json.loads(words["--steps"]) == list(web_smoke.PLAY_STEPS) and words["--shot-dir"] == web_smoke.WORK
-    assert json.loads(words["--regions"]) == {"side": [0, 132, 288, 378], "sky": [300, 159, 360, 57]}
+    assert json.loads(words["--regions"]) == {"car": [372, 246, 264, 33], "side": [0, 132, 288, 378], "sky": [300, 159, 360, 57]}
     monkeypatch.setattr(web_smoke, "open_page", lambda name, timeout_s, extra: None)
     assert web_smoke.scenario_play(args, BUDGETS, SHA, {}) == (None, [], "no_runner_result")
 

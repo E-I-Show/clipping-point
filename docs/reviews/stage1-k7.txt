@@ -1,0 +1,90 @@
+区切り：段1 区切り7（仮の画面とタイムアタック、MT）
+
+== app
+■ app-3 [低/確かめた] 所：/home/user/clipping-point/clipping_point/cp_app/web_bridge.py 9行「省くか null なら、アプリの既定で始める」と41行「無ければ、アプリの既定」
+   直し：4か所を「省けば、タイトルから始まる（走行に使う既定は、選択の値と flow.py の default_start()）」に直す。
+   場合：実際のふるまいは /home/user/clipping-point/clipping_point/cp_app/app.py 80行「無ければ、タイトルで始まり」と、flow.py 137〜139行（start が None なら世界を作らず、タイトルのまま）。古い文が、同じ形で /home/user/clipping-point/.claude/rules/web.md 23行（「省けば、アプリの既定」）、/home/user/clipping-point/docs/glossary.md 141行、/home/user/clipping-point/tests/test_web_bridge.py 152行の注にも残る。window.CP_PROBE の形を引く先は web_bridge.py と web.md なので、start を省いた煙テストの筋書きを足す人が、「既定の車で走行が始まる」と読む → 実際はタイトルのまま終わり、結果の sim、start、scene が null になって、手戻りになる。区切り7は web.md に触れていない（docs.diff に無い）。
+   反証：web_bridge.py 9行の「省くか null なら、アプリの既定で始める」と41行は、区切り7の前のふるまいの文のまま。いまは start が None なら世界を作らず、タイトルから始まる。対になる app.py の RunConfig.start の注と頭の注は、この区切りで「タイトルで始まる」に直してあり、web_bridge.py、web.md 23行、glossary.md 141行、test_web_bridge.py 152行だけが直し漏れている。害は小さい（web-smoke.md 22行と controls.md 40行には正しい文がある）ので、重さは低のまま。直し方の案は、いまのふるまいと合う。直す所は、web_bridge.py が2行あるので、合わせて5行。
+
+== guards
+■ guards-1 [中/確かめた] 所：/home/user/clipping-point/tools/web_smoke.py の173〜183行（PLAY_STEPS）と296〜313行（judge_play）。/home/user/clipping-point/tools/web/webrun.js の192〜215行
+   直し：1度目の ArrowRight の前に絵を1枚足し、PLAY_REGIONS に選択の車の行（x 40〜280、y 82〜93）を加えて、play_select の、その範囲の違う画素に下限を置く。壊す件に「ArrowRight だけを押さない」を足す。
+   場合：筋書き play は、右のキーを2度押して3台目（シロガネ）を選ぶ手を持つが、その結果を、どの確かめも見ない。judge_play が使うのは、4枚の名の並びと、最後の1枚の色の数、左の帯（x 0〜96）、空の帯だけ。play_select の絵は、名しか見ない。車が写る画面の中央も、見る範囲の外。
+起きる場合：ブラウザ版でだけ、右のキーが届かない（割り当ての誤り、または、90 ms の押しの取りこぼし） → 選択はカザネのまま。続く Enter は効くので走行へ進み、z で車も進む → 4枚がそろい、色の数は15以上、左の帯は1万以上、空の帯は2,000以下 → play=ok。
+ほかの道具でも見えない。実物のキーを押すのは play だけ（Grep で確かめた）で、gamepad の予定に、十字キーの区間は無い。script、drive、run-flow-drive は台本なので、キーの割り当てを通らない。KEY_RIGHT は舵の右でもあるので、「キーで車を選べない、右へ曲がれない」配布物が、全体の検証を通る。壊す件 web_play_keys_are_not_pressed は、全部のキーを止める形なので、この穴を見せない。
+   反証：judge_play が見るのは、4枚の名の並びと、最後の1枚の色の数、左の帯、空の帯だけ。右のキーを2度押した結果は、どの確かめも見ないので、ブラウザ版でだけ届かなくても play=ok になる。同じ形の件（ブラウザ版でだけアクセルが届かない）は壊す件に入っていて、この穴を残すと決めた文も見つからなかった。ただし根拠は2か所弱く、重さは低寄り。(1) 割り当ての表はデスクトップ版と共通で、誤りは tests/test_input_pyxel.py の ONE_KEY が拾う。残るのは、ブラウザ版でだけの崩れと、押しの取りこぼし。(2)「十字キーの区間は無い」は不正確で、区間5に十字キーの上がある（右は無い）。直し方は、違う画素の下限だけでは、2度のうち1度の取りこぼしを見分けられない。PLAY_SHOTS と --regions を固定で照らすテスト（1905行、1937行）も直す必要がある。
+■ guards-2 [低/確かめた] 所：/home/user/clipping-point/tools/selftest_break.py の2289行と2295行。/home/user/clipping-point/tools/flow_scenarios.py の8〜10行と68行（flow_menu の parts）
+   直し：2289行と2295行の注を、実際にある件に合わせる。flow_scenarios.py の見るものには「AGAIN の世界は、RESTART で消えるので見えない（test_flow.py が見る）」と書く。道具でも見たいなら、RESTART を先、FINISH → AGAIN を後にして、終わりの世界を AGAIN のものにする。
+   場合：flow_menu は、AGAIN で始まった走行の誤りを見られない。138 で RESTART が新しい世界を作り、終わりの値（held_ticks 79、sim_ticks 107、recoveries 0、shifts 0、世界の要約）は、どれもその後の世界のものだから。
+起きる場合：FINISH が世界を手放さず、AGAIN が _make_world() を呼ばない（前の走行の続きになる） → 92 で走行へ戻り、125 でポーズ、138 で RESTART。画面の移り変わりも止まった数も同じなので、run-flow-menu は合格する。
+ところが、flow_scenarios.py の10行は、この筋書きの見るものに「新しい世界で始まる」と書く。selftest_break.py の2289行の注も「AGAIN が、前の走行の世界を使う。」を件として挙げるが、下にあるのは RESTART と視点の2件だけで、この件は無い。いま拾うのは tests/test_flow.py の576行のテストだけ。
+同じ形の食い違いが2295行にもある：「戻した回数、変速の回数を見ない（上の2つの件が、通ってしまう）」とあるが、件は変速の1つだけ。戻した回数の確かめを外しても、run_flow_drive_return_is_not_called は sim と floor で落ちるので、「通ってしまう」は成り立たない。
+   反証：2289行の注は「AGAIN が、前の走行の世界を使う」を件として挙げるが、下にあるのは RESTART と視点の2件だけ。flow_menu は138で RESTART が世界を作り直すので、AGAIN の世界の誤りは終わりの値に出ない。2295行の「上の2つの件が、通ってしまう」も、件は変速の1つだけで、戻した回数の確かめを外しても run_flow_drive_return_is_not_called は sim と floor で落ちる。無い見張りをあると読ませる注なので、直す価値がある。細部の誤りは2つで、結論は変わらない。held_ticks 79 は最後の世界の値ではなく、全部の更新の通算。AGAIN だけが世界を作らない誤りなら、FINISH の後は世界が None なので例外で落ち、見えないのは FINISH も世界を手放さないとき。flow_scenarios.py 10行の「新しい世界で始まる」は、RESTART については正しいので、AGAIN は見えないと足せば足りる。
+■ guards-3 [低/確かめた] 所：/home/user/clipping-point/tools/scene_reference.py の38〜39行（car_paint の説明）。/home/user/clipping-point/clipping_point/cp_app/render.py の653〜654行、742〜748行
+   直し：39行の括弧の中を「前の車のままの絵を通さない。2台とも見えている絵は、差に出ないので見えない（test_render_set_car_… が見る）」に直す。道具でも見るなら、場面の stats に、見えている車の根の数を足し、1であることを scene_ids と一緒に見る。
+   場合：説明は「車の写らない視点なら、どの色も、ちょうど0（前の車を見せたままの絵、2台が重なった絵を、通さない）」と言うが、前の車が見えたままの絵は、この確かめでは落ちない。paints は、判定の2枚目と3枚目の違う画素から数える。show() が隠すのは、いまの車（self.car）のノードだけなので、残った前の車は、2枚目にも3枚目にも同じに写り、差に出ない。
+起きる場合：set_car() が前の車の根を隠さない（selftest_break.py の test_render_set_car_leaves_the_old_car_visible と同じ壊し方） → バンパーでは、車の画素も4色も0のまま合格。後方追従の run-flow-drive でも、差に出るのは新しい車（銀）だけなので、car_paint、scene_ids、scene_same、back_live が、どれも通る。
+拾うのは、偽の Pyxel のテストだけ。規則 scene-judge.md の49行は、run-flow-drive が拾うのを「世界の車が写っていないとき」に限っていて、この説明と食い違う。説明を信じると、2台見えの見張りが道具にもある、と読み違える。
+   反証：paints は判定の2枚目と3枚目の違う画素からだけ数え、show() が見え隠れを替えるのは self.car のノードだけ。set_car() が前の車の根を隠さない壊し方では、前の車が2枚目にも3枚目にも同じに写って差に出ず、car_paint、scene_same、back_live、scene_ids は落ちない。38〜39行の「2台が重なった絵を、通さない」は実際より広く、規則 scene-judge.md 49行の「世界の車が写っていないとき」とも食い違う。頼みの文のレビュー（play-3）で「2台見えていても落ちない」と挙がった所なので、道具で塞がったと読み違えやすい。拾うのは、壊す件 test_render_set_car_leaves_the_old_car_visible が回すテスト。直し方は、括弧の中を直すだけで足りる。
+
+== tests
+■ tests-2 [中/確かめた] 所：/home/user/clipping-point/docs/glossary.md:141、/home/user/clipping-point/.claude/rules/web.md:23、/home/user/clipping-point/clipping_point/cp_app/web_bridge.py:9 と 41、/home/user/clipping-point/.claude/rules/controls.md:39、/home/user/clipping-point/tests/test_web_bridge.py:152
+   直し：5か所とも「省いたら、タイトルで始まる（世界は無い。走行へは画面の操作で進む）」に直す。controls.md は39行の終わりの文を消し、40行に寄せる。
+   場合：開始の指定を省いたときの説明が、前の形のまま残っている。
+破る行：言葉の表「省いたら、アプリの既定」、web.md「省けば、アプリの既定」、web_bridge.py 9行「省くか null なら、アプリの既定で始める」、41行「無ければ、アプリの既定」、controls.md 39行「省いたら、アプリの既定（flow.py の default_start()）」。controls.md は、次の40行「省いたら、タイトルから始まる」と並んで食い違う。
+決まりと実物：段1設計8.3「start を丸ごと省いたら title」、flow.py 112行「渡さなければ、タイトルで始まる」、app.py 33行「無ければ、タイトルで始める」。
+起きる場合：後の区切りで、web.md か web_bridge.py の注を読んだ人が、start を省いた CP_PROBE で「既定の車の走行」を測る筋書きを書く → タイトルのまま終わり、sim、start、scene が null になる。走行中だけ効く request_pause() なども、何も起きない。
+   反証：引用は5か所とも実物どおり。実物は、start を省くと Flow がタイトルで始まり、世界は無い（結果の sim、start、scene は null）。web.md と web_bridge.py の注だけを読むと「既定の車の走行で始まる」と読める。app.py の同じ文（33、125行）はこの区切りで直っていて、直し漏れと言える。直すときは、同じ文が残る tests/test_web_bridge.py 152行も一緒に直す（直し方の案の「5か所」に入っていない）。段1設計7.4の592行にも前の形が残るが、8.3の694行が後の決め。
+■ tests-3 [低/確かめた] 所：/home/user/clipping-point/.claude/rules/ui.md:58
+   直し：「画面の状態へ渡したのと同じ入力フレーム（離すまで0を掛ける前のもの。世界へ渡る値とは、違うことがある）」に直す。
+   場合：破る行：ui.md 58行「debug へ渡るのが、世界へ渡したのと同じ入力フレーム」。
+決まりと実物：段1設計8.3の「離すまで0」の行「世界へ渡すのは直した入力フレーム、入力の跡と debug に出すのは直す前のもの」。views.py の DebugView.frame の注「離すまで0を掛けていない」、app.py の self.frame の注、test_screens.py 651〜652行も、直す前のものと書いている。
+起きる場合：決定の Z を押したまま走行へ入ると、debug は THROTTLE の D が 1、世界へは 0 が渡り、車は動かない。ui.md を読んだ人は、世界が 1 を受けたのに動かない誤りと読むか、debug へ直した後の値を渡す直しをして、守りのテストで落ちる。
+   反証：ui.md 58行は「世界へ渡したのと同じ入力フレーム」と書くが、段1設計683行と守りのテスト（645〜657行）は、debug に出すのは離すまで0を掛ける前のものと決めている。世界へ渡るのは Flow._let_go() が直した後の値なので、決定を押したまま走行へ入ると2つは違う。直し方の案は、app.py 214行の注とテストの形に合っている。
+■ tests-4 [低/確かめた] 所：/home/user/clipping-point/docs/design/overview.md:765
+   直し：「画面の状態（Flow）が持つ画面ではなく、アプリが足します。名は、突き合わせのため、ロジックの画面の名の一覧（SCREEN_NAMES）に入れます」に直す。
+   場合：破る行：「ロジックの画面の一覧には入れず、アプリが足します」（debug について）。
+実物：flow.py 51行 SCREEN_NAMES = (*FLOW_SCREENS, SCREEN_DEBUG)。ロジックの画面の名の一覧に、debug は入っている。段1設計8.3も「重ねる画面の名（pause、debug）も、画面の登録と見本データの突き合わせに入れる」。入っていないのは、Flow が持つ画面 FLOW_SCREENS のほう。
+起きる場合：この文にならって、次の重ねる表示を SCREENS にだけ足す → test_fixtures_logic_screens_registry_and_fixtures_name_the_same_screens が落ちる。逆に、文に合わせて debug を SCREEN_NAMES から外しても、同じテストが落ちる。
+   反証：プロジェクトで「ロジックが持つ画面の名」と呼ぶのは SCREEN_NAMES で（test_fixtures.py 3行、ui.md 57行）、これは debug を含む。overview.md 765行の「ロジックの画面の一覧には入れず」は、ほぼ同じ言葉で逆を書いている。debug が入らないのは FLOW_SCREENS だけ。従って直せば突き合わせのテストがすぐ落ちるので、害は小さい（重さは低のまま）。直し方の案は flow.py 49〜51行と flow.md 35行に合う。
+■ tests-5 [低/確かめた] 所：/home/user/clipping-point/tools/verify.py:115、/home/user/clipping-point/tests/test_verify.py:330、/home/user/clipping-point/tools/web_smoke.py:368、/home/user/clipping-point/CLAUDE.md:184
+   直し：4か所を、いまの形に直す：世界用の台本／渡さない手順は3つ／want は渡した開始の指定だけ／flow.md の行に「画面を進める筋書き（tools/flow_scenarios.py）」を足す。
+   場合：この区切りで古くなって、直されずに残った文が4つ。
+・verify.py 115行「既定の run（入力の跡の確かめ用の台本）」：いまの既定は、世界用の台本 input_script_world.json。「入力の跡の確かめ用」は smoke の呼び名で、web-smoke の script だけが使う。
+・test_verify.py 330行「開始の指定を渡さずに回す、ただ1つの手順。…ここでしか見えない」：run-flow-drive と run-flow-menu も渡さない。verify.md 27行は、この2つも挙げている。run-flow-menu は、アプリの既定の車と走らせ方のまま走る。
+・web_smoke.py 368行「渡さない筋書きでは、アプリの既定」：渡さない筋書き（shipped、play、storage_blocked）は、どれも start_check を呼ばない。
+・CLAUDE.md 184行の flow.md の行に、当て先へ足した画面を進める筋書き（tools/flow_scenarios.py）が無い。
+起きる場合：verify.py の注を信じて、既定の run の台本を変えるつもりで smoke を直す → run も指紋も動かず、web-smoke の script の SCRIPT_END だけが落ちる。
+   反証：4つとも実物と食い違う。run の既定の台本は WORLD_SCRIPT で、「入力の跡の確かめ用」は smoke の呼び名。run-flow-drive と run-flow-menu も開始の指定を渡さず、run-flow-menu は app_start() と照らすので「ただ1つ」「ここでしか見えない」は誤り。start_check を呼ぶのは、指定を渡す probe、drive、script、gamepad の判定だけ。CLAUDE.md 184行に tools/flow_scenarios.py が無い（flow.md の当て先にはある）。どれも注か目次の文なので、重さは低でよい。
+
+== 退けた指摘
+□ app-1 [低] コードの筋は指摘のとおり（渡された start のコースで場面を組み、選択からは _default の akane_short で世界を作る）。ただし、起きるのは検証の口から test_loop を渡し、TITLE か戻るを経て選択から走り直す台本だけで、出荷の起動では起きず、いまの筋書きも通らない。コースを起動時に1つだけ組むことは app.py 85行、コースがいつも同じ id であることは flow.py 44行に、割り切りと見直す時つきで書いてある。画面を進める筋書きは開始の指定を渡さない決まりで（flow.md 31行）、道具 run でその道を通せば scene_ids が落ちるので、黙って誤ることも無い。
+□ app-2 [低] KEY_RETURN が pause と confirm に入ることと、入力アダプタが Alt を見ないことは事実。しかし、Alt+Enter が全画面の切り替えであることも、そのとき KEY_RETURN の押した瞬間がアプリへ届くことも、レビュー役の記憶だけが根拠で、入っているパッケージの METADATA と .pyi にも、リポジトリにも裏づけが無い（リポジトリにあるのは Alt+数字の記述だけ）。起きる場合を示せていないので、迷えば退けるの決まりに従う。起きたとしても、走行が始まるか、リザルトが閉じるだけで、詰みも保存の壊れも無い。
+□ guards-4 [低] run.py が flow.screen を読まないのは事実だが、いまの筋書きは2本とも走行で終わり、頭の注（32行）と320行の注に「終わりは、いつも走行」と書いてある。表の screen を書き違えれば、同じ全体の検証の中の test_flow_scenarios.py が落ちる。走行のほかで終わる筋書きを足す場面は、読んだ区切り8、9、11の頼みの文に、道具 run の分としては見当たらない。足しても誤って合格はせず、「'race' のはず」と文が出て落ちるので、その場で直せる。リザルトで終わる回は世界が null になり、3Dの絵と要約の確かめも全部落ちるので、案の want_screen だけでは通らない。
+□ tests-1 [中] 主張の柱が2つとも実物と違う。(1)「2つ同時に押す区間が20 tick以上」の確かめは、同じ test_fingerprint.py の247〜251行にもうある（held_sizes.count(2) >= 20）。(2)「気づけるのは全件の selftest-break だけ」も違う。held を集合の順に畳む形へ壊せば、値がビットの和でなくなるので、test_input_frame.py 158行と指紋の写しとの比べ（test_fingerprint.py 75〜82行）が、順に関係なく落ちる。2個押しが1組なのは、細目6（ボタンは変速の2つだけ、20 tick以上）で決めた形。確かめ (2) が10個の集合の順だけを見ることは事実だが、段0から同じ形で（stage0-k7.txt 74行）、壊す件 test_summary_depends_on_the_order_of_a_set が効きを見ている。残るのは、Pythonの版を替えたときの仮の場面だけ。
+
+== 役が書いた、見られなかった所
+・logic（レビュー役）: テストと道具は回していない（決まりのため）。指紋が動かないこと、MTの滑り角と脱出の秒数、試験用データの車名のはみ出しは、コードの追跡と、テストに書かれた実測の値で見ただけで、自分では測っていない。
+・logic（レビュー役）: 写しの取り直しが単独のコミットかは、.git/logs/HEAD の題と差分でだけ見た。shell が無く、コミットごとの中身（git show）は見ていない。
+・logic（レビュー役）: cp_app/render.py（車の切り替え、判定）、cp_app/perf.py の差分、cp_ui/canvas.py、cp_ui/check.py、cp_core/datadefs.py の中身は、この観点の外として読んでいない。
+・logic（レビュー役）: tools.diff、selftest.diff、docs.diff は読んでいない（ほかの観点の範囲）。tests.diff は、ファイルの一覧と指紋の写しの部分だけを見た。
+・logic（レビュー役）: 規則ファイルのうち fingerprint.md、render.md、scene-judge.md、web-smoke.md、verify.md、tools.md は読んでいない（この観点のコードに直に当たらないため）。
+・logic（レビュー役）: 実物のコントローラーとブラウザでの、押した瞬間の届き方（Pyxelの btnp のふるまい、タブを離れたときのキーの離し）は、読むだけでは確かめられない。
+・app（レビュー役）: Pyxel 3.0.1 の本体の中のふるまい：親のノードを隠すと子の on_draw も呼ばれないこと、Alt+Enter のときの btnp、処理落ちから追い付く間の btnp。本体は読めず、動かしてもいない。前の2区切りの実測と、コードの注に頼った。
+・app（レビュー役）: ブラウザ版で、初めて選んだ車を実描画の中で作る時間（car_ms）と、決定のtickに世界を作る時間の実測値。作業記録と設計を Grep したが、数は見つからなかった。コードの上では、車ごとに1度だけで、コースの表は覚えたものを使うので、重くなり続ける道は無い。
+・app（レビュー役）: 実物の絵。画像も、動く画面も見ていない（道具を回さない決まりのため）。絵の正しさは、コードと座標の計算で見ただけ。
+・app（レビュー役）: tools.diff、selftest.diff、tests.diff の全文。この観点に要る所（run.py、flow_scenarios.py、scene_reference.py と、配線の守りのテスト）だけを読んだ。cp_core の変速と車両モデルの変更（controls.py、vehicle.py）は、差分に目を通しただけで、この観点では評価していない。
+・app（反証役）: app-2 の前提（Pyxel 3.0.1 が Alt+Enter で全画面を切り替えるか、そのとき KEY_RETURN の btnp がアプリへ届くか）は、確かめられなかった。Pyxel の本体はコンパイル済みで、ソースはこの環境に見つからず、道具を回すことも禁じられているため。裏づけが無いので退けにしたが、起きないと確かめたわけではない。
+・guards（レビュー役）: 道具もテストも回していない。壊す件が、書いてある語で実際に落ちること、煙テストの画素の実測値（色28〜29、左の帯3万以上、空の帯0〜72など）は、コードを追った読みと、budgets.json の注に頼った。
+・guards（レビュー役）: 環境の遅さで合否が替わるか：play は、クリックからの決まった時刻でキーを押し、gamepad は、区間の頭の10 tickの後から判定する。同時に2本ずつ回して、画面の更新が長く止まったときに、押しの取りこぼしや10 tickを超える遅れが出て、2ではなく1になるかは、分からない。Pyxelのブラウザ版の、更新の追い付き方と、1回の更新の中で押して離したキーの扱いを、確かめていないため。
+・guards（レビュー役）: selftest-break の全件を、4件ずつ、それぞれ4組のテストで回したときに、1件300秒の時間切れに近づくか。CPUの使用量を測れないので、見ていない。
+・guards（レビュー役）: tests.diff の全体は読んでいない。道具の判定、画面を進める筋書き、画面の状態に当たるテストだけを、作業ツリーで読んだ。test_render.py と test_screens.py は、名と一部だけ。
+・guards（レビュー役）: app.diff と docs.diff は、差分としては読まず、app.py、flow.py、render.py（Scene まで）、screens.py、input_pyxel.py の今の木と、規則ファイルで読んだ。views.py、controls.py、sim.py の変更の正しさと、実装設計、言葉の表は、この観点では見ていない。
+・guards（レビュー役）: tools/scripted.py のMTの手順と、指紋の写しの差分（script_120 と manual_650 だけが変わったこと）は、写しのファイルを開いて照らしていない。
+・tests（レビュー役）: PYTHONHASHSEED が 0、1、12345 のときの、{shift_up, shift_down} を回した順。計算も実行もしていない（tests-1 が、いまの環境で実際に空振りしているかは分からない）。selftest-break の全件の、test_summary_depends_on_the_order_of_a_set の結果で分かる
+・tests（レビュー役）: selftest_break.py の全文。読んだのは、件の行の一覧と、Grep で引いた前後だけ。件ごとの期待の語が実際に合うかは、回していないので見ていない
+・tests（レビュー役）: budgets.json の注に書かれた実測の値と、test_run_tool、test_web_smoke の見本の値（画素の数、色の数、時間）が、いまの木の実物と同じか。道具を回さないため
+・tests（レビュー役）: 規則ファイルのうち race.md、vehicle.md、packs.md、data.md、track 系、car-look.md、render.md の、差分に無い行の全文。古い語を Grep で引いただけ
+・tests（レビュー役）: docs/plan.md の「検証の組」の表と、verify.py の AREAS の突き合わせ。AREAS の注に、違えた理由があることだけを見た
+・tests（反証役）: tests-1 の一部：Python 3.13 で、{shift_up, shift_down} の順がハッシュの種 0、1、12345 の間で実際に違うかは、道具を回さない約束のため確かめていない。退けの判断は、これに頼っていない。区切りの最後の selftest-break 全件で、壊す件 test_summary_depends_on_the_order_of_a_set が期待どおり落ちるかを見れば分かる。
+review_summary: OK lenses=4 findings=12 passed=8 rejected=4 unevaluated=0 role_notes=23

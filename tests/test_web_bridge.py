@@ -149,7 +149,7 @@ START = {
 def test_web_bridge_reads_the_start_and_defaults_to_none():
     probe = web_bridge.read_probe(FakeJs(CP_PROBE={"ticks": 120, "start": START}))
     assert type(probe.start) is StartSpec and probe.start.as_value() == START
-    assert web_bridge.read_probe(FakeJs(CP_PROBE={"ticks": 120})).start is None  # 省けば、アプリの既定で始める
+    assert web_bridge.read_probe(FakeJs(CP_PROBE={"ticks": 120})).start is None  # 省けば、タイトルから始まる（世界は無い。走行へは、画面の操作で進む）
     assert web_bridge.read_probe(FakeJs(CP_PROBE={"ticks": 120, "start": None})).start is None  # null は「無い」と読む
 
 
@@ -159,7 +159,7 @@ def test_web_bridge_reads_the_start_and_defaults_to_none():
     {**START, "options": {key: value for key, value in START["options"].items() if key != "transmission"}},  # 変速の方式の無い、前の形
 ])
 def test_web_bridge_wrong_start_is_an_error_that_names_it(start):
-    # 黙って既定で始めない（道具とアプリが、別の車か、別の走らせ方で回る）。
+    # 黙って、省いたことにしない（タイトルのまま、世界が無いまま回る）。
     with pytest.raises(ValueError, match="CP_PROBE.start"):
         web_bridge.read_probe(FakeJs(CP_PROBE={"ticks": 120, "start": start}))
 
