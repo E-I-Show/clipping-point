@@ -2,7 +2,8 @@
 
 見るのは、時間に頼る件（ブラウザ版の煙テスト、本番と同じ経路の run、全体の検証）と、頼らない件の分け方と、回す順：
 頼らない件は、同時に何件かずつ。頼る件は、頼らない件が全部終わった後に、1件ずつ（並列に回すと、毎秒の回数や、処理時間の線が揺れる）。
-壊す所が当たるかだけを見る形（--plant-only）は、小さな複製（tmp_path）に、見本の件を当てて見る。期待の語の中の件数の組み立ても、ここ。
+壊す所が当たるかだけを見る形（--plant-only）は、小さな複製（tmp_path）に、見本の件を当てて見る。期待の語の中の件数の組み立てと、
+期待と違った件の1行を切らないことも、ここ。
 件を実際に回して、壊したら落ちることは、道具 selftest-break そのものが見る。
 """
 import ast
@@ -205,6 +206,24 @@ def test_selftest_tool_plant_only_last_line_and_exit_code(tmp_path, monkeypatch,
     assert selftest.main() == code
     out = capsys.readouterr().out.strip().splitlines()
     assert out[-1] == tail and (len(result[0]) == 0 or "replace" in out[0])
+
+
+# --- 結果の行 ---
+def test_selftest_tool_a_missed_case_keeps_and_shows_the_whole_last_line(tmp_path, monkeypatch, capsys):
+    # 期待と違った理由の語は、行の終わりにある。段1 区切り8の全件で、煙テストの件が1つ外れ、行が300字で切れていて、理由が残らなかった。
+    long_line = "web_smoke: INCOMPLETE " + "x" * 600 + " incomplete=drive.slow_environment"
+    monkeypatch.setattr(selftest, "SCRATCH", tmp_path)
+    monkeypatch.setattr(selftest, "copy_repo", lambda work: work.mkdir())
+    monkeypatch.setattr(selftest, "run", lambda *args, **kwargs: (2, f"  途中の行\n{long_line}\n", ""))
+    missed = selftest.run_case(("missed", [], [PY, "tools/web_smoke.py"], {0}, "web_smoke: OK"))
+    expected = selftest.run_case(("expected", [], [PY, "tools/web_smoke.py"], {2}, "slow_environment"))
+    assert (missed["verdict"], missed["last_line"]) == ("CONTROL FAILED", long_line)
+    # 期待どおりの件は、短く残す（語は、切る前の行で見る）。
+    assert (expected["verdict"], expected["last_line"]) == ("ok", long_line[:300])
+    selftest.print_row(missed)
+    selftest.print_row(expected)
+    shown = capsys.readouterr().out.splitlines()
+    assert len(shown) == 2 and shown[0].endswith("incomplete=drive.slow_environment") and len(shown[1]) < 300
 
 
 # --- 回す順 ---

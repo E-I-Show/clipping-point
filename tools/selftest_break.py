@@ -412,6 +412,8 @@ TEST_SELFTEST_TOOL = tool("test", "-k", "selftest_tool")
 PLANT_ONLY = tool("selftest_break", "--plant-only")  # 壊す所が当たるかだけを、全部の件について見る（複製の中で、もう1度複製する）
 SELFTEST_IS_TIMED = '    return "web_smoke.py" in words or "verify.py" in words or "--realtime" in words\n'
 SELFTEST_SPLIT = "    return [case for case in cases if not is_timed(case[2])], [case for case in cases if is_timed(case[2])]\n"
+SELFTEST_KEPT_LINE = '        "last_line": line[:300] if verdict == VERDICT_OK else line,\n'
+SELFTEST_SHOWN_LINE = '    line = row["last_line"][:150] if row["verdict"] == VERDICT_OK else row["last_line"]\n'
 # ハッシュの種を変えた別プロセスどうしを比べるテストだけに絞る（指紋の写しと比べるテストを入れない。集合の順に頼ったことだけで落ちる形にする）。
 TEST_HASH_SEED = tool("test", "-k", "fingerprint and hash_seed")
 # 保存する項目の一覧の写しのテスト1件だけに絞る。絞らないと、設定の項目と既定値を、数字と文字で固定しているテストが先に落ちて、
@@ -2506,6 +2508,15 @@ CASES = [
         "test_selftest_word_of_a_case_matches_no_test", [app(SELFTEST_PY, '\nCASES.append(("planted", [], tool("test", "-k", "test_sim and zz_no_such_name"), {1}, "reason=failed"))\n')],
         tool("test", "-k", "selftest_tool and word_of_a_test_name"), {1}, "passed=0 failed=1 ",
     ),
+    # 期待と違った件の1行を、途中で切る（結果のファイルと、画面の行）。理由の語は、行の終わりにあるので、消える。
+    (
+        "test_selftest_missed_case_is_kept_without_its_reason", [rep(SELFTEST_PY, SELFTEST_KEPT_LINE, '        "last_line": line[:300],\n')],
+        tool("test", "-k", "selftest_tool and whole_last_line"), {1}, "passed=0 failed=1 ",
+    ),
+    (
+        "test_selftest_missed_case_is_shown_without_its_reason", [rep(SELFTEST_PY, SELFTEST_SHOWN_LINE, '    line = row["last_line"][:150]\n')],
+        tool("test", "-k", "selftest_tool and whole_last_line"), {1}, "passed=0 failed=1 ",
+    ),
     # 壊す所が当たるかを見る形（--plant-only）。コードを、意味を変えずに書き直して、壊す所の文字を古くする。当たらない件は、この文字を使う
     # web_gate_gets_seconds と、この件の2つ（全部を並べる）。
     (
@@ -3239,7 +3250,8 @@ def run_case(case) -> dict:
     return {
         "case": name, "command": " ".join(c.replace(PY, "python3") for c in cmd), "expected_exit": sorted(expected),
         "expected_word": needle, "exit": code, "verdict": verdict, "seconds": round(time.perf_counter() - started, 2),
-        "last_line": line[:300],
+        # 期待と違った件は、1行を切らない。理由の語（reason=、incomplete=）は行の終わりにあり、複製は件ごとに消えるので、切ると、後から分からない。
+        "last_line": line[:300] if verdict == VERDICT_OK else line,
     }
 
 
@@ -3268,7 +3280,8 @@ def run_cases(cases: list, jobs: int, runner=run_case, report=None) -> list:
 
 
 def print_row(row: dict) -> None:
-    print(f"[{row['verdict']}] {row['case']:40s} exit={row['exit']} expected={row['expected_exit']}  {row['last_line'][:150]}", flush=True)
+    line = row["last_line"][:150] if row["verdict"] == VERDICT_OK else row["last_line"]
+    print(f"[{row['verdict']}] {row['case']:40s} exit={row['exit']} expected={row['expected_exit']}  {line}", flush=True)
 
 
 def main_plant_only(cases: list) -> int:
