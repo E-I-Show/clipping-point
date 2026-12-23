@@ -643,14 +643,14 @@ def loop_with_every_point_at_the_same_place() -> list:
     return [rm(LOOP_JSON), add(LOOP_JSON, "".join(lines))]
 
 
-# --- 世界への組み込み、指紋の筋書き、走る台本と壁の台本（段0 区切り9） ---
+# --- 世界への組み込み、指紋の筋書きと、その台本（段0 区切り9、段1 区切り4） ---
 FINGERPRINT_PY = "tools/fingerprint.py"
-DRIVE_SCRIPT_JSON = "tools/input_script_drive.json"
-WALL_SCRIPT_JSON = "tools/input_script_wall.json"
-# 走る台本の回と、壁の台本の回（全体の検証の run-drive と run-wall と同じ形。tick数は、指紋の筋書きと同じ）。画面なしの速い経路。
-RUN_DRIVE = tool("run", "--script", DRIVE_SCRIPT_JSON, "--ticks", "900")
-RUN_WALL = tool("run", "--script", WALL_SCRIPT_JSON, "--ticks", "780")
-RUN_PACK_DRIVE = tool("run", "--pack", "extreme", "--script", DRIVE_SCRIPT_JSON, "--ticks", "900")  # 試験用データを重ねて、走る台本を回す
+SCRIPTED_PY = "tools/scripted.py"
+# 車が走る筋書きを、アプリに通す回（全体の検証の run-drive、run-akane、run-wall と同じ形）。画面なしの速い経路。
+RUN_DRIVE = tool("run", *verify.STEPS["run-drive"][2:])
+RUN_AKANE = tool("run", *verify.STEPS["run-akane"][2:])
+RUN_WALL = tool("run", *verify.STEPS["run-wall"][2:])
+RUN_PACK_DRIVE = tool("run", "--pack", "extreme", *verify.STEPS["run-drive"][2:])  # 試験用データを重ねて、走る筋書きを回す
 # 運転役と、道具 drive の、壊す所。
 DRIVE_PY = "tools/drive.py"
 DRIVER_PY = "tools/driver.py"
@@ -671,8 +671,11 @@ DRIVER_RNG = "        self._rng = random.Random(config.seed)\n"  # 運転役の�
 DRIVER_DELAY = "        if len(self._queue) > self.config.delay_ticks:\n"  # 反応の遅れの待ち行列
 DRIVER_LIFT = "        if self._off_road(sim) or self._running_wide(sim, limit):\n"  # アクセルを離す所
 DRIVER_REVERSE = "        if car.gear == REVERSE:\n            throttle, brake = 1, 0\n"  # 後退から、前進へ戻る所
-# 走る台本を、アクセルを踏まない台本（900 tick、何も押さない）に替える。車は、スタート位置から動かない。
-DRIVE_SCRIPT_DOES_NOT_DRIVE = [rm(DRIVE_SCRIPT_JSON), add(DRIVE_SCRIPT_JSON, '{\n  "segments": [\n    {"ticks": 900}\n  ]\n}\n')]
+# 運転役が、デジタル操作で、アクセルを踏まない。台本は作れるが、車は、スタート位置から動かない（指紋の運転役は、デジタル操作だけ）。
+DRIVER_NEVER_PRESSES_THE_GAS = rep(DRIVER_PY, "throttle_digital=int(throttle), ", "throttle_digital=0, ")
+SCRIPT_ZERO_LEFT_OUT = "for key in input_script.VALUE_KEYS if getattr(frame, key)}"  # 台本の区間に、0でない値だけを書く所
+RUN_NAMED_START = "        start = named.start\n"  # 道具 run が、開始の指定を、筋書きから引く所
+RUN_NAMED_SNAPSHOT = "        if named is not None and fingerprint.recorded_summary(snapshot, named) is None:\n"  # 道具 run が、名指しした筋書きの写しの有無を見る所
 SIM_SURFACE_MU = "        self._take_ground(query)  # 次のtickの、操作補正と車両モデルへ渡す、路面と傾き\n"  # 世界が、step の終わりに、次のtickの路面と傾きを置く所
 SIM_SETTLE_GROUND = "        self.on_wall = False\n        self._take_ground(query)\n"  # 世界が、車を置いた所の路面と傾きを置く所
 # 世界が、4輪の所の路面の種類を、輪ごとに引く所。
@@ -701,7 +704,8 @@ DIRECT_ONLY_FOR_TRIGGER = "        direct = self.triggers.read() if pedals == PE
 ASSIST_LOCK_KA = "[1.25, 1.1, 1.0, 0.92, 0.85]"  # 実物の操作補正の、SPEED LOCK の ka の段階
 SPEED_PLACE = "SPEED_BOX = (252, 170, 66, 19)"  # 大きい速度の囲みの、位置と大きさ
 CAR_MASS = '"mass_kg": 960.0'  # 実物の車の、質量（走りに効く値）
-DRIVE_FLOOR_ODOMETER = '("odometer_mm", ">=", 235_000)'  # 走る台本の筋書きの、走った距離の下限
+DRIVE_FLOOR_ODOMETER = '("odometer_mm", ">=", 222_000)'  # 筋書き drive_900 の、走った距離の下限
+TURBO_LAG = '"lag_up_s": 0.55'  # シロガネの、過給が上がる時間（指紋では、筋書き akane_2400 だけが、ターボの車を走らせる）
 CAR_VIEW_GEAR_CHECK = '        if _whole("gear", self.gear) == 0:\n'  # 仮の表示の車の値が、ギアを検査する所
 # ブラウザ版でだけ、台本の筋書きの、最後の更新で、世界を進めた直後に、世界の値を、外から動かす文の頭
 # （回すtick数は tools/budgets.json の web_script_ticks。最後の更新の中では、回した更新の数は、まだ、それより1つ少ない）。
@@ -788,7 +792,7 @@ CAR_NEVER_SHOWN = rep(RENDER_PY, SHOW_CAR, "            node.visible = False\n")
 
 # --- 件数 ---
 # 期待の語の中の件数。数字を、件の行に直に書かない（件数が変わるたびに、数十か所を直すことになる）。道具の側から数えられるものは、数える。
-SCENARIO_COUNT = len(fingerprint.SCENARIOS)  # 指紋の筋書きの数（道具の台本、台本なし、走る台本、壁の台本、…）
+SCENARIO_COUNT = len(fingerprint.SCENARIOS)  # 指紋の筋書きの数
 WEB_SCENARIO_WORDS = f"scenarios={len(web_smoke.SCENARIOS)} " + " ".join(f"{name}=ok" for name in web_smoke.SCENARIOS)
 # 画面の描画命令の数。変種ごと（ふつうの値、極端な値）と、合わせた数。
 COMMANDS = {
@@ -796,11 +800,11 @@ COMMANDS = {
 }
 ALL_COMMANDS = sum(COMMANDS.values())
 # 道具 run の確かめの数。道具の側に、数の定数は無い（確かめは、回しながら組み立てる）。確かめを足したら、ここだけを直す。
-# どの回にもある確かめが、CHECKS_PACK。指紋の写しと照らす回は、1つ多い。走行の下限のある台本の回も、1つ多い。
+# どの回にもある確かめが、CHECKS_PACK。指紋の写しと照らす回は、1つ多い。走行の下限のある筋書きの回も、1つ多い。
 CHECKS_PACK = 26  # 試験用データを重ねた回（指紋は照らさない）
 CHECKS_RUN = CHECKS_PACK + 1  # 既定の回
-CHECKS_DRIVE = CHECKS_PACK + 2  # 走る台本の回、壁の台本の回
-CHECKS_PACK_DRIVE = CHECKS_PACK + 1  # 試験用データを重ねて、走る台本を回す回
+CHECKS_DRIVE = CHECKS_PACK + 2  # 車が走る筋書きの回、壁の筋書きの回
+CHECKS_PACK_DRIVE = CHECKS_PACK + 1  # 試験用データを重ねて、走る筋書きを回す回
 
 
 def verify_steps(*names) -> list:
@@ -815,9 +819,9 @@ def verify_words(names, *failed) -> str:
 
 # 全体の検証の道具が、手順の落ち方を正しく数えることを見る件の組。落とす手順と、その前後の、軽い手順だけ（丸ごと回すのは control_verify_all）。
 STEPS_AROUND_TEST = ("check", "test", "fingerprint")
-STEPS_AROUND_RUN = ("screen-check", "run", "run-default", "run-realtime", "run-pack", "run-drive", "run-wall", "tour")
+STEPS_AROUND_RUN = ("screen-check", "run", "run-default", "run-realtime", "run-pack", "run-drive", "run-akane", "run-wall", "tour")
 STEPS_AROUND_SCREENS = ("fingerprint", "screen-check", "run", "tour", "export")
-STEPS_AROUND_FINGERPRINT = ("check", "fingerprint", "screen-check", "run", "run-pack", "run-drive", "run-wall", "export")
+STEPS_AROUND_FINGERPRINT = ("check", "fingerprint", "screen-check", "run", "run-pack", "run-drive", "run-akane", "run-wall", "export")
 
 # (名前, 壊し方の並び, 回す道具, 期待する終了コード, 最後の1行にあるはずの語)
 CASES = [
@@ -864,10 +868,11 @@ CASES = [
     ("control_run_pack", [], RUN_PACK, {0}, f"pack=extreme namespace=pack_extreme save=file checks={CHECKS_PACK} problems=0 fingerprint=skipped not_yet="),
     # 重ねずに回す。重ねた名は無く、保存の名前空間は main。
     ("control_run_reports_no_pack", [], RUN, {0}, f"pack=none namespace=main save=file checks={CHECKS_RUN} problems=0 not_yet="),
-    # 走る台本の回と、壁の台本の回（全体の検証の run-drive と run-wall）。指紋の写しと、筋書きの走行の下限を照らす（確かめは1つ多い）。
-    ("control_run_drive", [], RUN_DRIVE, {0}, f"pack=none namespace=main save=file checks={CHECKS_DRIVE} problems=0 not_yet="),
-    ("control_run_wall", [], RUN_WALL, {0}, f"pack=none namespace=main save=file checks={CHECKS_DRIVE} problems=0 not_yet="),
-    # 試験用データを重ねて、走る台本を回す。指紋は照らさないが、筋書きが同じなので、走行の下限は見る。
+    # 車が走る筋書きの回（全体の検証の run-drive、run-akane、run-wall）。指紋の写しと、筋書きの走行の下限を照らす（確かめは1つ多い）。
+    ("control_run_drive", [], RUN_DRIVE, {0}, f"scenario=drive_900 start=given:kazane/test_loop pack=none namespace=main save=file checks={CHECKS_DRIVE} problems=0 not_yet="),
+    ("control_run_akane", [], RUN_AKANE, {0}, f"scenario=akane_2400 start=given:shirogane/akane_short pack=none namespace=main save=file checks={CHECKS_DRIVE} problems=0 not_yet="),
+    ("control_run_wall", [], RUN_WALL, {0}, f"scenario=wall_780 start=given:kazane/test_loop pack=none namespace=main save=file checks={CHECKS_DRIVE} problems=0 not_yet="),
+    # 試験用データを重ねて、走る筋書きを回す。指紋は照らさないが、名指しした筋書きの、走行の下限は見る。
     ("control_run_pack_drive_checks_the_floor", [], RUN_PACK_DRIVE, {0}, f"pack=extreme namespace=pack_extreme save=file checks={CHECKS_PACK_DRIVE} problems=0 fingerprint=skipped not_yet="),
     # 指紋の写しを取り直しても、変わらない（いまの写しは、いまのコードの値）。期待の語に、変わったファイルの名を入れない
     # （環境の値が、写しを取ったときと違うと、fingerprint.json だけが変わる）。
@@ -1062,10 +1067,10 @@ CASES = [
         [rep("tests/test_sim.py", "    assert make().tick == 0\n", "    assert make().tick == 1\n")],
         verify_steps(*STEPS_AROUND_TEST), {1}, "mode=steps " + verify_words(STEPS_AROUND_TEST, "test"),
     ),
-    # 道具 run のファイルを消す。run、run --app-default、run --realtime、run --pack、走る台本の回、壁の台本の回は、起動できない（回らなかった手順）。
+    # 道具 run のファイルを消す。run で始まる手順は、どれも、起動できない（回らなかった手順）。
     (
         "verify_step_cannot_run", [rm("tools/run.py")],
-        verify_steps(*STEPS_AROUND_RUN), {1}, "mode=steps " + verify_words(STEPS_AROUND_RUN, "run", "run-default", "run-realtime", "run-pack", "run-drive", "run-wall"),
+        verify_steps(*STEPS_AROUND_RUN), {1}, "mode=steps " + verify_words(STEPS_AROUND_RUN, *(name for name in STEPS_AROUND_RUN if name.startswith("run"))),
     ),
     # screen-check と tour が落ちる（文字を、画面の外に置く）。間の run は、通る。
     (
@@ -1073,10 +1078,10 @@ CASES = [
         verify_steps(*STEPS_AROUND_SCREENS), {1}, "mode=steps " + verify_words(STEPS_AROUND_SCREENS, "screen-check", "tour"),
     ),
     # 指紋の照合（fingerprint）が落ちる（世界の式を変える。run の、指紋の確かめも落ちる）。指紋の写しと比べる手順だけが落ちる
-    # （走る台本の回と、壁の台本の回も、指紋の写しと比べる）。試験用データを重ねて回す手順（run-pack）は、指紋を照らさないので、通る。
+    # （車が走る筋書きの回も、指紋の写しと比べる）。試験用データを重ねて回す手順（run-pack）は、指紋を照らさないので、通る。
     (
-        "verify_fingerprint_step_fails", [WORLD_FORMULA],
-        verify_steps(*STEPS_AROUND_FINGERPRINT), {1}, "mode=steps " + verify_words(STEPS_AROUND_FINGERPRINT, "fingerprint", "run", "run-drive", "run-wall"),
+        "verify_fingerprint_step_fails", [WORLD_FORMULA], verify_steps(*STEPS_AROUND_FINGERPRINT), {1},
+        "mode=steps " + verify_words(STEPS_AROUND_FINGERPRINT, "fingerprint", "run", "run-drive", "run-akane", "run-wall"),
     ),
     # 知らない手順の名。黙って飛ばさず、何も回さない。
     ("verify_unknown_step_name", [], tool("verify", "--steps", "check,web_smoke"), {2}, "mode=steps steps=0 reason=unknown_step"),
@@ -1313,9 +1318,9 @@ CASES = [
     ("run_world_formula_changed", [WORLD_FORMULA], RUN, {1}, "failed=fingerprint not_yet="),
     ("run_realtime_world_formula_changed", [WORLD_FORMULA], RUN_RT, {1}, "failed=fingerprint not_yet="),
     # 乱数の式を変える。流れの状態（要約の rng_ai）が変わる。
-    ("fingerprint_rng_formula_changed", [RNG_FORMULA], FINGERPRINT, {1}, "problems=4 failed=world env="),
+    ("fingerprint_rng_formula_changed", [RNG_FORMULA], FINGERPRINT, {1}, f"problems={SCENARIO_COUNT} failed=world env="),
     # 世界の式を変え、指紋の写しの環境の値も違う。環境が変わったことを、最後の1行に出す（退行とは限らない）。
-    ("fingerprint_world_and_environment_changed", [WORLD_FORMULA, *OTHER_ENVIRONMENT], FINGERPRINT, {1}, "problems=4 failed=world env=changed"),
+    ("fingerprint_world_and_environment_changed", [WORLD_FORMULA, *OTHER_ENVIRONMENT], FINGERPRINT, {1}, f"problems={SCENARIO_COUNT} failed=world env=changed"),
     # 設定に項目を足して、保存する項目の一覧の写しを直さない。
     ("fingerprint_settings_item_added_without_the_snapshot", [rep(PROFILE_PY, LAST_SETTING, LAST_SETTING + "    hud_visible: bool = True\n")], FINGERPRINT, {1}, "problems=1 failed=schema env="),
     # 指紋の写しを消す。黙って作り直さない。
@@ -1749,27 +1754,31 @@ CASES = [
     ("test_sim_lap_counter_is_never_updated", [rep(SIM_PY, SIM_LAPS, "        pass\n")], tool("test", "-k", "sim and lap_counter_at_the_end"), {1}, "reason=failed"),
     ("test_sim_return_to_center_keeps_the_lap_valid", [rep(SIM_PY, SIM_VOID_LAP, "")], tool("test", "-k", "sim and return_to_center_puts"), {1}, "reason=failed"),
     # --- 世界への組み込み：fingerprint（指紋の写しと、筋書きの走行の下限） ---
-    # 周回判定を進めない（test の側は、上の test_sim_lap_counter_is_never_updated）。車が動く3つの筋書きの、進行距離と門が違う。
-    ("fingerprint_lap_counter_is_never_updated", [rep(SIM_PY, SIM_LAPS, "        pass\n")], FINGERPRINT, {1}, "failed=world env="),
+    # 周回判定を進めない（test の側は、上の test_sim_lap_counter_is_never_updated）。車が動く筋書きの、進行距離と門が違う。1周の筋書きの下限
+    # （数えた周）と、アカネ・ショートの筋書きの下限（進行距離）も、満たさない。
+    ("fingerprint_lap_counter_is_never_updated", [rep(SIM_PY, SIM_LAPS, "        pass\n")], FINGERPRINT, {1}, "failed=world,floor env="),
     # 1 tickの中を、1回だけで積分する（test の側は test_vehicle_one_substep）。
     ("fingerprint_vehicle_one_substep", [rep(VEHICLE_PY, "SUBSTEPS = 2\n", "SUBSTEPS = 1\n")], FINGERPRINT, {1}, "failed=world"),
-    # 壁の押し戻しを外す（test の側は test_track_wall_does_not_push_out）。壁の台本の下限（壁に当たった回数）も、満たさない。
+    # 壁の押し戻しを外す（test の側は test_track_wall_does_not_push_out）。壁の手順が、壁に当たるのを待ったまま、上限まで終わらない。台本を
+    # 作れないので、2（合格にしない）。
     (
         "fingerprint_wall_does_not_push_out", [rep(TRACK_PY, WALL_NO_CONTACT, WALL_NO_CONTACT.replace("if side == 0:", "if True:"))],
-        FINGERPRINT, {1}, "failed=world,floor env=",
+        FINGERPRINT, {2}, "scenarios=0 fields=0 reason=script_unreadable",
     ),
-    # 後退に入らない（test の側は test_controls_never_asks_for_reverse）。壁の台本の下限（後退に入った回数）も、満たさない。
-    ("fingerprint_controls_never_asks_for_reverse", [rep(CONTROLS_PY, ASK_REVERSE, NEVER_ASK_REVERSE)], FINGERPRINT, {1}, "failed=world,floor env="),
+    # 後退に入らない（test の側は test_controls_never_asks_for_reverse）。壁の手順が、後退に入るのを待ったまま、終わらない。
+    ("fingerprint_controls_never_asks_for_reverse", [rep(CONTROLS_PY, ASK_REVERSE, NEVER_ASK_REVERSE)], FINGERPRINT, {2}, "scenarios=0 fields=0 reason=script_unreadable"),
     # 照会が、前回の区間を使わずに、いつも区間0から探す（test の側は test_track_query_ignores_the_previous_segment）。位置の答えは同じで、
-    # 毎tick、全部を探して取り直す。走る台本の下限（照会を取り直した回数が0）を、満たさない。
+    # 毎tick、全部を探して取り直す。走る筋書きの下限（照会を取り直した回数が0）を、満たさない。
     (
         "fingerprint_track_query_ignores_the_previous_segment", [rep(TRACK_PY, QUERY_FROM_HINT, QUERY_FROM_HINT.replace("hint % n", "0"))],
         FINGERPRINT, {1}, "failed=world,floor env=",
     ),
-    # 走る台本を、アクセルを踏まない台本に替える。指紋の写しとも違い、走行の下限も満たさない。
-    ("fingerprint_drive_script_does_not_drive", DRIVE_SCRIPT_DOES_NOT_DRIVE, FINGERPRINT, {1}, "failed=world,floor env="),
-    # 同じ台本のまま、指紋の写しを取り直そうとする。走行が成り立っていない筋書きの要約を、写しにしない（何も書かずに、1）。
-    ("fingerprint_update_refuses_a_script_that_does_not_drive", DRIVE_SCRIPT_DOES_NOT_DRIVE, tool("fingerprint", "--update"), {1}, "updated=0 reason=floor_not_met"),
+    # 運転役が、アクセルを踏まない。指紋の写しとも違い、走行の下限も満たさない。
+    ("fingerprint_driver_never_presses_the_gas", [DRIVER_NEVER_PRESSES_THE_GAS], FINGERPRINT, {1}, "failed=world,floor env="),
+    # そのまま、指紋の写しを取り直そうとする。走行が成り立っていない筋書きの要約を、写しにしない（何も書かずに、1）。
+    ("fingerprint_update_refuses_a_driver_that_does_not_drive", [DRIVER_NEVER_PRESSES_THE_GAS], tool("fingerprint", "--update"), {1}, "updated=0 reason=floor_not_met"),
+    # ターボの車の、過給が上がる時間を変える。ターボの車を走らせる筋書き（akane_2400）だけが、拾う。
+    ("fingerprint_turbo_lag_changed", [rep(CARS_JSON, TURBO_LAG, '"lag_up_s": 0.56')], FINGERPRINT, {1}, "failed=world env="),
     # 走行の下限を、届かない値に上げる。世界の要約は、指紋の写しと同じ。それでも、下限を満たさなければ、落とす。
     (
         "fingerprint_floor_not_met_with_the_same_snapshot", [rep(FINGERPRINT_PY, DRIVE_FLOOR_ODOMETER, '("odometer_mm", ">=", 999_000)')],
@@ -1813,11 +1822,25 @@ CASES = [
     # 外へ出ても、膨らんでも、アクセルを離さない。後退に入ったら、そのまま下がり続ける。
     ("test_driver_never_lifts_off_the_gas", [rep(DRIVER_PY, DRIVER_LIFT, "        if False:\n")], tool("test", "-k", "test_driver and lifts_off"), {1}, "passed=0 failed=4 "),
     ("test_driver_stays_in_reverse", [rep(DRIVER_PY, DRIVER_REVERSE, "")], tool("test", "-k", "test_driver and in_reverse"), {1}, "reason=failed"),
-    # --- 世界への組み込み：run（走る台本の回、壁の台本の回、車とコースの id） ---
-    # 走る台本を、アクセルを踏まない台本に替える。アプリを通した回でも、指紋の写しと、走行の下限で落ちる。
-    ("run_drive_script_does_not_drive", DRIVE_SCRIPT_DOES_NOT_DRIVE, RUN_DRIVE, {1}, f"checks={CHECKS_DRIVE} problems=2 failed=fingerprint,floor not_yet="),
-    # 試験用データを重ねた回は、指紋を照らさない。筋書きが同じなら、走行の下限は見る。
-    ("run_pack_drive_script_does_not_drive", DRIVE_SCRIPT_DOES_NOT_DRIVE, RUN_PACK_DRIVE, {1}, f"checks={CHECKS_PACK_DRIVE} problems=1 failed=floor fingerprint=skipped"),
+    # --- 台本を作る所：test ---
+    # 右へ切る（−1）を、台本に書かない。書き出した台本を読み直して回すと、作ったときと違う走りになる。
+    ("test_scripted_right_turns_are_lost", [rep(SCRIPTED_PY, SCRIPT_ZERO_LEFT_OUT, SCRIPT_ZERO_LEFT_OUT.replace("getattr(frame, key)}", "getattr(frame, key) > 0}"))], tool("test", "-k", "scripted and read_back"), {1}, "reason=failed"),
+    # --- 世界への組み込み：run（車が走る筋書きの回、筋書きの名、車とコースの id） ---
+    # 運転役が、アクセルを踏まない。アプリを通した回でも、指紋の写しと、走行の下限で落ちる。
+    ("run_drive_driver_never_presses_the_gas", [DRIVER_NEVER_PRESSES_THE_GAS], RUN_DRIVE, {1}, f"checks={CHECKS_DRIVE} problems=2 failed=fingerprint,floor not_yet="),
+    # 試験用データを重ねた回は、指紋を照らさない。名指しした筋書きの、走行の下限は見る。
+    ("run_pack_drive_driver_never_presses_the_gas", [DRIVER_NEVER_PRESSES_THE_GAS], RUN_PACK_DRIVE, {1}, f"checks={CHECKS_PACK_DRIVE} problems=1 failed=floor fingerprint=skipped"),
+    # 道具 run が、筋書きの開始の指定を使わず、道具の既定で回す。参照も同じ既定なので、落ちるのは、指紋の写しと、走行の下限だけ。
+    ("run_akane_start_of_the_scenario_is_dropped", [rep(RUN_TOOL_PY, RUN_NAMED_START, "        start = input_reference.tool_start()\n")], RUN_AKANE, {1}, "failed=fingerprint,floor not_yet="),
+    # 名指しした筋書きが無い。写しに無い。手で渡す値と、一緒に使う。どれも、指紋の確かめを、黙って外さない（2）。
+    ("run_scenario_is_not_known", [], tool("run", "--scenario", "drive_9000"), {2}, "scenario_wanted=drive_9000 reason=no_such_scenario"),
+    ("run_scenario_is_not_in_the_snapshot", [rep(FINGERPRINT_JSON, '    "akane_2400": {\n', '    "akane": {\n')], RUN_AKANE, {2}, "reason=scenario_not_in_snapshot"),
+    ("run_scenario_with_ticks_by_hand", [], tool("run", "--scenario", "drive_900", "--ticks", "900"), {2}, "cannot be used with --ticks"),
+    # 名指しした筋書きが写しに無いことを、見ない。指紋の確かめが、「写しは None」で落ちる（合格にはならない）。
+    (
+        "run_scenario_missing_in_the_snapshot_is_not_seen",
+        [rep(FINGERPRINT_JSON, '    "akane_2400": {\n', '    "akane": {\n'), rep(RUN_TOOL_PY, RUN_NAMED_SNAPSHOT, "        if False:\n")], RUN_AKANE, {1}, "problems=1 failed=fingerprint not_yet=",
+    ),
     # アプリの既定のコースの id を、試験用データ（extreme）にだけあるコースに変える。開始の指定を渡さない回だけが、アプリの既定で始まる。
     # 重ねた回は、起動して回る（コースの形は、同じ）。世界が使ったコースが、道具の側に書いたアプリの既定と違う。
     (
@@ -1896,8 +1919,8 @@ CASES = [
     # 点の表の1つを、別の字と同じにする（6を8と読み違える）。無い字を、黙って空ける。
     ("test_digits_six_looks_like_eight", [rep(DIGITS_PY, '"6": ("###", "#..", ', '"6": ("###", "#.#", ')], tool("test", "-k", "digits and all_different"), {1}, "reason=failed"),
     ("test_digits_unknown_characters_are_skipped", [rep(DIGITS_PY, "    if strange:\n", "    text = ''.join(char for char in text if char in GLYPHS)\n    if False:\n")], tool("test", "-k", "digits and unknown_characters"), {1}, "reason=failed"),
-    # 仮の表示の車の値が、後退のギアを受けない。壁の台本の回だけが、後退に入ったtickの実描画で、例外になる（既定の run では、
-    # 車が後退に入らないので、通る。壁の台本を、アプリに通す手順が要る理由）。
+    # 仮の表示の車の値が、後退のギアを受けない。壁の筋書きの回だけが、後退に入ったtickの実描画で、例外になる（既定の run では、
+    # 車が後退に入らないので、通る。壁の筋書きを、アプリに通す手順が要る理由）。
     (
         "run_wall_reverse_gear_breaks_the_placeholder", [rep(FLOW_PY, CAR_VIEW_GEAR_CHECK, CAR_VIEW_GEAR_CHECK.replace("== 0", "< 1"))],
         RUN_WALL, {1}, "reason=app_exit_code",
@@ -2042,12 +2065,12 @@ CASES = [
         [rep(RENDER_PY, MODEL_SHAPES, "(part.vertices, tuple((a, c, b) for a, b, c in part.triangles), palette.number(part.role))")],
         RUN, {1}, "problems=1 failed=mirror not_yet=",
     ),
-    # 車の向きの符号が、逆。既定の run（車は、スタート位置の近く。向きは、ほぼ0）は、通る。走る台本の回（終わりの向きは、約2.44 rad）と、
+    # 車の向きの符号が、逆。既定の run（車は、スタート位置の近く。向きは、ほぼ0）は、通る。走る筋書きの回（drive_900 の終わりの向きは、約2.14 rad）と、
     # 巡回（コーナーの途中と、壁の近く）が、模型の印の位置で拾う。
     ("control_run_passes_with_the_heading_sign_flipped", [HEADING_SIGN_FLIPPED], RUN, {0}, "run: OK driver=flip input=script"),
     ("run_drive_heading_sign_flipped", [HEADING_SIGN_FLIPPED], RUN_DRIVE, {1}, "problems=1 failed=mirror not_yet="),
     ("tour_heading_sign_flipped", [HEADING_SIGN_FLIPPED], TOUR, {1}, f"shots=2/2 commands={ALL_COMMANDS} scenes=3/3 problems=2 failed=mirror"),
-    # カメラの目と注視点だけ、z を反転しない。既定の run（z は、ほぼ0）は、通る。走る台本の回（z は、約80 m）は、カメラが、別の所を見る。
+    # カメラの目と注視点だけ、z を反転しない。既定の run（z は、ほぼ0）は、通る。走る筋書きの回（drive_900 の終わりの z は、約66 m）は、カメラが、別の所を見る。
     ("control_run_passes_when_the_camera_is_not_flipped", [CAMERA_NOT_FLIPPED], RUN, {0}, "run: OK driver=flip input=script"),
     ("run_drive_camera_is_not_flipped", [CAMERA_NOT_FLIPPED], RUN_DRIVE, {1}, "failed=scene3d,mirror not_yet="),
     # アプリの、ふだんの実描画が、3Dを描かない（裏画面を消すだけ）。判定用の絵は、別に描くので、3Dの確かめは通る。落ちるのは、
@@ -2057,7 +2080,7 @@ CASES = [
     # 落ちるのは、描き直す前の裏画面を見る確かめだけ（裏画面が、黒のまま）。
     ("run_scene_cycle_never_renders", [rep(APP_PY, DRAW_RENDER, "            pass\n")], RUN, {1}, "problems=1 failed=back_live not_yet="),
     # 周期の中の実描画を、最初の1回だけにする。既定の run（車が、ほとんど動かない）は、絵がほとんど変わらないので、通る。
-    # 走る台本の回と、壁の台本の回で、落ちる（スタート位置の絵が、残っている）。
+    # 走る筋書きの回と、壁の筋書きの回で、落ちる（スタート位置の絵が、残っている）。
     ("control_run_passes_when_the_cycle_renders_only_once", [RENDERS_ONLY_ONCE], RUN, {0}, "run: OK driver=flip input=script"),
     ("run_drive_cycle_renders_only_once", [RENDERS_ONLY_ONCE], RUN_DRIVE, {1}, "problems=1 failed=back_live not_yet="),
     ("run_scene_wall_cycle_renders_only_once", [RENDERS_ONLY_ONCE], RUN_WALL, {1}, "problems=1 failed=back_live not_yet="),
@@ -2069,7 +2092,7 @@ CASES = [
     ("test_render_app_3d_needs_a_verification_switch", [NO_3D_ON_A_PLAIN_START], tool("test", "-k", "render and under_the_2d_commands"), {1}, "reason=failed"),
     ("control_run_passes_when_the_3d_needs_a_verification_switch", [NO_3D_ON_A_PLAIN_START], RUN, {0}, "run: OK driver=flip input=script"),
     # 背景をずらす量に、度を渡す。向き0のスタート位置では、ずらす量が同じ（既定の run は、通る）。写す x を、数で固定したテストで拾う。
-    # 走る台本の回は、背景が約57倍の速さで流れるので、描き直す前と後の違い（back_live）で、たまたま落ちる（実測：2,614〜2,626画素。
+    # 曲がっている回は、背景が約57倍の速さで流れるので、描き直す前と後の違い（back_live）で、たまたま落ちうる（段0 区切り10の実測：2,614〜2,626画素。
     # 上限は2,000）。符号を逆にした誤りは、流れる速さが同じなので、道具では落ちない。道具には、頼らない（件にしない）。
     ("test_render_backdrop_shift_takes_degrees", [BACKDROP_SHIFT_IN_DEGREES], tool("test", "-k", "render and shifts_the_backdrop"), {1}, "reason=failed"),
     ("control_run_passes_when_the_backdrop_shift_takes_degrees", [BACKDROP_SHIFT_IN_DEGREES], RUN, {0}, "run: OK driver=flip input=script"),

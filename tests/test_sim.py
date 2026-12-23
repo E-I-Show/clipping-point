@@ -4,7 +4,7 @@
 見るのは、1回の step() で1 tick、入力の要約値、種と乱数の流れ、要約の項目（名、倍率、比べ方、整数と文字列だけ）、
 1 tickの順（路面の摩擦係数は、前のtickの照会から）、走った距離と走行の数え、壁、置き直す口、周回、コース中央へ戻す、無い id。
 周回判定の決まり（門、ライン待ち、ラップ）そのものは tests/test_race.py。
-走る台本と壁の台本（tools/input_script_drive.json、input_script_wall.json）を回した世界も、ここで見る。
+運転役の台本と、壁の手順の台本（指紋の筋書きの組。tools/scripted.py）を回した世界も、ここで見る。
 """
 import dataclasses
 import functools
@@ -13,7 +13,9 @@ import math
 
 import pytest
 
+import driver
 import input_reference
+import scripted
 from cp_app import data_files
 from cp_core import controls, race, sim as world, track, vehicle
 from cp_core.input_frame import DIGEST_START, NEUTRAL, InputFrame, fold, quantize
@@ -33,7 +35,7 @@ START = {
     "rpm": 850, "gear": 1, "surface": "asphalt", "s_mm": 60000, "lateral_mm": 0, "odometer_mm": 0, "top_speed_mm_s": 0,
     "shifts": 0, "wall_hits": 0, "reverse_count": 0, "requery_count": 0,
     # 周回。スタートの枠0は、ラインの6 m手前。ライン待ちから始まる。ラップは、まだ無い。
-    "laps": 0, "gate": 0, "progress_mm": -6000, "last_lap_ms": 0, "best_lap_ms": 0, "rng_ai": RNG_AI_OF_SEED_0,
+    "laps": 0, "gate": 0, "progress_mm": -6000, "last_lap_ms": 0, "best_lap_ms": 0, "boost_e3": 0, "rng_ai": RNG_AI_OF_SEED_0,
 }
 # 要約の項目の名（乱数の流れの状態を除く）と、倍率と、デスクトップ版とブラウザ版の比べ方。頼みの文の「要約の項目」の表を、ここに固定する。
 FIELDS = (
@@ -44,6 +46,7 @@ FIELDS = (
     ("s_mm", 1000, "wrap"), ("lateral_mm", 1000, "near"), ("odometer_mm", 1000, "near"), ("top_speed_mm_s", 1000, "near"),
     ("shifts", 0, "exact"), ("wall_hits", 0, "exact"), ("reverse_count", 0, "exact"), ("requery_count", 0, "exact"),
     ("laps", 0, "exact"), ("gate", 0, "exact"), ("progress_mm", 1000, "near"), ("last_lap_ms", 0, "near"), ("best_lap_ms", 0, "near"),
+    ("boost_e3", 1000, "near"),
 )
 GRASS_MU, ASPHALT_MU = 0.55, 1.0  # 実物のコースの、路面の摩擦係数
 WALL_M = 14.0  # 中心線から壁まで（幅の半分6 m＋芝8 m）
@@ -70,14 +73,9 @@ def place(sim: Sim, s: float, lateral: float, turn: float = 0.0, speed: float = 
     sim.place_car(x, z, heading + turn, speed)
 
 
-@functools.cache
-def script_of(path):
-    return input_reference.load_script(path)[1]
-
-
-def played(path, ticks: int) -> Sim:
-    """台本を、世界に流す。"""
-    sim, script = make(), script_of(path)
+def played(recipe, ticks: int) -> Sim:
+    """組（tools/scripted.py）の台本を、組の世界に、頭から ticks だけ流す。"""
+    sim, script = scripted.world_of(recipe), scripted.script_of(recipe)[1]
     for tick in range(ticks):
         sim.step(script.frame_at(tick))
     return sim
@@ -307,7 +305,7 @@ def test_sim_summary_has_one_stream_state_per_registered_purpose():
 
 def test_sim_summary_stays_flat_integers_and_strings():
     # 要約は、整数と文字列だけの、入れ子の無い辞書（JSONにそのまま書ける）。走った後も、小数を入れない。
-    for sim in (make(), make(2**63 + 12345), run(make(), GAS, 300), played(input_reference.WALL_SCRIPT, 500)):
+    for sim in (make(), make(2**63 + 12345), run(make(), GAS, 300), played(scripted.WALL, 330)):  # 終わりの1つは、後退の途中
         summary = sim.summary()
         assert all(type(key) is str for key in summary)
         assert all(type(value) in (int, str) for value in summary.values())
@@ -348,9 +346,9 @@ def test_sim_seed_must_be_an_integer(seed):
 def test_sim_summary_field_table_is_the_one_the_request_fixed():
     assert world.SUMMARY_FIELDS == FIELDS
     assert (world.COMPARE_EXACT, world.COMPARE_NEAR, world.COMPARE_WRAP) == ("exact", "near", "wrap")
-    assert (world.MM, world.E5) == (1000, 100000)
+    assert (world.MM, world.E5, world.E3) == (1000, 100000, 1000)
     names = [name for name, _, _ in FIELDS]
-    assert len(set(names)) == len(names) == 28
+    assert len(set(names)) == len(names) == 29
 
 
 def test_sim_summary_compare_names_every_field_of_the_summary_and_the_streams_are_exact():
@@ -372,12 +370,12 @@ def test_sim_summary_periods_are_one_turn_and_one_lap():
 
 
 def test_sim_summary_quantizes_the_car_state_by_rounding_value_times_scale():
-    sim = played(input_reference.DRIVE_SCRIPT, 700)  # コーナーの中。舵、ヨーレート、横の速度が、0でない
+    sim = played(scripted.DRIVE, 800)  # コーナーの中。舵、ヨーレート、横の速度が、0でない
     car, summary = sim.car, sim.summary()
     raw = {
         "x_mm": car.x, "z_mm": car.z, "vx_mm_s": car.wvx, "vz_mm_s": car.wvz, "heading_e5": car.heading, "yaw_rate_e5": car.yaw_rate,
         "steer_e5": car.steer, "rpm": car.rpm, "s_mm": sim.s, "lateral_mm": sim.lateral, "odometer_mm": sim.odometer, "top_speed_mm_s": sim.top_speed,
-        "progress_mm": sim.laps.progress,
+        "progress_mm": sim.laps.progress, "boost_e3": car.boost,
     }
     scales = {name: scale for name, scale, _ in FIELDS if scale}
     assert set(raw) == set(scales)
@@ -402,31 +400,32 @@ def test_sim_full_throttle_moves_the_car_down_the_straight_and_the_distance_grow
 
 
 def test_sim_drive_script_accelerates_shifts_brakes_and_turns_into_the_first_corner():
-    sim = played(input_reference.DRIVE_SCRIPT, 900)
+    sim = played(scripted.DRIVE, 900)
     summary = sim.summary()
-    assert summary["odometer_mm"] > 250_000 and summary["top_speed_mm_s"] > 27_000  # 約261 m、時速約99 km
-    assert summary["shifts"] == 3 and summary["gear"] == 2  # 1速 → 2速 → 3速 と上げて、コーナーの手前で2速へ下げた
+    assert summary["odometer_mm"] > 235_000 and summary["top_speed_mm_s"] > 24_000  # 約247 m、時速約92 km
+    assert summary["shifts"] == 1 and summary["gear"] == 2  # 1速 → 2速 と上げて、そのまま、コーナーへ入った
+    assert sim.car.speed < 0.7 * sim.top_speed  # コーナーの手前で、落としている
     assert (summary["surface"], summary["wall_hits"], summary["reverse_count"], summary["requery_count"]) == ("asphalt", 0, 0, 0)
-    assert abs(summary["lateral_mm"]) < 1000  # 中心線の近くを、回っている（スピンしていない）
+    assert abs(sim.lateral - driver.ideal_of(sim).offset_at(sim.s)) < 2.0  # 理想ラインの近くを、回っている（スピンしていない）
     assert summary["heading_e5"] > 200_000  # 半円の中で、向きが、115度より大きく変わっている
     assert summary["s_mm"] == pytest.approx(60_000 + summary["odometer_mm"], abs=2)
 
 
-def test_sim_wall_script_hits_the_wall_backs_up_and_returns_to_the_track():
-    sim, script = make(), script_of(input_reference.WALL_SCRIPT)
-    gears, surfaces, on_wall = set(), set(), 0
-    for tick in range(780):
+def test_sim_wall_script_hits_the_wall_backs_up_and_drives_forwards_again():
+    sim, script = scripted.world_of(scripted.WALL), scripted.script_of(scripted.WALL)[1]
+    gears, surfaces, on_wall, laterals = set(), set(), 0, []
+    for tick in range(script.total_ticks):
         sim.step(script.frame_at(tick))
         gears.add(sim.car.gear)
         surfaces.add(sim.surface)
         on_wall += sim.on_wall
+        laterals.append(sim.lateral)
     summary = sim.summary()
     assert (summary["wall_hits"], summary["reverse_count"]) == (1, 1)
     assert vehicle.REVERSE in gears and surfaces == {"asphalt", "grass"} and on_wall >= 1
-    assert summary["gear"] >= 1 and summary["vx_mm_s"] > 10_000  # 最後は、前進のギアで、前へ進んでいる
-    assert summary["shifts"] == 3  # 後退へ入る、前進へ戻る、2速へ上げる
-    assert summary["surface"] == "asphalt" and abs(summary["lateral_mm"]) < 3000 and abs(summary["heading_e5"]) < 10_000
-    assert summary["odometer_mm"] > 30_000 and summary["requery_count"] == 0
+    assert max(laterals) == pytest.approx(WALL_M - sim.spec.half_length, abs=0.05)  # 左の壁へ、正面から（車体の前の端が、壁に着く）
+    assert summary["gear"] == 1 and summary["vz_mm_s"] > 1000  # 最後は、前進のギアで、壁のほうへ進んでいる（壁には、まだ着いていない）
+    assert summary["shifts"] == 2 and summary["requery_count"] == 0  # 後退へ入る、前進へ戻る
 
 
 # --- 路面と傾き。輪ごとに引いて、前のtickの照会の値を、車両モデルへ渡す ---
@@ -769,7 +768,7 @@ def test_sim_updates_the_lap_counter_at_the_end_of_every_tick():
     assert type(sim.laps) is race.LapCounter and sim.lap_events == () and sim.laps.progress == pytest.approx(-6.0, abs=1e-6)
     seen = []
     for tick in range(1, 901):
-        sim.step(script_of(input_reference.DRIVE_SCRIPT).frame_at(tick - 1))
+        sim.step(scripted.script_of(scripted.DRIVE)[1].frame_at(tick - 1))
         seen += sim.lap_events
         assert sim.laps.progress == pytest.approx(sim.s - sim.track.line_s, abs=1e-6)  # このtickの照会の答え（1 tick遅れない）
         assert all((tick - 1) / 60.0 < event.time_s <= tick / 60.0 for event in sim.lap_events)
@@ -780,8 +779,12 @@ def test_sim_updates_the_lap_counter_at_the_end_of_every_tick():
 
 
 def test_sim_progress_shrinks_when_the_car_backs_up_and_the_distance_driven_does_not():
-    sim = played(input_reference.WALL_SCRIPT, 780)
-    assert sim.reverse_count == 1 and sim.laps.progress < sim.odometer - 6.0 - 0.5
+    # 前へ少し進んでから、ブレーキのまま止まって、後退に入り、コースに沿って下がる。
+    sim = run(make(), GAS, 60)
+    ahead = sim.odometer
+    run(sim, BRAKE, 240)
+    assert sim.reverse_count == 1 and sim.car.vx < -1.0 and sim.odometer >= ahead > 1.0
+    assert sim.laps.progress < sim.odometer - 6.0 - 0.5
     assert sim.laps.progress == pytest.approx(sim.s - 66.0, abs=1e-6)
 
 
@@ -878,5 +881,5 @@ def test_sim_the_car_can_drive_away_from_the_centre_wherever_it_was_put_back(tra
 
 
 def test_sim_ordinary_driving_never_looks_the_whole_track_up_again():
-    for path, ticks in ((input_reference.DRIVE_SCRIPT, 900), (input_reference.WALL_SCRIPT, 780), (input_reference.SMOKE_SCRIPT, 120)):
-        assert played(path, ticks).requery_count == 0, path
+    for recipe in (scripted.SMOKE, scripted.DRIVE, scripted.LAP, scripted.AKANE, scripted.WALL):
+        assert played(recipe, recipe.ticks).requery_count == 0, recipe.name

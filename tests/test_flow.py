@@ -6,6 +6,7 @@ import functools
 import pytest
 
 import input_reference
+import scripted
 from cp_core import flow
 from cp_core.flow import PERF_FIELDS, PERF_NOT_MEASURED, SCREEN_NAMES, START_SCREEN, CarView, Flow, PerfView, PlaceholderView, car_view
 from cp_core.input_frame import NEUTRAL, InputFrame
@@ -209,33 +210,37 @@ def test_flow_car_view_rounds_the_speed_to_whole_kmh_and_the_position_to_tenths_
 
 
 @functools.cache
-def views_of(path, ticks: int) -> tuple:
-    """台本を回した世界の、全tickの、車の値。"""
-    sim, script = input_reference.make_sim(), input_reference.load_script(path)[1]
+def views_of(recipe) -> tuple:
+    """組（tools/scripted.py）の台本を回した世界の、全tickの、車の値。"""
+    sim, script = scripted.world_of(recipe), scripted.script_of(recipe)[1]
     views = []
-    for tick in range(ticks):
+    for tick in range(recipe.ticks):
         sim.step(script.frame_at(tick))
         views.append((car_view(sim), sim.on_wall))
     return tuple(views)
 
 
-def test_flow_car_view_can_be_made_on_every_tick_of_the_drive_script():
-    views = [view for view, _ in views_of(input_reference.DRIVE_SCRIPT, 900)]
-    assert len(views) == 900
-    assert max(view.speed_kmh for view in views) == 99 and {view.gear for view in views} == {1, 2, 3}  # 最高速は、毎秒27.5 m
+def test_flow_car_view_can_be_made_on_every_tick_of_the_driver_scripts():
+    # 仮の周回路を、1周と少し（3速まで上げる）。
+    views = [view for view, _ in views_of(scripted.LAP)]
+    assert len(views) == scripted.LAP.ticks
+    assert max(view.speed_kmh for view in views) > 110 and {view.gear for view in views} == {1, 2, 3}
     assert max(view.rpm for view in views) > 6500 and {view.surface for view in views} == {"asphalt"}
-    assert views[-1].x_dm > 2000 and views[-1].z_dm > 500  # 最初のコーナーの中
+    assert views[899].x_dm > 2000 and views[899].z_dm > 500  # 900 tickでは、最初のコーナーの中
+    # アカネ・ショートで、縁石にも乗る。
+    views = [view for view, _ in views_of(scripted.AKANE)]
+    assert len(views) == scripted.AKANE.ticks and {view.surface for view in views} <= {"asphalt", "kerb"} and max(view.speed_kmh for view in views) > 100
 
 
 def test_flow_car_view_can_be_made_on_every_tick_of_the_wall_script_in_reverse_on_the_grass_and_at_the_wall():
-    views = views_of(input_reference.WALL_SCRIPT, 780)
-    assert len(views) == 780
+    views = views_of(scripted.WALL)
+    assert len(views) == scripted.WALL.ticks
     in_reverse = [view for view, _ in views if view.gear == REVERSE]
     on_grass = [view for view, _ in views if view.surface == "grass"]
     at_the_wall = [view for view, on_wall in views if on_wall]
-    assert len(in_reverse) > 100 and len(on_grass) > 100 and at_the_wall  # 後退のギア、芝の上、壁に当たっている間も、作れる
-    assert {view.gear for view, _ in views} == {REVERSE, 1, 2}
-    assert max(view.speed_kmh for view in in_reverse) > 15  # 後ろへ進んでいる間も、速度は0以上
+    assert len(in_reverse) > 60 and len(on_grass) > 100 and at_the_wall  # 後退のギア、芝の上、壁に当たっている間も、作れる
+    assert {view.gear for view, _ in views} == {REVERSE, 1}
+    assert max(view.speed_kmh for view in in_reverse) >= 5  # 後ろへ進んでいる間も、速度は0以上
     assert all(view.speed_kmh >= 0 and view.rpm >= 0 for view, _ in views)
 
 

@@ -2,8 +2,8 @@
 
   python3 tools/verify.py --all [--selftest]                 全体の検証（check → test → selftest-break --plant-only → fingerprint
                                                              → screen-check → run → run --app-default → run --realtime
-                                                             → run --pack extreme → run（走る台本）→ run（壁の台本）→ drive → tour → export
-                                                             → web-smoke）
+                                                             → run --pack extreme → run --scenario（drive_900、akane_2400、wall_780）
+                                                             → drive → tour → export → web-smoke）
   python3 tools/verify.py --touched [--base REV] [--selftest] 変更したファイルから触れた分野を引いて回す
   python3 tools/verify.py --steps 名,名                      名を挙げた手順だけを、全体の検証の順に回す（名は STEPS の鍵。知らない名は2）
   python3 tools/verify.py --list                             分野ごとの組の表を出す
@@ -57,11 +57,12 @@ STEPS = {
     # 作られることを、毎回通す（道具の既定の id は、アプリの定数と同じ値なので、渡した id を捨てても、ほかの手順では見えない）。
     # 巡回を重ねて回すのは、車名を出す画面ができる段1の「仮の画面とタイムアタック、MT」の区切り。
     "run-pack": [PY, TOOLS / "run.py", "--pack", "extreme", "--car", "wide_test_car", "--track", "wide_test_loop"],
-    # 走る台本の回と、壁の台本の回（段0 区切り9）。画面なしの速い経路。アプリを通して、車が走る道（変速、芝、壁、後退のギアが、
-    # 仮の表示の値になる道を含む）を、毎回通す。指紋の写しと、筋書きの走行の下限を照らす。tick数は、指紋の筋書き（tools/fingerprint.py）と同じ。
-    # 下の手順 drive（運転役の周回）とは、別の手順。
-    "run-drive": [PY, TOOLS / "run.py", "--script", TOOLS / "input_script_drive.json", "--ticks", "900"],
-    "run-wall": [PY, TOOLS / "run.py", "--script", TOOLS / "input_script_wall.json", "--ticks", "780"],
+    # 指紋の筋書き（tools/fingerprint.py）のうち、車が走るものを、アプリに通す。画面なしの速い経路。変速、芝、壁、後退のギアが、仮の表示の値に
+    # なる道と、車とコースの違う回（run-akane。シロガネ、アカネ・ショート）を、毎回通す。指紋の写しと、筋書きの走行の下限を照らす。台本、tick数、
+    # 車、コースは、道具 run が、筋書きから引く。1周の筋書き（lap_2700）は、fingerprint だけで回す。下の手順 drive（運転役の周回）とは、別の手順。
+    "run-drive": [PY, TOOLS / "run.py", "--scenario", "drive_900"],
+    "run-akane": [PY, TOOLS / "run.py", "--scenario", "akane_2400"],
+    "run-wall": [PY, TOOLS / "run.py", "--scenario", "wall_780"],
     # 運転役に、アカネ・ショートを周回させる（短い回。4車種 × アナログとデジタル × 発進の周と1周）。事故が無く、周回を数え、ラップが線の内。
     # 長い回（--long。計画の通過条件。約35秒）は、走りか周回に触れた区切りの最後に、手で回す。
     "drive": [PY, TOOLS / "drive.py"],
@@ -105,9 +106,9 @@ AREAS = (
         # 計画の表のテストの絞りは「車両、世界、指紋、セッティングの順」。セッティングの順は、まだテストが無い。段1の「セッティングの対応」の区切りで足す。
         # 操作補正の場面（control_scenes）を足した。車両の式を変えると、その合格の線も動く。
         "vehicle or sim or fingerprint or control_scenes",
-        # 計画の表は run、drive。計画の表に無い run-drive と run-wall を足した（段0 区切り9）。
-        # 既定の run（入力の跡の確かめ用の台本）では、車が、ほとんど動かない。アプリを通して車が走るのは、この2つの回だけ。
-        ("run", "run-drive", "run-wall", "drive"),
+        # 計画の表は run、drive。計画の表に無い run-drive と run-wall（段0 区切り9）、run-akane（ターボの車。段1 区切り4）を足した。
+        # 既定の run（入力の跡の確かめ用の台本）では、車が、ほとんど動かない。アプリを通して車が走るのは、この3つの回だけ。
+        ("run", "run-drive", "run-akane", "run-wall", "drive"),
     ),
     Area(
         # コースの表、照会、壁の押し戻し、形の検査（段0 区切り9）。コースの形（clipping_point/data/tracks/ の下）は、
@@ -121,8 +122,8 @@ AREAS = (
         ),
         # 計画の表のテストの絞りは「コース、世界、指紋、データ」。データは、読み込み検査（datadefs）と、ファイルを読む所（data_files）。
         "track or ideal_line or sim or fingerprint or datadefs or data_files",
-        # 計画の表は run、tour、drive。run-drive と run-wall を足した（上の「車両」と同じ理由）。
-        ("run", "run-drive", "run-wall", "tour", "drive"),
+        # 計画の表は run、tour、drive。run-drive、run-akane、run-wall を足した（上の「車両」と同じ理由。アカネ・ショートをアプリに通すのは、run-akane）。
+        ("run", "run-drive", "run-akane", "run-wall", "tour", "drive"),
     ),
     Area(
         "操作補正と入力",
@@ -138,9 +139,9 @@ AREAS = (
         # セッティングの順は、まだテストが無い（段1の「セッティングの対応」の区切り）。
         # 走らせ方と開始の指定（options）は、段1 区切り3で足した。
         "input_frame or input_script or input_pyxel or input_trace or controls or control_scenes or options or profile",
-        # 計画の表は run、drive、web-smoke。run-drive と run-wall を足した（上の「車両」と同じ理由。
-        # 操作補正の、舵の上限と、後退の出入りを、アプリを通して通すのは、この2つの回）。run-default は、アプリの既定の走らせ方を通す、ただ1つの回。
-        ("run", "run-default", "run-drive", "run-wall", "drive", "web-smoke"),
+        # 計画の表は run、drive、web-smoke。run-drive、run-akane、run-wall を足した（上の「車両」と同じ理由。
+        # 操作補正の、舵の上限と、後退の出入りを、アプリを通して通すのは、この3つの回）。run-default は、アプリの既定の走らせ方を通す、ただ1つの回。
+        ("run", "run-default", "run-drive", "run-akane", "run-wall", "drive", "web-smoke"),
     ),
     Area(
         # 計画の表の「レース進行」。いまは、周回判定とラップ（cp_core/race.py。段1の「コースデータと照会」）だけ。順位は、段3の「レース進行」の区切りで足す。
@@ -148,9 +149,9 @@ AREAS = (
         ("clipping_point/cp_core/race.py", "tests/test_race.py"),
         # 計画の表のテストの絞りは「レース、世界、指紋」。race だけにすると、入力の跡のテスト（trace）にも当たるので、ファイルの名で絞る。
         "test_race or sim or fingerprint",
-        # 計画の表は run、screen-check、race-sim。race-sim は段3で作る（いまは NOT_YET）。run-drive と run-wall を足した（上の「車両」と同じ理由。
-        # ラインと通過点を越えるのは、走る台本の回だけ）。
-        ("run", "run-drive", "run-wall", "screen-check", "race-sim"),
+        # 計画の表は run、screen-check、race-sim。race-sim は段3で作る（いまは NOT_YET）。run-drive、run-akane、run-wall を足した（上の「車両」と同じ理由。
+        # ラインと通過点を越えるのは、車が走る回だけ。1周を数え終わる筋書き lap_2700 は、テストの指紋が回す）。
+        ("run", "run-drive", "run-akane", "run-wall", "screen-check", "race-sim"),
     ),
     Area(
         # 計画の表の「描画」（段0 区切り10）。色の役割（cp_core/palette.py）、メッシュ用の数値の型と面の向きの決まり（cp_core/mesh.py）、
@@ -254,7 +255,7 @@ AREAS = (
         # 道具 check の data の節の関数のテスト（tests/test_check_tool.py）と、道具が定義データを自分で数える所のテスト
         # （tests/test_data_reference.py）、3Dの絵の判定の関数のテスト（tests/test_scene_reference.py）、毎秒の回数の判定のテスト
         # （tests/test_frame_rate.py）、道具 test の、組の分け方とまとめ方のテスト（tests/test_test_tool.py）、運転役と、道具 drive のテスト
-        # （tests/test_driver.py、test_drive_tool.py）は、道具の側なので、ここに並べる。
+        # （tests/test_driver.py、test_drive_tool.py）、筋書きの台本を作る所のテスト（tests/test_scripted.py）は、道具の側なので、ここに並べる。
         # 実物の定義データと試験用データ（中身の値）は、ここには並べない（値を合わせるたびに selftest-break を回さない）。
         # selftest-break の壊す件は、実物の定義データの文字を壊す所に使う。id と表示名を変えたら、壊す件も確かめる（.claude/rules/data.md）。
         "検証の道具と検査の決まり",
@@ -264,6 +265,7 @@ AREAS = (
             "tests/test_web_smoke.py", "tests/test_claude_tools.py", "tests/test_screen_tools.py", "tests/test_fingerprint.py",
             "tests/test_run_tool.py", "tests/test_check_tool.py", "tests/test_data_reference.py", "tests/test_selftest_tool.py",
             "tests/test_scene_reference.py", "tests/test_frame_rate.py", "tests/test_test_tool.py", "tests/test_driver.py", "tests/test_drive_tool.py",
+            "tests/test_scripted.py",
             "clipping_point/cp_ui/check.py", "clipping_point/cp_ui/fixtures.py", "tests/test_ui_check.py", "tests/test_fixtures.py",
             "clipping_point/cp_core/datadefs.py", "tests/test_datadefs.py",
             "pytest.ini", "requirements-dev.txt",

@@ -53,7 +53,7 @@ paths:
 - テスト：`test_canvas.py`（命令、囲み、文字の大きさ、ずらし）、`test_digits.py`（点の表、幅、無い字）、`test_ui_check.py`（6種類、端に接する矩形、入れ子）、`test_screens.py` と `test_fixtures.py`（全画面×全変種が、はみ出し無し。突き合わせ）。
 - 突き合わせ：ロジックの画面の名、`SCREENS` の鍵、見本データのある画面が、同じ集まり。
 - 守りのテスト（`tests/test_screens.py` の `test_screens_app_…`。`app.py` のソースを読む。道具からは見えない配線）：仮の表示へ、世界へ渡したのと同じ入力フレーム、知らせ（結果の知らせも、表示用の値から取る。道具では、筋書き `storage_blocked` でしか落ちない）、進めている世界の車の値（`car_view(self.sim)`）、処理時間の輪の値（`view_of()`）が、渡っていること。段1で、入力で画面を進める巡回に置き換える。
-- 走る台本と壁の台本の全tickで、仮の表示を組み立てられること（後退、芝、壁）は、`tests/test_screens.py` と `tests/test_flow.py`、道具の `run-drive` と `run-wall` が見る。
+- 車が走る筋書きと壁の筋書きの全tickで、仮の表示を組み立てられること（後退、芝、壁）は、`tests/test_screens.py` と `tests/test_flow.py`、手順 `run-drive`、`run-akane`、`run-wall` が見る。
 - 道具 `python3 tools/screen_check.py [--only 名]`：全画面×全変種を、Pyxelなしで組み立て、はみ出しを数える。
 - 道具 `python3 tools/run.py`：アプリが描く道（`app.py` の `render()`）の、2Dの描画命令の矩形の内の画素を見る（確かめ `back_ink`）。
 - 道具 `python3 tools/test.py`：`cp_app` の2つのモジュールが pyxel を読み込むと、`reason=pyxel_loaded` で落ちる。

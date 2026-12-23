@@ -20,6 +20,7 @@ import pytest
 import fingerprint
 import frame_rate
 import input_reference
+import scripted
 import web_smoke
 from conftest import ROOT
 from cp_app import input_web, storage_select, storage_web, web_bridge
@@ -60,6 +61,12 @@ SCENE = {
 # 開始の指定。検証の口を通す筋書きが渡す値と、渡さない筋書き（storage_blocked）での、アプリの既定。
 GIVEN_START, APP_START = input_reference.tool_start().as_value(), input_reference.app_start().as_value()
 SCENE_CHECKS = ["backdrop", "scene3d", "mirror", "palette", "scene_same", "back_ink", "back_live"]
+
+
+@pytest.fixture(autouse=True)
+def work_in_tmp(monkeypatch, tmp_path):
+    """道具の置き場（out/web_smoke）を、一時の置き場に替える（走行の場面の筋書きが、台本のファイルを書く）。"""
+    monkeypatch.setattr(web_smoke, "WORK", tmp_path)
 
 
 def stored(blob: bytes = SELFCHECK_BLOB) -> str:
@@ -619,9 +626,9 @@ def test_web_smoke_scene_budgets_are_in_the_tool_values():
     assert web_smoke.scene_reference.missing_budgets(BUDGETS) == []
     # コースの画素の下限は、車だけが描かれた絵（コースの画素が0）を、通さない値。空の画素の下限は、背景を写さない絵（960）を、通さない値。
     assert BUDGETS["scene_track_min_px"] > 0 and BUDGETS["scene_car_min_px"] > 0 and BUDGETS["scene_sky_min_px"] > 960
-    # 描き直す前と後の、裏画面の違う画素の上限は、走っている回の値（実測の最大は 175）を通し、1度も描いていない回（62,043〜）と、
-    # 最初の1回だけ描いて走った回（壁の台本で 3,147、走る台本で 8,094）を、通さない値。
-    assert 175 < BUDGETS["scene_stale_max_px"] < 3147
+    # 描き直す前と後の、裏画面の違う画素の上限は、走っている回の値（実測の最大は 310）を通し、1度も描いていない回（62,043〜）と、
+    # 最初の1回だけ描いて走った回（これまでの実測の最小は、段0 区切り10の 3,147。いまの筋書きでは 11,547 と 30,694）を、通さない値。
+    assert 310 < BUDGETS["scene_stale_max_px"] < 3147
     # 何も渡さずに開く筋書きの、色の数の下限は、3Dを描かない画面（4色）を通さず、3Dの絵（実測は 17〜19色）を通す値。
     assert 4 < BUDGETS["web_shipped_colors_min"] <= 17
 
@@ -870,13 +877,13 @@ def test_web_smoke_script_summary_must_equal_the_desktop_one_and_the_reference()
 
 # --- 世界の要約の突き合わせ（デスクトップ版とブラウザ版。項目ごとの比べ方） ---
 def drive_summary() -> dict:
-    """走る台本を回した、世界の要約（車の項目が、0でない値を持つ見本）。"""
-    return input_reference.sim_summary(input_reference.load_script(input_reference.DRIVE_SCRIPT)[1], 900)
+    """運転役の台本を回した、世界の要約（車の項目が、0でない値を持つ見本）。"""
+    return fingerprint.summary_of(fingerprint.scenario_named("drive_900"))
 
 
 PERIODS = input_reference.summary_periods()
 LAP_MM = PERIODS["s_mm"]
-NEAR_FIELDS = ("x_mm", "z_mm", "vx_mm_s", "vz_mm_s", "yaw_rate_e5", "steer_e5", "rpm", "lateral_mm", "odometer_mm", "top_speed_mm_s", "progress_mm", "last_lap_ms", "best_lap_ms")
+NEAR_FIELDS = ("x_mm", "z_mm", "vx_mm_s", "vz_mm_s", "yaw_rate_e5", "steer_e5", "rpm", "lateral_mm", "odometer_mm", "top_speed_mm_s", "progress_mm", "last_lap_ms", "best_lap_ms", "boost_e3")
 EXACT_FIELDS = ("tick", "input_digest", "seed", "rng_ai", "car", "track", "gear", "surface", "shifts", "wall_hits", "reverse_count", "requery_count", "laps", "gate")
 
 
@@ -1421,11 +1428,11 @@ def test_web_smoke_pad_budgets_leave_ticks_to_judge_and_room_in_the_trace():
     assert web_smoke.PAD_PRESS_BUTTON in BUTTONS
 
 
-# --- 走行の場面の筋書き（走る台本を渡して開く。処理時間と回数の線、走行の下限、3Dの絵） ---
-DRIVE = next(scenario for scenario in fingerprint.SCENARIOS if scenario.name == web_smoke.DRIVE_SCENARIO)
-DRIVE_VALUE, DRIVE_SCRIPT = fingerprint.load_scenario_script(DRIVE)
+# --- 走行の場面の筋書き（運転役の台本を渡して開く。処理時間と回数の線、走行の下限、3Dの絵） ---
+DRIVE = fingerprint.scenario_named(web_smoke.DRIVE_SCENARIO)
+DRIVE_VALUE, DRIVE_SCRIPT = fingerprint.script_of(DRIVE)
 DRIVE_TICKS = DRIVE.ticks
-DRIVE_SIM = input_reference.sim_summary(DRIVE_SCRIPT, DRIVE_TICKS)  # 走る台本を回した、世界の要約（参照）
+DRIVE_SIM = input_reference.sim_summary(DRIVE_SCRIPT, DRIVE_TICKS)  # 運転役の台本を回した、世界の要約（参照）
 DRIVE_LINES = ["gate_mismatch", "gate_clock", "perf_renders", *web_smoke.TIMING_CHECKS]
 DRIVE_CYCLES = frame_rate.steady_cycles(WARMUP + 1, DRIVE_TICKS - 1)
 
@@ -1453,7 +1460,7 @@ def test_web_smoke_clean_drive_passes():
 def test_web_smoke_drive_uses_the_script_the_ticks_and_the_floors_of_the_fingerprint_scenario():
     # 走行の下限は、台本と、回すtick数が同じ筋書きにだけ付く。指紋の筋書き drive_900 から、そのまま引く。
     assert web_smoke.DRIVE_SCENARIO == "drive_900"
-    assert DRIVE.script == input_reference.DRIVE_SCRIPT and DRIVE_TICKS == 900 == DRIVE_SCRIPT.total_ticks
+    assert DRIVE.recipe is scripted.DRIVE and DRIVE_TICKS == 900 == DRIVE_SCRIPT.total_ticks
     assert DRIVE.floors and fingerprint.floor_problems(DRIVE, DRIVE_SIM) == []
     assert DRIVE_TICKS - WARMUP >= web_smoke.MIN_MEASURED_TICKS + 600  # 慣らしの後に、600 tick以上を測る（計画の通過条件）
 
@@ -1546,13 +1553,14 @@ def run_drive_scenario() -> tuple:
     return web_smoke.scenario_drive(args, BUDGETS, SHA, context)
 
 
-def test_web_smoke_drive_scenario_passes_the_script_and_the_warmup_and_takes_no_trace(monkeypatch):
+def test_web_smoke_drive_scenario_passes_the_script_and_the_warmup_and_takes_no_trace(monkeypatch, tmp_path):
     desktop = {"ticks": DRIVE_TICKS, "sim": dict(DRIVE_SIM), "scene": dict(SCENE)}
     opened = fake_drive_openings(monkeypatch, drive_result(), desktop)
     checks, facts, reason = run_drive_scenario()
     assert reason == "" and failed(checks) == []
-    # デスクトップ版の参照は、同じ台本を、同じtick数で回したアプリ。
-    assert opened[0] == ("desktop", "drive", DRIVE_TICKS, input_reference.DRIVE_SCRIPT, DRIVE.start)
+    # デスクトップ版の参照は、同じ台本を、同じtick数で回したアプリ。台本は、作った物を、置き場のファイルで渡す。
+    assert opened[0] == ("desktop", "drive", DRIVE_TICKS, tmp_path / "drive_script.json", DRIVE.start)
+    assert input_reference.load_script(tmp_path / "drive_script.json")[0] == DRIVE_VALUE
     name, init_script = opened[1]
     assert name == "drive" and len(opened) == 2
     value = json.loads(init_script[len(f"window.{web_bridge.PROBE_NAME} = "):-1])
@@ -1705,7 +1713,7 @@ def test_web_smoke_slow_environment_is_2_with_its_reason_and_the_values_in_the_l
 
 def test_web_smoke_drive_folds_the_distance_at_the_lap_length_of_its_own_course(monkeypatch, capsys, tmp_path):
     # 走行の場面を、別のコースの筋書きに替える。折り返す長さは、道具の既定のコース（仮の周回路）でなく、筋書きのコースのもの。
-    akane = dataclasses.replace(DRIVE, track="akane_short")
+    akane = dataclasses.replace(DRIVE, recipe=dataclasses.replace(DRIVE.recipe, start=input_reference.tool_start(track_id="akane_short")))
     seen = {}
     monkeypatch.setattr(fingerprint, "SCENARIOS", (akane,))
     monkeypatch.setattr(web_smoke, "SCENARIOS", ("probe", "drive"))
@@ -1767,7 +1775,7 @@ def test_web_smoke_without_the_rate_budgets_is_2_before_anything_is_opened(monke
 
 
 def test_web_smoke_drive_too_short_a_warmup_window_is_2_before_anything_is_opened(monkeypatch, capsys):
-    # 慣らしが長すぎて、走る台本の900 tickの中に、測るtickが足りない。
+    # 慣らしが長すぎて、運転役の台本の900 tickの中に、測るtickが足りない。
     code, line = guarded_main(monkeypatch, capsys, ["--only", "drive"], web_probe_warmup_ticks=DRIVE_TICKS - 10)
     assert code == 2 and "reason=ticks_shorter_than_script" in line and "scenarios=0" in line
 

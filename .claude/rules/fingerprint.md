@@ -1,38 +1,40 @@
 ---
 paths:
   - "tools/fingerprint.py"
-  - "tools/input_script_drive.json"
-  - "tools/input_script_wall.json"
-  - "tools/claude/make_drive_scripts.py"
   - "tests/test_fingerprint.py"
 ---
 
-# 指紋、台本、走行の下限（世界のふるまいの見張り）
+# 指紋、筋書き、走行の下限（世界のふるまいの見張り）
 
-世界と、世界の要約（指紋）の形は `.claude/rules/sim-core.md`。
+世界と、世界の要約（指紋）の形は `.claude/rules/sim-core.md`。筋書きの台本を作る所（組、`script_of()`、壁の手順）は `drive.md`。
 
 ## 約束
 
 - 指紋の写し（`tests/snapshots/fingerprint.json`）を取り直す口は `python3 tools/fingerprint.py --update` だけ。単独のコミットで、理由を添える。合否は要約だけで決め、環境の値の違いは `env=changed` と出すだけ。
+- 筋書き（`Scenario`）は、組（`recipe`）を持つ。台本、tick数、車、コース、走らせ方は、組から引く。写しの `script` の欄は、組の名。
+- 筋書きの名の数字は、設計で付けた名。いまのtick数ではない（`lap_2700` は2,250、`akane_2400` は2,100、`wall_780` は450 tick）。
 - 筋書きの走行の下限（`Scenario.floors`）は、要約の値だけで判定する（`floor_problems()`）。満たさなければ、写しと同じでも1。`--update` は、何も書かずに1。
-- 走る台本と壁の台本は、入力だけを持つ。作るのは `tools/claude/make_drive_scripts.py`（道具とテストは、読まない）。
+- 値に関わらず残す下限：`lap_2700` は1周以上、`akane_2400` は進行距離がT4の終わりより先、`wall_780` は壁と後退が1回以上で最後が前進のギア、走る3本は壁0回と取り直し0回、`drive_900` は最後に舗装の上。ほかは、値の約9割。
+- `akane_2400` の「T4の終わりより先」は、`progress_mm` で見る。スタート位置の `s_mm` は1,794 mなので、`s_mm` で見ると、動かない車でも満たす。
 
 ## 値を読む口
 
-- 台本から計算した参照と、道具の世界：`tools/input_reference.py` の `sim_summary()`、`make_sim()`。車、コース、走らせ方の既定（`tool_start()`）も、そこ。筋書きの値は `Scenario.start`。道具 run が写しと照らすのは、台本、tick数、開始の指定が、筋書きと同じ回だけ
-- 指紋の筋書き：`tools/fingerprint.py` の `SCENARIOS`
+- 台本から計算した参照と、道具の世界：`tools/input_reference.py` の `sim_summary()`、`make_sim()`。車、コース、走らせ方の既定（`tool_start()`）も、そこ
+- 指紋の筋書き：`tools/fingerprint.py` の `SCENARIOS`。名で引く：`scenario_named(名)`（無ければ None）。台本：`script_of(筋書き)`。道具 run の回に当たる筋書き：`scenario_for(値, tick数, 開始の指定)`
 
 ## Xを足したらYも
 
-- 台本が成り立たなくなったら（走行の下限を満たさない）、補助で作り直し、下限と、指紋の写しを置き直す。
+- 世界の式、車、コース、操作補正、運転役を変えると、台本ごと変わる（台本は、毎回、世界を回して作る）。下限を満たさなくなったら、走りを目で見てから、下限と、指紋の写しを置き直す。
+- アプリに通す筋書きを足したら、`tools/verify.py` の `STEPS`（`run-…`）に足す。
 
 ## テストと道具
 
-- 守りのテスト `tests/test_fingerprint.py`：指紋の写しと同じ。1 tick、入力1つ、種の違いを拾う。走行の下限。`PYTHONHASHSEED` を変えた別プロセスで、要約が同じ。
-- 道具 `python3 tools/fingerprint.py`：指紋、走行の下限、保存する項目の一覧を照らす。写しが無ければ2。
-- 道具 `python3 tools/run.py`：世界のtick、世界の要約（参照、指紋の写し、走行の下限）、世界が使った開始の指定（`sim_ids`）、実描画の回数を、画面なしで照らす。全体の検証の `run-drive` と `run-wall` が、走る台本と壁の台本を通す。
+- 守りのテスト `tests/test_fingerprint.py`：指紋の写しと同じ。1 tick、入力1つ、種の違いを拾う。走行の下限（止まったままの車が、どの筋書きの下限も満たさない）。`PYTHONHASHSEED` を変えた別プロセスで、要約が同じ。
+- 道具 `python3 tools/fingerprint.py`：指紋、走行の下限、保存する項目の一覧を照らす。写しが無ければ2。台本を作れなければ（壁の手順が終わらない）2。
+- 道具 `python3 tools/run.py`：世界のtick、世界の要約（参照、指紋の写し、走行の下限）、世界が使った開始の指定（`sim_ids`）、実描画の回数を、画面なしで照らす。写しと照らすのは、台本、tick数、開始の指定が、筋書きと同じ回だけ。
+- 道具 run の `--scenario 名`：筋書きを、アプリに通す。手で渡す値（`--ticks`、`--script`、`--car` など）とは、一緒に使えない。無い名と、写しに無い筋書きは2。`--pack` と一緒なら、写しは照らさず、走行の下限は見る。全体の検証の `run-drive`、`run-akane`、`run-wall` が、これ。`lap_2700` は、`fingerprint` だけで回す。
 
 ## 落とし穴
 
 - 参照（`sim_summary()`）は、いまのコードとデータで計算し直すので、世界の式や車の値を変えても落ちない。変化を拾うのは、指紋の写し。
-- 止まったままの筋書きでは、何を変えても、車の項目が動かない。式の変化を拾うのは、走る台本と壁の台本の筋書き。
+- 止まったままの筋書きでは、何を変えても、車の項目が動かない。式の変化を拾うのは、車が走る筋書き。過給がトルクに効く所と、ターボの車の値の変化を拾うのは、`akane_2400` だけ（過給の値 `boost_e3` は、ターボの無い車でも動く）。

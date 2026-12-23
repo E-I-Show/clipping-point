@@ -1,7 +1,10 @@
 """デスクトップ版を、画面なしで決まったtickだけ別プロセスで回す。
 
   python3 tools/run.py [--ticks N] [--realtime] [--script FILE | --no-script] [--car ID] [--track ID] [--app-default] [--pack 名] [--timeout 秒]
+  python3 tools/run.py --scenario 名 [--pack 名] [--timeout 秒]
 
+  --scenario 名  指紋の筋書き（tools/fingerprint.py の SCENARIOS）を、速い経路で、アプリに通す。台本、回すtick数、車、コース、走らせ方、走行の下限を、
+              筋書きから引く（手で渡す値と、ずれない）。--ticks、--script、--no-script、--car、--track、--app-default、--realtime とは、一緒に使えない
   既定        速い経路。アプリ自前のループ（pyxel.flip）で回す。入力は、道具の台本（tools/input_script_smoke.json）
   --realtime  本番と同じ経路。pyxel.run で実時間（毎秒60回）で回す。台本を渡さず、入力アダプタを実物のPyxelで毎tick呼ぶ
   --script FILE  この台本（JSON）を渡す。どちらの経路でも使える
@@ -14,7 +17,8 @@
 tool_options()）。参照の世界も、同じ車、コース、走らせ方で作る。--app-default の回は、道具の側に書いたアプリの既定（app_start()）で作る。
 
 終了コード：0＝合格、1＝回ったが合わない、2＝全tickを回り切れない（時間切れ、結果ファイルが無い）・
-台本が読めない・回すtick数が台本の合計より短い・指紋の写しが無い（読めない）・--pack の名の試験用データが無い（置き場が無い、
+台本が作れない・読めない・回すtick数が台本の合計より短い・--scenario の名の筋書きが無い・指紋の写しが無い（読めない。--scenario の筋書きが、写しに
+無い、も含む）・--pack の名の試験用データが無い（置き場が無い、
 置き場にファイルが1つも無い、名の字が違う）・参照の世界を作れない（道具が、定義データを読めない）。
 アプリの終了コードが0でも、それだけでは合格にしない。pyxel.quit() は常に0で終わるため。
 失敗にする条件：アプリの終了コード、結果ファイルが無い、回したtickが違う、世界のtickが違う、
@@ -26,8 +30,8 @@ tool_options()）。参照の世界も、同じ車、コース、走らせ方で
 世界が実際に使った車、コース、走らせ方（結果の start）が、渡した開始の指定（--app-default の回は、道具の側に書いたアプリの既定）と違う
 （確かめの名は sim_ids）、
 世界の要約が、指紋の写し（tests/snapshots/fingerprint.json）の、同じ筋書き（台本の有無と中身、回したtick数、開始の指定が同じもの）の要約と違う、
-同じ筋書きに、走行の下限（tools/fingerprint.py の Scenario.floors）があって、アプリの世界の要約が、それを満たさない（確かめの名は floor。
-指紋を照らさない --pack の回でも、筋書きが同じなら見る）、
+同じ筋書き（--scenario の回は、名指しした筋書き）に、走行の下限（tools/fingerprint.py の Scenario.floors）があって、アプリの世界の要約が、それを
+満たさない（確かめの名は floor。指紋を照らさない --pack の回でも、見る）、
 保存の往復が通っていない・保存先の名が file でない、道具が自分で読んだ保存のファイルが往復の見本と違う、
 名前空間 main のファイルができている、
 結果の data が合わない（表ごとの件数が、道具が定義データのファイルを自分で読んで数えた件数と違う。警告が0件でない。
@@ -38,12 +42,13 @@ tool_options()）。参照の世界も、同じ車、コース、走らせ方で
 「名前空間 main のファイルができていない」は、保存の往復が main に触れないことの確かめ。試験用データを重ねたときの、
 名前空間の切り替えは、結果の data の namespace で見る（段0の起動は、設定を書かないので、ファイルでは分からない）。
 指紋の筋書きに無い回し方（--ticks N、--script FILE、--car ID、--app-default、--pack 名 など）では、指紋の確かめを外して、最後の1行に
-fingerprint=skipped と出す。最後の1行の start= は、開始の指定を渡したか（given）、渡さなかったか（app_default）と、期待した車とコース。
+fingerprint=skipped と出す。運転役の台本と、壁の手順の台本（tools/scripted.py）は、道具が作って out/run/script.json に書き、アプリへ渡す。
+最後の1行の scenario= は、名指しした筋書き（無ければ none）。start= は、開始の指定を渡したか（given）、渡さなかったか（app_default）と、期待した車とコース。
 3Dの絵の判定（結果の scene。アプリが、結果を書く直前に、判定用の実描画で数えた値。判定の関数と、値の形は tools/scene_reference.py）：
   backdrop    背景が写っている（空の役割の色の画素が、下限以上）
   scene3d     3Dが描かれている（コースの画素と、車の画素が、どちらも下限以上。車だけの絵、コースだけの絵を、通さない）
   mirror      左右と前後が、正しく写っている（判定用の柱と印の重心）。スタート位置（向き0、z=0）では、向きの符号の誤りと、
-              カメラや車の位置だけの反転の付け忘れは、絵に出ない。拾うのは、走る台本の回（全体の検証の run-drive）と、巡回
+              カメラや車の位置だけの反転の付け忘れは、絵に出ない。拾うのは、車が走る回（全体の検証の run-drive と run-akane）と、巡回
   palette     当てたパレットが、道具が定義データのファイルを自分で読んだ32色と同じ（--pack の回は、同じ試験用データを重ねて読む）
   scene_same  ふだんの実描画が、判定と同じ3Dを描いている（裏画面と、判定用の3枚目の、2Dの描画命令の矩形の外の違う画素が0）
   back_ink    2Dの描画命令が、裏画面に描かれている（矩形の内の違う画素が1以上）
@@ -69,6 +74,8 @@ from _common import APP, FAIL, INCOMPLETE, OK, OUT, ROOT, child_env, finish, loa
 from cp_app import data_files, storage_file, storage_select  # noqa: E402 - cp_app への道は、input_reference が足す。pyxel を読み込まないモジュールだけ
 from cp_core import profile, storage  # noqa: E402
 
+DEFAULT_TICKS = 120  # 回すtick数の既定
+SCRIPT_FILE = "script.json"  # 名指しした筋書きの台本を書く、置き場の中のファイルの名
 NOT_YET = ()  # 後の区切りで足す確かめ。いまは、無い（scene3d と mirror は、段0 区切り10で足した）
 
 
@@ -111,7 +118,8 @@ def scene_checks_of(data: dict, budgets: dict, pack=None) -> dict:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="デスクトップ版を画面なしで回す")
-    ap.add_argument("--ticks", type=int, default=120)
+    ap.add_argument("--scenario", default=None, metavar="NAME", help=f"指紋の筋書きを回す（{', '.join(entry.name for entry in fingerprint.SCENARIOS)}）")
+    ap.add_argument("--ticks", type=int, default=None, help=f"回すtick数。既定は {DEFAULT_TICKS}")
     ap.add_argument("--realtime", action="store_true", help="pyxel.run で実時間で回す（本番と同じ経路）")
     choice = ap.add_mutually_exclusive_group()
     choice.add_argument("--script", default=None, metavar="FILE", help="渡す台本（JSON）。既定は、速い経路だけ tools/input_script_smoke.json")
@@ -126,10 +134,38 @@ def main() -> int:
         ap.error("--app-default passes no start: it cannot be used with --car or --track")
     if "" in (args.car, args.track):
         ap.error("--car and --track need an id")
+    # 名指しした筋書き。台本、tick数、開始の指定は、筋書きから引く。手で渡す値と混ぜない（どちらで回ったかが、分からなくなる）。
+    named = script_value = script = None
+    if args.scenario is not None:
+        by_hand = {
+            "--ticks": args.ticks is not None, "--script": args.script is not None, "--no-script": args.no_script, "--car": args.car is not None,
+            "--track": args.track is not None, "--app-default": args.app_default, "--realtime": args.realtime,
+        }
+        if any(by_hand.values()):
+            ap.error(f"--scenario decides what to run: it cannot be used with {', '.join(flag for flag, given in by_hand.items() if given)}")
+        named = fingerprint.scenario_named(args.scenario)
+        if named is None:
+            print(f"  run: 筋書き {args.scenario!r} が無い（ある名：{', '.join(entry.name for entry in fingerprint.SCENARIOS)}）")
+            return finish("run", INCOMPLETE, f"scenario_wanted={args.scenario} reason=no_such_scenario")
+        try:
+            script_value, script = fingerprint.script_of(named)
+            args.ticks = named.ticks
+        except ValueError as exc:
+            print(f"  run: 筋書き {named.name} の台本が作れない：{exc}")
+            return finish("run", INCOMPLETE, f"scenario_wanted={named.name} reason=script_unreadable")
+    elif args.ticks is None:
+        args.ticks = DEFAULT_TICKS
     # 期待する、車、コース、走らせ方。--app-default の回のほかは、これを、開始の指定としてアプリへ渡す。
-    start = input_reference.app_start() if args.app_default else input_reference.tool_start(args.car or input_reference.CAR_ID, args.track or input_reference.TRACK_ID)
+    if named is not None:
+        start = named.start
+    elif args.app_default:
+        start = input_reference.app_start()
+    else:
+        start = input_reference.tool_start(args.car or input_reference.CAR_ID, args.track or input_reference.TRACK_ID)
     driver = "run" if args.realtime else "flip"
-    if args.no_script:
+    if named is not None:
+        script_path = None if script is None else OUT / "run" / SCRIPT_FILE  # 置き場を作り直した後に、書く
+    elif args.no_script:
         script_path = None
     elif args.script is not None:
         script_path = Path(args.script).resolve()  # アプリには絶対パスで渡す（pyxel.init が作業ディレクトリを変える）
@@ -150,8 +186,7 @@ def main() -> int:
     if missing_budgets:
         print(f"  run: 3Dの絵の判定の下限と余裕が、道具の値（tools/budgets.json）に無い：{missing_budgets}")
         return finish("run", INCOMPLETE, f"{head} reason=no_scene_budgets")
-    script_value = script = None
-    if script_path is not None:
+    if named is None and script_path is not None:
         try:
             script_value, script = input_reference.load_script(script_path)
         except ValueError as exc:
@@ -174,12 +209,16 @@ def main() -> int:
         if snapshot is None:
             print(f"  run: 指紋の写し（{fingerprint.FINGERPRINT_SNAPSHOT}）が無いか、読めない")
             return finish("run", INCOMPLETE, f"{head} reason=no_fingerprint_snapshot")
+        if named is not None and fingerprint.recorded_summary(snapshot, named) is None:
+            # 名指しした筋書きが、写しに無い。指紋の確かめを、黙って外さない。
+            print(f"  run: 筋書き {named.name} が、指紋の写し（{fingerprint.FINGERPRINT_SNAPSHOT}）に無い")
+            return finish("run", INCOMPLETE, f"{head} reason=scenario_not_in_snapshot")
     try:
-        # 同じ筋書き（台本の有無と中身、回すtick数、車、コース、走らせ方が同じもの）。無ければ、指紋の確かめを外す。
+        # 名指しした筋書きか、同じ筋書き（台本の有無と中身、回すtick数、車、コース、走らせ方が同じもの）。無ければ、指紋の確かめを外す。
         # 試験用データを重ねた回は、指紋を照らさないが、筋書きの走行の下限は見る。
-        scenario = fingerprint.scenario_for(script_value, args.ticks, start)
+        scenario = named if named is not None else fingerprint.scenario_for(script_value, args.ticks, start)
     except ValueError as exc:
-        print(f"  run: 指紋の筋書きの台本が読めない：{exc}")
+        print(f"  run: 指紋の筋書きの台本が作れない：{exc}")
         return finish("run", INCOMPLETE, f"{head} reason=script_unreadable")
     compare_fingerprint = scenario is not None and snapshot is not None
     # 実時間で回す分（tick数÷60秒）の3倍に、起動の分を足す。
@@ -191,6 +230,8 @@ def main() -> int:
     result_path, save_dir = work / "result.json", work / "saves"
     # 保存のファイルの置き場は、絶対パスで渡す。置き場は、アプリが最初の書き込みで作る。
     env = child_env(CP_SMOKE=result_path, CP_SMOKE_TICKS=args.ticks, CP_SMOKE_DRIVER=driver, **{storage_select.SAVE_DIR_ENV: save_dir})
+    if named is not None and script_path is not None:
+        script_path.write_text(json.dumps(script_value), encoding="utf-8")
     if script_path is not None:
         env["CP_SMOKE_SCRIPT"] = str(script_path)
     if not args.app_default:
@@ -294,7 +335,7 @@ def main() -> int:
         f"driver={driver} input={data.get('input_source')} ticks={data.get('ticks')} renders={data.get('renders')} "
         f"{scene_reference.scene_words(data)} screen_diff={data.get('screen_diff')} wall_s={data.get('wall_s')} "
         f"{scene_reference.perf_words(data)} {scene_reference.stats_words(data)} "
-        f"start={'app_default' if args.app_default else 'given'}:{start.car}/{start.track} "
+        f"scenario={named.name if named is not None else 'none'} start={'app_default' if args.app_default else 'given'}:{start.car}/{start.track} "
         f"pack={'none' if loaded.get('pack') is None else loaded.get('pack')} namespace={loaded.get('namespace')} "
         f"save={saved.get('backend')} checks={len(checks)} problems={len(failed)}"
     )

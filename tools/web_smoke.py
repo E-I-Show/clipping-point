@@ -39,11 +39,11 @@
   storage_blocked  差し込むスクリプト（tools/web/block_storage.js）で、localStorage に触れると例外になるようにして開く。
            見るもの：ブラウザ版であること、回したtick、入力の出どころ、保存先の名が memory（試し書きが通らず、切り替えた）、
            知らせの1行が、メモリへ切り替えた文と同じ（空でない）、メモリの上での保存の往復が通っている。
-  drive    走行の場面。window.CP_PROBE に、走る台本（tools/input_script_drive.json。指紋の筋書き drive_900 と同じ台本、同じtick数）と、
+  drive    走行の場面。window.CP_PROBE に、運転役の台本（指紋の筋書き drive_900 と同じ台本、同じtick数。tools/scripted.py が、その場で作る）と、
            慣らしを置いて開く。入力の跡は、取らない。見るもの：ブラウザ版であること、回したtick、入力の出どころが台本、
            世界の要約がデスクトップ版（同じ台本を渡して回した）と合い、参照とも合う（項目ごとの比べ方）、走行の下限（指紋の筋書き
            drive_900 の下限を、そのまま。tools/fingerprint.py）、アプリの間引きの判断、更新と実描画の毎秒の回数、更新1回と実描画1回の時間（95%点）、
-           3Dの絵の確かめ7つ（車が、コーナーの中まで走った所。向きは約2.44 rad、z は約80 m。向きの符号の誤りと、反転の付け忘れを拾う）。
+           3Dの絵の確かめ7つ（車が、コーナーの中まで走った所。向きは約2.1 rad、z は約66 m。向きの符号の誤りと、反転の付け忘れを拾う）。
            画面の絵は out/web_smoke/drive.png（目で見る）。
 script、gamepad、storage_blocked は、処理時間と回数の線を見ない（見るのは probe と drive）。慣らしは0。
 開始の指定（車、コース、走らせ方）：probe、script、gamepad、drive は、window.CP_PROBE の start で渡し、世界が実際に使った値（結果の start）が、
@@ -120,6 +120,7 @@ FAKE_PAD_JS = TOOLS / "web" / "fake_gamepad.js"
 BLOCK_STORAGE_JS = TOOLS / "web" / "block_storage.js"  # localStorage に触れると例外になるようにする、差し込むスクリプト
 SCENARIOS = ("shipped", "probe", "script", "gamepad", "storage_blocked", "drive")
 DRIVE_SCENARIO = "drive_900"  # 走行の場面の筋書きが使う、指紋の筋書きの名（tools/fingerprint.py。台本、回すtick数、走行の下限を、ここから引く）
+DRIVE_SCRIPT_FILE = "drive_script.json"  # その筋書きの台本を、デスクトップ版へ渡すために書く、置き場（WORK）の中のファイルの名
 # 保存の往復が残す値の、localStorage での鍵（clippingpoint/selfcheck.settings）と、ふつうの保存の鍵の頭（clippingpoint/main.）。
 SELFCHECK_STORAGE_KEY = f"{storage_web.PREFIX}{profile.SELFCHECK_NAMESPACE}{storage.NAMESPACE_SEPARATOR}{profile.SETTINGS_KEY}"
 MAIN_STORAGE_PREFIX = f"{storage_web.PREFIX}{storage.DEFAULT_NAMESPACE}{storage.NAMESPACE_SEPARATOR}"
@@ -382,7 +383,7 @@ def judge_drive(
 ) -> list:
     """走行の場面の筋書きの確かめ。result は、アプリがコンソールへ出した結果。
 
-    script は、検査済みの走る台本。scenario は、指紋の筋書き（tools/fingerprint.py の Scenario。回すtick数と、走行の下限を持つ）。
+    script は、検査済みの、運転役の台本。scenario は、指紋の筋書き（tools/fingerprint.py の Scenario。回すtick数と、走行の下限を持つ）。
     desktop_sim は、同じ台本を渡したデスクトップ版の世界の要約。periods は、折り返して比べる項目の、1周の長さ（筋書きのコースのもの）。
     want_palette は、道具が定義データのファイルを自分で読んだ32色（読めなかったら None。合格にしない）。
     """
@@ -850,10 +851,12 @@ def picture_word(result: dict, desktop: dict) -> str:
 
 
 def scenario_drive(args, budgets: dict, html_sha256: str, context: dict) -> tuple:
-    """走行の場面。走る台本を渡して開き、処理時間と回数の線と、3Dの絵を見る。台本と筋書きは、main() が先に読んで検査したもの。
+    """走行の場面。運転役の台本を渡して開き、処理時間と回数の線と、3Dの絵を見る。台本と筋書きは、main() が先に作って検査したもの。
     環境の抜けで、毎秒の回数だけが外れたら、測り直す（measure()）。"""
     scenario = context["drive_scenario"]
-    desktop = desktop_result("drive", scenario.ticks, scenario.script, scenario.start)
+    script_path = WORK / DRIVE_SCRIPT_FILE  # デスクトップ版へは、ファイルで渡す（置き場は、main() が作り直してある）
+    script_path.write_text(json.dumps(context["drive_script_value"]), encoding="utf-8")
+    desktop = desktop_result("drive", scenario.ticks, script_path, scenario.start)
     if desktop is None:
         return None, [], "no_desktop_reference"
     return measure("drive", budgets, lambda page_name: open_drive(page_name, args, budgets, html_sha256, context, desktop), prefix="drive_")
@@ -941,8 +944,8 @@ def main() -> int:
             return finish("web_smoke", INCOMPLETE, f"scenarios=0 reason=ticks_shorter_than_script ticks={script_ticks} script_ticks={total}")
     if "drive" in names:
         # 走行の場面。台本、回すtick数、走行の下限は、指紋の筋書き（tools/fingerprint.py）から引く（同じ台本、同じtick数でなければ、下限が掛からない）。
-        scenario = next((entry for entry in fingerprint.SCENARIOS if entry.name == DRIVE_SCENARIO), None)
-        if scenario is None or scenario.script is None or not scenario.floors:
+        scenario = fingerprint.scenario_named(DRIVE_SCENARIO)
+        if scenario is None or scenario.recipe.name is None or not scenario.floors:
             return finish("web_smoke", INCOMPLETE, f"scenarios=0 reason=no_drive_scenario name={DRIVE_SCENARIO}")
         # 1周の長さも、筋書きの開始の指定から引く（コースを替えると、長さが変わる。道具の既定のコースの長さで折り返さない）。
         try:
@@ -951,9 +954,9 @@ def main() -> int:
             print(f"  web_smoke: 参照の世界を作れない（定義データか、筋書きの開始の指定が使えない）：{exc}")
             return finish("web_smoke", INCOMPLETE, "scenarios=0 reason=no_reference")
         try:
-            context["drive_script_value"], context["drive_script"] = fingerprint.load_scenario_script(scenario)
+            context["drive_script_value"], context["drive_script"] = fingerprint.script_of(scenario)
         except ValueError as exc:
-            print(f"  web_smoke: 走る台本が読めない：{exc}")
+            print(f"  web_smoke: 運転役の台本が作れない：{exc}")
             return finish("web_smoke", INCOMPLETE, "scenarios=0 reason=script_unreadable")
         context["drive_scenario"] = scenario
         # 台本の終わりまで回す。慣らしの後に、測るtickが、下限より多く残ること。

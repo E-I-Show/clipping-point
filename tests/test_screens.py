@@ -4,7 +4,7 @@ import dataclasses
 
 import pytest
 
-import input_reference
+import scripted
 from conftest import ROOT
 from cp_core import palette, storage
 from cp_core.flow import PERF_NOT_MEASURED, SCREEN_NAMES, CarView, PerfView, PlaceholderView, car_view
@@ -220,19 +220,19 @@ def test_screens_placeholder_car_lines_sit_in_their_own_box_below_the_input_fram
     assert find_violations(canvas) == []
 
 
-@pytest.mark.parametrize("path, ticks", [(input_reference.DRIVE_SCRIPT, 900), (input_reference.WALL_SCRIPT, 780)], ids=["drive", "wall"])
-def test_screens_placeholder_builds_without_violations_on_every_tick_of_the_scripts(path, ticks):
+@pytest.mark.parametrize("recipe, surfaces", [(scripted.DRIVE, {"ASPHALT"}), (scripted.WALL, {"ASPHALT", "GRASS"})], ids=["drive", "wall"])
+def test_screens_placeholder_builds_without_violations_on_every_tick_of_the_scripts(recipe, surfaces):
     # アプリが描く道と同じ形：世界の状態から、車の値を作って、仮の表示を組み立てる。後退のギア、芝、壁に当たっている間も。
-    sim, script = input_reference.make_sim(), input_reference.load_script(path)[1]
+    sim, script = scripted.world_of(recipe), scripted.script_of(recipe)[1]
     seen = set()
-    for tick in range(ticks):
+    for tick in range(recipe.ticks):
         frame = script.frame_at(tick)
         sim.step(frame)
         canvas = Canvas()
         build_placeholder(canvas, PlaceholderView(sim.tick, tick // 2, frame, "", car_view(sim), PERF))
         assert find_violations(canvas) == [], tick
         seen.add(canvas.commands[-1].text.split("ON ")[1])
-    assert seen == ({"ASPHALT"} if path == input_reference.DRIVE_SCRIPT else {"ASPHALT", "GRASS"})
+    assert seen == surfaces
 
 
 def test_screens_placeholder_shows_analog_values_in_thousandths_and_digital_values():

@@ -10,13 +10,10 @@ pyxel を読み込まないモジュールだけを読む）。
   道具の走らせ方は、アナログ操作の組の、応答カーブ3つと遊びを段階1にする（台本と運転役の入力が、そのまま効くように）。ほかは、既定の段階。
 アプリの既定（開始の指定を渡さないときの、車、コース、走らせ方）も、ここに書く（app_start()）。アプリの側の値を読まない、道具の期待する値。
 アプリの世界が、期待する値で回っていることは、結果の start（世界が実際に使った値）と照らして見る（start_problem。道具 run と web-smoke）。
-道具が使う台本：
+道具が使う台本のファイル（運転役の台本と、壁の手順の台本は、ファイルを持たない。tools/scripted.py が、使うたびに作る）：
   tools/input_script_smoke.json（SMOKE_SCRIPT）  入力の跡の確かめ用。合計は100 tick以内。舵、アクセル、ブレーキのアナログ値とデジタル値、
       10個のボタンのどれも、1度は0でない値になる。アナログ値に 1.0 と -1.0 を1か所ずつ持つ（ブラウザへ渡すと整数で届く）。
       同じボタンを、間を空けて2度押す区間を持つ。この中身は tests/test_input_script.py が見張る。
-  tools/input_script_drive.json（DRIVE_SCRIPT）  走る台本。900 tick。発進、加速、変速、コーナー。
-  tools/input_script_wall.json（WALL_SCRIPT）    壁の台本。壁に当たって、止まり、後退して、向きを変えて、前進へ戻る。
-  走る台本と壁の台本は、入力だけを持つ。作ったのは、作業の補助（tools/claude/make_drive_scripts.py）。道具とテストは、補助を読まない。
 デスクトップ版とブラウザ版の突き合わせ（summary_differences）も、ここに置く。項目ごとの比べ方は、世界（cp_core/sim.py の
 summary_compare()）から引く。比べ方の表に無い項目が、要約にあれば ValueError（道具は、2にする。見ずに通さない）。
 """
@@ -38,8 +35,6 @@ from cp_core.options import LEVEL_MIN, PEDALS_TRIGGER, RunOptions, StartSpec  # 
 from cp_core.sim import Sim  # noqa: E402
 
 SMOKE_SCRIPT = TOOLS / "input_script_smoke.json"  # 道具が使う台本（入力の跡の確かめ用）
-DRIVE_SCRIPT = TOOLS / "input_script_drive.json"  # 走る台本
-WALL_SCRIPT = TOOLS / "input_script_wall.json"  # 壁の台本
 # 道具の、車とコースの id の既定。道具が世界を作るときは、ここから引く。
 CAR_ID = "kazane"
 TRACK_ID = "test_loop"

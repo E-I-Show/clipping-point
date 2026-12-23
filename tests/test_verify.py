@@ -26,8 +26,8 @@ LOOP = "メインループと世界の状態"
 RECORDS = "件数の下限とふるまいの写し"
 TOOLS_AREA = "検証の道具と検査の決まり"
 FULL_STEPS = [
-    "check", "test", "selftest-plants", "fingerprint", "screen-check", "run", "run-default", "run-realtime", "run-pack", "run-drive", "run-wall", "drive", "tour",
-    "export", "web-smoke",
+    "check", "test", "selftest-plants", "fingerprint", "screen-check", "run", "run-default", "run-realtime", "run-pack", "run-drive", "run-akane", "run-wall", "drive",
+    "tour", "export", "web-smoke",
 ]
 UI_WORDS = "canvas or screens or ui_check or fixtures or tour or digits"
 FLOW_WORDS = "camera or flow or fixtures or screens or fingerprint"
@@ -198,11 +198,11 @@ def test_verify_input_files_map_to_the_input_area_and_the_direct_read_to_the_web
 
 
 def test_verify_focused_plan_for_the_input_area_follows_the_plan_table():
-    # 計画の表の「操作補正と入力」：run、drive、web-smoke。走る台本の回と、壁の台本の回を足してある
-    # （操作補正の、舵の上限と、後退の出入りを、アプリを通して通すのは、この2つの回）。アプリの既定の走らせ方を通す回（run-default）も足してある。
+    # 計画の表の「操作補正と入力」：run、drive、web-smoke。車が走る筋書きの回（run-drive、run-akane、run-wall）を足してある
+    # （操作補正の、舵の上限と、後退の出入りを、アプリを通して通すのは、この3つの回）。アプリの既定の走らせ方を通す回（run-default）も足してある。
     plan, kind, not_yet = verify.plan_for([area(INPUT)], [], focused=True)
     assert kind == "focused"
-    assert step_names(plan) == ["check", "test", "run", "run-default", "run-drive", "run-wall", "drive", "web-smoke"]
+    assert step_names(plan) == ["check", "test", "run", "run-default", "run-drive", "run-akane", "run-wall", "drive", "web-smoke"]
     # 計画の表の「操作補正、保存する項目、セッティングの順」のうち、操作補正（controls）と、保存する項目（profile）まで入っている。
     assert plan[1][1][-2:] == ["-k", INPUT_WORDS]
     assert not_yet == []
@@ -210,25 +210,25 @@ def test_verify_focused_plan_for_the_input_area_follows_the_plan_table():
 
 def test_verify_vehicle_and_track_files_map_to_their_areas_and_follow_the_plan_table():
     # 計画の表の「車両」：テストの絞りは、車両、世界、指紋（セッティングの順は、まだ無い）。足す手順は run、drive。
-    # 計画の表に無い run-drive と run-wall（走る台本の回と、壁の台本の回）を足してある。既定の run では、車が、ほとんど動かない。
+    # 計画の表に無い run-drive、run-akane、run-wall（車が走る筋書きを、アプリに通す回）を足してある。既定の run では、車が、ほとんど動かない。
     for path in ("clipping_point/cp_core/vehicle.py", "tests/test_vehicle.py", "tests/test_vehicle_handling.py"):
         assert names_of(path) == [VEHICLE], path
     assert names_of("tests/reference_cars.py") == [VEHICLE, TRACK]  # 車の項目の固定の写しは、参照値と、理想のラップの、両方のテストが使う
     assert names_of("tests/control_rig.py") == [VEHICLE, INPUT]  # 場面を回す部品は、車両の場面と、操作補正の場面の、両方のテストが使う
     plan, kind, not_yet = verify.plan_for([area(VEHICLE)], [], focused=True)
-    assert kind == "focused" and step_names(plan) == ["check", "test", "run", "run-drive", "run-wall", "drive"] and not_yet == []
+    assert kind == "focused" and step_names(plan) == ["check", "test", "run", "run-drive", "run-akane", "run-wall", "drive"] and not_yet == []
     assert plan[1][1][-2:] == ["-k", VEHICLE_WORDS]
-    # 計画の表の「コース」：テストの絞りは、コース、世界、指紋、データ。足す手順は run、tour、drive（と、run-drive、run-wall）。
+    # 計画の表の「コース」：テストの絞りは、コース、世界、指紋、データ。足す手順は run、tour、drive（と、run-drive、run-akane、run-wall）。
     for path in ("clipping_point/cp_core/track.py", "tests/test_track.py", "clipping_point/cp_core/ideal_line.py", "tests/test_ideal_line.py"):
         assert names_of(path) == [TRACK], path
     plan, kind, not_yet = verify.plan_for([area(TRACK)], [], focused=True)
-    assert kind == "focused" and step_names(plan) == ["check", "test", "run", "run-drive", "run-wall", "drive", "tour"] and not_yet == []
+    assert kind == "focused" and step_names(plan) == ["check", "test", "run", "run-drive", "run-akane", "run-wall", "drive", "tour"] and not_yet == []
     assert plan[1][1][-2:] == ["-k", TRACK_WORDS]
-    # 計画の表の「レース進行」：テストの絞りは、レース、世界、指紋。足す手順は run、screen-check、race-sim（と、run-drive、run-wall）。
+    # 計画の表の「レース進行」：テストの絞りは、レース、世界、指紋。足す手順は run、screen-check、race-sim（と、run-drive、run-akane、run-wall）。
     for path in ("clipping_point/cp_core/race.py", "tests/test_race.py"):
         assert names_of(path) == [RACE], path
     plan, kind, not_yet = verify.plan_for([area(RACE)], [], focused=True)
-    assert kind == "focused" and step_names(plan) == ["check", "test", "screen-check", "run", "run-drive", "run-wall"] and not_yet == ["race-sim"]
+    assert kind == "focused" and step_names(plan) == ["check", "test", "screen-check", "run", "run-drive", "run-akane", "run-wall"] and not_yet == ["race-sim"]
     assert plan[1][1][-2:] == ["-k", RACE_WORDS]
     # 並びは、計画の表の順（車両、コース、操作補正と入力、…）。
     assert [a.name for a in verify.AREAS][:3] == [VEHICLE, TRACK, INPUT]
@@ -326,16 +326,14 @@ def test_verify_run_with_the_defaults_of_the_app_is_a_step_of_the_full_verificat
     assert [name for name, cmd in verify.STEPS.items() if "--app-default" in cmd] == ["run-default"]
 
 
-def test_verify_runs_with_the_drive_script_and_the_wall_script_are_steps_of_the_full_verification():
-    # 走る台本の回と、壁の台本の回。アプリを通して、車が走る道（変速、芝、壁、後退のギアが、仮の表示の値になる道）を、毎回通す。
+def test_verify_runs_of_the_driving_scenarios_are_steps_of_the_full_verification():
+    # 車が走る筋書きを、アプリに通す回。変速、芝、壁、後退のギアが、仮の表示の値になる道と、アカネ・ショートとターボの車を、毎回通す。
     names = list(verify.STEPS)
-    assert names[names.index("run-pack") + 1:names.index("run-pack") + 3] == ["run-drive", "run-wall"]
-    assert [str(part) for part in verify.STEPS["run-drive"][1:]] == [str(ROOT / "tools" / "run.py"), "--script", str(ROOT / "tools" / "input_script_drive.json"), "--ticks", "900"]
-    assert [str(part) for part in verify.STEPS["run-wall"][1:]] == [str(ROOT / "tools" / "run.py"), "--script", str(ROOT / "tools" / "input_script_wall.json"), "--ticks", "780"]
-    assert (ROOT / "tools" / "input_script_drive.json").is_file() and (ROOT / "tools" / "input_script_wall.json").is_file()
-    # 画面なしの速い経路（本番と同じ経路の印を、付けない）。
-    assert "--realtime" not in verify.STEPS["run-drive"] and "--realtime" not in verify.STEPS["run-wall"]
-    assert "run-drive" not in verify.NOT_YET and "run-wall" not in verify.NOT_YET
+    assert names[names.index("run-pack") + 1:names.index("run-pack") + 4] == ["run-drive", "run-akane", "run-wall"]
+    # 渡すのは、筋書きの名だけ（台本、tick数、車、コースは、道具 run が、筋書きから引く）。名が筋書きにあることは tests/test_fingerprint.py。
+    for step, scenario in (("run-drive", "drive_900"), ("run-akane", "akane_2400"), ("run-wall", "wall_780")):
+        assert [str(part) for part in verify.STEPS[step][1:]] == [str(ROOT / "tools" / "run.py"), "--scenario", scenario]
+        assert step not in verify.NOT_YET
 
 
 def test_verify_the_short_laps_of_the_driver_are_a_step_of_the_full_verification():
@@ -463,7 +461,7 @@ def test_verify_screen_check_and_tour_are_no_longer_waiting_to_be_built():
     assert "screen-check" in verify.STEPS and "tour" in verify.STEPS
     assert "screen-check" not in verify.NOT_YET and "tour" not in verify.NOT_YET
     # 全体の検証での順：check → test → selftest-plants → fingerprint → screen-check → run → run-default → run-realtime → run-pack
-    # → run-drive → run-wall → drive → tour → export → web-smoke。
+    # → run-drive → run-akane → run-wall → drive → tour → export → web-smoke。
     assert list(verify.STEPS) == FULL_STEPS
 
 

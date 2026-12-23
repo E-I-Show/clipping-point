@@ -219,19 +219,6 @@ def test_input_script_smoke_file_reads_the_same_after_the_trip_through_javascrip
     assert frames(input_script.parse(tripped), 120) == frames(parsed, 120)
 
 
-# --- 走る台本と、壁の台本（tools/input_script_drive.json、tools/input_script_wall.json） ---
-@pytest.mark.parametrize("path, ticks", [(input_reference.DRIVE_SCRIPT, 900), (input_reference.WALL_SCRIPT, 780)], ids=["drive", "wall"])
-def test_input_script_drive_and_wall_files_hold_inputs_only(path, ticks):
-    # 台本は、出来上がった入力だけを持つ（区間の並び）。作ったのは、作業の補助（tools/claude/make_drive_scripts.py）。
-    value, parsed = input_reference.load_script(path)
-    assert parsed.total_ticks == ticks  # 指紋の筋書きと、全体の検証の手順（run-drive、run-wall）が回すtick数
-    assert set(value) == {"segments"} and len(value["segments"]) >= 5
-    assert all(set(segment) <= {"ticks", *input_script.VALUE_KEYS} for segment in value["segments"])  # ボタンは、押さない
-    rows = [quantize(frame) for frame in frames(parsed)]
-    assert any(row[2] or row[3] for row in rows) and any(row[4] or row[5] for row in rows)  # アクセルも、ブレーキも、踏む
-    assert any(row[0] or row[1] for row in rows)  # 舵を切る
-
-
 # --- 道具の参照（tools/input_reference.py） ---
 def test_input_reference_summary_is_the_world_fed_with_the_script_frames():
     _, parsed = smoke()

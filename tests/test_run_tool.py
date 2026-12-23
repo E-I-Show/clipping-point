@@ -6,11 +6,14 @@
 合っている場合だけでなく、合わない場合（違う値、違う形式バージョン、壊れた封筒、ファイルが無い）が、どれも落ちること。
 定義データ（結果の data の確かめ、試験用データを重ねて回す口 --pack）は、道具が使う関数（tools/data_reference.py）を、
 道具 run の使い方で見る。数え方と確かめの1つずつは tests/test_data_reference.py。
+名指しした筋書き（--scenario）は、一緒に使えない引数、無い名、アプリへ渡す物を、アプリを回す手前で止めて見る。
 """
 import dataclasses
+import json
 
 import pytest
 
+import fingerprint
 import run as run_tool
 from cp_app.storage_file import FileBackend
 from cp_core import profile, storage
@@ -208,7 +211,8 @@ def test_run_tool_scene_checks_are_those_of_the_scene_reference_in_their_order()
         ({"ink_inside": 0}, ["back_ink"]),  # 2Dの描画命令を、実行していない
         # 周期の中の実描画が、1度も描いていない（裏画面が、黒のまま。段0 区切り10の実測：既定の run で 62,405）。
         ({"stale": 62405}, ["back_live"]),
-        # 最初の1回だけ描いた（スタート位置の絵が、残っている。実測：走る台本の回で 8,094、壁の台本の回で 3,147）。
+        # 最初の1回だけ描いた（スタート位置の絵が、残っている。段0 区切り10の実測。いまの筋書きでは、もっと大きい：drive_900 で 11,547、
+        # wall_780 で 30,694）。
         ({"stale": 8094}, ["back_live"]),
         ({"stale": 3147}, ["back_live"]),
     ],
@@ -218,9 +222,9 @@ def test_run_tool_each_broken_picture_fails_under_its_own_name(changes, names):
 
 
 def test_run_tool_result_without_the_count_before_the_redraw_fails_the_live_check():
-    # 描き直す前の裏画面を読んでいない結果（stale が無い）。見ずに通さない。走っている回の値（実測の最大は、走る台本の終わりの 175）は、通る。
+    # 描き直す前の裏画面を読んでいない結果（stale が無い）。見ずに通さない。走っている回の値（実測の最大は、筋書き drive_900 の終わりの 310）は、通る。
     assert scene_failed({key: value for key, value in SCENE.items() if key != "stale"}) == ["back_live"]
-    assert scene_failed({**SCENE, "stale": 175}) == [] and scene_failed({**SCENE, "stale": 0}) == []
+    assert scene_failed({**SCENE, "stale": 310}) == [] and scene_failed({**SCENE, "stale": 0}) == []
 
 
 def test_run_tool_result_without_a_scene_fails_every_scene_check():
@@ -232,6 +236,57 @@ def test_run_tool_palette_of_a_pack_run_is_read_with_the_pack_overlaid():
     # 試験用データ（extreme）は、パレットを持たない。重ねた回でも、出荷するデータの32色と照らす。無い名の試験用データでも、同じ。
     assert run_tool.scene_reference.expected_palette(pack="extreme") == (PALETTE, "")
     assert scene_failed(SCENE, "extreme") == []
+
+
+# --- 名指しした筋書き（--scenario） ---
+class AppStarted(Exception):
+    """アプリを回す所まで来た。"""
+
+
+@pytest.fixture
+def run_main(monkeypatch, tmp_path):
+    """引数を渡して、道具を回す。アプリは回さず、渡すはずの環境を持って止まる。置き場は tmp_path。"""
+    def stop(command, timeout, env, cwd):
+        raise AppStarted(env)
+
+    def call(*words):
+        monkeypatch.setattr(run_tool.sys, "argv", ["run.py", *words])
+        return run_tool.main()
+
+    monkeypatch.setattr(run_tool, "run", stop)
+    monkeypatch.setattr(run_tool, "OUT", tmp_path)
+    return call
+
+
+@pytest.mark.parametrize(
+    "words",
+    [("--ticks", "900"), ("--script", "tools/input_script_smoke.json"), ("--no-script",), ("--car", "kazane"), ("--track", "test_loop"), ("--app-default",), ("--realtime",)],
+)
+def test_run_tool_scenario_is_not_mixed_with_values_given_by_hand(run_main, capsys, words):
+    with pytest.raises(SystemExit) as stopped:
+        run_main("--scenario", "drive_900", *words)
+    assert stopped.value.code == 2 and f"cannot be used with {words[0]}" in capsys.readouterr().err
+
+
+def test_run_tool_scenario_that_does_not_exist_is_incomplete(run_main, capsys):
+    assert run_main("--scenario", "drive") == 2
+    assert "scenario_wanted=drive reason=no_such_scenario" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("pack", [(), ("--pack", "extreme")])
+def test_run_tool_scenario_hands_its_own_script_ticks_and_start_to_the_app(run_main, tmp_path, pack):
+    # 台本は、道具が、置き場を作り直した後に書く。前の回の物は、残らない。
+    (tmp_path / "run").mkdir()
+    (tmp_path / "run" / "old.json").write_text("{}", encoding="utf-8")
+    scenario = fingerprint.scenario_named("akane_2400")
+    with pytest.raises(AppStarted) as started:
+        run_main("--scenario", scenario.name, *pack)
+    env = started.value.args[0]
+    written = tmp_path / "run" / run_tool.SCRIPT_FILE
+    assert [path.name for path in (tmp_path / "run").iterdir()] == [written.name]
+    assert env["CP_SMOKE_SCRIPT"] == str(written) and env["CP_SMOKE_TICKS"] == str(scenario.ticks)
+    assert json.loads(written.read_text(encoding="utf-8")) == fingerprint.script_of(scenario)[0]
+    assert json.loads(env["CP_SMOKE_START"]) == scenario.start.as_value()
 
 
 def test_run_tool_main_namespace_files_of_a_missing_or_empty_directory_are_none(tmp_path):

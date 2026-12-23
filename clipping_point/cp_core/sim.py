@@ -46,6 +46,7 @@ COMPARE_NEAR = "near"  # 許容差つき（量子化の刻みで数えた差が�
 COMPARE_WRAP = "wrap"  # 1周で折り返した差が、許容差の内（向きと、コースに沿った距離。1周の長さは Sim.summary_periods()）
 MM = 1000  # 長さ（m）と速度（m/s）の倍率。mm と mm/s の整数にする
 E5 = 100000  # 角度（rad）と角速度（rad/s）の倍率
+E3 = 1000  # 0〜1の量の倍率。千分率の整数にする
 # 要約の項目（乱数の流れの状態を除く）。(名, 倍率, 比べ方)。倍率が0の項目は、量子化しない（元から、整数か文字列）。
 # 足すときは、末尾に足し、summary() の値の表と、tests/test_sim.py に足して、指紋の写しを取り直す。
 SUMMARY_FIELDS = (
@@ -77,6 +78,7 @@ SUMMARY_FIELDS = (
     ("progress_mm", MM, COMPARE_NEAR),  # 進行距離（後退すると減る。ラインの手前から始まると、負から）
     ("last_lap_ms", 0, COMPARE_NEAR),  # 直近の、有効なラップ（ミリ秒の整数。無ければ0）
     ("best_lap_ms", 0, COMPARE_NEAR),  # 有効なラップの、いちばん速い値（同じ）
+    ("boost_e3", E3, COMPARE_NEAR),  # 過給（0〜1）。ターボの無い車でも、アクセルと回転数で動く（トルクには効かない）
 )
 HEADING_TURN_E5 = round(2.0 * pi * E5)  # 要約の向き（heading_e5）の、1周の長さ
 # 走った距離に足す、1 tickの変化の上限（m）。これを超える変化は、走った分ではない（置き直しや、照会が別の道へ飛んだ分を、走った距離に
@@ -302,6 +304,7 @@ class Sim:
             "odometer_mm": self.odometer, "top_speed_mm_s": self.top_speed,
             "shifts": self.shifts, "wall_hits": self.wall_hits, "reverse_count": self.reverse_count, "requery_count": self.requery_count,
             "laps": laps.laps, "gate": laps.gate, "progress_mm": laps.progress, "last_lap_ms": laps.last_ms or 0, "best_lap_ms": laps.best_ms or 0,
+            "boost_e3": car.boost,
         }
         summary = {}
         for name, scale, _ in SUMMARY_FIELDS:

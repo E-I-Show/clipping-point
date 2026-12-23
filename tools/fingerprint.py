@@ -7,17 +7,22 @@
 取り直しは、単独のコミットで、理由を添える（cp_core や cp_ui の変更と、同じコミットにしない）。
   tests/snapshots/fingerprint.json     指紋の写し。筋書きごとの世界の要約と、環境の値（Pythonの版、数学関数の試し値）
   tests/snapshots/profile_schema.json  保存する項目の一覧の写し（cp_core/profile.py の schema()）
-筋書きは、名、台本、回すtick数、種、車の id、コースの id、走らせ方、走行の下限の組（SCENARIOS）。いまは4本で、どれも、全体の検証の run が回す形と同じ
-（run、run --realtime、走る台本の回 run-drive、壁の台本の回 run-wall。tools/run.py が、アプリの世界の要約を、指紋の写しと照らす）。
+筋書き（SCENARIOS）は、名と、台本を作る組（tools/scripted.py）と、走行の下限。台本、回すtick数、車、コース、走らせ方は、組から引く。いまは6本：
   script_120、no_script_120   車は、スタート位置から、ほとんど動かない（入力の跡の確かめ用の台本と、何も押していない入力）
-  drive_900                   走る台本。発進、加速、変速、コーナー
-  wall_780                    壁の台本。壁に当たって、止まり、後退して、向きを変えて、前進へ戻る
-走行の下限（Scenario.floors）は、走行が成り立っていることの確かめ。止まったままの台本では、何を変えても指紋が動かない。
+  drive_900                   運転役（デジタル操作）が、仮の周回路を走る。発進、加速、変速、最初のコーナー
+  lap_2700                    同じ運転役が、1周を数え終わるまで
+  akane_2400                  運転役が、シロガネ（ターボ）で、アカネ・ショートの、T4を抜けるまで
+  wall_780                    壁の手順。壁に当たって、止まり、後退して、前進へ戻る
+名の数字は、設計で決めた名の一部で、回すtick数とは限らない（tick数は、組が持つ）。
+lap_2700 のほかは、全体の検証の run が回す形と同じ（run、run --realtime、run-drive、run-akane、run-wall。tools/run.py が、アプリの世界の要約を、
+指紋の写しと照らす）。
+走行の下限（Scenario.floors）は、走行が成り立っていることの確かめ。止まったままの車では、何を変えても指紋が動かない。
 要約の値だけで判定する（floor_problems。道具 run とテストも、同じ関数で見る）。下限を満たさなければ、写しと同じでも1。
+運転役の台本は、世界を走らせて作るので、世界の式や値を変えると、台本も変わる（要約の input_digest も動く）。
 --update は、下限を満たさない筋書きが1本でもあれば、何も書かずに1（最後の1行に reason=floor_not_met）。
 世界は、純Pythonで回す（tools/input_reference.py。定義データは、アプリと同じ読み方で読む。pyxel は読み込まない）。
 終了コード：0＝ふるまいの写しと同じ、1＝違う（どの筋書きの、どの項目が、何から何へ変わったか。保存する項目の一覧なら、どの項目が変わったか）・
-走行の下限を満たさない、2＝ふるまいの写しが無い・読めない、筋書きが0本、台本か定義データが読めない。無いときに、黙って作らない。
+走行の下限を満たさない、2＝ふるまいの写しが無い・読めない、筋書きが0本、台本が作れない・読めない、定義データが読めない。無いときに、黙って作らない。
 合否は、世界の要約と、保存する項目の一覧だけで決める。環境の値は、合否を変えず、最後の1行に env=same か env=changed で出す。
 要約が違い、環境の値も違えば、「環境が変わった」と先に出す（退行ではなく、Pythonか数学関数が変わったのかもしれない）。
 数学関数の試し値は、sin、cos、tan、atan2、exp、sqrt、hypot を、決まった入力の列で回した結果の要約値（関数ごと）。
@@ -34,10 +39,11 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import input_reference
+import scripted
 from _common import FAIL, INCOMPLETE, OK, ROOT, finish
 
 from cp_core import profile  # noqa: E402 - cp_core への道は、input_reference が足す
-from cp_core.options import RunOptions, StartSpec  # noqa: E402
+from cp_core.options import StartSpec  # noqa: E402
 
 FINGERPRINT_SNAPSHOT = "tests/snapshots/fingerprint.json"
 SCHEMA_SNAPSHOT = "tests/snapshots/profile_schema.json"
@@ -60,19 +66,20 @@ class Scenario:
     """筋書き。"""
 
     name: str
-    script: Path | None  # 台本のファイル。None なら、台本なし（何も押していない入力）
-    ticks: int  # 回すtick数
-    seed: int  # 世界の種
-    car: str = input_reference.CAR_ID  # 車の id。道具の既定（tools/input_reference.py の1か所）
-    track: str = input_reference.TRACK_ID  # コースの id
-    options: RunOptions = input_reference.tool_options()  # 走らせ方。道具の走らせ方（同じ1か所）
+    recipe: object  # 台本を作る組（tools/scripted.py の FileRecipe、DriveRecipe、WallRecipe）。下の3つは、ここから引く
     # 走行の下限。(要約の項目の名, 比べ方（FLOOR_OPS の名）, 値) の並び。要約の値だけで判定する。無ければ、空
     floors: tuple = ()
+    seed: int = scripted.WORLD_SEED  # 世界の種
+
+    @property
+    def ticks(self) -> int:
+        """回すtick数。壁の手順の組は、台本を作って測る（作れなければ ValueError）。"""
+        return self.recipe.ticks
 
     @property
     def start(self) -> StartSpec:
         """この筋書きの、開始の指定（車、コース、走らせ方）。"""
-        return StartSpec(self.car, self.track, self.options)
+        return self.recipe.start
 
 
 # 走行の下限の比べ方。値が整数の比べ方（>=、<=）は、要約の値が整数でなければ、満たさない。
@@ -81,50 +88,64 @@ FLOOR_OPS = {
     "<=": lambda value, bound: type(value) is int and value <= bound,
     "==": lambda value, bound: type(value) is type(bound) and value == bound,
 }
-# 走る台本の下限。仮の値：台本を作ったときの値（走った距離262.4 m、最高速 毎秒27.5 m、変速3回）の、およそ9割（変速は、上げが2回）。
-# 台本か、車とコースの値を作り直した時（段1の「運転役と drive」の区切りで、運転役の周回に置き換える時を含む）に合わせる。
-DRIVE_FLOORS = (
-    ("odometer_mm", ">=", 235_000),  # 走った距離（最初のコーナーの中まで、進んでいる。コーナーの入口は、スタートから140 m）
-    ("top_speed_mm_s", ">=", 24_500),  # 最高速（時速88 km以上）
-    ("shifts", ">=", 2),  # 変速の回数（ATが、2回は変速している）
-    ("surface", "==", "asphalt"),  # 最後に、舗装の上にいる
+# 走行の下限。仮の値：いまの値（運転役の台本で回した、世界の要約）の、およそ9割。車か、操作補正か、運転役の値を合わせて、満たさなくなった時に、
+# 走りを見てから、置き直す。== の行と、1回以上の行と、進行距離の行は、値の割合ではなく、筋書きの役目そのもの（値を合わせても、残す）。
+NO_ACCIDENT = (
     ("wall_hits", "==", 0),  # 壁に当たっていない
     ("requery_count", "==", 0),  # 照会を、1度も取り直していない（毎tick全部を探す退行を、ここで拾う）
 )
-# 壁の台本の下限。仮の値：台本を作ったときの値（壁に当たった回数1、後退に入った回数1、最後の走った距離37.9 m。前進へ戻った時は6.8 m）
-# から置いた。合わせる時は、上と同じ。
-WALL_FLOORS = (
+DRIVE_FLOORS = (  # いまの値：246.8 m、毎秒25.4 m、変速1回
+    ("odometer_mm", ">=", 222_000),  # 走った距離（最初のコーナーの中まで、進んでいる。コーナーの入口は、スタートから140 m）
+    ("top_speed_mm_s", ">=", 22_900),  # 最高速（時速82 km以上）
+    ("shifts", ">=", 1),  # 変速の回数（ATが、2速へ上げている）
+    ("surface", "==", "asphalt"),  # 最後に、舗装の上にいる
+    *NO_ACCIDENT,
+)
+LAP_FLOORS = (  # いまの値：751.1 m、毎秒32.4 m、変速4回
+    ("laps", ">=", 1),  # 1周を、数え終わっている
+    ("odometer_mm", ">=", 676_000),
+    ("top_speed_mm_s", ">=", 29_100),
+    ("shifts", ">=", 3),
+    *NO_ACCIDENT,
+)
+AKANE_FLOORS = (  # いまの値：664.0 m、毎秒29.9 m、変速4回。進行距離は658.0 m
+    # 進行距離が、T4の終わり（コースの項目の corners の 650.7 m）より先。s_mm では見ない（スタート位置が s = 1,794 m なので、動かない車でも満たす）。
+    ("progress_mm", ">=", 650_700),
+    ("odometer_mm", ">=", 597_000),
+    ("top_speed_mm_s", ">=", 26_900),
+    ("shifts", ">=", 3),
+    *NO_ACCIDENT,
+)
+WALL_FLOORS = (  # いまの値：壁1回、後退1回、3.8 m（壁へ向いたまま終わるので、コースに沿っては、ほとんど進まない）
     ("wall_hits", ">=", 1),  # 壁に当たった
     ("reverse_count", ">=", 1),  # 後退に入った
     ("gear", ">=", 1),  # 最後に、前進へ戻っている
-    ("odometer_mm", ">=", 25_000),  # 最後の走った距離（壁を離れて、前進へ戻った後に、コースを前へ進んでいる）
+    ("odometer_mm", ">=", 3_400),  # 走った距離（スタートから、左へ曲がりながら進んだ分）
 )
 # 筋書きの一覧。足すときは、末尾に足して、指紋の写しを取り直す。
 SCENARIOS = (
-    Scenario("script_120", input_reference.SMOKE_SCRIPT, 120, 0),  # run の既定（道具の台本を渡す）と同じ
-    Scenario("no_script_120", None, 120, 0),  # run --realtime の既定（台本を渡さない）と同じ
-    Scenario("drive_900", input_reference.DRIVE_SCRIPT, 900, 0, floors=DRIVE_FLOORS),  # 走る台本の回（run-drive）と同じ
-    Scenario("wall_780", input_reference.WALL_SCRIPT, 780, 0, floors=WALL_FLOORS),  # 壁の台本の回（run-wall）と同じ
+    Scenario("script_120", scripted.SMOKE),  # run の既定（道具の台本を渡す）と同じ
+    Scenario("no_script_120", scripted.NO_SCRIPT),  # run --realtime の既定（台本を渡さない）と同じ
+    Scenario("drive_900", scripted.DRIVE, DRIVE_FLOORS),  # 全体の検証の run-drive と同じ
+    Scenario("wall_780", scripted.WALL, WALL_FLOORS),  # 全体の検証の run-wall と同じ
+    Scenario("lap_2700", scripted.LAP, LAP_FLOORS),  # ここだけで回す
+    Scenario("akane_2400", scripted.AKANE, AKANE_FLOORS),  # 全体の検証の run-akane と同じ
 )
 
 
-def script_name(scenario: Scenario):
-    """指紋の写しに書く、台本の名。根からの相対パス（/ 区切り）。台本なしなら None。"""
-    if scenario.script is None:
-        return None
-    path = Path(scenario.script).resolve()
-    return path.relative_to(ROOT).as_posix() if path.is_relative_to(ROOT) else path.as_posix()
+def scenario_named(name: str):
+    """名の筋書き。無ければ None。"""
+    return next((scenario for scenario in SCENARIOS if scenario.name == name), None)
 
 
-def load_scenario_script(scenario: Scenario) -> tuple:
-    """筋書きの台本を読む。返すのは (台本の辞書, 検査済みの台本)。台本なしなら (None, None)。読めなければ ValueError。"""
-    return (None, None) if scenario.script is None else input_reference.load_script(scenario.script)
+def script_of(scenario: Scenario) -> tuple:
+    """筋書きの台本。返すのは (台本の辞書, 検査済みの台本)。台本なしなら (None, None)。作れないか、読めなければ ValueError。"""
+    return scripted.script_of(scenario.recipe)
 
 
 def summary_of(scenario: Scenario) -> dict:
-    """筋書きを回した、世界の要約（指紋）。台本か、定義データが読めなければ ValueError。"""
-    _, script = load_scenario_script(scenario)
-    return input_reference.sim_summary(script, scenario.ticks, scenario.seed, None, scenario.start)
+    """筋書きを回した、世界の要約（指紋）。台本が作れないか、定義データが読めなければ ValueError。"""
+    return input_reference.sim_summary(script_of(scenario)[1], scenario.ticks, scenario.seed, None, scenario.start)
 
 
 def floor_problems(scenario: Scenario, summary) -> list:
@@ -149,7 +170,7 @@ def floor_lines(current: dict, scenarios=SCENARIOS) -> list:
 def scenario_for(script_value, ticks: int, start: StartSpec, scenarios=SCENARIOS):
     """台本（辞書。台本なしなら None）と、回すtick数と、開始の指定（車、コース、走らせ方）が同じ筋書き。無ければ None。台本は、中身で比べる。"""
     for scenario in scenarios:
-        if scenario.ticks == ticks and scenario.start == start and load_scenario_script(scenario)[0] == script_value:
+        if scenario.start == start and scenario.ticks == ticks and script_of(scenario)[0] == script_value:
             return scenario
     return None
 
@@ -181,9 +202,9 @@ def environment() -> dict:
 
 # --- いまの値 ---
 def current_scenarios(scenarios=SCENARIOS) -> dict:
-    """いまのコードで回した、筋書きごとの値。{名: {script, ticks, seed, summary}}。台本が読めなければ ValueError。"""
+    """いまのコードで回した、筋書きごとの値。{名: {script（組の名）, ticks, seed, summary}}。台本が作れなければ ValueError。"""
     return {
-        scenario.name: {"script": script_name(scenario), "ticks": scenario.ticks, "seed": scenario.seed, "summary": summary_of(scenario)}
+        scenario.name: {"script": scenario.recipe.name, "ticks": scenario.ticks, "seed": scenario.seed, "summary": summary_of(scenario)}
         for scenario in scenarios
     }
 
@@ -279,13 +300,13 @@ def update(root: Path = ROOT, scenario_list=SCENARIOS) -> int:
     try:
         scenarios = current_scenarios(scenario_list)
     except ValueError as exc:
-        print(f"  fingerprint: 台本か、定義データが読めない：{exc}")
+        print(f"  fingerprint: 台本が作れないか、定義データが読めない：{exc}")
         return finish("fingerprint", INCOMPLETE, "updated=0 reason=script_unreadable")
     if not scenarios:
         return finish("fingerprint", INCOMPLETE, "updated=0 reason=no_scenarios")
     below = floor_lines(scenarios, scenario_list)
     if below:
-        # 走行が成り立っていない筋書きの要約を、写しにしない（止まったままの台本の指紋は、何を変えても動かない）。
+        # 走行が成り立っていない筋書きの要約を、写しにしない（止まったままの車の指紋は、何を変えても動かない）。
         for line in below:
             print(f"  fingerprint: {line}")
         return finish("fingerprint", FAIL, f"updated=0 reason=floor_not_met floors={len(below)}")
@@ -321,7 +342,7 @@ def check(root: Path = ROOT, scenario_list=SCENARIOS) -> int:
     try:
         scenarios = current_scenarios(scenario_list)
     except ValueError as exc:
-        print(f"  fingerprint: 台本か、定義データが読めない：{exc}")
+        print(f"  fingerprint: 台本が作れないか、定義データが読めない：{exc}")
         return finish("fingerprint", INCOMPLETE, "scenarios=0 fields=0 reason=script_unreadable")
     if not scenarios:
         return finish("fingerprint", INCOMPLETE, "scenarios=0 fields=0 reason=no_scenarios")
