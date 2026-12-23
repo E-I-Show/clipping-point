@@ -28,13 +28,14 @@ paths:
 - 画面に出す文字は、印字できるASCII（文字の番号が32〜126）と改行だけ。
 - メニューの画面（`title`、`select`、`result`）は、黒の上に、上の題の帯、縦に並ぶ項目、下の案内の帯。`pause` は、走行の絵の中央に重ねる暗い囲み。選んでいる行は、背景の帯と `>` の印の両方で示す（色だけに頼らない）。
 - 知らせの1行は、メニューの3つの画面の表示用の値の `notice`（無ければ空の文字列）。空でないときだけ、囲み `notice` を、案内の帯の上に作る（収まるのは78字まで）。文は `cp_core/storage.py` の `NOTICES`（`save.md`）。
-- `race` は、周、タイム、ベストの1行だけ（HUDは、段1の「HUD」の区切りで作る）。無効の周は、タイムの色だけを変える。時刻の字を作るのは `time_text()` の1つ。
-- `debug` は、開発用の重ねる表示。世界があるときだけ、いちばん上に重ねる。切り替えは F2 キー（`input.md`）。
+- `race` はHUD。四隅の囲み `lap`、`times`、`map`、`speed` と、逆向きの間だけの `wrong_way`（値は `flow.md`）。囲みどうし、大きい字と小さい字、HUDとポーズは、1画素も重ねない（はみ出しの検査は、文字どうししか見ない）。道路の真ん中（x が80〜232）を隠さない。無効の周と、終えた周は、タイムの色だけを変える。時刻の字を作るのは `time_text()` の1つ。
+- `debug` は、開発用の表示。走行の画面に出すのは、HUDか `debug` の、どちらか1つ（既定はHUD。検証の口でも）。切り替えは F2 キー（`input.md`）。
   - 車の値の2行（`CarView`）：整数、文字列、真偽だけ（速度は km/h、位置は 0.1 m 刻み、後退のギアは −1）。世界から作るのは `views.car_view()`。描く側で、小数を丸めない。
   - 処理時間の2行（`PerfView`）：0.1 刻みの整数か None（「-」と出す）。作るのは `cp_app/perf.py` の `view_of()`（桁いっぱいで頭打ち。桁は `MS_DIGITS` など）。
-- 3Dの絵に重ねる `race` と `debug` は、画面の中ほどを隠さない。空けておくのは、y が44〜170の全幅と、170〜190の真ん中（x が68〜252）。下の帯の両肩だけが、170まで上がってよい（右の `speed` と、左の `marks`。`tests/test_screens.py` の `SHOULDERS`）。文字の後ろに、囲みごとに、暗い矩形を敷く。色の番号は、役割の名（`cp_core/palette.py`）で引く。
-- 大きい数字（速度とギア。囲み `speed`）は、`cp_ui/digits.py` の `big_text()` で、矩形として描く。字は0〜9、R、N、-（無い字は `ValueError`）。右にそろえるときは `big_text_width()`。値は、車の値の1行目と同じ。
-- 作動の印（ABS、TCS、CNTR。囲み `marks`）は、直近の指令（`Sim.command`）から。1つも無ければ、囲みも作らない。
+- 3Dの絵に重ねる文字の後ろに、囲みごとに、暗い矩形を敷く。色の番号は、役割の名（`cp_core/palette.py`）で引く。
+- 大きい字は、`cp_ui/digits.py` の `big_text()` で、矩形として描く。字は `GLYPHS`（無い字は `ValueError`）。幅は、字ごとに点の表から引く。右にそろえるときは `big_text_width()`。
+- 作動の印（ABS、TCS、CNTR）は、直近の指令（`Sim.command`）から。HUDでは、消えていても暗い字で出す。
+- HUDの描画命令は、約135まで（ふつうの値）。増やすと、ブラウザ版の実描画が重くなる。
 - `cp_app/canvas_pyxel.py` と `cp_app/tour.py` は pyxel をimportしない。描く先とPyxelは引数で受ける。
 
 ## 値を読む口
@@ -42,8 +43,8 @@ paths:
 - 画面と文字の大きさ：`cp_ui/canvas.py` の `SCREEN_W`、`SCREEN_H`、`FONT_W`、`FONT_H`、`text_size()`（インクの箱）
 - 描画命令（`text`、`rect`、`rectb`、`line`）：`Canvas.commands`。種類は `kind`、矩形は `bounds`、囲みの番号は `box`（−1 は画面）。囲みは `Canvas.boxes`
 - はみ出しの種類：`cp_ui/check.py` の `KINDS`。数えるのは `find_violations()`
-- 見本データ：`cp_ui/fixtures.py` の `VARIANTS`、`build()`
-- 文字と色：`cp_ui/screens.py` の `TITLE` と `COL_` で始まる定数。字は `time_text()`、`car_lines()`、`perf_lines()`。置き場は `RACE_BOX`、`PAUSE_BOX`、`SPEED_BOX`
+- 見本データ：`cp_ui/fixtures.py` の `VARIANTS`、`build()`。重ねた組（`OVERLAYS`。走行＋ポーズの `race_pause`）と、道具が回す名の全部（`canvas_names()`）、1枚に組み立てる口（`compose()`）
+- 文字と色：`cp_ui/screens.py` の `TITLE` と `COL_` で始まる定数。字は `time_text()`、`diff_text()`、`car_lines()`、`perf_lines()`。置き場は、HUDの節の定数と `PAUSE_BOX`
 
 ## Xを足したらYも
 
@@ -53,13 +54,13 @@ paths:
 
 ## テストと道具
 
-- テスト：`test_canvas.py`（命令、囲み、文字の大きさ、ずらし）、`test_digits.py`（点の表、幅、無い字）、`test_ui_check.py`（6種類、端に接する矩形、入れ子）、`test_screens.py` と `test_fixtures.py`（全画面×全変種が、はみ出し無し。突き合わせ）。
+- テスト：`test_canvas.py`（命令、囲み、文字の大きさ）、`test_digits.py`（点の表、幅、無い字）、`test_ui_check.py`、`test_screens.py`、`test_fixtures.py`（重ねた組、突き合わせ）。
 - 突き合わせ：ロジックの画面の名、`SCREENS` の鍵、見本データのある画面が、同じ集まり。
-- 守りのテスト（`tests/test_screens.py` の `test_screens_app_…`。`app.py` のソースを読む。道具からは見えない配線）：`view()` の並びの全部を、下から順に描き、`debug` は、世界があるときだけ、その上。`debug` へ渡るのが、画面の状態へ渡したのと同じ入力フレーム（離すまで0を掛ける前のもの）、`flow.session` の車の値、処理時間の輪の値であること。結果の知らせは、表示用の値から取ること。
-- 車が走る筋書きと壁の筋書きの全tickで、`race` と `debug` を組み立てられること（後退、芝、壁）は、`tests/test_screens.py` と `tests/test_flow.py`、手順 `run-drive`、`run-akane`、`run-wall`（`debug` は、既定で出る）。
-- 道具 `python3 tools/screen_check.py [--only 名]`：全画面×全変種を、Pyxelなしで組み立て、はみ出しを数える。
+- 守りのテスト（`tests/test_screens.py` の `test_screens_app_…`。`app.py` のソースを読む。道具からは見えない配線）：`view()` の並びを、下から順に描き、`debug` は、`race` と同じ所で差し替える。`debug` へ渡るのが、画面の状態へ渡したのと同じ入力フレーム、`flow.session` の車の値、処理時間の輪の値であること。結果の知らせは、表示用の値から取ること。
+- 筋書きの全tickで組み立てられること（後退、芝、壁）は、HUDが、手順 `run-drive`、`run-akane`、`run-wall`、`debug` が、テスト。アプリが `debug` を作る道を実物で通すのは、web-smoke の `play`（F2）だけ。
+- 道具 `python3 tools/screen_check.py [--only 名]`：全画面と重ねた組×全変種を、Pyxelなしで組み立て、はみ出しを数える。
 - 道具 `python3 tools/run.py`：アプリが描く道（`app.py` の `render()`）の、2Dの描画命令の矩形の内の画素を見る（確かめ `back_ink`）。
-- 道具 `python3 tools/test.py`：`cp_app` の2つのモジュールが pyxel を読み込むと、`reason=pyxel_loaded` で落ちる。
+- 道具 test：`cp_app` の2つのモジュールが pyxel を読み込むと、`reason=pyxel_loaded` で落ちる。
 
 ## 落とし穴
 
@@ -67,5 +68,4 @@ paths:
 - screen-check は、文字の大きさの計算を間違えても通る。実物の画素と照らすのは tour。
 - 極端な値でだけ起きるはみ出しがある。両方の変種で回す。
 - `with` を付けずに `canvas.box()` を呼ぶと、囲みは開かれない。はみ出しの検査が `box_not_entered` で数える。
-- 画像（`blt`）、文字数の上限は、まだ無い。
-- 上の帯の2つの囲みは、横に並ぶ。文字を長くすると、隣の文字と重なる（`selftest_break.py` の、文字を長くする件は、この幅に頼る）。
+- `debug` の上の帯の2つの囲みは、横に並ぶ。文字を長くすると、隣の文字と重なる（壊す件の、文字を長くする件が、この幅に頼る）。

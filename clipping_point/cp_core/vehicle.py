@@ -111,6 +111,7 @@ class CarSpec:
     shift_down_rpm: float  # ATが下げる線。1つ下のギアでの回転数が、これ未満なら下げる
     shift_down_first_rpm: float  # 2速から1速へ下げる線（低い。1速に入りたがると、全開でスピンする。試作の実測）
     shift_ticks: int  # 変速にかかる長さ（tick）。この間は、駆動力が0
+    shift_cue_rpm: float  # HUDが、上げ時の合図を出す回転数。表示用（cp_core/views.py）。車の動きの式には、使わない
     torque_table: tuple  # トルクの表（N·m）。torque_step ごと。過給がいっぱい（1）のときの値
     torque_step: float  # トルクの表の刻み（rpm）
     boost_base: float  # 過給が0のときに出る、トルクの割合（0.1〜1）。1なら、ターボの無い車
@@ -284,6 +285,7 @@ def spec_from_entry(entry: dict) -> CarSpec:
         shift_down_rpm=drivetrain["shift_up_rpm"] * drivetrain["shift_down_k"],
         shift_down_first_rpm=drivetrain["shift_up_rpm"] * drivetrain["shift_down_first_k"],
         shift_ticks=drivetrain["shift_ticks"],
+        shift_cue_rpm=drivetrain["shift_up_rpm"] * drivetrain["shift_cue_k"],
         torque_table=torque_table,
         torque_step=step,
         boost_base=turbo["base"],

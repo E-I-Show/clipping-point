@@ -8,7 +8,7 @@
   全部をためる測り方（PerfMeter）  検証の口があるときだけ使う。煙テストの線の判定（95%点、毎秒の回数）に使う。要約には、平均と最大も出す。
                             draw() の呼び出しごとの記し（on_cycle()。要約の cycles）も残す。毎秒の回数が、アプリのせいで落ちたのか、
                             環境のせいで落ちたのかを、道具（tools/frame_rate.py）が見分けるため
-処理時間の輪の値を、開発用の重ねる表示 debug の、処理時間の値（cp_core.views の PerfView）にするのは view_of()。表示の桁（cp_ui.screens の
+処理時間の輪の値を、開発用の表示 debug の、処理時間の値（cp_core.views の PerfView）にするのは view_of()。表示の桁（cp_ui.screens の
 MS_DIGITS、RATE_DIGITS、SECONDS_DIGITS）を超えた値は、桁いっぱいに頭打ちにして渡す（例外にしない）。
 """
 from cp_core.fixed_loop import TICK_HZ

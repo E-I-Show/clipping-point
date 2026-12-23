@@ -23,22 +23,22 @@ VARIANTS = ("typical", "extreme")
 
 # --- screen-check：予定 ---
 def test_screen_check_plan_is_every_screen_in_every_variant():
-    assert screen_check.plan({"a": None, "b": None}, VARIANTS) == [("a", "typical"), ("a", "extreme"), ("b", "typical"), ("b", "extreme")]
+    assert screen_check.plan(("a", "b"), VARIANTS) == [("a", "typical"), ("a", "extreme"), ("b", "typical"), ("b", "extreme")]
 
 
 def test_screen_check_plan_can_be_limited_to_one_screen():
-    assert screen_check.plan({"a": None, "b": None}, VARIANTS, "b") == [("b", "typical"), ("b", "extreme")]
+    assert screen_check.plan(("a", "b"), VARIANTS, "b") == [("b", "typical"), ("b", "extreme")]
 
 
 def test_screen_check_plan_is_empty_without_variants_or_screens():
-    assert screen_check.plan({"a": None}, ()) == []
-    assert screen_check.plan({}, VARIANTS) == []
+    assert screen_check.plan(("a",), ()) == []
+    assert screen_check.plan((), VARIANTS) == []
 
 
 def test_screen_check_loads_the_shipped_registry_and_fixtures():
-    screens, variants, build, canvas_type, check = screen_check.load_ui()
-    assert screens is SCREENS and variants == fixtures.VARIANTS
-    assert build is fixtures.build and canvas_type is Canvas and check is find_violations
+    names, variants, compose, check = screen_check.load_ui()
+    assert names == (*SCREENS, *fixtures.OVERLAYS) and variants == fixtures.VARIANTS  # 登録した画面の全部と、重ねた組
+    assert compose is fixtures.compose and check is find_violations
 
 
 def test_screen_check_does_not_write_bytecode_into_the_shipped_tree(monkeypatch):
@@ -74,8 +74,13 @@ def number(screen, variant):
 
 
 def check(screens, variants=VARIANTS, build=number, only=""):
+    def compose(screen, variant) -> Canvas:
+        canvas = Canvas()
+        screens[screen](canvas, build(screen, variant))
+        return canvas
+
     planned = screen_check.plan(screens, variants, only)
-    rows, not_checked = screen_check.check_screens(planned, screens, build, Canvas, find_violations)
+    rows, not_checked = screen_check.check_screens(planned, compose, find_violations)
     return planned, rows, not_checked
 
 
@@ -147,12 +152,12 @@ def test_screen_check_violations_do_not_hide_a_screen_that_was_not_checked():
 
 
 def test_screen_check_the_shipped_screens_pass():
-    screens, variants, build, canvas_type, check_canvas = screen_check.load_ui()
-    planned = screen_check.plan(screens, variants)
-    rows, not_checked = screen_check.check_screens(planned, screens, build, canvas_type, check_canvas)
+    names, variants, compose, check_canvas = screen_check.load_ui()
+    planned = screen_check.plan(names, variants)
+    rows, not_checked = screen_check.check_screens(planned, compose, check_canvas)
     code, summary = screen_check.summarize(planned, rows, not_checked)
     assert code == OK, summary
-    assert len(rows) == len(planned) == len(SCREENS) * len(fixtures.VARIANTS)
+    assert len(rows) == len(planned) == (len(SCREENS) + 1) * len(fixtures.VARIANTS)
 
 
 # --- tour：画像の大きさ ---

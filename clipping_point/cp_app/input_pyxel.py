@@ -13,7 +13,7 @@
   trigger   両トリガー（ブラウザ版の読み方は、read() の注）
   button    軸を読まない。アナログ値は0
   r_stick   右スティックの上がアクセル、下がブレーキ
-入力フレームに入らないキーは、1つだけ：開発用の重ねる表示 debug の、出すか隠すかの切り替え（DEBUG_KEY。debug_pressed()）。世界の入力の要約値と、
+入力フレームに入らないキーは、1つだけ：走行の画面に、HUDか、開発用の表示 debug の、どちらを出すかの切り替え（DEBUG_KEY。debug_pressed()）。世界の入力の要約値と、
 台本に混ざらない。コントローラーには割り当てない。
 """
 from cp_core.input_frame import InputFrame

@@ -50,7 +50,8 @@
         "shift_up_rpm": 7000.0,
         "shift_down_k": 0.75,
         "shift_down_first_k": 0.55,
-        "shift_ticks": 13
+        "shift_ticks": 13,
+        "shift_cue_k": 0.93
       },
       "lsd": {
         "lock": 0.4,
@@ -170,7 +171,8 @@
         "shift_up_rpm": 7000.0,
         "shift_down_k": 0.75,
         "shift_down_first_k": 0.55,
-        "shift_ticks": 13
+        "shift_ticks": 13,
+        "shift_cue_k": 0.93
       },
       "lsd": {
         "lock": 0.4,

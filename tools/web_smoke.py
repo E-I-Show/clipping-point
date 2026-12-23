@@ -58,12 +58,15 @@
            画面の絵は out/web_smoke/drive.png（目で見る）。
   play     何も渡さずに開き、実物のキーで、タイトル → 選択（車を2つ右）→ 走行と進め、アクセルを数秒踏む（手の並びは PLAY_STEPS）。ふつうの起動
            （検証の口が無い）で、キーから走行まで進む、ただ1つの筋書き。見るもの：shipped と同じ、エラーと要求、アプリが始まっていること。
-           途中で撮る6枚（タイトル、選択を開いた直後、右のキーを1度押すたび、踏む前の走行、踏んだ後の走行）が、全部撮れている。右のキーを1度押すたびに、
-           選択の画面の、車の行の字（PLAY_REGIONS の car）が替わっている（確かめの名は picked。1度の取りこぼしも、通さない）。
+           途中で撮る7枚（タイトル、選択を開いた直後、右のキーを1度押すたび、踏む前の走行、踏んだ後の走行、F2 を押した後）が、全部撮れている。右のキーを
+           1度押すたびに、選択の画面の、車の行の字（PLAY_REGIONS の car）が替わっている（確かめの名は picked。1度の取りこぼしも、通さない）。
            踏んだ後の絵の、色の数が下限以上（3Dの絵が載っている）。
            踏む前と後の2枚の、画面の左の帯（PLAY_REGIONS の side。3Dの絵だけが写り、ポーズの囲みが掛からない所）の違う画素が、下限以上
            （車が進んでいる）。空の帯（sky。走っても変わらず、ポーズの囲みが掛かる所）の違う画素が、上限以下（ポーズが、重なったまま終わっていない）。
-           絵は out/web_smoke/play_title.png、play_select_1.png〜play_select_3.png、play_start.png、play_race.png（目で見る）。保存は、見ない。
+           最後に F2 を押して、HUDを、開発用の表示 debug に差し替える。その前と後の2枚の、HUDのタイムの囲みの中（panel）の違う画素が、下限以上
+           （確かめの名は debug。アプリが debug を作って描く道を、実物で通すのは、ここだけ。例外が出れば、エラー表示で落ちる）。
+           絵は out/web_smoke/play_title.png、play_select_1.png〜play_select_3.png、play_start.png、play_race.png、play_debug.png（目で見る）。
+           保存は、見ない。
 script、gamepad、storage_blocked は、処理時間と回数の線を見ない（見るのは probe と drive）。慣らしは0。
 開始の指定（車、コース、走らせ方）：probe、script、gamepad、drive は、window.CP_PROBE の start で渡し、世界が実際に使った値（結果の start）が、
 渡した値と同じことを見る（確かめの名は sim_ids）。storage_blocked は、渡さずに開くので、世界が無く、見ない（アプリの既定を照らすのは、デスクトップ版の
@@ -172,7 +175,7 @@ TITLE_INK_TOLERANCE = 0
 # 筋書き play の、手の並び（形は tools/web/webrun.js の --steps）。at は、開始のクリックからの時間（ms）。shot は、撮る絵の名（下の PLAY_SHOTS の順）。
 # タイトルを待つ3.5秒と、キーを90 ms押して、次の手まで200 ms以上空ける形は、段1 区切り7の実測（配布物を、キーだけで、リザルトまで進めた）で、
 # 取りこぼしが無かった値。撮るのに100〜200 msかかるので、撮った後の手は、200 ms以上空ける。踏む時間は2.5秒（z は、アクセルのキー。決定にも重なるが、
-# 走行では、決定は使わない）。
+# 走行では、決定は使わない）。終わりの F2 は、走行の画面を、HUDから debug に差し替えるキー。
 PLAY_STEPS = (
     {"at": 3500, "shot": "play_title"},
     {"at": 3750, "key": "Enter", "hold": 90},  # 選択へ
@@ -185,13 +188,19 @@ PLAY_STEPS = (
     {"at": 6400, "shot": "play_start"},
     {"at": 6650, "key": "z", "hold": 2500},
     {"at": 9200, "shot": "play_race"},
+    {"at": 9450, "key": "F2", "hold": 90},  # HUDの代わりに、debug を出す
+    {"at": 9800, "shot": "play_debug"},
 )
 PLAY_SHOTS = tuple(step["shot"] for step in PLAY_STEPS if "shot" in step)
 PLAY_PICKED = ("play_select_2", "play_select_3")  # 右のキーを1度押すたびの絵。どちらも、1つ前の絵と、車の行が違うはず
+PLAY_RACE, PLAY_DEBUG = "play_race", "play_debug"  # アクセルを踏んだ後の絵と、F2 を押した後の絵
 # play の、1つ前の絵と比べる範囲。[x, y, 幅, 高さ]（画面の画素。ブラウザの実行役へは、拡大の分を掛けて渡す）。
 # car は、選択の画面の、車の行の、車名（14字まで）と、何台目かの字（「2/4」など）が入る所。左の印（2台目から出る）と、ほかの行は、入らない。
-# side と sky は、踏む前と後の絵で見る。どちらも、debug の数字と、走行の1行が無い所（y が44〜170）。ポーズの囲みは x が96〜224、y が52〜156。
-PLAY_REGIONS = {"car": (124, 82, 88, 11), "side": (0, 44, 96, 126), "sky": (100, 53, 120, 19)}
+# side と sky は、踏む前と後の絵で見る。どちらも、HUDの4つの囲みが無い所。ポーズの囲みは x が96〜224、y が52〜156。逆向きの知らせ（WRONG WAY）は、
+# sky に掛かる（前へ走る筋書きなので、出ないはず。出れば、違う画素が上限を超えて落ちる）。
+# panel は、F2 の前と後の絵で見る。HUDのタイムの囲みの中（黒地に、時刻の大きい字）で、debug では、題の帯の中（紺の1色）。3Dの絵は、F2 が効かなくても
+# 動く（車は、アクセルを離しても進み続ける）ので、暗い矩形を敷く所で見る。
+PLAY_REGIONS = {"car": (124, 82, 88, 11), "side": (0, 44, 96, 126), "sky": (100, 53, 120, 19), "panel": (240, 2, 78, 10)}
 LOAD_TICKS = 10  # 読み込みの時間だけを測り足すページで、回すtick数（読み込みは、起動のときに済んでいる）
 MIN_MEASURED_TICKS = 60  # 慣らしの後に測るtick数の下限。これより短いと、毎秒の回数が1回の揺れで線を外れる
 PAD_PLAN_NAME = "CP_FAKE_PAD_PLAN"  # 偽のコントローラーの予定を置く、window の値の名前（fake_gamepad.js と同じ）
@@ -307,22 +316,23 @@ def changed_px(shot: dict, region: str):
 
 
 def play_shots(page: dict) -> tuple:
-    """筋書き play の、途中の絵。返すのは (絵の一覧, 右のキーを押すたびの、車の行の違う画素の数の一覧, 最後の絵。無ければ空の辞書)。"""
+    """筋書き play の、途中の絵。返すのは (絵の一覧, 右のキーを押すたびの、車の行の違う画素の数の一覧, アクセルを踏んだ後の絵, F2 を押した後の絵)。
+    絵は、名で引く（並びの場所で引くと、後ろに手を足したときに、別の絵を見る）。無ければ、空の辞書。"""
     shots = [shot for shot in page.get("shots") or [] if isinstance(shot, dict)]
     by_name = {shot.get("name"): shot for shot in shots}
-    return shots, [changed_px(by_name.get(name, {}), "car") for name in PLAY_PICKED], shots[-1] if shots else {}
+    return shots, [changed_px(by_name.get(name, {}), "car") for name in PLAY_PICKED], by_name.get(PLAY_RACE, {}), by_name.get(PLAY_DEBUG, {})
 
 
 def judge_play(page: dict, html_sha256: str, budgets: dict) -> list:
-    """何も渡さずに開き、キーで走行まで進んで、アクセルを踏む筋書きの確かめ。数えるのは、ブラウザの実行役（結果の shots。tools/web/webrun.js の頭の注）。
-
-    絵が全部は撮れていなければ、残りの4つも、合格にしない。
+    """何も渡さずに開き、キーで走行まで進んで、アクセルを踏み、F2 で debug へ替える筋書きの確かめ。数えるのは、ブラウザの実行役（結果の shots。
+    tools/web/webrun.js の頭の注）。絵が全部は撮れていなければ、残りの5つも、合格にしない。
     """
-    shots, picked, last = play_shots(page)
+    shots, picked, race, debug = play_shots(page)
     names = tuple(shot.get("name") for shot in shots)
     whole = names == PLAY_SHOTS
-    colors, side, sky = last.get("colors"), changed_px(last, "side"), changed_px(last, "sky")
+    colors, side, sky, panel = race.get("colors"), changed_px(race, "side"), changed_px(race, "sky"), changed_px(debug, "panel")
     colors_min, side_min, sky_max = budgets["web_play_colors_min"], budgets["web_play_moved_min_px"], budgets["web_play_sky_max_px"]
+    panel_min = budgets["web_play_debug_min_px"]
     # 車の行。右のキーを1度押すたびに、車名の字が替わる。範囲の半分より多く違えば、字ではなく、画面か、行の下に敷く帯が替わっている（車を選んだことにしない）。
     car_min, car_max = budgets["web_play_car_min_px"], PLAY_REGIONS["car"][2] * PLAY_REGIONS["car"][3] * CANVAS_SCALE ** 2 // 2
     return page_checks(page, html_sha256) + [
@@ -335,6 +345,7 @@ def judge_play(page: dict, html_sha256: str, budgets: dict) -> list:
         ("colors", whole and type(colors) is int and colors >= colors_min, f"走行の絵の色が {colors} 色（{colors_min} 以上のはず）。3Dの絵が載っていないか、走行の画面まで進んでいない"),
         ("moved", whole and type(side) is int and side >= side_min, f"アクセルを踏む前と後で、左の帯の違う画素が {side}（{side_min} 以上のはず）。車が進んでいない"),
         ("no_overlay", whole and type(sky) is int and sky <= sky_max, f"アクセルを踏む前と後で、空の帯の違う画素が {sky}（{sky_max} 以下のはず）。ポーズが重なっているか、別の画面が出ている"),
+        ("debug", whole and type(panel) is int and panel >= panel_min, f"F2 を押す前と後で、HUDのタイムの囲みの中の違う画素が {panel}（{panel_min} 以上のはず）。開発用の表示 debug に替わっていない"),
     ]
 
 
@@ -910,10 +921,10 @@ def scenario_play(args, budgets: dict, html_sha256: str, context: dict) -> tuple
     page = open_page("play", args.timeout, play_words())
     if page is None:
         return None, [], "no_runner_result"
-    _, picked, last = play_shots(page)
+    _, picked, race, debug = play_shots(page)
     facts = [
-        f"play_picked={'/'.join(str(car) for car in picked)}", f"play_colors={last.get('colors')}",
-        f"play_moved={changed_px(last, 'side')}", f"play_sky={changed_px(last, 'sky')}",
+        f"play_picked={'/'.join(str(car) for car in picked)}", f"play_colors={race.get('colors')}",
+        f"play_moved={changed_px(race, 'side')}", f"play_sky={changed_px(race, 'sky')}", f"play_debug={changed_px(debug, 'panel')}",
     ]
     return judge_play(page, html_sha256, budgets), facts, ""
 

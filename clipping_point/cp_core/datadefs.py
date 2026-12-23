@@ -211,6 +211,7 @@ CAR_FIELDS = {
         "front_drive": Num(0.0, 1.0), "gears": ListOf(Num(0.2, 10.0), 1, 8), "reverse_gear": Num(0.2, 10.0), "final_gear": Num(0.5, 10.0),
         "efficiency": Num(0.1, 1.0), "wheel_radius_m": Num(0.1, 1.0), "shift_up_rpm": Num(500.0, 20000.0),
         "shift_down_k": Num(0.1, 0.95), "shift_down_first_k": Num(0.1, 0.95), "shift_ticks": Int(1, 60),
+        "shift_cue_k": Num(0.01, 1.0),  # HUDの、上げ時の合図の回転数（shift_up_rpm に掛ける）。表示用で、走りには効かない
     }),
     "lsd": Obj({"lock": Num(0.0, 1.0), "coupling_n_s_per_m": Num(0.0, 100000.0), "preload_n": Num(0.0, 10000.0), "ramp": Num(0.0, 2.0)}),
     # 目標速度と理想のラップの計算（cp_core/ideal_line.py）に使う、車の限界（重力加速度の倍数）。車の動きには効かない。
@@ -267,7 +268,10 @@ TRACK_FIELDS = {
     # メッシュ用の数値の寸法（描画用。走りには効かない）。意味は cp_core/track.py の mesh_chunks()。白線2本は、舗装の幅の下限（4 m）に収まる。
     "mesh": Obj({
         "step_m": Num(1.0, 20.0), "road_strips": Int(1, 16), "line_m": Num(0.05, 1.0), "kerb_stripe_m": Num(0.5, 20.0), "start_line_m": Num(0.1, 5.0),
-        "seam_gap_m": Num(5.0, 200.0), "seam_m": Num(0.1, 3.0), "wall_height_m": Num(0.1, 5.0), "wall_stripe_m": Num(0.5, 50.0), "chunk_m": Num(10.0, 500.0),
+        "seam_gap_m": Num(5.0, 200.0), "seam_m": Num(0.1, 3.0),
+        # 路面の印。mark_sides は、横の位置（舗装の半分に対する割合）で、ちょうど2つ。間隔より短いことと、白線の内側に収まることは、形の検査が見る。
+        "mark_gap_m": Num(2.0, 100.0), "mark_m": Num(0.1, 20.0), "mark_width_m": Num(0.02, 1.0), "mark_sides": ListOf(Num(0.0, 1.0), 2, 2),
+        "wall_height_m": Num(0.1, 5.0), "wall_stripe_m": Num(0.5, 50.0), "chunk_m": Num(10.0, 500.0),
         # 遠い版、近い版へ替える距離、法面、遠い地面の板。far_step_m が step_m の整数倍であることは、形の検査が見る。
         "far_step_m": Num(1.0, 50.0), "far_turn_deg": Num(1.0, 90.0), "far_line_m": Num(0.05, 1.0), "near_m": Num(0.0, 500.0),
         "slope_ratio": Num(0.1, 5.0), "ground_drop_m": Num(0.01, 1.0), "ground_tile_m": Num(10.0, 1000.0),

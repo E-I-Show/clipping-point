@@ -196,8 +196,11 @@ class FakeImage:
             self.pset(x + w - 1, py, col)
 
     def line(self, x1, y1, x2, y2, col):
-        assert x1 == x2 or y1 == y2, "偽の画像は、縦か横の線だけを描く"
-        self.rect(min(x1, x2), min(y1, y2), abs(x2 - x1) + 1, abs(y2 - y1) + 1, col)
+        # 斜めの線は、長いほうの向きに1画素ずつ進む（両端を含み、外接の矩形から出ない。実物の Pyxel と、途中の画素は、違うことがある）。
+        steps = max(abs(x2 - x1), abs(y2 - y1))
+        for k in range(steps + 1):
+            share = k / steps if steps else 0.0
+            self.pset(round(x1 + (x2 - x1) * share), round(y1 + (y2 - y1) * share), col)
 
     def text(self, x, y, s, col):
         for row, line in enumerate(s.split("\n")):
@@ -238,7 +241,7 @@ class FakePyxel:
 
 
 SKY_COL, GROUND_COL = 16, 6  # 偽の場面が塗る色（空と地面）。2Dの画面が使わない色
-PLANNED = [(screen, variant) for screen in SCREENS for variant in fixtures.VARIANTS]  # 回す画面 × 変種。登録の順
+PLANNED = [(screen, variant) for screen in (*SCREENS, "race_pause") for variant in fixtures.VARIANTS]  # 回す画面（最後に、重ねた組）× 変種。登録の順
 SHOTS = len(PLANNED)
 
 
@@ -287,13 +290,12 @@ def test_tour_run_writes_one_entry_per_screen_and_variant(tmp_path):
     _, result = run_tour(tmp_path)
     assert json.loads((tmp_path / "result.json").read_text(encoding="utf-8")) == result
     assert not (tmp_path / "result.json.tmp").exists()
-    assert [(shot["screen"], shot["variant"]) for shot in result["shots"]] == PLANNED and SHOTS == 12
+    assert [(shot["screen"], shot["variant"]) for shot in result["shots"]] == PLANNED and SHOTS == 14
     # debug の命令の数は、ふつうの値で34（文字9、下地の矩形6、縁だけの矩形1、線1、大きい速度とギア「87」「3」の矩形17）。極端な値は47
     # （作動の印の分、文字が3つと下地の矩形が1つ多い。大きい速度とギア「999」「R」の矩形が26）。
     assert {shot["variant"]: shot["commands"] for shot in result["shots"] if shot["screen"] == "debug"} == {"typical": 34, "extreme": 47}
     for shot in result["shots"]:
-        canvas = Canvas()
-        SCREENS[shot["screen"]](canvas, fixtures.build(shot["screen"], shot["variant"]))
+        canvas = fixtures.compose(shot["screen"], shot["variant"])  # 組み立て方は tests/test_fixtures.py
         assert shot["commands"] == shot["checked"] == len(canvas.commands)  # どの命令も、1つずつ照らしている
         assert shot["margin_ink"] == 0 and shot["screen_ink"] > 0
         assert shot["command_problems"] == [] and shot["violations"] == []
@@ -351,8 +353,7 @@ def test_tour_run_saves_the_picture_of_the_screen_and_the_variant_in_the_file_na
     # （前の件の絵が混ざっていない。別の画面や変種の絵でもない）。
     pyxel, _ = run_tour(tmp_path)
     for (screen, variant), (path, _, pixels) in zip(PLANNED, pyxel.images[2].saved):
-        canvas = Canvas()
-        SCREENS[screen](canvas, fixtures.build(screen, variant))
+        canvas = fixtures.compose(screen, variant)
         want = FakeImage(SCREEN_W, SCREEN_H)
         want.cls(COL_BACK)
         execute(canvas.commands, want)
@@ -360,12 +361,13 @@ def test_tour_run_saves_the_picture_of_the_screen_and_the_variant_in_the_file_na
 
 
 def test_tour_run_can_be_limited_to_one_screen(tmp_path, monkeypatch):
-    monkeypatch.setitem(tour.SCREENS, "other", tour.SCREENS["debug"])
+    monkeypatch.setitem(SCREENS, "other", SCREENS["debug"])
     monkeypatch.setitem(fixtures.BUILDERS, "other", fixtures.BUILDERS["debug"])
     _, result = run_tour(tmp_path)
-    assert [shot["screen"] for shot in result["shots"]] == [screen for screen, _ in PLANNED] + ["other", "other"]
-    _, result = run_tour(tmp_path, only="other")
-    assert [(shot["screen"], shot["variant"]) for shot in result["shots"]] == [("other", "typical"), ("other", "extreme")]
+    assert [shot["screen"] for shot in result["shots"]] == [screen for screen, _ in PLANNED[:-2]] + ["other", "other", "race_pause", "race_pause"]
+    for only in ("other", "race_pause"):  # 重ねた組も、名を挙げて回せる
+        _, result = run_tour(tmp_path, only=only)
+        assert [(shot["screen"], shot["variant"]) for shot in result["shots"]] == [(only, "typical"), (only, "extreme")]
 
 
 def test_tour_run_writes_no_result_file_when_a_screen_fails_midway(tmp_path):
@@ -630,7 +632,7 @@ def test_tour_shoot_sees_ink_in_the_background_color(tmp_path, monkeypatch):
     class WideGlyphs(FakeImage):
         glyph_w = FONT_W
 
-    monkeypatch.setitem(tour.SCREENS, "dark", dark)
+    monkeypatch.setitem(SCREENS, "dark", dark)
     monkeypatch.setitem(fixtures.BUILDERS, "dark", lambda variant: None)
     images = [WideGlyphs(SCREEN_W + 32, SCREEN_H + 32), WideGlyphs(SCREEN_W + 32, SCREEN_H + 32), WideGlyphs(SCREEN_W, SCREEN_H)]
     entry = tour.shoot("dark", "typical", *images, str(tmp_path))
@@ -643,7 +645,7 @@ def test_tour_shoot_counts_ink_in_the_margin_and_keeps_the_overflow_check(tmp_pa
     def leaks(canvas, view):
         canvas.rect(-4, 0, 10, 10, 7)  # 画面の左へ4ピクセル出る
 
-    monkeypatch.setitem(tour.SCREENS, "leaks", leaks)
+    monkeypatch.setitem(SCREENS, "leaks", leaks)
     monkeypatch.setitem(fixtures.BUILDERS, "leaks", lambda variant: None)
     images = [FakeImage(SCREEN_W + 32, SCREEN_H + 32), FakeImage(SCREEN_W + 32, SCREEN_H + 32), FakeImage(SCREEN_W, SCREEN_H)]
     entry = tour.shoot("leaks", "typical", *images, str(tmp_path))

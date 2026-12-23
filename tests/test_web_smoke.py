@@ -24,7 +24,7 @@ import input_reference
 import scripted
 import web_smoke
 from conftest import ROOT
-from cp_app import input_web, storage_select, storage_web, web_bridge
+from cp_app import input_pyxel, input_web, storage_select, storage_web, web_bridge
 from cp_app.input_trace import InputTrace
 from cp_core import profile, storage
 from cp_core.input_frame import BUTTONS, QUANTIZED_FIELDS, button_bits
@@ -647,9 +647,10 @@ def test_web_smoke_scene_budgets_are_in_the_tool_values():
     assert BUDGETS["scene_track_min_px"] > 0 and BUDGETS["scene_car_min_px"] > 0 and BUDGETS["scene_sky_min_px"] > 960
     # 残っていた裏画面の古さの上限は、環境の抜けのある回（実測の最大は 4）を通し、途中で描かなくなった回を、通さない値（筋書きのtick数より、ずっと小さい）。
     assert 4 < BUDGETS["scene_stale_max_ticks"] < 30
-    # 筋書き play の線。色の数の下限は、3Dを描かない画面（10色）とタイトル（5色）を通さず、3Dの絵（実測は 28〜30色）を通す値。左の帯の下限は、
-    # 踏まない回（0）と、0.3秒だけ踏んだ回（6,021）を通さず、2.5秒踏んだ回（3万以上）を通す値。空の帯の上限は、ポーズを開いた絵（20,520）を通さない値。
-    assert 10 < BUDGETS["web_play_colors_min"] < 28 and "web_shipped_colors_min" not in BUDGETS
+    # 筋書き play の線。色の数の下限は、3Dを描かない画面（15色。前の画面の色の上に、HUDが重なる）とタイトル（5色）を通さず、3Dの絵（実測は 28〜30色）を
+    # 通す値。左の帯の下限は、踏まない回（0）と、0.3秒だけ踏んだ回（6,021）を通さず、2.5秒踏んだ回（3万以上）を通す値。空の帯の上限は、ポーズを開いた絵
+    # （20,520）を通さない値。
+    assert 15 + 4 < BUDGETS["web_play_colors_min"] < 28 - 4 and "web_shipped_colors_min" not in BUDGETS
     assert 6_021 < BUDGETS["web_play_moved_min_px"] < 30_000 and 72 < BUDGETS["web_play_sky_max_px"] < 20_520 // 2
 
 
@@ -1860,18 +1861,24 @@ PLAY_LAST = {"name": "play_race", "t": 8010, "file": "play_race.png", "colors": 
 
 
 PLAY_CARS = (495, 621)  # 右のキーを1度押すたびの、車の行の違う画素の数（実測）
+PLAY_PANEL = 7_020  # F2 を押す前と後の、HUDのタイムの囲みの中の、違う画素の数（実測。範囲の全部）
 
 
-def play_page(last=None, names=web_smoke.PLAY_SHOTS, cars=PLAY_CARS, **changes) -> dict:
+def play_page(last=None, names=web_smoke.PLAY_SHOTS, cars=PLAY_CARS, panel=PLAY_PANEL, **changes) -> dict:
+    """筋書き play の結果。last は、アクセルを踏んだ後の絵（play_race）の、違えた値。panel は、F2 を押した後の絵の、範囲 panel の違う画素の数。"""
     changed = {name: {"car": car, "side": 0, "sky": 0} for name, car in zip(web_smoke.PLAY_PICKED, cars)}
-    shots = [{**PLAY_LAST, "name": name, "colors": 5, "changed": changed.get(name)} for name in names[:-1]]
-    shots += [{**PLAY_LAST, "name": names[-1], **(last or {})}] if names else []
+    # F2 を押した後の絵は、ほかの確かめには使わない（空の帯にも、debug の囲みは掛からないが、数を、上限の外にしておく）。
+    changed[web_smoke.PLAY_DEBUG] = {"car": 0, "side": 0, "sky": 20_520, "panel": panel}
+    shots = [
+        {**PLAY_LAST, "name": name, **(last or {})} if name == web_smoke.PLAY_RACE else {**PLAY_LAST, "name": name, "colors": 5, "changed": changed.get(name)}
+        for name in names
+    ]
     return shipped_page(**{"shots": shots, "localStorage": None, **changes})
 
 
 def test_web_smoke_clean_play_scenario_passes_without_looking_at_the_storage():
     checks = web_smoke.judge_play(play_page(), SHA, BUDGETS)
-    assert failed(checks) == [] and [name for name, _, _ in checks][-6:] == ["started", "shots", "picked", "colors", "moved", "no_overlay"]
+    assert failed(checks) == [] and [name for name, _, _ in checks][-7:] == ["started", "shots", "picked", "colors", "moved", "no_overlay", "debug"]
     entries = {"clippingpoint/main.settings": stored()}
     assert failed(web_smoke.judge_play(play_page(localStorage=local_storage(entries)), SHA, BUDGETS)) == []  # 後の区切りで、設定を書く
 
@@ -1879,7 +1886,7 @@ def test_web_smoke_clean_play_scenario_passes_without_looking_at_the_storage():
 @pytest.mark.parametrize(
     "last, names",
     [
-        ({"colors": 10}, ["colors"]),  # 3Dの絵が載っていない（2Dの文字だけ）
+        ({"colors": 15}, ["colors"]),  # 3Dの絵が載っていない（HUDと、消えずに残った、前の画面の色だけ）
         ({"changed": {"side": 0, "sky": 0}}, ["moved"]),  # アクセルが、世界へ届いていない
         ({"changed": {"side": 6_021, "sky": 0}}, ["moved"]),  # 0.3秒しか踏んでいない
         ({"changed": {"side": 0, "sky": 20_520}}, ["moved", "no_overlay"]),  # ポーズを開いて、止まったまま
@@ -1908,6 +1915,31 @@ def test_web_smoke_play_a_car_that_was_not_picked_key_by_key_fails(cars):
     assert failed(web_smoke.judge_play(play_page(cars=cars), SHA, BUDGETS)) == ["picked"]
 
 
+@pytest.mark.parametrize("panel", [0, 396, BUDGETS["web_play_debug_min_px"] - 1, None, True, "7020"])
+def test_web_smoke_play_without_the_debug_after_the_key_fails(panel):
+    # F2 が効かなければ、HUDのタイムの囲みの中は、時刻の数字の分（実測で396）しか違わない。数えていないのも、合格にしない。
+    assert failed(web_smoke.judge_play(play_page(panel=panel), SHA, BUDGETS)) == ["debug"]
+
+
+def test_web_smoke_play_the_line_for_the_debug_lies_between_the_moving_digits_and_the_whole_box():
+    x, y, w, h = web_smoke.PLAY_REGIONS["panel"]
+    assert w * h * web_smoke.CANVAS_SCALE ** 2 == PLAY_PANEL and 396 * 2 < BUDGETS["web_play_debug_min_px"] <= PLAY_PANEL // 2
+    # 範囲は、HUDのタイムの囲みの中で、debug では、題の帯の中。どちらも、範囲の全体を、1つの矩形が覆う（3Dの絵が、写らない）。色は、違う。
+    grounds = []
+    for name in ("race", "debug"):
+        canvas = Canvas()
+        SCREENS[name](canvas, fixtures.build(name, "typical"))
+        covers = [command for command in canvas.commands if command.kind == "rect" and covering(command.bounds, (x, y, w, h))]
+        assert len(covers) == 1, name
+        grounds.append(covers[0].col)
+    assert grounds == [screens.COL_PANEL, screens.COL_BAR]
+
+
+def covering(outer: tuple, inner: tuple) -> bool:
+    """矩形 outer が、矩形 inner を、すっかり覆うか。"""
+    return outer[0] <= inner[0] and outer[1] <= inner[1] and inner[0] + inner[2] <= outer[0] + outer[2] and inner[1] + inner[3] <= outer[1] + outer[3]
+
+
 def test_web_smoke_play_the_line_for_the_picked_car_lies_between_the_number_and_the_name():
     # 下限は、何台目かの字だけの違い（72）を通さず、いちばん小さい実測（495）を通す値。
     assert 72 * 2 < BUDGETS["web_play_car_min_px"] < 495 * 2 // 3
@@ -1916,7 +1948,7 @@ def test_web_smoke_play_the_line_for_the_picked_car_lies_between_the_number_and_
 
 
 def test_web_smoke_play_without_all_the_pictures_does_not_pass():
-    want = ["shots", "picked", "colors", "moved", "no_overlay"]
+    want = ["shots", "picked", "colors", "moved", "no_overlay", "debug"]
     for names in ((), web_smoke.PLAY_SHOTS[:-1], web_smoke.PLAY_SHOTS[1:], tuple(reversed(web_smoke.PLAY_SHOTS))):
         assert failed(web_smoke.judge_play(play_page(names=names), SHA, BUDGETS)) == want, names
     assert failed(web_smoke.judge_play(play_page(shots=None), SHA, BUDGETS)) == want
@@ -1931,8 +1963,12 @@ def test_web_smoke_play_steps_go_forward_with_room_between_them():
     assert all(step["at"] - end >= 50 for step, end in zip(web_smoke.PLAY_STEPS[1:], ends))
     # 絵を撮った後は、200 ms 以上空ける（撮るのに100〜200 msかかる）。
     assert all(after["at"] - step["at"] >= 200 for step, after in zip(web_smoke.PLAY_STEPS, web_smoke.PLAY_STEPS[1:]) if "shot" in step)
-    assert web_smoke.PLAY_SHOTS == ("play_title", "play_select_1", "play_select_2", "play_select_3", "play_start", "play_race")
-    assert web_smoke.PLAY_STEPS[-1]["shot"] == "play_race" and web_smoke.PLAY_PICKED == ("play_select_2", "play_select_3")
+    assert web_smoke.PLAY_SHOTS == ("play_title", "play_select_1", "play_select_2", "play_select_3", "play_start", "play_race", "play_debug")
+    assert (web_smoke.PLAY_RACE, web_smoke.PLAY_DEBUG) == web_smoke.PLAY_SHOTS[-2:] and web_smoke.PLAY_PICKED == ("play_select_2", "play_select_3")
+    # 終わりは、F2 を1度押して、撮る。2つの絵の間の手は、それだけ（違いは、HUDから debug への差し替えと、進んだ分だけ）。
+    race, key, debug = web_smoke.PLAY_STEPS[-3:]
+    assert (race.get("shot"), key.get("key"), debug.get("shot")) == ("play_race", "F2", "play_debug") and key["at"] - race["at"] >= 250
+    assert f"KEY_{key['key']}" == input_pyxel.DEBUG_KEY
     # 車を選んだ絵の、1つ前の絵との間の手は、右のキーを1度押すことだけ。
     for name in web_smoke.PLAY_PICKED:
         at = [step.get("shot") for step in web_smoke.PLAY_STEPS].index(name)
@@ -1940,15 +1976,15 @@ def test_web_smoke_play_steps_go_forward_with_room_between_them():
         assert before.get("shot", "").startswith("play_select_") and key["key"] == "ArrowRight"
     # 踏む時間は、踏む前と後の絵の間で、いちばん長い手。
     (gas,) = [step for step in web_smoke.PLAY_STEPS if step.get("hold", 0) >= 1000]
-    assert gas["key"] == "z" and web_smoke.PLAY_STEPS.index(gas) == len(web_smoke.PLAY_STEPS) - 2
+    assert gas["key"] == "z" and web_smoke.PLAY_STEPS.index(gas) == len(web_smoke.PLAY_STEPS) - 4
 
 
 def test_web_smoke_play_regions_are_clear_of_the_2d_screens():
-    # 比べる範囲に、毎回変わる2Dの字が無い（debug と、走行の1行）。左の帯は、ポーズの囲みに掛からず、空の帯は、囲みの中（囲みが重なれば、全部が変わる）。
+    # 比べる範囲に、毎回変わる2Dの字が無い（HUD）。左の帯は、ポーズの囲みに掛からず、空の帯は、囲みの中（囲みが重なれば、全部が変わる）。
+    # 逆向きの知らせ（WRONG WAY）だけは、空の帯に掛かる。前へ走る筋書きなので、出ない（出れば、違う画素が増えて、落ちる）。
     canvas = Canvas()
-    for name in ("race", "debug"):
-        for variant in fixtures.VARIANTS:
-            SCREENS[name](canvas, fixtures.build(name, variant))
+    for variant in fixtures.VARIANTS:
+        SCREENS["race"](canvas, dataclasses.replace(fixtures.build("race", variant), wrong_way=False))
     drawn = [command.bounds for command in canvas.commands]
     pause = screens.PAUSE_BOX
     side, sky = web_smoke.PLAY_REGIONS["side"], web_smoke.PLAY_REGIONS["sky"]
@@ -1982,12 +2018,12 @@ def test_web_smoke_play_scenario_hands_the_steps_and_the_scaled_regions_to_the_b
     monkeypatch.setattr(web_smoke, "open_page", lambda name, timeout_s, extra: asked.append((name, timeout_s, extra)) or play_page())
     args = argparse.Namespace(timeout=7.0)
     checks, facts, reason = web_smoke.scenario_play(args, BUDGETS, SHA, {})
-    assert failed(checks) == [] and reason == "" and facts == ["play_picked=495/621", "play_colors=29", "play_moved=38103", "play_sky=0"]
+    assert failed(checks) == [] and reason == "" and facts == ["play_picked=495/621", "play_colors=29", "play_moved=38103", "play_sky=0", "play_debug=7020"]
     ((name, timeout_s, extra),) = asked
     words = dict(zip(extra[::2], extra[1::2]))
     assert (name, timeout_s) == ("play", 7.0) and set(words) == {"--steps", "--shot-dir", "--regions"}  # 外から渡す値（--init-script）は、無い
     assert json.loads(words["--steps"]) == list(web_smoke.PLAY_STEPS) and words["--shot-dir"] == web_smoke.WORK
-    assert json.loads(words["--regions"]) == {"car": [372, 246, 264, 33], "side": [0, 132, 288, 378], "sky": [300, 159, 360, 57]}
+    assert json.loads(words["--regions"]) == {"car": [372, 246, 264, 33], "side": [0, 132, 288, 378], "sky": [300, 159, 360, 57], "panel": [720, 6, 234, 30]}
     monkeypatch.setattr(web_smoke, "open_page", lambda name, timeout_s, extra: None)
     assert web_smoke.scenario_play(args, BUDGETS, SHA, {}) == (None, [], "no_runner_result")
 

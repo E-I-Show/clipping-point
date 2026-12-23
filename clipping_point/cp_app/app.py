@@ -11,7 +11,8 @@
 Pyxelの描画関数を呼ぶ所は、3つに分ける。背景と3Dは cp_app/render.py（Scene.draw、Scene.clear）、2Dの描画命令の実行は cp_app/canvas_pyxel.py、
 裏画面を画面へ写すのは、ここ（draw()）。ここでは、ほかの描画関数を直に呼ばない。
 2Dの絵は必ず cp_ui の描画命令（Canvas）を通し、画面の組み立ては cp_ui.screens に置く。Flow.view() の並び（下から順）を、同じ Canvas へ組み立てる。
-世界があるときは、いちばん上に、開発用の重ねる表示 debug を足す（既定で出す。F2 キーで、出すか隠すかを替える）。debug の値は、アプリが作る。
+走行の画面に出すのは、HUDか、開発用の表示 debug の、どちらか1つ（既定はHUD。検証の口でも。F2 キーで替える）。debug のときは、アプリが、並びの中の
+走行の画面を、同じ所で debug に差し替える（ポーズは、その上）。debug の値は、アプリが作る。
 実描画1回が描いたものは、1つの値（Picture。更新の数、画面の表示用の値、2Dの描画命令、視点、車の id、姿勢、見た目）にまとめて、覚えておく。
 ファイルを読むときは、必ず Path(__file__) を基準にする（pyxel.init が作業ディレクトリを変える）。
 
@@ -94,7 +95,7 @@ import pyxel
 
 from cp_core import camera, car_shape, input_script, profile
 from cp_core.fixed_loop import TICK_HZ, RenderGate
-from cp_core.flow import SCREEN_DEBUG, Flow, default_start
+from cp_core.flow import SCREEN_DEBUG, SCREEN_RACE, Flow, default_start
 from cp_core.input_frame import NEUTRAL, InputFrame, quantize
 from cp_core.options import PEDALS_TRIGGER, StartSpec, start_from_value
 from cp_core.storage import SaveStore
@@ -199,7 +200,7 @@ class App:
         # 画面の状態。世界も、ここが持つ。渡すのは、読み込んだ定義、設定、知らせの1行（一度に出すのは、多くて1つ。保存先の切り替えを先にする）、
         # 開始の指定（検証の口から渡されたときだけ。渡せば、その走行で始まる。無い id は、分かる文の例外で、ここで止まる）。
         self.flow = Flow(data, loaded.settings, selected.notice or loaded.notice, start)
-        self.show_debug = True  # 開発用の重ねる表示 debug を出すか。F2 キーで替える
+        self.show_debug = False  # 走行の画面に、HUDの代わりに、開発用の表示 debug を出すか。F2 キーで替える
         self.drawn = None  # 直近の実描画が描いたもの（Picture）。1度も描いていなければ None
         # 処理時間の輪。ふつうの起動でも回す（直近の分だけを持つ）。debug に出す。世界（Sim）へは渡さない。
         self.update_ring, self.render_ring = PerfRing(UPDATE_RING), PerfRing(RENDER_RING)
@@ -368,13 +369,13 @@ class App:
         self.drawn = picture
 
     def picture(self) -> Picture:
-        """いま描くもの。画面の状態と世界は、読むだけ（何も戻さない）。3Dの絵と debug があるのは、世界があるとき。"""
+        """いま描くもの。画面の状態と世界は、読むだけ（何も戻さない）。3Dの絵があるのは、世界があるとき。"""
         session, views, shot = self.flow.session, self.flow.view(), None
         if session is not None:
             self.scene.set_car(session.car_id)  # 世界の車を見せる（初めての車なら、ここで作る）
             shot = Shot(self.flow.viewpoint, session.car_id, camera.car_pose_of(session), self.car_look(session))
             if self.show_debug:
-                views = (*views, (SCREEN_DEBUG, self.debug_view(session)))
+                views = tuple((SCREEN_DEBUG, self.debug_view(session)) if name == SCREEN_RACE else (name, view) for name, view in views)
         canvas = Canvas()
         for name, view in views:
             SCREENS[name](canvas, view)
@@ -391,7 +392,7 @@ class App:
         execute(picture.commands, self.back)
 
     def debug_view(self, session) -> DebugView:
-        """開発用の重ねる表示 debug の値。実描画の回数と、処理時間の値は、表示にだけ使う（世界へは渡さない）。"""
+        """開発用の表示 debug の値。実描画の回数と、処理時間の値は、表示にだけ使う（世界へは渡さない）。"""
         return DebugView(
             tick=session.tick, renders=self.renders, frame=self.frame, car=car_view(session),
             perf=view_of(self.update_ring, self.render_ring, self.boot_s, self.page_s),

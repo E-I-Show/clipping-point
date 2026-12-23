@@ -11,7 +11,7 @@ from cp_core import datadefs, race, storage, track, views
 from cp_core.flow import SCREEN_NAMES
 from cp_core.input_frame import BUTTONS, quantize
 from cp_core.vehicle import REVERSE
-from cp_core.views import CarView, DebugView, PauseView, PerfView, RaceView, ResultView, SelectView, TitleView
+from cp_core.views import CarView, DebugView, MapView, PauseView, PerfView, RaceView, ResultView, SelectView, TitleView
 from cp_ui import fixtures, screens
 from cp_ui.canvas import Canvas
 from cp_ui.check import find_violations
@@ -57,7 +57,7 @@ def test_fixtures_longest_notice_follows_the_notices_of_the_storage(monkeypatch)
     assert fixtures.build("title", "extreme").notice == longer
 
 
-# --- メニューと、走行の1行 ---
+# --- メニューと、HUD ---
 def test_fixtures_select_extreme_carries_the_longest_car_name_and_both_marks():
     view = fixtures.build("select", "extreme")
     assert len(view.car_name) == datadefs.NAME_MAX == 14 and view.car_name == "W" * 14
@@ -67,12 +67,58 @@ def test_fixtures_select_extreme_carries_the_longest_car_name_and_both_marks():
 
 def test_fixtures_times_and_counts_of_the_extreme_are_the_widest_the_views_can_hold():
     race_view, result = fixtures.build("race", "extreme"), fixtures.build("result", "extreme")
-    assert race_view == RaceView(lap=999, time_ms=5_999_999, best_ms=5_999_999, lap_valid=False)
-    assert (views.COUNT_MAX, views.TIME_MAX_MS) == (999, 5_999_999)
+    assert (race_view.lap, race_view.time_ms, race_view.best_ms, race_view.diff_ms) == (999, 5_999_999, 5_999_999, 99_999)
+    assert (views.COUNT_MAX, views.TIME_MAX_MS, views.DIFF_MAX_MS) == (999, 5_999_999, 99_999)
     assert len(result.laps) == race.HISTORY_MAX == 5 and result.recoveries == 999 and result.best_ms == 5_999_999
     assert {(row.number, row.time_ms, row.valid) for row in result.laps} == {(999, 5_999_999, True)}  # 無効の周の VOID より、時刻のほうが長い
     # ふつうの値には、無効の周もある（色が違う字を、巡回の絵で見る）。
     assert [row.valid for row in fixtures.build("result", "typical").laps] == [True, False, True]
+
+
+def test_fixtures_race_extreme_fills_the_hud():
+    # 速度は3桁、ギアは後退（R）、タコメーターは右端まで（赤い棒も描かせる）、作動の印は3つ、逆向きの知らせも出す。
+    view = fixtures.build("race", "extreme")
+    assert (view.speed_kmh, view.gear, view.rev) == (999, REVERSE, 1000) == (views.KMH_MAX, REVERSE, views.REV_FULL)
+    assert view.shift_cue and view.abs_active and view.tcs_active and view.counter and view.wrong_way
+    # ふつうの値は、どれも消えている（命令の数は、これで見る）。前周との差は、2つの変種で、符号が違う（色が違う字を、巡回の絵で見る）。
+    typical = fixtures.build("race", "typical")
+    assert not (typical.shift_cue or typical.abs_active or typical.tcs_active or typical.counter or typical.wrong_way)
+    assert typical.diff_ms < 0 < view.diff_ms and 0 < typical.rev < typical.rev_cue < 1000
+
+
+def test_fixtures_race_maps_are_closed_loops_and_the_extreme_fills_the_figure():
+    for variant in fixtures.VARIANTS:
+        course = fixtures.build("race", variant).course
+        assert type(course) is MapView and len(course.points) == views.MAP_POINTS == 48 and len(set(course.points)) == 48
+        # 隣の点とは、最後から頭へ戻る所も、6画素の内（閉じた輪）。
+        assert all(max(abs(a - c), abs(b - d)) <= 6 for (a, b), (c, d) in zip(course.points, (*course.points[1:], course.points[0])))
+        xs, ys = zip(*course.points)
+        assert (min(xs), min(ys), max(ys)) == (0, 0, course.height - 1) and max(xs) < views.MAP_W and course.height <= views.MAP_H
+        assert course.points[0] == ((course.line[0] + course.line[2]) // 2, (course.line[1] + course.line[3]) // 2)  # 印は、頭の点の上
+    assert (max(xs), max(ys)) == (65, 41) == (views.MAP_W - 1, views.MAP_H - 1)  # 極端な値は、図の幅と高さを、いっぱいに使う
+    assert fixtures.build("race", "extreme").car_at == (65, 41)  # 自車の点は、角
+
+
+# --- 重ねた組 ---
+def test_fixtures_overlays_are_screens_drawn_one_over_the_other_on_one_canvas():
+    assert fixtures.OVERLAYS == {"race_pause": ("race", "pause")} and fixtures.canvas_names() == (*SCREENS, "race_pause")
+    assert not set(fixtures.OVERLAYS) & set(SCREEN_NAMES)  # 画面の名ではない
+    for variant in fixtures.VARIANTS:
+        for screen in SCREENS:
+            alone = Canvas()
+            SCREENS[screen](alone, fixtures.build(screen, variant))
+            assert fixtures.compose(screen, variant).commands == alone.commands
+        # ポーズを重ねている間、画面の状態は、逆向きの知らせを消した値を渡す（tests/test_flow.py）。見本も、同じ。
+        both = Canvas()
+        SCREENS["race"](both, dataclasses.replace(fixtures.build("race", variant), wrong_way=False))
+        below = len(both.commands)
+        SCREENS["pause"](both, fixtures.build("pause", variant))
+        made = fixtures.compose("race_pause", variant)
+        assert made.commands == both.commands and [box.name for box in made.boxes] == [box.name for box in both.boxes] and 0 < below < len(made.commands)
+    with pytest.raises(KeyError):
+        fixtures.compose("no_such_screen", "typical")
+    with pytest.raises(KeyError):
+        fixtures.compose("race_pause", "no_such_variant")
 
 
 def test_fixtures_pause_extreme_picks_the_item_with_the_longest_text():

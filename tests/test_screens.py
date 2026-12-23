@@ -34,11 +34,8 @@ WIDEST_PERF = fixtures.build("debug", "extreme").perf
 # debug の文字の並び。題 → tick → 実描画の回数 → 処理時間の2行 → 入力の値の2行 → 車の値の2行。
 TEXT_COUNT = 9
 PERF_AT, INPUT_AT, HELD_AT, CAR_AT = 3, 5, 6, 7
-# 3Dの絵を隠さない範囲（画面の中ほど）。上の帯は、これより上、下の帯は、これより下に置く。
-CLEAR_TOP, CLEAR_BOTTOM = 44, 190
-# 下の帯の肩。ここに挙げた囲みだけが、CLEAR_BOTTOM より上へ、この範囲（左端, 上端, 右端, 下端）の内で、上がってよい。
-# 空けておくのは、y が44〜170の全幅と、170〜190の真ん中（x が68〜252）。
-SHOULDERS = {"speed": (252, 170, SCREEN_W, CLEAR_BOTTOM), "marks": (0, 170, 68, CLEAR_BOTTOM)}
+# HUDが、隠さない範囲（左端, 上端, 右端, 下端）。道路と車が写る、画面の真ん中の、下まで。逆向きの知らせだけは、この上のほうに出る。
+CLEAR_ROAD = (80, 0, 232, SCREEN_H)
 
 
 def debug_canvas(tick: int = 120, renders: int = 60, frame: InputFrame = NEUTRAL, car: CarView = CAR, perf: PerfView = PERF) -> Canvas:
@@ -131,34 +128,6 @@ def test_screens_debug_measured_times_sit_in_their_own_box_and_stay_inside_with_
     assert find_violations(canvas) == []
 
 
-# --- 上の帯と、下の帯。画面の中ほどは、3Dの絵を隠さない ---
-def test_screens_debug_leaves_the_middle_of_the_screen_to_the_3d_picture():
-    canvas = debug_canvas(9999999, 9999999, EVERYTHING, FAR_CAR, WIDEST_PERF)
-
-    def clear_of_the_middle(name, bounds) -> bool:
-        """囲み（名 name。囲みの外の命令は None）の矩形が、置いてよい所にあるか。肩の囲みは、その範囲の内。ほかは、どれも、上の帯か下の帯。"""
-        x, y, w, h = bounds
-        if name in SHOULDERS:
-            left, top, right, bottom = SHOULDERS[name]
-            return left <= x and x + w <= right and top <= y and y + h <= bottom
-        return y + h <= CLEAR_TOP or y >= CLEAR_BOTTOM
-
-    for command in canvas.commands:
-        name = None if command.box == SCREEN_BOX else canvas.boxes[command.box].name
-        assert clear_of_the_middle(name, command.bounds), command
-    for box in canvas.boxes:
-        assert clear_of_the_middle(box.name, box.bounds), box.name
-    # 上の帯：題、tick と実描画の回数、処理時間。下の帯：入力の値、車の値。下の帯の右の肩：大きい速度とギア。左の肩：作動の印。
-    above = [box.name for box in canvas.boxes if box.y + box.h <= CLEAR_TOP]
-    below = [box.name for box in canvas.boxes if box.y >= CLEAR_BOTTOM]
-    shoulders = [box.name for box in canvas.boxes if box.name not in (*above, *below)]
-    assert above == ["title", "status", "perf"]
-    assert below == ["input", "input_values", "car"]
-    assert shoulders == ["speed", "marks"] == list(SHOULDERS)
-    # 肩が空けておく範囲：y が170より上は、全幅。170〜190は、x が68〜252。
-    assert all(top == 170 and bottom == CLEAR_BOTTOM and (left >= 252 or right <= 68) for left, top, right, bottom in SHOULDERS.values())
-
-
 def test_screens_debug_puts_a_dark_rectangle_behind_the_text_of_every_box():
     # debug は、3Dの絵の上に重ねる。文字の後ろに、囲みごとに、暗い色の矩形を敷く（文字より先に描く。囲みの全体を覆う）。
     canvas = debug_canvas(frame=EVERYTHING, car=FAR_CAR)
@@ -183,14 +152,14 @@ def test_screens_debug_puts_a_dark_rectangle_behind_the_text_of_every_box():
     # 塗りつぶした矩形は、囲みごとの下地と、speed の数字だけ（画面の全体を、塗らない）。
     rects = [command for command in canvas.commands if command.kind == "rect"]
     grounds = [command for command in rects if canvas.boxes[command.box].name != "speed" or command.col != screens.COL_TEXT]
-    assert len(grounds) == len(outer) and all(command.h < CLEAR_TOP for command in rects)
+    assert len(grounds) == len(outer) and all(command.h < 20 for command in rects)
 
 
 def test_screens_debug_colors_come_from_the_palette_roles():
     # 色の番号は、役割の名で引く（夕方のパレットの、番号の役割と合わせる）。
     assert (screens.COL_BACK, screens.COL_BAR, screens.COL_PANEL) == (palette.BLACK, palette.NAVY, palette.BLACK)
     assert (screens.COL_TEXT, screens.COL_EDGE) == (palette.WHITE, palette.BLUE)
-    assert (screens.COL_PICK, screens.COL_VOID) == (palette.BLUE_DARK, palette.ORANGE)
+    assert (screens.COL_PICK, screens.COL_VOID) == (palette.BLUE_DARK, palette.PINK)
     used = {command.col for command in debug_commands(frame=EVERYTHING)}
     assert used == {screens.COL_BAR, screens.COL_PANEL, screens.COL_TEXT, screens.COL_EDGE}
     assert all(command.col == screens.COL_TEXT for command in debug_commands() if command.kind == "text")
@@ -236,16 +205,17 @@ def test_screens_debug_car_lines_sit_in_their_own_box_below_the_input_frame():
 
 
 @pytest.mark.parametrize("recipe, surfaces", [(scripted.DRIVE, {"ASPHALT"}), (scripted.WALL, {"ASPHALT", "GRASS"})], ids=["drive", "wall"])
-def test_screens_debug_builds_without_violations_on_every_tick_of_the_scripts(recipe, surfaces):
-    # アプリが描く道と同じ形：世界の状態から、走行の値と車の値を作って、走行と debug を、同じ Canvas へ重ねる。後退のギア、芝、壁に当たっている間も。
-    sim, script = scripted.world_of(recipe), scripted.script_of(recipe)[1]
+def test_screens_race_and_debug_build_without_violations_on_every_tick_of_the_scripts(recipe, surfaces):
+    # アプリが描く道と同じ形：世界の状態から、走行の値（HUD）と、debug の値を作って、組み立てる（出すのは、どちらか1つ。同じ Canvas へは重ねない）。
+    # 後退のギア、芝、壁に当たっている間も。
+    made, script = Flow(input_reference.load_data(), Settings(), "", recipe.start), scripted.script_of(recipe)[1]
     seen = set()
     for tick in range(recipe.ticks):
         frame = script.frame_at(tick)
-        sim.step(frame)
-        canvas = Canvas()
-        SCREENS["race"](canvas, views.race_view(sim))
-        build_debug(canvas, DebugView(sim.tick, tick // 2, frame, car_view(sim), PERF))
+        made.step(frame)
+        ((name, view),) = made.view()
+        assert name == "race" and find_violations(screen_canvas(name, view)) == [], tick
+        canvas = screen_canvas("debug", DebugView(made.session.tick, tick // 2, frame, car_view(made.session), PERF))
         assert find_violations(canvas) == [], tick
         seen.add(canvas.commands[-1].text.split("ON ")[1])
     assert seen == surfaces
@@ -409,40 +379,183 @@ def test_screens_time_text_is_written_from_whole_milliseconds(value, text):
     assert time_text(value) == text
 
 
-# --- 走行の1行 ---
-RACE = RaceView(lap=2, time_ms=34_567, best_ms=75_234, lap_valid=True)
+# --- HUD（走行の画面） ---
+RACE = fixtures.build("race", "typical")  # 3周目、0:34.567、ベスト 1:15.234、前周との差 -0.312、時速148 km、4速
+WIDEST_RACE = fixtures.build("race", "extreme")
+HUD_BOXES = {"lap": (2, 2, 46, 14), "times": (240, 2, 78, 31), "map": (2, 203, 72, 35), "speed": (232, 204, 86, 34)}  # ふつうの値の、囲み4つ
 
 
-def test_screens_race_shows_the_lap_the_time_and_the_best_in_one_line():
-    canvas = screen_canvas("race", RACE)
-    assert "  ".join(texts_in(canvas)) == "LAP 2  TIME 0:34.567  BEST 1:15.234"
-    # 1行に、2字分ずつ空けて並べる（1つの文字の命令で書いたのと、同じ見た目）。
-    lines = [command for command in canvas.commands if command.kind == "text"]
-    assert len({command.y for command in lines}) == 1
-    assert all(later.x == earlier.x + 4 * (len(earlier.text) + 2) for earlier, later in zip(lines, lines[1:]))
-    waiting = screen_canvas("race", RaceView(lap=1, time_ms=None, best_ms=None, lap_valid=True))
-    assert texts_in(waiting) == ["LAP 1", "TIME -:--.---", "BEST -:--.---"]  # ライン待ちで、ベストも無い
+def race_canvas(**change) -> Canvas:
+    return screen_canvas("race", dataclasses.replace(RACE, **change))
 
 
-def test_screens_race_changes_only_the_colour_of_the_time_in_a_voided_lap():
-    def cells(view) -> list:
-        return [(command.bounds, getattr(command, "text", ""), command.col) for command in screen_canvas("race", view).commands]
-
-    good, void = cells(RACE), cells(dataclasses.replace(RACE, lap_valid=False))
-    changed = [(a, b) for a, b in zip(good, void, strict=True) if a != b]
-    assert [(a[:2] == b[:2], a[1], a[2], b[2]) for a, b in changed] == [(True, "TIME 0:34.567", screens.COL_TEXT, screens.COL_VOID)]
-    assert screens.COL_VOID not in (screens.COL_TEXT, screens.COL_PANEL)
+def commands_in(canvas: Canvas, name: str) -> list:
+    """名 name の囲みに、直に入った命令。"""
+    return [command for command in canvas.commands if command.box != SCREEN_BOX and canvas.boxes[command.box].name == name]
 
 
-@pytest.mark.parametrize("view", [RACE, fixtures.build("race", "extreme")], ids=["typical", "extreme"])
-def test_screens_race_line_sits_between_the_debug_band_and_the_clear_middle(view):
-    # 置いてよいのは y 34〜43。debug の上の帯（y 32 まで）と、重ならず、3Dの絵を隠さない範囲（y 44 から）にも、入らない。
-    canvas = screen_canvas("race", view)
-    assert all(34 <= y and y + h <= CLEAR_TOP for _, y, _, h in (command.bounds for command in canvas.commands))
-    build_debug(canvas, DebugView(9999999, 9999999, EVERYTHING, FAR_CAR, WIDEST_PERF))
-    assert find_violations(canvas) == []  # 文字どうしが、重ならない
-    lap, others = canvas.boxes[0], canvas.boxes[1:]
-    assert lap.name == "lap" and all(other.y + other.h <= lap.y or other.y >= lap.y + lap.h for other in others)
+def big_dots(right_or_left: int, y: int, text: str, scale: int, col: int, from_right: bool = True) -> list:
+    """text を、大きい字で、右端（か左端）をそろえて描いたときの、(矩形, 色) の並び。"""
+    canvas = Canvas()
+    big_text(canvas, right_or_left - (big_text_width(text, scale) if from_right else 0), y, text, col, scale)
+    return [(command.bounds, command.col) for command in canvas.commands]
+
+
+def cells(commands) -> list:
+    return [(command.bounds, command.col) for command in commands]
+
+
+def touching(a: tuple, b: tuple) -> bool:
+    """2つの矩形が、1画素でも重なるか。"""
+    return a[0] < b[0] + b[2] and b[0] < a[0] + a[2] and a[1] < b[1] + b[3] and b[1] < a[1] + a[3]
+
+
+def test_screens_race_places_four_boxes_in_the_corners_each_on_a_dark_ground():
+    canvas = race_canvas()
+    assert {box.name: box.bounds for box in canvas.boxes} == HUD_BOXES and all(box.parent == SCREEN_BOX for box in canvas.boxes)
+    for box in canvas.boxes:
+        first = commands_in(canvas, box.name)[0]
+        assert (first.kind, first.bounds, first.col) == ("rect", box.bounds, screens.COL_PANEL)
+    # 命令の数は、見本の絵（約135）と同じくらい（WRONG WAY の無い絵。増やすと、実描画が重くなる）。
+    assert len(canvas.commands) <= 137
+
+
+def test_screens_race_leaves_the_middle_of_the_road_to_the_3d_picture():
+    # 道路の真ん中（x 80〜232 の、上から下まで）を、隠さない。極端な値でも（逆向きの知らせだけは、上のほうの、決まった所）。
+    left, top, right, bottom = CLEAR_ROAD
+    clear = (left, top, right - left, bottom - top)
+    for view in (RACE, WIDEST_RACE):
+        canvas = screen_canvas("race", view)
+        inside = {canvas.boxes[command.box].name for command in canvas.commands if touching(command.bounds, clear)}
+        assert inside == ({"wrong_way"} if view.wrong_way else set())
+    box = next(box for box in screen_canvas("race", WIDEST_RACE).boxes if box.name == "wrong_way")
+    assert box.bounds == (107, 56, 105, 23) and abs(2 * box.x + box.w - SCREEN_W) <= 1  # 幅は、字に合わせる。中央
+
+
+def test_screens_race_shows_the_lap_number_large_next_to_a_small_label():
+    for lap in (1, 12, 999):
+        canvas = race_canvas(lap=lap)
+        ground, label, *digits = commands_in(canvas, "lap")
+        assert (label.text, label.x, label.y, label.col) == ("LAP", 4, 7, screens.COL_TEXT)
+        assert cells(digits) == big_dots(20, 4, str(lap), 2, screens.COL_TEXT, from_right=False)  # 左にそろえる
+
+
+@pytest.mark.parametrize("state, time_ms, text, role", [
+    ("wait", None, "-:--.---", palette.WHITE), ("run", 34_567, "0:34.567", palette.WHITE), ("void", 94_567, "1:34.567", palette.PINK),
+    ("done", 68_123, "1:08.123", palette.YELLOW), ("run", views.TIME_MAX_MS, "99:59.999", palette.WHITE),
+])
+def test_screens_race_shows_the_time_large_in_the_colour_of_its_kind(state, time_ms, text, role):
+    # ライン待ちといまの周は白、無効の周は桃（リザルトの VOID と同じ色）、終えたばかりの有効な周は黄。右にそろえる。
+    ground, *rest = commands_in(race_canvas(time_state=state, time_ms=time_ms), "times")
+    assert cells(command for command in rest if command.kind == "rect") == big_dots(316, 4, text, 2, role)
+    assert (role == palette.PINK) is (role == screens.COL_VOID)
+    assert set(screens.TIME_COLORS) == set(views.TIME_STATES)
+
+
+@pytest.mark.parametrize("diff_ms, text, role", [
+    (-312, "-0.312", palette.GRASS_LIGHT), (1204, "+1.204", palette.ORANGE), (0, "0.000", palette.WHITE), (None, "-", palette.WHITE),
+    (-99_999, "-99.999", palette.GRASS_LIGHT), (99_999, "+99.999", palette.ORANGE), (-5, "-0.005", palette.GRASS_LIGHT), (60_000, "+60.000", palette.ORANGE),
+])
+def test_screens_race_shows_the_best_and_the_difference_aligned_to_the_right(diff_ms, text, role):
+    # 速くなった差は緑、遅くなった差は橙。0と、まだ無い差は、白。
+    lines = [command for command in commands_in(race_canvas(diff_ms=diff_ms), "times") if command.kind == "text"]
+    assert [(command.text, command.y, command.col) for command in lines] == [
+        ("BEST", 17, palette.SILVER), ("1:15.234", 17, palette.WHITE), ("DIFF", 25, palette.SILVER), (text, 25, role),
+    ]
+    assert [command.x for command in lines[::2]] == [242, 242]
+    assert all(command.bounds[0] + command.bounds[2] == 316 for command in lines[1::2])  # 右端は、大きい字の時刻と同じ
+    assert texts_in(race_canvas(best_ms=None), "times")[1] == "-:--.---"
+
+
+def test_screens_race_draws_the_map_from_the_points_with_the_car_on_top():
+    course = RACE.course
+    canvas = race_canvas(car_at=(8, 0))
+    box = next(box for box in canvas.boxes if box.name == "map")
+    assert box.y + box.h == 238 and box.h == course.height + 6 and box.w == views.MAP_W + 6  # 下端は決まった所。まわりに、3画素の余白
+    ground, *lines, mark, car = commands_in(canvas, "map")
+    left, top = box.x + 3, box.y + 3
+    want = [(left + x, top + y) for x, y in course.points]
+    assert [(line.x1, line.y1) for line in lines] == want and [(line.x2, line.y2) for line in lines] == [*want[1:], want[0]]  # 閉じた輪
+    assert {line.col for line in lines} == {palette.SILVER}
+    assert ((mark.x1 - left, mark.y1 - top, mark.x2 - left, mark.y2 - top), mark.col) == (course.line, palette.WHITE)
+    # 自車の点は、3×3の黄。真ん中が、その位置。線と印より、後に描く（隠れない）。
+    assert (car.kind, car.bounds, car.col) == ("rect", (left + 8 - 1, top - 1, 3, 3), palette.YELLOW)
+    # 図の高さが上限のときも、囲みは、決まった大きさ（48）まで。図の四隅の車でも、囲みから出ない。
+    tall = screen_canvas("race", WIDEST_RACE)
+    assert next(box for box in tall.boxes if box.name == "map").bounds == (2, 190, 72, 48)
+    for corner in ((0, 0), (65, 0), (0, 41), (65, 41)):
+        assert find_violations(screen_canvas("race", dataclasses.replace(WIDEST_RACE, car_at=corner))) == []
+
+
+@pytest.mark.parametrize("speed, gear, texts_wanted", [
+    (148, 4, ("148", "4")), (0, 1, ("0", "1")), (61, 2, ("61", "2")), (18, REVERSE, ("18", "R")), (999, REVERSE, ("999", "R")),
+])
+def test_screens_race_draws_the_speed_and_the_gear_large_and_aligned_to_the_right(speed, gear, texts_wanted):
+    ground, *rest = commands_in(race_canvas(speed_kmh=speed, gear=gear), "speed")
+    digits = [command for command in rest if command.kind == "rect" and command.y < 222]
+    assert cells(digits) == big_dots(268, 206, texts_wanted[0], 3, screens.COL_TEXT) + big_dots(313, 206, texts_wanted[1], 3, screens.COL_TEXT)
+    (unit,) = [command for command in rest if command.kind == "text" and command.text == "KM/H"]
+    assert (unit.x, unit.y, unit.col) == (271, 216, palette.SILVER)
+
+
+@pytest.mark.parametrize("rev, cue, shift_cue, want", [
+    (0, 904, False, [((234, 223, 82, 5), "back"), ((308, 223, 1, 5), "cue")]),  # 棒が無くても、印はある
+    (500, 904, False, [((234, 223, 82, 5), "back"), ((234, 223, 41, 5), "bar"), ((308, 223, 1, 5), "cue")]),
+    (950, 904, True, [((234, 223, 82, 5), "back"), ((234, 223, 77, 5), "bar"), ((308, 223, 3, 5), "over")]),  # 超えた分だけ、赤
+    (1000, 904, True, [((234, 223, 82, 5), "back"), ((234, 223, 82, 5), "bar"), ((308, 223, 8, 5), "over")]),  # 右端まで
+    (1000, 904, False, [((234, 223, 82, 5), "back"), ((234, 223, 82, 5), "bar"), ((308, 223, 1, 5), "cue")]),  # 上げられないギアでは、色を変えない
+    (300, 1000, False, [((234, 223, 82, 5), "back"), ((234, 223, 24, 5), "bar"), ((315, 223, 1, 5), "cue")]),  # 印が右端でも、棒から出ない
+])
+def test_screens_race_draws_the_revs_as_a_bar_with_a_mark_where_to_shift(rev, cue, shift_cue, want):
+    colours = {"back": palette.ASPHALT_DARK, "bar": palette.WHITE, "cue": palette.ORANGE, "over": palette.RED}
+    commands = commands_in(race_canvas(rev=rev, rev_cue=cue, shift_cue=shift_cue), "speed")
+    assert cells(command for command in commands if command.kind == "rect" and command.y == 223) == [(bounds, colours[name]) for bounds, name in want]
+    gear = [command.col for command in commands if command.kind == "rect" and command.x >= 304 and 206 <= command.y < 221]
+    assert set(gear) == {palette.YELLOW if shift_cue else palette.WHITE}  # ギアの字は、合図の間だけ黄
+
+
+def test_screens_race_keeps_the_three_marks_and_lights_the_ones_at_work():
+    # 印は、消えているときも、暗い字で、同じ所に出す。
+    def marks(**lit) -> list:
+        return [(command.text, command.x, command.y, command.col) for command in commands_in(race_canvas(**lit), "speed") if command.kind == "text" and command.y > 228]
+
+    dark, lit = palette.ASPHALT_LIGHT, palette.YELLOW
+    assert marks() == [("ABS", 234, 231, dark), ("TCS", 252, 231, dark), ("CNTR", 270, 231, dark)]
+    assert [mark[3] for mark in marks(abs_active=True)] == [lit, dark, dark] and [mark[3] for mark in marks(tcs_active=True)] == [dark, lit, dark]
+    assert [mark[3] for mark in marks(counter=True)] == [dark, dark, lit] and [mark[:3] for mark in marks(counter=True)] == [mark[:3] for mark in marks()]
+
+
+def test_screens_race_shows_the_wrong_way_only_while_it_is_wrong():
+    assert "wrong_way" not in [box.name for box in race_canvas().boxes]
+    ground, *letters = commands_in(race_canvas(wrong_way=True), "wrong_way")
+    assert (ground.bounds, ground.col) == ((107, 56, 105, 23), palette.RED_DARK) and cells(letters) == big_dots(111, 60, "WRONG WAY", 3, palette.WHITE, from_right=False)
+
+
+def test_screens_race_and_debug_and_pause_do_not_touch_each_other_with_the_widest_values():
+    # はみ出しの検査は、文字どうしの重なりしか数えない。ここでは、矩形も見る：HUDの囲みどうし、大きい字と内蔵フォントの字、HUDの囲みとポーズの囲みが、
+    # 1画素も重ならない。ポーズを重ねている間、逆向きの知らせは消えている（画面の状態が、消した値を渡す）。debug の囲みとポーズの囲みも、同じ。
+    alone = screen_canvas("race", WIDEST_RACE)
+    assert [box.name for box in alone.boxes] == ["lap", "times", "map", "speed", "wrong_way"]
+    paused = fixtures.compose("race_pause", "extreme")
+    over_debug = debug_canvas(9999999, 9999999, EVERYTHING, FAR_CAR, WIDEST_PERF)
+    SCREENS["pause"](over_debug, fixtures.build("pause", "extreme"))
+    for canvas, names in ((alone, 5), (paused, 5), (over_debug, 8)):
+        assert find_violations(canvas) == []
+        outer = [box for box in canvas.boxes if box.parent == SCREEN_BOX]
+        assert len(outer) == names  # 重ねた組は、HUDの4つと、ポーズ
+        for index, box in enumerate(outer):
+            assert not [other.name for other in outer[index + 1:] if touching(box.bounds, other.bounds)], box.name
+    for name in ("lap", "times", "speed"):
+        ground, *inside = commands_in(alone, name)
+        small = [command for command in inside if command.kind == "text"]
+        large = [command for command in inside if command.kind == "rect"]
+        assert small and large
+        assert not [(a.text, b.bounds) for a in small for b in large if touching(a.bounds, b.bounds)], name
+
+
+def test_screens_race_texts_are_ascii_and_the_labels_are_the_agreed_ones():
+    assert texts_in(screen_canvas("race", WIDEST_RACE)) == ["LAP", "BEST", "99:59.999", "DIFF", "+99.999", "KM/H", "ABS", "TCS", "CNTR"]
+    assert screens.WRONG_WAY == "WRONG WAY" and screens.diff_text(None) == "-"
 
 
 # --- メニュー ---
@@ -538,14 +651,13 @@ def test_screens_result_lists_the_laps_and_marks_the_void_ones():
 
 
 @pytest.mark.parametrize("cursor", views.PAUSE_ITEMS)
-def test_screens_pause_sits_in_the_middle_over_the_race_and_the_debug(cursor):
-    # アプリと同じ順（走行 → ポーズ → debug）で重ねる。ポーズの囲みは、画面の中ほど（3Dの絵のために空けておく範囲）の内で、左右の真ん中。
-    canvas = screen_canvas("race", fixtures.build("race", "extreme"))
+def test_screens_pause_sits_in_the_middle_over_the_race(cursor):
+    # アプリと同じ順（走行 → ポーズ）で重ねる。左右の真ん中。HUDの囲みとの重なりは、上の「1画素も重ならない」のテスト。
+    canvas = screen_canvas("race", dataclasses.replace(WIDEST_RACE, wrong_way=False))
     SCREENS["pause"](canvas, PauseView(cursor=cursor))
-    build_debug(canvas, DebugView(9999999, 9999999, EVERYTHING, FAR_CAR, WIDEST_PERF))
     assert find_violations(canvas) == []
     box = next(box for box in canvas.boxes if box.name == "pause")
-    assert box.y >= CLEAR_TOP and box.y + box.h <= 170 and 2 * box.x + box.w == SCREEN_W
+    assert 2 * box.x + box.w == SCREEN_W
     inside = [command for command in canvas.commands if command.box != SCREEN_BOX and canvas.boxes[command.box] is box]
     assert inside[0].kind == "rect" and inside[0].bounds == box.bounds and inside[0].col == screens.COL_PANEL  # 暗い囲みを、先に敷く
 
@@ -657,27 +769,29 @@ def test_screens_app_shows_the_input_frame_it_gave_to_the_screens():
     assert values_given_to(app_method("debug_view"), "DebugView")["frame"] == "self.frame"
 
 
-def test_screens_app_draws_every_view_of_the_flow_in_order_and_the_debug_on_top_of_a_world_only():
+def test_screens_app_draws_every_view_of_the_flow_in_order_and_puts_the_debug_in_place_of_the_race():
     # 守りのテスト。いま描くものを作る picture()：画面の状態の view() の並びの順に、名で画面の登録を引いて、同じ Canvas へ組み立てる。
-    # debug を足すのは、世界があり、出す設定のときだけ、並びの最後。タイトルにも debug を出す形、順を逆にする形（ポーズが、走行の1行に隠れる）は、
-    # 道具では見えない（巡回は、画面を1つずつ描く）。
+    # debug は、世界があり、出す設定のときだけ、並びの中の走行の画面（HUD）と、同じ所で差し替える（ポーズは、その上のまま。HUDと、両方は出さない）。
+    # 既定で debug を出す形、順を逆にする形（ポーズが、HUDに隠れる）は、道具では見えない（巡回は、見本データで描く）。
     picture = app_method("picture")
     first = picture.body[1]  # 説明の文の次
     assert ast.unparse(first) == "session, views, shot = (self.flow.session, self.flow.view(), None)"
-    # 条件は2つだけ：世界の有無と、その中の、debug を出すか。
+    # 条件は3つだけ：世界の有無と、その中の、debug を出すかと、差し替えるのは走行の画面か。
     conditions = [node for node in ast.walk(picture) if isinstance(node, (ast.If, ast.IfExp, ast.While, ast.BoolOp))]
-    assert [ast.unparse(node.test) for node in conditions] == ["session is not None", "self.show_debug"]
-    world, shown = conditions
+    assert [ast.unparse(node.test) for node in conditions] == ["session is not None", "self.show_debug", "name == SCREEN_RACE"]
+    world, shown, _ = conditions
     assert world in picture.body and shown in world.body and not world.orelse and not shown.orelse
-    assert [ast.unparse(node) for node in shown.body] == ["views = (*views, (SCREEN_DEBUG, self.debug_view(session)))"]
+    assert [ast.unparse(node) for node in shown.body] == [
+        "views = tuple(((SCREEN_DEBUG, self.debug_view(session)) if name == SCREEN_RACE else (name, view) for name, view in views))",
+    ]
     assert len(assigned_once(picture, "views")) == 1  # ほかに、並びを変える所は無い
     loops = [node for node in picture.body if isinstance(node, ast.For)]
     assert [ast.unparse(loop) for loop in loops] == ["for name, view in views:\n    SCREENS[name](canvas, view)"]
     assert [ast.unparse(node.value) for node in assigned_once(picture, "canvas")] == ["Canvas()"] and loops[0].lineno > world.lineno
     returned = [ast.unparse(node.value) for node in ast.walk(picture) if isinstance(node, ast.Return)]
     assert returned == ["Picture(self.ticks, views, tuple(canvas.commands), shot)"]
-    # 既定で出す。替えるのは、入力を読む所の1か所（入力アダプタの、入力フレームに入らない口）。
-    assert [ast.unparse(value) for value in self_attribute_values(app_method("__init__"), "show_debug")] == ["True"]
+    # 既定はHUD。検証の口でも、同じ。替えるのは、入力を読む所の1か所（入力アダプタの、入力フレームに入らない口）。
+    assert [ast.unparse(value) for value in self_attribute_values(app_method("__init__"), "show_debug")] == ["False"]
     toggles = [node for node in ast.walk(app_method("read_frame")) if isinstance(node, ast.If) and "show_debug" in ast.unparse(node)]
     assert [ast.unparse(node) for node in toggles] == ["if self.adapter.debug_pressed():\n    self.show_debug = not self.show_debug"]
 

@@ -3,7 +3,7 @@
   python3 tools/tour.py [--only 画面の名|scene] [--timeout 秒]
 
 予定は、2つ。--only に画面の名を渡すと、その画面だけ。scene を渡すと、3Dの絵だけ。
-  画面    画面の登録（cp_ui.screens の SCREENS）の全部の画面 × 見本データ（cp_ui.fixtures）の全部の変種
+  画面    組み立てる名の全部（cp_ui.fixtures の canvas_names()。登録した画面の全部と、重ねた組 race_pause）× 見本データの全部の変種
   3Dの絵  巡回の口の見本（clipping_point/cp_app/tour.py の SCENE_SHOTS のうち、アプリの既定のコースの全部。決めた車の位置と向き）
 out/tour/ を消して作り直し、アプリの巡回の口（clipping_point/cp_app/tour.py。環境変数 CP_TOUR、CP_TOUR_DIR、CP_TOUR_ONLY）を回す。
 アプリは、画面 × 変種ごとに、画像（out/tour/<画面の名>_<変種>.png。画面の2倍）を保存し、数えた値を結果ファイルに書く。
@@ -41,8 +41,8 @@ from _common import APP, FAIL, INCOMPLETE, OK, OUT, child_env, finish, load_budg
 WORK = OUT / "tour"
 # 割り切り：画像のファイルは、あることと、大きさだけを見る（PNGを読み戻す道具を、入れていない）。画面の絵の中身（全部の命令を描いた絵か
 # どうか）は、偽の Pyxel のテスト（tests/test_tour.py）と、保存した画像を目で見ることに任せる。3Dの絵は、保存の直前の絵の画素を、
-# 判定用の実描画の3枚目と照らす（確かめ scene_same）。ファイルの中身を読み戻して照らすかは、2Dの表示が増える段1の
-# 「HUD」の区切りで見直す。
+# 判定用の実描画の3枚目と照らす（確かめ scene_same）。見直す時：段4の仕上げで、画面の絵が出そろったとき（段1の「HUD」の区切りでは、画面どうしの
+# 重なりを、重ねた組と tests/test_screens.py が見るようにして、読み戻しは足さなかった）。
 IMAGE_SIZE = (640, 480)  # 保存する画像の大きさ。画面（320×240）の2倍
 # 3Dの絵で回す確かめ（tools/scene_reference.py の SCENE_CHECKS から、2Dの描画命令の画素の確かめ back_ink と、周期の中の実描画の
 # 確かめ back_live を外したもの。外す名は、scene_reference.NOT_FOR_SHOTS の1か所）。
@@ -186,16 +186,16 @@ def main() -> int:
     budgets = load_budgets()
     timeout = args.timeout if args.timeout is not None else budgets["tour_timeout_s"]
     try:
-        screens, variants, build, canvas_type, _ = screen_check.load_ui()
+        names, variants, compose, _ = screen_check.load_ui()
         scene_views, scene_only, scene_file_head = load_scene_plan()
     except Exception as exc:  # noqa: BLE001 - 読み込めなければ、何も調べていない
         print(f"  tour: 画面の登録と見本データを読み込めない：{type(exc).__name__}: {exc}")
         return finish("tour", INCOMPLETE, "shots=0/0 commands=0 scenes=0/0 problems=0 reason=cannot_load")
-    if args.only and args.only != scene_only and args.only not in screens:
-        print(f"  tour: --only の名の画面が無い：{args.only!r}（ある名：{', '.join(sorted([*screens, scene_only]))}）")
+    if args.only and args.only != scene_only and args.only not in names:
+        print(f"  tour: --only の名の画面が無い：{args.only!r}（ある名：{', '.join(sorted([*names, scene_only]))}）")
         return finish("tour", INCOMPLETE, f"shots=0/0 commands=0 scenes=0/0 problems=0 reason=unknown_screen only={args.only!r}")
     # 予定。画面（--only が scene なら、回さない）と、3Dの絵（--only が画面の名なら、回さない）。
-    planned = [] if args.only == scene_only else screen_check.plan(screens, variants, args.only)
+    planned = [] if args.only == scene_only else screen_check.plan(names, variants, args.only)
     planned_scenes = scene_views if args.only in ("", scene_only) else {}
     none_done = f"shots=0/{len(planned)} commands=0 scenes=0/{len(planned_scenes)} problems=0"
     if (args.only != scene_only and not planned) or (args.only in ("", scene_only) and not planned_scenes):
@@ -211,7 +211,7 @@ def main() -> int:
     # 道具の側で、同じ見本データで、Pyxelなしに組み立てた命令の数。アプリが照らした命令の数と比べる。
     want_commands = {}
     for screen, variant in planned:
-        canvas, reason = screen_check.build_canvas(screens, build, canvas_type, screen, variant)
+        canvas, reason = screen_check.build_canvas(compose, screen, variant)
         if canvas is None:
             print(f"  tour: 組み立てられない：{screen}/{variant}: {reason}")
             return finish("tour", INCOMPLETE, f"{none_done} reason=cannot_build")

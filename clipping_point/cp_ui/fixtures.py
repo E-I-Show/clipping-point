@@ -4,9 +4,14 @@
 極端な値でだけ起きるはみ出しがあるので、道具は両方で回す。
 build(画面の名, 変種) が、その画面の表示用の値（cp_core.views の型）を返す。知らない画面と変種は KeyError。
 画面を足したら、BUILDERS に足す（画面の登録 cp_ui.screens.SCREENS と同じ集まりであることを、突き合わせのテストが見る）。
-極端な値は、桁の上限（cp_core.views の TIME_MAX_MS と COUNT_MAX、cp_ui.screens の桁）、字数の上限（cp_core.datadefs の NAME_MAX）、
-知らせの文の組（cp_core.storage の NOTICES）から導く。
+極端な値は、桁の上限（cp_core.views の TIME_MAX_MS、COUNT_MAX、DIFF_MAX_MS、KMH_MAX、REV_FULL、略図の大きさ、cp_ui.screens の桁）、字数の上限
+（cp_core.datadefs の NAME_MAX）、知らせの文の組（cp_core.storage の NOTICES）から導く。
+
+道具（はみ出しの検査、巡回）と、巡回の口は、compose(名, 変種) が返す Canvas を使う。名は canvas_names()：画面の全部と、重ねた組（OVERLAYS）。
+重ねた組は、アプリが重ねる画面を、1枚の Canvas に、下から順に組み立てたもの。画面を1つずつ組み立てるだけでは、画面どうしの重なりが見えない。
 """
+from dataclasses import replace
+
 from cp_core.datadefs import NAME_MAX
 from cp_core.input_frame import BUTTONS, InputFrame
 from cp_core.options import TRANSMISSION_AT, TRANSMISSION_MT
@@ -15,14 +20,16 @@ from cp_core.storage import NOTICES
 from cp_core.track import MAX_LENGTH_M, SURFACE_ASPHALT, SURFACES
 from cp_core.vehicle import REVERSE
 from cp_core.views import (
-    COUNT_MAX, DM_PER_M, ITEM_AGAIN, ITEM_RESUME, ITEM_RETURN, ITEM_TIME_ATTACK, ITEM_TITLE, ROW_CAR, ROW_TRANSMISSION, TIME_MAX_MS, CarView, DebugView,
-    LapRow, PauseView, PerfView, RaceView, ResultView, SelectView, TitleView,
+    COUNT_MAX, DIFF_MAX_MS, DM_PER_M, ITEM_AGAIN, ITEM_RESUME, ITEM_RETURN, ITEM_TIME_ATTACK, ITEM_TITLE, KMH_MAX, MAP_H, MAP_POINTS, MAP_W, REV_FULL, ROW_CAR,
+    ROW_TRANSMISSION, TIME_MAX_MS, TIME_RUN, TIME_VOID, CarView, DebugView, LapRow, MapView, PauseView, PerfView, RaceView, ResultView, SelectView, TitleView,
 )
-from cp_ui.screens import MS_DIGITS, RATE_DIGITS, RPM_DIGITS, SECONDS_DIGITS, SPEED_DIGITS
+from cp_ui.canvas import Canvas
+from cp_ui.screens import MS_DIGITS, RATE_DIGITS, RPM_DIGITS, SCREENS, SECONDS_DIGITS, SPEED_DIGITS
 
 VARIANTS = ("typical", "extreme")
-# 仮の値：極端な値に使う、tick と実描画の回数（7桁。毎秒60 tickで約46時間ぶん）。表示の桁の上限は、まだ決めていない。
-# debug を、既定で隠す表示にする段1の「HUD」の区切りで合わせる。
+# 重ねた組。名 → 重ねる画面（下から順）。アプリが重ねるのは、走行の上のポーズだけ。
+OVERLAYS = {"race_pause": ("race", "pause")}
+# 極端な値に使う、debug の tick と実描画の回数（7桁。毎秒60 tickで約46時間ぶん）。開発用の表示なので、頭打ちにはしない。
 BIGGEST_COUNT = 9_999_999
 # 極端な値に使う、速度（km/h）と回転数。debug の桁（cp_ui.screens の SPEED_DIGITS、RPM_DIGITS）を、いっぱいに使う値
 # （999 と 99,999。実物の車は、時速213 km、毎分7,200回転まで）。桁を変えると、ここも付いて変わる。
@@ -78,10 +85,39 @@ def _result(variant: str) -> ResultView:
 
 
 # --- 走行の絵に重ねるもの ---
+# ふつうの値の略図。手で書いた、48点（点の数の上限）の閉じた輪（コースのデータからは引けない。実物のコースの略図は、直線の途中の点を外すので、
+# これより少ない。tests/test_views.py が見る）。
+TYPICAL_LOOP = (
+    *((x, 0) for x in range(8, 57, 3)), (60, 2), (63, 6), (64, 10), (64, 14), (64, 18), (63, 22), (60, 26), (56, 28), (52, 28), (48, 28), (44, 28),
+    (42, 25), (40, 21), (38, 18), (35, 16), (32, 16), (29, 18), (27, 21), (25, 25), (22, 28), (18, 28), (14, 28), (11, 28), (8, 28),
+    (4, 26), (1, 22), (0, 18), (0, 14), (0, 10), (1, 6), (4, 2),
+)
+
+
+def widest_loop() -> tuple:
+    """極端な値に使う、略図の点。図の幅と高さ（cp_core.views の MAP_W、MAP_H）を、いっぱいに使う四角。1辺に、同じ数ずつ。"""
+    side, right, bottom = MAP_POINTS // 4, MAP_W - 1, MAP_H - 1
+    return (
+        *((right * k // side, 0) for k in range(side)), *((right, bottom * k // side) for k in range(side)),
+        *((right - right * k // side, bottom) for k in range(side)), *((0, bottom - bottom * k // side) for k in range(side)),
+    )
+
+
 def _race(variant: str) -> RaceView:
     if variant == "extreme":
-        return RaceView(lap=COUNT_MAX, time_ms=TIME_MAX_MS, best_ms=TIME_MAX_MS, lap_valid=False)
-    return RaceView(lap=2, time_ms=34_567, best_ms=75_234, lap_valid=True)
+        # 桁をいっぱいに使う。後退では、上げ時の合図は出ないが、合図の棒（赤）も描かせるために、出しておく。自車の点は、図の角。
+        corner = MapView(points=widest_loop(), line=(0, -2, 0, 2), height=MAP_H)
+        return RaceView(
+            lap=COUNT_MAX, time_state=TIME_VOID, time_ms=TIME_MAX_MS, best_ms=TIME_MAX_MS, diff_ms=DIFF_MAX_MS,
+            speed_kmh=KMH_MAX, gear=REVERSE, rev=REV_FULL, rev_cue=904, shift_cue=True, abs_active=True, tcs_active=True, counter=True,
+            course=corner, car_at=(MAP_W - 1, MAP_H - 1), wrong_way=True,
+        )
+    loop = MapView(points=TYPICAL_LOOP, line=(8, -2, 8, 2), height=29)
+    return RaceView(
+        lap=3, time_state=TIME_RUN, time_ms=34_567, best_ms=75_234, diff_ms=-312,
+        speed_kmh=148, gear=4, rev=805, rev_cue=904, shift_cue=False, abs_active=False, tcs_active=False, counter=False,
+        course=loop, car_at=(30, 17), wrong_way=False,
+    )
 
 
 def _perf(variant: str) -> PerfView:
@@ -132,3 +168,23 @@ def build(screen: str, variant: str):
     if variant not in VARIANTS:
         raise KeyError(variant)
     return BUILDERS[screen](variant)
+
+
+def views_of(name: str, variant: str) -> tuple:
+    """画面か、重ねた組の、下から順の (画面の名, 表示用の値)。画面の状態の並び（cp_core.flow の Flow.view()）と、同じ形。"""
+    views = tuple((screen, build(screen, variant)) for screen in OVERLAYS.get(name, (name,)))
+    # ポーズを重ねている間、画面の状態は、逆向きの知らせを消した値を渡す。
+    return tuple((screen, replace(view, wrong_way=False) if screen == "race" and len(views) > 1 else view) for screen, view in views)
+
+
+def canvas_names() -> tuple:
+    """1枚の Canvas に組み立てる名の全部（登録の順の画面と、重ねた組）。道具と、巡回の口は、これを回す。"""
+    return (*SCREENS, *OVERLAYS)
+
+
+def compose(name: str, variant: str) -> Canvas:
+    """画面か、重ねた組（canvas_names() のどれか）を、variant の見本データで、1枚の Canvas に組み立てる。知らない名と変種は KeyError。"""
+    canvas = Canvas()
+    for screen, view in views_of(name, variant):
+        SCREENS[screen](canvas, view)
+    return canvas

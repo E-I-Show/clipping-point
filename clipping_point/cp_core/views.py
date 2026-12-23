@@ -1,18 +1,23 @@
-"""画面ごとの、表示用の値の型と、世界から値を作る所（純Python）。決まりは docs/design/stage1.md の「仮の画面とタイムアタック」。
+"""画面ごとの、表示用の値の型と、世界から値を作る所（純Python）。決まりは docs/design/stage1.md の「仮の画面とタイムアタック」と「HUD」。
 
 表示用の値は、画面の組み立て（cp_ui.screens）に渡す、書き換えられない値。描く側は、受け取って描くだけにする。作るときに、型と範囲を検査する。
 中身は、整数、文字列、真偽と、その組だけ（小数を、描く側で丸めない）。時刻は、ミリ秒の整数。まだ無い時刻は None。
 作るのは、画面の状態（cp_core.flow の Flow.view()）。世界の値から作る所（race_view()、result_view()、car_view()）は、ここに置く。世界は、読むだけ。
 選んでいる項目（cursor）は、番号ではなく、項目の名で渡す（画面の側が、並びを、別に持たないように）。並びは、画面ごとの組（TITLE_ITEMS など）。
 画面に出す字（TIME ATTACK など）は、画面の組み立ての側が、項目の名から引く。車名だけは、定義データの字を、そのまま渡す。
-表示の桁に収まる値：時刻は TIME_MAX_MS、周の数と戻した回数は COUNT_MAX で、作る所が頭打ちにする。型は、上限では例外にしない（ふつうの起動の、
-実描画の中で作る。例外になると、ブラウザ版は、エラー表示で止まる）。
+表示の桁に収まる値：時刻は TIME_MAX_MS、前周との差は DIFF_MAX_MS、周の数と戻した回数は COUNT_MAX、速度は KMH_MAX で、作る所が頭打ちにする。型は、
+上限では例外にしない（ふつうの起動の、実描画の中で作る。例外になると、ブラウザ版は、エラー表示で止まる）。
 
-開発用の重ねる表示 debug の値（DebugView と、その中の CarView、PerfView）だけは、アプリが作る（実描画の回数と、処理時間を、ロジックは持たないため）。
+走行の値（RaceView。HUD）は、世界のほかに、画面の状態が持つ3つの物から作る：コース略図（CourseMap。世界を作るときに、コースの表から1度だけ作る）、
+直近に終えた周（FinishedLap）、逆向きに走っているか。略図は、小数の縮尺と原点を自分の中に持ち、表示用の値へは、画素の整数だけを渡す。
+
+開発用の表示 debug の値（DebugView と、その中の CarView、PerfView）だけは、アプリが作る（実描画の回数と、処理時間を、ロジックは持たないため）。
 処理時間の値の型（PerfView）は、整数か None（測れていない）だけを持つ。測るのは cp_app（実時間を読むのは、そこだけ）。測った値を、表示の
 0.1 刻みの整数にして、桁いっぱいで頭打ちにするのは capped_tenths()。
 """
 from dataclasses import dataclass
+from math import cos, sin
+from typing import NamedTuple
 
 from cp_core.fixed_loop import TICK_HZ
 from cp_core.input_frame import InputFrame
@@ -20,9 +25,19 @@ from cp_core.options import TRANSMISSIONS
 from cp_core.track import SURFACES
 
 TIME_MAX_MS = 5_999_999  # 表示する時刻の頭打ち（99:59.999）
+DIFF_MAX_MS = 99_999  # 表示する、前周との差の頭打ち（±99.999）
 COUNT_MAX = 999  # 表示する、周の数と、戻した回数の頭打ち（3桁）
+KMH_MAX = 999  # HUDに表示する、速度（km/h）の頭打ち（3桁）
 KMH_PER_M_S = 3.6  # 速さ（m/s）を、表示の km/h にする
 DM_PER_M = 10  # 位置（m）を、表示の 0.1 m 刻みの整数にする
+REV_FULL = 1000  # タコメーターの右端。回転数を、上限（車の redline_rpm）に対する千分率にする
+DONE_TICKS = 3 * TICK_HZ  # 周を終えてから、終えた周のタイムを出し続ける長さ（tick）。終えたtickを T として、T から T＋DONE_TICKS−1 まで
+# HUDのタイムの、時刻の種類：ライン待ち（時刻は無い）、いまの周、無効の周（いまの周か、終えたばかりの周）、終えたばかりの有効な周。
+TIME_STATES = (TIME_WAIT, TIME_RUN, TIME_VOID, TIME_DONE) = ("wait", "run", "void", "done")
+# コース略図。中心線を引く点の数（1周を等しく割る）と、図の大きさの上限（画素）。縦横は同じ縮尺なので、どちらかの向きだけが、いっぱいになる。
+MAP_POINTS = 48
+MAP_W, MAP_H = 66, 42
+MAP_LINE_HALF = 2  # スタートラインの印の、中心線から片側への長さ（画素）
 # 画面ごとの、項目の名の並び（上から）。始めのカーソルは、いつも頭の項目。頭の項目で決定すれば、走行へ進める並びにする。
 TITLE_ITEMS = (ITEM_TIME_ATTACK,) = ("time_attack",)
 SELECT_ROWS = (ROW_CAR, ROW_TRANSMISSION, ROW_ASSIST) = ("car", "transmission", "assist")
@@ -74,6 +89,20 @@ def _one_of(name: str, value, allowed: tuple) -> None:
         raise ValueError(f"{name}={value!r} must be one of {allowed}")
 
 
+def _gear(value) -> None:
+    """ギア。0は無い。"""
+    if _whole("gear", value) == 0:
+        raise ValueError("gear=0 is not a gear (reverse is -1, forward gears start at 1)")
+
+
+def _pixel(name: str, value) -> None:
+    """図の中の点 (x, y)。どちらも、0以上の整数。"""
+    if type(value) is not tuple or len(value) != 2:
+        raise TypeError(f"{name}={value!r} must be a point (x, y)")
+    for part in value:
+        _count(name, part)
+
+
 # --- 型 ---
 @dataclass(frozen=True, slots=True, kw_only=True)
 class TitleView:
@@ -111,19 +140,64 @@ class SelectView:
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
-class RaceView:
-    """走行の、周とタイム。世界から作るのは race_view()。"""
+class MapView:
+    """コース略図（HUD）の、動かない所。図の左上が (0, 0)、右が +x（コースの +x）、下が +y（コースの −z）の、画素の整数。作るのは CourseMap。"""
 
+    points: tuple  # 中心線の点 (x, y) の組。コースの向きに並ぶ。最後の点は、頭の点へつなぐ。多くて MAP_POINTS 個（直線の途中の点は、外してある）
+    line: tuple  # スタートラインの印。両端の (x1, y1, x2, y2)。図から、少しはみ出すことがある
+    height: int  # 図の高さ（画素。1以上、MAP_H 以下）。幅は、いつも MAP_W
+
+    def __post_init__(self) -> None:
+        if type(self.points) is not tuple or not self.points:
+            raise TypeError(f"points={self.points!r} must be a tuple with at least one point")
+        for point in self.points:
+            _pixel("points", point)
+        if type(self.line) is not tuple or len(self.line) != 4 or any(type(value) is not int for value in self.line):
+            raise TypeError(f"line={self.line!r} must be a tuple of 4 int")
+        _number("height", self.height)
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class RaceView:
+    """走行（HUD）。世界から作るのは race_view()。"""
+
+    # --- 周とタイム ---
     lap: int  # いま走っている周の番号（数えた周＋1）。1以上
-    time_ms: int | None  # いまの周の、始まりからの時間。ライン待ちなら None
+    time_state: str  # 出す時刻の種類。TIME_STATES のどれか
+    time_ms: int | None  # 出す時刻。いまの周の、始まりからの時間か、終えたばかりの周のラップ。ライン待ち（TIME_WAIT）のときだけ None
     best_ms: int | None  # ベスト。まだ無ければ None
-    lap_valid: bool  # いまの周が、有効か（コース中央へ戻した周は、無効）
+    diff_ms: int | None  # 前周との差（直近の有効な周 − その前の有効な周）。負は、速くなった。2つ無ければ None
+    # --- 車の値 ---
+    speed_kmh: int  # 速度（km/h）。0以上
+    gear: int  # ギア。後退は −1（表示は R）。前進は1〜。0は無い
+    rev: int  # 回転数の、上限に対する千分率。0〜REV_FULL
+    rev_cue: int  # 同じ千分率での、上げ時の合図の回転数
+    shift_cue: bool  # 上げ時の合図を出すか（上げられるギアで、回転数が、合図の回転数を超えている）
+    abs_active: bool  # アシストが、ブレーキを絞っている
+    tcs_active: bool  # アシストが、アクセルを絞っている
+    counter: bool  # カウンターの緩和で、舵の上限を広げている
+    # --- コース ---
+    course: MapView  # コース略図
+    car_at: tuple  # 略図の中の、自車の点の真ん中 (x, y)。略図と同じ座標
+    wrong_way: bool  # 逆向きに走っている
 
     def __post_init__(self) -> None:
         _number("lap", self.lap)
+        _one_of("time_state", self.time_state, TIME_STATES)
         _time("time_ms", self.time_ms)
+        if (self.time_ms is None) is not (self.time_state == TIME_WAIT):
+            raise ValueError(f"time_ms={self.time_ms!r} does not go with time_state={self.time_state!r}")
         _time("best_ms", self.best_ms)
-        _truth("lap_valid", self.lap_valid)
+        if self.diff_ms is not None:
+            _whole("diff_ms", self.diff_ms)
+        for name in ("speed_kmh", "rev", "rev_cue"):
+            _count(name, getattr(self, name))
+        _gear(self.gear)
+        for name in ("shift_cue", "abs_active", "tcs_active", "counter", "wrong_way"):
+            _truth(name, getattr(self, name))
+        if type(self.course) is not MapView:
+            raise TypeError(f"course must be a MapView, got {type(self.course).__name__}")
+        _pixel("car_at", self.car_at)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -169,7 +243,7 @@ class ResultView:
         _text("notice", self.notice)
 
 
-# --- 開発用の重ねる表示（debug）の型 ---
+# --- 開発用の表示（debug）の型 ---
 @dataclass(frozen=True)
 class CarView:
     """debug の、車の値（表示用の値の一部）。整数、文字列、真偽だけ。作るときに、型と範囲を検査する。世界から作るのは car_view()。"""
@@ -188,8 +262,7 @@ class CarView:
         for name in ("abs_active", "tcs_active", "counter"):
             _truth(name, getattr(self, name))
         _count("speed_kmh", self.speed_kmh)
-        if _whole("gear", self.gear) == 0:
-            raise ValueError("gear=0 is not a gear (reverse is -1, forward gears start at 1)")
+        _gear(self.gear)
         _count("rpm", self.rpm)
         _whole("x_dm", self.x_dm)
         _whole("z_dm", self.z_dm)
@@ -232,7 +305,7 @@ PERF_NOT_MEASURED = PerfView(*(None,) * len(PERF_FIELDS))  # どれも、測れ�
 
 @dataclass(frozen=True)
 class DebugView:
-    """開発用の重ねる表示。走行の画面の上（ポーズ中は、ポーズの上）に、アプリが重ねる。作るときに、型と範囲を検査する。どの項目も省けない。
+    """開発用の表示。走行の画面を、HUD（RaceView）の代わりに、アプリが差し替える。作るときに、型と範囲を検査する。どの項目も省けない。
 
     作るのは cp_app/app.py（世界のtick、実描画の回数、直近の入力フレーム、車の値、処理時間の値から）。
     renders（実描画の回数）と perf（処理時間）は、実時間で決まる値。表示にだけ使い、世界へ戻さない。実機で、人が読んで知らせるための表示。
@@ -302,15 +375,100 @@ def _shown_time(value):
     return None if value is None else min(value, TIME_MAX_MS)
 
 
-def race_view(sim) -> RaceView:
-    """世界（cp_core.sim の Sim）の、いまの周とタイム。世界は、書き換えない。
+def _corners(points: list) -> tuple:
+    """閉じた輪の点の並びから、前と次の点を結ぶ線の上に、ちょうどある点（直線の途中）を外す。描く線の数が減り、絵は変わらない。頭の点は、残す。"""
+    kept = [points[0]]
+    for (x, y), (next_x, next_y) in zip(points[1:], (*points[2:], points[0])):
+        dx, dy, ahead_x, ahead_y = x - kept[-1][0], y - kept[-1][1], next_x - x, next_y - y
+        if dx * ahead_y != dy * ahead_x or dx * ahead_x + dy * ahead_y < 0:  # 曲がる所か、折り返す所
+            kept.append((x, y))
+    return tuple(kept)
+
+
+class CourseMap:
+    """コース略図の元。コースの表から1度だけ作り、画面の状態（cp_core.flow）が持つ。中心線を、MAP_W × MAP_H の図に、縦横同じ縮尺で収める。
+
+    +z を上に描く（画面の y は下が正なので、z の向きを裏返す。裏返さないと、鏡写しの図になる）。小数（縮尺と、図の左上の位置）は、この中だけで使い、
+    外へ渡すのは、画素の整数（view と、car_at() の点）だけ。
+    """
+
+    __slots__ = ("track_id", "view", "_left", "_top", "_scale")
+
+    def __init__(self, track) -> None:
+        """track は、コースの表（cp_core.track の Track）。"""
+        samples = [track.sample(index)[:2] for index in range(track.n)]
+        xs, zs = [x for x, _ in samples], [z for _, z in samples]
+        wide, tall = max(xs) - min(xs), max(zs) - min(zs)
+        self.track_id = track.track_id
+        self._scale = min((MAP_W - 1) / wide, (MAP_H - 1) / tall)  # 1 m が何画素か
+        self._left = min(xs) - 0.5 * ((MAP_W - 1) / self._scale - wide)  # 図の左端の x（m）。横が余れば、左右の真ん中に置く
+        self._top = max(zs)  # 図の上端の z（m）
+        gap = track.length / MAP_POINTS
+        points = _corners([self._pixels(*track.pose_at(track.line_s + gap * index)[:2]) for index in range(MAP_POINTS)])  # 頭の点は、スタートラインの上
+        # スタートラインの印。中心線の点から、コースと直角の向き（左の法線は (−sin h, cos h)。画面では、縦を裏返す）へ、両側に。
+        heading, (x, y) = track.pose_at(track.line_s)[2], points[0]
+        dx, dy = round(-sin(heading) * MAP_LINE_HALF), round(-cos(heading) * MAP_LINE_HALF)
+        self.view = MapView(points=points, line=(x - dx, y - dy, x + dx, y + dy), height=round(tall * self._scale) + 1)
+
+    def _pixels(self, x: float, z: float) -> tuple:
+        """平面の位置 (x, z)（m）の、図の中の画素。図の外へ出ることもある。"""
+        return round((x - self._left) * self._scale), round((self._top - z) * self._scale)
+
+    def car_at(self, x: float, z: float) -> tuple:
+        """自車の位置 (x, z)（m）の、図の中の点。図の内に抑える（コースの外の、壁ぎわを走っても、囲みから、はみ出さない）。"""
+        column, row = self._pixels(x, z)
+        return max(0, min(MAP_W - 1, column)), max(0, min(self.view.height - 1, row))
+
+
+class FinishedLap(NamedTuple):
+    """直近に終えた周。画面の状態（cp_core.flow）が、周を終えた出来事で作って、持つ。"""
+
+    tick: int  # 終えたtick（そのtickを数えた後の、世界のtick）
+    time_ms: int  # ラップ
+    valid: bool  # 有効な周か
+
+
+def _shown_lap(sim, finished: FinishedLap | None) -> tuple:
+    """HUDに出す時刻。返すのは (時刻の種類, ミリ秒)。周を終えてから DONE_TICKS の間は、終えた周のラップ。その後は、いまの周。
 
     いまの周の時間は、ラップと同じ丸め（秒の差を1,000倍して、整数に丸める）。周の始まりは、tickの中を補間した時刻なので、周が始まったtickの値は、
     0〜17 ms になる。
     """
+    if finished is not None and sim.tick - finished.tick < DONE_TICKS:
+        return TIME_DONE if finished.valid else TIME_VOID, finished.time_ms
     laps = sim.laps
-    elapsed = None if laps.lap_start is None else max(0, round((sim.tick / TICK_HZ - laps.lap_start) * 1000.0))
-    return RaceView(lap=min(laps.laps + 1, COUNT_MAX), time_ms=_shown_time(elapsed), best_ms=_shown_time(laps.best_ms), lap_valid=laps.lap_valid)
+    if laps.lap_start is None:
+        return TIME_WAIT, None
+    return TIME_RUN if laps.lap_valid else TIME_VOID, max(0, round((sim.tick / TICK_HZ - laps.lap_start) * 1000.0))
+
+
+def _diff_ms(history: tuple):
+    """前周との差（ミリ秒。±DIFF_MAX_MS で頭打ち）。history は、直近の周の（ミリ秒, 有効か）の組。有効な周だけを見て、2つ無ければ None。"""
+    times = [time_ms for time_ms, valid in history if valid]
+    return max(-DIFF_MAX_MS, min(DIFF_MAX_MS, times[-1] - times[-2])) if len(times) > 1 else None
+
+
+def _rev(rpm: float, redline_rpm: float) -> int:
+    """回転数の、上限に対する千分率。0〜REV_FULL に抑える。"""
+    return max(0, min(REV_FULL, round(rpm / redline_rpm * REV_FULL)))
+
+
+def race_view(sim, course: CourseMap, finished: FinishedLap | None, wrong_way: bool) -> RaceView:
+    """世界（cp_core.sim の Sim）の、いまの走行の値（HUD）。世界は、書き換えない。
+
+    course は、このコースの略図の元。finished は、直近に終えた周（無ければ None）。wrong_way は、逆向きに走っているか。どれも、画面の状態が持つ。
+    作動の印（ABS、TCS、カウンター）は、直近のtickの、操作補正の指令（Sim.command）から取る。
+    """
+    laps, car, spec, command = sim.laps, sim.car, sim.spec, sim.command
+    time_state, time_ms = _shown_lap(sim, finished)
+    rev, rev_cue = _rev(car.rpm, spec.redline_rpm), _rev(spec.shift_cue_rpm, spec.redline_rpm)
+    return RaceView(
+        lap=min(laps.laps + 1, COUNT_MAX), time_state=time_state, time_ms=_shown_time(time_ms), best_ms=_shown_time(laps.best_ms), diff_ms=_diff_ms(laps.history),
+        speed_kmh=min(KMH_MAX, round(car.speed * KMH_PER_M_S)), gear=car.gear, rev=rev, rev_cue=rev_cue,
+        shift_cue=0 < car.gear < spec.n_gears and rev > rev_cue,  # いちばん上のギアと、後退では、上げられない
+        abs_active=command.abs_active, tcs_active=command.tcs_active, counter=command.counter,
+        course=course.view, car_at=course.car_at(car.x, car.z), wrong_way=wrong_way,
+    )
 
 
 def result_view(sim, notice: str) -> ResultView:

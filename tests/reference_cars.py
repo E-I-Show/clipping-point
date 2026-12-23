@@ -29,6 +29,7 @@ KAZANE = {
         "front_drive": 0.0, "gears": [3.136, 1.888, 1.33, 1.0, 0.86], "reverse_gear": 3.0, "final_gear": 4.3,
         "efficiency": 0.9, "wheel_radius_m": 0.29, "shift_up_rpm": 7000.0,
         "shift_down_k": 0.75, "shift_down_first_k": 0.55, "shift_ticks": 13,  # 試作の0.2秒は、残りを小数で減らすので、13 tickかかる
+        "shift_cue_k": 0.93,  # 表示だけの値（走りの式は読まない）
     },
     "lsd": {"lock": 0.4, "coupling_n_s_per_m": 4000.0, "preload_n": 300.0, "ramp": 0.25},
     "pace": {"lateral_g": 0.91, "brake_g": 0.92, "traction_g": 0.5},

@@ -1,13 +1,14 @@
 """画面の状態（cp_core.flow）のテスト。Pyxelは使わない。
 
 Flow：タイトルから、選択、走行、ポーズ、リザルトまで、入力フレームだけで回す。画面の移り変わりの全部、1押しで2つ起きないこと、離すまで0、
-端で止まるカーソル、世界を進めるtickと進めないtick、出来事、視点、開始の指定。
-開発用の重ねる表示 debug の値（cp_core.views）：表示用の値の型、世界から車の値を作る所、測った値を、表示の桁に収める所。ほかの画面の、表示用の値は
+端で止まるカーソル、世界を進めるtickと進めないtick、出来事、視点、開始の指定。HUDのために Flow が持つ物（終えた周のタイム、逆向きの数え、略図）。
+開発用の表示 debug の値（cp_core.views）：表示用の値の型、世界から車の値を作る所、測った値を、表示の桁に収める所。ほかの画面の、表示用の値は
 tests/test_views.py。
 既定の開始の指定（default_start）は tests/test_options.py。
 """
 import dataclasses
 import functools
+import math
 
 import pytest
 
@@ -90,7 +91,7 @@ def test_flow_starts_on_the_title_with_no_world():
     assert (made.screen, made.session, made.events, made.held_ticks, made.pedals) == ("title", None, (), 0, "trigger")
     assert made.view() == (("title", TitleView(cursor="time_attack", notice="")),)
     assert flow.FLOW_SCREENS == ("title", "select", "race", "pause", "result")
-    assert SCREEN_NAMES == (*flow.FLOW_SCREENS, "debug")  # debug は、アプリが重ねる。Flow の画面ではない
+    assert SCREEN_NAMES == (*flow.FLOW_SCREENS, "debug")  # debug は、アプリが差し替える。Flow の画面ではない
 
 
 def test_flow_needs_the_settings_and_the_notice():
@@ -594,6 +595,188 @@ def test_flow_again_after_a_given_start_keeps_the_given_start():
     assert flow.StartSpec(made.session.car_id, made.session.track_id, made.session.options) == start
 
 
+# --- 終えた周のタイム（HUD） ---
+def advance(made: Flow, to_m: float, hop_m: float = 35.0) -> Flow:
+    """進行距離が to_m（m。スタートラインから）になるまで、車を、中心線の上の少し先（か、後ろ）へ置いては1 tick進める。1 tickに動くのは、
+    ライン待ちに戻らない距離（race.JUMP_M 未満）。門は、順に通るので、周は、ふつうに数えられる（ラップは、短くなる）。"""
+    assert hop_m < race.JUMP_M
+    while abs(to_m - made.session.laps.progress) > 0.01:
+        laps, course = made.session.laps, made.session.track
+        move = max(-hop_m, min(hop_m, to_m - laps.progress))
+        made.session.place_car(*course.pose_at(course.line_s + laps.progress + move))
+        made.step(NEUTRAL)
+    return made
+
+
+def shown(made: Flow) -> RaceView:
+    """いちばん下の画面（走行）の、表示用の値。"""
+    name, view = made.view()[0]
+    assert name == "race"
+    return view
+
+
+def with_a_lap(void: bool = False) -> tuple:
+    """仮の周回路を1周して、周を終えた tick にいる Flow と、直前のtickの表示用の値。void なら、その周の途中で、コース中央へ戻す。"""
+    made = make(start=scripted.LAP.start)
+    lap_m = made.session.track.length
+    advance(made, 0.5 * lap_m)
+    if void:
+        tap(made, "pause", "down", "confirm")
+    advance(made, lap_m - 1.0)
+    before = shown(made)
+    advance(made, lap_m + 1.0)
+    assert made.session.laps.laps == 1 and made.events[0].kind == (race.EVENT_VOID_LAP if void else race.EVENT_LAP)
+    return made, before
+
+
+@pytest.mark.parametrize("void", [False, True], ids=["valid", "void"])
+def test_flow_shows_the_time_of_the_finished_lap_for_three_seconds(void):
+    made, before = with_a_lap(void)
+    ((lap_ms, valid),) = made.session.laps.history
+    assert valid is not void and (before.lap, before.time_state) == (1, "void" if void else "run") and before.time_ms < lap_ms
+    # 終えたtick T から、T+179 までの180 tickは、終えた周のラップ。周の番号は、もう、次の周。
+    for tick in range(180):
+        view = shown(made)
+        assert (view.lap, view.time_state, view.time_ms) == (2, "void" if void else "done", lap_ms), tick
+        assert view.best_ms == (None if void else lap_ms)
+        made.step(NEUTRAL)
+    # T+180 から、いまの周（有効）。時間は、終えたtickから、進み続けている。
+    view = shown(made)
+    assert (view.lap, view.time_state) == (2, "run") and 180 * 1000 // 60 <= view.time_ms <= 181 * 1000 // 60 + 1
+
+
+@pytest.mark.parametrize("downs, state", [(1, "void"), (2, "wait")], ids=["return_to_track", "restart"])
+def test_flow_forgets_the_finished_lap_when_the_car_is_put_somewhere_else(downs, state):
+    # コース中央へ戻した周は、無効のいまの周。やり直しは、ライン待ち。どちらも、終えた周の3秒の途中でも、いまの周へ戻る。
+    made, _ = with_a_lap()
+    assert shown(made).time_state == "done"
+    tap(made, "pause", *("down",) * downs, "confirm")
+    assert made.screen == "race" and made.session.laps.laps == (1 if downs == 1 else 0)
+    view = shown(made)
+    assert view.time_state == state and (view.time_ms is None if state == "wait" else view.time_ms < 1000)
+
+
+def test_flow_a_lap_started_after_going_back_to_the_waiting_does_not_show_the_time_of_the_lap_before():
+    # 周を終えてすぐ、半周を超えて逆走すると、ライン待ちに戻る（出来事 resync）。そこから、また前へ走って周が始まった時も、3秒の内だが、
+    # 前の周のタイムを出さない（周の始まりの時刻と history だけから作ると、出る）。
+    made, _ = with_a_lap()
+    lap_m, finished = made.session.track.length, made.session.tick
+    advance(made, 0.45 * lap_m)
+    assert made.session.laps.gate == race.WAIT_LINE
+    assert (shown(made).time_state, shown(made).time_ms, shown(made).lap) == ("wait", None, 2)
+    advance(made, lap_m + 1.0)
+    assert made.events[0].kind == race.EVENT_START and made.session.tick - finished < views.DONE_TICKS and made.session.laps.history
+    assert shown(made).time_state == "run" and shown(made).time_ms <= 17
+
+
+# --- 逆向き（WRONG WAY） ---
+# アカネ・ショートの、スタートの直線（コースの向きが、ほぼ0）と、バックの直線（ほぼ ±π。折り返しの境）の、コースに沿った距離。
+START_STRAIGHT_M, BACK_STRAIGHT_M = 100.0, 900.0
+STRAIGHTS = pytest.mark.parametrize("place_m, headings", [(START_STRAIGHT_M, (0.02, -0.02)), (BACK_STRAIGHT_M, (math.pi - 0.02, -math.pi + 0.02))], ids=["start", "back"])
+
+
+def on_akane(place_m: float, heading: float, speed_m_s: float) -> Flow:
+    """アカネ・ショートの、中心線の上に、向き heading（rad）、速さ speed_m_s（負は、後ろ向きに動く）で置いた走行。"""
+    made = make(start=input_reference.app_start())
+    x, z, course_heading = made.session.track.pose_at(place_m)
+    assert abs(math.sin(course_heading)) < 0.001  # 直線の上
+    made.session.place_car(x, z, heading, speed_m_s)
+    made.step(NEUTRAL)  # 置き直したtick（進行距離が、大きく動く）
+    return made
+
+
+@STRAIGHTS
+def test_flow_wrong_way_comes_on_after_sixty_ticks_of_driving_backwards_round_the_course(place_m, headings):
+    for heading in headings:
+        made = on_akane(place_m, heading + math.pi if heading < 0.0 else heading - math.pi, 15.0)
+        hold(made, GAS, 30)
+        made.session.place_car(made.session.car.x, made.session.car.z, heading, 0.0)
+        made.step(NEUTRAL)  # コースの向きに、止まっている。数えは0から
+        made.session.place_car(made.session.car.x, made.session.car.z, heading + math.pi if heading < 0.0 else heading - math.pi, 15.0)
+        for tick in range(1, 62):
+            before = made.session.laps.progress
+            made.step(GAS)
+            assert made.session.laps.progress < before
+            assert shown(made).wrong_way is (tick >= 60 == flow.WRONG_WAY_TICKS), tick
+
+
+@STRAIGHTS
+def test_flow_wrong_way_does_not_come_on_while_backing_away_from_a_wall(place_m, headings):
+    # コースの向きを向いたまま、後退で下がる（進行距離は減る）。コースの向きが ±π の直線では、向きを、そのまま引くと、2π近くずれて見える。
+    for heading in headings:
+        made = on_akane(place_m, heading, 0.0)
+        before = made.session.laps.progress
+        for _ in range(150):
+            made.step(BRAKE)
+            assert shown(made).wrong_way is False
+        assert made.session.car.gear == REVERSE and made.session.laps.progress < before - 5.0
+
+
+def test_flow_wrong_way_needs_the_distance_to_go_down():
+    # 逆を向いたまま、コースの向きへ滑っていく間（スピンの後）は、出さない。
+    made = on_akane(START_STRAIGHT_M, math.pi, -25.0)
+    before = made.session.laps.progress
+    for _ in range(90):
+        made.step(NEUTRAL)
+        assert shown(made).wrong_way is False
+    assert made.session.laps.progress > before + 20.0
+
+
+def driving_backwards(ticks: int) -> Flow:
+    """アカネ・ショートのスタートの直線を、逆向きに ticks だけ走った走行。"""
+    made = on_akane(START_STRAIGHT_M, 0.0, 0.0)
+    made.session.place_car(made.session.car.x, made.session.car.z, math.pi, 15.0)
+    return hold(made, GAS, ticks)
+
+
+def test_flow_wrong_way_starts_counting_again_after_one_good_tick():
+    made = driving_backwards(59)
+    x, z = made.session.car.x, made.session.car.z
+    made.session.place_car(x, z, 0.0, 15.0)
+    made.step(GAS)
+    made.session.place_car(x, z, math.pi, 15.0)
+    assert shown(hold(made, GAS, 59)).wrong_way is False and shown(hold(made, GAS, 1)).wrong_way is True
+
+
+def test_flow_wrong_way_keeps_its_count_under_the_pause_but_does_not_show_there():
+    # 59 tick走って、ポーズを長く開いても、増えない。閉じて、あと1 tickで出る。
+    made = hold(tap(driving_backwards(59), "pause"), NEUTRAL, 100)
+    assert made.screen == "pause" and shown(made).wrong_way is False
+    made.step(pressing("back"))  # 閉じる
+    assert made.screen == "race" and shown(made).wrong_way is False
+    made.step(GAS)
+    assert shown(made).wrong_way is True
+    # 出ている間にポーズを開くと、消える（ポーズの囲みと同じ所に出るので）。閉じれば、また出る。
+    made.step(pressing("pause"))
+    assert made.screen == "pause" and shown(made).wrong_way is False
+    made.step(pressing("back"))
+    assert shown(made).wrong_way is True
+
+
+@pytest.mark.parametrize("downs", [1, 2], ids=["return_to_track", "restart"])
+def test_flow_wrong_way_is_forgotten_when_the_car_is_put_somewhere_else(downs):
+    made = driving_backwards(70)
+    assert shown(made).wrong_way is True
+    made.step(pressing("pause"))
+    for name in (*("down",) * downs, "confirm"):
+        made.step(pressing(name))
+    assert made.screen == "race" and shown(made).wrong_way is False
+
+
+def test_flow_what_the_hud_needs_is_not_in_the_summary_of_the_world():
+    # 終えた周と、逆向きの数えは、Flow が持つ。世界を直に回しても、要約は同じ（上の「開始の指定」のテストも見る）。
+    made = driving_backwards(70)
+    assert not any("wrong" in name or "backward" in name or "finished" in name for name in made.session.summary())
+
+
+def test_flow_makes_the_course_map_once_for_the_same_course():
+    made = make(start=scripted.LAP.start)
+    first = shown(made).course
+    tap(made, "pause", "down", "down", "confirm")  # RESTART。新しい世界でも、略図は、作り直さない
+    assert made.session.tick <= 2 and shown(made).course is first
+    assert shown(at("race")).course != first  # 別のコース
+
+
 # --- リザルト ---
 def test_flow_the_result_shows_the_laps_of_the_race_that_was_finished():
     made = make(start=scripted.LAP.start, notice=NOTICES[2])
@@ -603,9 +786,9 @@ def test_flow_the_result_shows_the_laps_of_the_race_that_was_finished():
     laps = made.session.laps
     assert laps.laps == 1
     name, view = made.view()[0]
-    assert name == "race" and (view.lap, view.best_ms, view.lap_valid) == (2, laps.best_ms, True)
+    assert name == "race" and (view.lap, view.best_ms) == (2, laps.best_ms)
     tap(made, "pause", "down", "confirm")  # コース中央へ戻す
-    assert made.view()[0][1].lap_valid is False
+    assert made.view()[0][1].time_state == "void"
     tap(made, "pause", "down", "down", "down", "confirm")
     ((name, view),) = made.view()
     assert name == "result" and type(view) is ResultView
@@ -665,7 +848,7 @@ def test_flow_works_with_the_longest_names_of_the_test_pack():
     assert made.session.car_id == "wide_test_car"
 
 
-# --- 開発用の重ねる表示 debug の値 ---
+# --- 開発用の表示 debug の値 ---
 def test_flow_debug_view_holds_tick_renders_the_input_frame_the_car_and_the_measured_times():
     frame = InputFrame(steer_analog=0.5, held=frozenset({"up"}))
     view = DebugView(120, 60, frame, CAR, PERF)

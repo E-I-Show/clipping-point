@@ -50,7 +50,7 @@ PAINT = {
     "wheel": (150, 185, 4, 4, palette.TIRE),
 }
 TRACK_PX, CAR_PX = SCREEN_W * 80, 40 * 30 + 40 * 15  # 塊と、車（車体と、その下の影。車輪4つは、影の中の、同じ所に重なる）の画素の数
-LOOP_TRIANGLES, LOOP_FAR_TRIANGLES = 4452, 1766  # 仮の周回路の、全部の塊の三角形の数。近い版と、遠い版（内訳は tests/test_track.py）
+LOOP_TRIANGLES, LOOP_FAR_TRIANGLES = 5188, 1766  # 仮の周回路の、全部の塊の三角形の数。近い版と、遠い版（内訳は tests/test_track.py）
 PROBE_PX = 5 * 20  # 柱と印の1つの、画素の数
 PROBE_X = {"pillar_left": 100, "pillar_right": 200, "mark_right": 210, "mark_nose": 157}  # 偽のノードが、柱と印を塗る x（幅5）
 

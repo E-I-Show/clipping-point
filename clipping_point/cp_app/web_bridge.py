@@ -15,7 +15,7 @@
 値が無ければ None を返し、アプリは普通に起動する。出荷するHTMLは、この値を自分では置かない。
 値の形が違えば ValueError。黙って普通に起動すると、煙テストが完了の合図を待ち続けるため。
 ブラウザ版では、結果を出した後も終了しない（sys.exit と pyxel.quit を呼ぶと、メインループが止まり戻れない）。
-ブラウザの時計（performance.now()。ページを開いてからの時間）を読む所（page_elapsed_s）も、ここに置く。開発用の重ねる表示 debug の PAGE に使う。
+ブラウザの時計（performance.now()。ページを開いてからの時間）を読む所（page_elapsed_s）も、ここに置く。開発用の表示 debug の PAGE に使う。
 """
 import json
 from dataclasses import dataclass

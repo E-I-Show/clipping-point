@@ -17,24 +17,33 @@ Flow が、いまの画面（積み重ね）、カーソル、選択の値、世
   押されていないとき（どちらか）。デジタル値だけで見ると、戻らずに1のまま届くトリガー（ブラウザ版で、直読みができないとき）で、いつまでも終わらない。
   アナログ値には掛けない（離しても0に戻りきらないトリガーをつないだ人が、いつまでも走れなくなる）。開始の指定で始めた回の、始まりには掛けない
 世界は、Flow が作って、進める。種は WORLD_SEED、車とコースの既定は CAR_ID と TRACK_ID、既定の走らせ方は default_start()。
+走行の画面（HUD）のために、世界のほかに3つを持つ（どれも、世界にも、その要約にも入れない）：
+  コース略図の元（views.CourseMap）  世界を作るときに、コースの表から作る。同じコースなら、作り直さない
+  直近に終えた周（views.FinishedLap）  世界を進めたtickの出来事（周を終えた）で知り、値は、周回判定の history の末尾から取る。周の始まりの時刻と history だけから
+              作ると、逆走してライン待ちに戻った後に周が始まったときも、前の周のタイムが出る。ライン待ちに戻ったとき、コース中央へ戻したとき、世界を作り直したときに、消す
+  逆向きに走っている長さ（tick）  車の向きとコースの向きの差が90度を超え、かつ、進行距離が前のtickより減ったtickが、続いた数。どちらかが欠けたら0から
+              （壁から後退で離れるだけでは、増えない）。世界を進めたtickだけ数える。ポーズの間は、数えを保ち、知らせは出さない
 描くのは、アプリ（cp_app/app.py）。view() の並びの順に、画面の名で cp_ui.screens の SCREENS を引いて組み立てる。3Dの絵は、世界（session）があるときだけ描く。
 
 表示用の値の型と、世界から値を作る所は cp_core/views.py。
-画面の名の全部（SCREEN_NAMES）は、Flow の画面と、アプリが走行の上に重ねる、開発用の表示 debug。cp_ui.screens の SCREENS、cp_ui.fixtures の見本データと、
-同じ集まり（tests/test_fixtures.py が見る）。
+画面の名の全部（SCREEN_NAMES）は、Flow の画面と、アプリが走行の画面（HUD）と差し替える、開発用の表示 debug。cp_ui.screens の SCREENS、
+cp_ui.fixtures の見本データと、同じ集まり（tests/test_fixtures.py が見る）。
 """
 from dataclasses import replace
+from math import cos
 from typing import NamedTuple
 
 from cp_core import controls
+from cp_core.fixed_loop import TICK_HZ
 from cp_core.input_frame import InputFrame
 from cp_core.options import PEDALS_TRIGGER, TRANSMISSIONS, RunOptions, StartSpec
 from cp_core.profile import VIEWS, Settings
+from cp_core.race import EVENT_LAP, EVENT_RESYNC, EVENT_VOID_LAP
 from cp_core.sim import Sim
 from cp_core.vehicle import REVERSE
 from cp_core.views import (
     ITEM_FINISH, ITEM_RESTART, ITEM_RESUME, ITEM_RETURN, ITEM_TITLE, PAUSE_ITEMS, RESULT_ITEMS, ROW_ASSIST, ROW_CAR, ROW_TRANSMISSION, SELECT_ROWS, TITLE_ITEMS,
-    PauseView, SelectView, TitleView, race_view, result_view,
+    CourseMap, FinishedLap, PauseView, SelectView, TitleView, race_view, result_view,
 )
 
 # 割り切り：世界の種は、いつも0。乱数を引く所が、まだ無い（AIのばらつきは段3）。
@@ -47,11 +56,12 @@ CAR_ID = "kazane"
 TRACK_ID = "akane_short"
 # Flow の画面の名。
 FLOW_SCREENS = (SCREEN_TITLE, SCREEN_SELECT, SCREEN_RACE, SCREEN_PAUSE, SCREEN_RESULT) = ("title", "select", "race", "pause", "result")
-SCREEN_DEBUG = "debug"  # 開発用の重ねる表示の名。Flow の画面ではない（アプリが、世界があるときに、いちばん上に重ねる）
+SCREEN_DEBUG = "debug"  # 開発用の表示の名。Flow の画面ではない（アプリが、走行の画面を、これに差し替える）
 SCREEN_NAMES = (*FLOW_SCREENS, SCREEN_DEBUG)  # 画面の名の全部
 MENU_ITEMS = {SCREEN_TITLE: TITLE_ITEMS, SCREEN_SELECT: SELECT_ROWS, SCREEN_PAUSE: PAUSE_ITEMS, SCREEN_RESULT: RESULT_ITEMS}  # メニューの画面の、項目の並び
 ASSIST_VALUES = (True, False)  # アシストの行の値の並び（左が ON、右が OFF）
 PEDAL_BUTTONS = {"throttle_digital": "confirm", "brake_digital": "back"}  # 離すまで0にする、入力フレームの値の名 → 同じキーに重なる、メニューのボタンの名
+WRONG_WAY_TICKS = TICK_HZ  # 逆向きに走った状態が、これだけ（tick）続いたら、WRONG WAY を出す
 # 変速の出来事の種類（GearEvent.kind）。周回の出来事（cp_core.race の EVENT_…）と、重ならない名。
 EVENT_SHIFT_UP, EVENT_SHIFT_DOWN, EVENT_REVERSE, EVENT_FORWARD = GEAR_EVENTS = ("shift_up", "shift_down", "reverse", "forward")
 
@@ -131,6 +141,9 @@ class Flow:
         self.session = None  # 世界（cp_core.sim の Sim）。走行とポーズの間だけある
         self._start = start  # いまの（または直前の）走行の、開始の指定。AGAIN と RESTART が使う
         self._waiting = ()  # 離すまで0にしているペダル（PEDAL_BUTTONS の鍵のうち、まだ離していないもの）
+        self._course = None  # いまのコースの、略図の元（views.CourseMap）。世界を作るときに作る
+        self._finished = None  # 直近に終えた周（views.FinishedLap）。無ければ None
+        self._backwards = 0  # 逆向きに走っている長さ（tick）
         self.viewpoint = settings.view  # いまの視点の名（profile.VIEWS）。アプリを閉じるまで残す（走行を始め直しても、戻さない）
         self.events = ()  # 直近の step() の出来事（周回の LapEvent と、変速の GearEvent）。世界を進めなかったtickは、空
         self.held_ticks = 0  # 世界を進めなかった step() の回数
@@ -155,7 +168,8 @@ class Flow:
 
     def _view_of(self, name: str):
         if name == SCREEN_RACE:
-            return race_view(self.session)
+            wrong_way = self._backwards >= WRONG_WAY_TICKS and self.screen == SCREEN_RACE  # ポーズを重ねている間は、出さない
+            return race_view(self.session, self._course, self._finished, wrong_way)
         cursor = MENU_ITEMS[name][self._cursor]  # カーソルを持つ画面は、いつも、いちばん上（ポーズの下は、走行だけ）
         if name == SCREEN_TITLE:
             return TitleView(cursor=cursor, notice=self._notice)
@@ -193,6 +207,13 @@ class Flow:
         """新しい世界を作る（スタート位置に止まった車。周、ベスト、戻した回数も、始めから）。前の世界は手放す。"""
         self._start = start
         self.session = Sim(WORLD_SEED, self._data, start.car, start.track, start.options)
+        if self._course is None or self._course.track_id != self.session.track_id:
+            self._course = CourseMap(self.session.track)
+        self._forget_the_run()
+
+    def _forget_the_run(self) -> None:
+        """終えた周のタイムと、逆向きに走っている長さを、消す。車を、走りの続きでない所へ置いたとき（世界を作った、コース中央へ戻した）に呼ぶ。"""
+        self._finished, self._backwards = None, 0
 
     def _go_race(self) -> None:
         """画面の操作で、走行へ入る。ペダルは、どちらも、離すまで0。"""
@@ -209,9 +230,17 @@ class Flow:
 
     def _step_world(self, frame: InputFrame) -> None:
         session = self.session
-        gear = session.car.gear
+        gear, progress = session.car.gear, session.laps.progress
         session.step(frame)
         self.events = (*session.lap_events, *gear_events(gear, session.car.gear))
+        for event in session.lap_events:
+            if event.kind in (EVENT_LAP, EVENT_VOID_LAP):
+                self._finished = FinishedLap(session.tick, *session.laps.history[-1])
+            elif event.kind == EVENT_RESYNC:
+                self._finished = None
+        # 逆向き。向きは −π〜π に折り返した値なので、引いた差を、そのまま比べない（コースの向きが、ちょうど ±π の直線がある）。余弦で見る。
+        backwards = session.laps.progress < progress and cos(session.car.heading - session.track.pose_at(session.s)[2]) < 0.0
+        self._backwards = self._backwards + 1 if backwards else 0
 
     # --- メニュー ---
     def _open(self, *stack: str) -> None:
@@ -270,6 +299,7 @@ class Flow:
         else:  # RESUME、RETURN TO TRACK、RESTART。どれも、すぐ走行へ戻る
             if item == ITEM_RETURN:
                 self.session.return_to_center()
+                self._forget_the_run()
             elif item == ITEM_RESTART:
                 self._make_world(self._start)  # 同じ開始の指定で、新しい世界
             self._go_race()

@@ -6,7 +6,7 @@
 環境変数（tools/tour.py が使う）。CP_TOUR が無ければ、普通に起動する。
   CP_TOUR=<結果ファイル（JSON）の絶対パス>   あれば、画面なしでPyxelを始め、巡回して、結果ファイルを書いて終わる
   CP_TOUR_DIR=<画像の置き場の絶対パス>       要る。置き場は、道具が先に作る
-  CP_TOUR_ONLY=<画面の名 か scene>           省けば、全部の画面と、3Dの絵。画面の名なら、その画面だけ。scene なら、3Dの絵だけ
+  CP_TOUR_ONLY=<画面の名 か scene>           省けば、全部の画面（重ねた組も）と、3Dの絵。画面の名なら、その画面だけ。scene なら、3Dの絵だけ
 CP_TOUR と CP_TOUR_DIR が絶対パスでない、CP_TOUR_ONLY の名の画面が無い、CP_SMOKE と CP_TOUR の両方がある、
 のどれでも、起動時に ValueError（pyxel.init が作業ディレクトリを変えるので、相対パスは受けない）。
 
@@ -17,7 +17,7 @@ CP_TOUR と CP_TOUR_DIR が絶対パスでない、CP_TOUR_ONLY の名の画面�
   絵        ふだんの実描画と同じ描く口（Scene.draw）で、走行の絵を描いて、SHOT_SCALE 倍で保存する（scene_<見本の名>.png）。
   判定      同じ視点と、車の位置と向きと見た目で、判定用の実描画（Scene.judge）を回し、数えた値を、結果の scenes に入れる（形は tools/scene_reference.py）。
 
-画面 × 変種ごとに、次を行う。画面は、見本データから作る。入力で画面を進める確かめは、ここではなく、道具 run の筋書き（flow_drive、flow_menu）が行う。
+画面 × 変種ごとに、次を行う。画面（と、重ねた組。cp_ui.fixtures の canvas_names()）は、見本データから作る。入力で画面を進める確かめは、ここではなく、道具 run の筋書き（flow_drive、flow_menu）が行う。
   全体      余白（MARGIN）つきの検査用の裏画面へ、(MARGIN, MARGIN) ずらして全部の命令を描く。
             余白に出た画素の数と、画面の内の、背景と違う画素の数を数える。
   命令ごと  全体の絵とは別の検査用の裏画面を、その命令の色と違う色で消し、その命令だけを描く。
@@ -41,9 +41,9 @@ from dataclasses import dataclass
 from cp_core.camera import BUMPER, CHASE, CarPose, car_pose_at
 from cp_core.car_shape import REST, CarLook
 from cp_ui import fixtures
-from cp_ui.canvas import SCREEN_H, SCREEN_W, Canvas
+from cp_ui.canvas import SCREEN_H, SCREEN_W
 from cp_ui.check import find_violations
-from cp_ui.screens import COL_BACK, SCREENS, TITLE
+from cp_ui.screens import COL_BACK, TITLE
 
 from .canvas_pyxel import execute
 from .render import read_pixels
@@ -105,8 +105,9 @@ def read_config(env) -> TourConfig | None:
     if not os.path.isabs(shot_dir):
         raise ValueError("CP_TOUR_DIR must be an absolute path (pyxel.init changes the working directory)")
     only = env.get("CP_TOUR_ONLY", "")
-    if only and only != SCENE_ONLY and only not in SCREENS:
-        raise ValueError(f"CP_TOUR_ONLY must be one of {sorted([*SCREENS, SCENE_ONLY])}, got {only!r}")
+    names = (*fixtures.canvas_names(), SCENE_ONLY)
+    if only and only not in names:
+        raise ValueError(f"CP_TOUR_ONLY must be one of {sorted(names)}, got {only!r}")
     return TourConfig(result_path, shot_dir, only)
 
 
@@ -169,13 +170,12 @@ def check_reader(image) -> None:
 # 見本データで描くので、アプリが画面を描く道（cp_app/app.py の render()）は通らない（巡回の役目は、画素を照らすこと）。その道は、道具 run（画面を進める
 # 筋書きを含む）と、配線の守りのテスト（tests/test_screens.py）が見る。
 def shoot(screen: str, variant: str, whole, single, shot, shot_dir: str) -> dict:
-    """画面1つ × 変種1つを描いて、照らして、画像を保存する。返すのは、結果ファイルに入れる1件。
+    """画面（か、重ねた組）1つ × 変種1つを描いて、照らして、画像を保存する。返すのは、結果ファイルに入れる1件。
 
     whole は全体の絵を描く検査用の裏画面、single は命令を1つずつ描く検査用の裏画面（どちらも余白つき）、
     shot は保存する画像（画面の大きさ）。
     """
-    canvas = Canvas()
-    SCREENS[screen](canvas, fixtures.build(screen, variant))
+    canvas = fixtures.compose(screen, variant)
     commands = canvas.commands
     width, height = whole.width, whole.height
     # 全体。余白に出た画素と、画面の内の、背景と違う画素。
@@ -253,7 +253,7 @@ def run(pyxel, config: TourConfig, scene) -> dict:
     shot = pyxel.Image(SCREEN_W, SCREEN_H)
     check_reader(single)
     shots = []
-    for screen in SCREENS:
+    for screen in fixtures.canvas_names():
         if config.only not in ("", screen):
             continue
         for variant in fixtures.VARIANTS:

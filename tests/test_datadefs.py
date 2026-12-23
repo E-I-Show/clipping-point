@@ -172,7 +172,7 @@ def test_datadefs_shipped_data_loads_with_no_warnings():
     assert sections[4] == {"x_m": 0.05, "sill_half_m": 0.805, "belt_y_m": 0.78, "belt_half_m": 0.805, "top_y_m": 1.24, "top_half_m": 0.534}
     assert loop["mesh"] == {
         "step_m": 4.0, "road_strips": 4, "line_m": 0.2, "kerb_stripe_m": 4.0, "start_line_m": 2.0, "seam_gap_m": 25.0, "seam_m": 0.6,
-        "wall_height_m": 0.9, "wall_stripe_m": 8.0, "chunk_m": 60.0,
+        "mark_gap_m": 8.0, "mark_m": 2.4, "mark_width_m": 0.16, "mark_sides": [0.17, 0.55], "wall_height_m": 0.9, "wall_stripe_m": 8.0, "chunk_m": 60.0,
         "far_step_m": 8.0, "far_turn_deg": 12.0, "far_line_m": 0.4, "near_m": 40.0, "slope_ratio": 1.5, "ground_drop_m": 0.05, "ground_tile_m": 100.0,
     }
     # 景観物。仮の周回路には、置かない（指紋とテストの土台）。
@@ -212,7 +212,7 @@ def test_datadefs_the_four_cars_have_the_same_keys_in_the_same_order_and_the_val
     assert {entry["aero"]["front_share"] for entry in cars.values()} == {0.3} and [entry["tires"]["ellipse_k"] for entry in cars.values()] == [0.85, 0.94, 0.94, 0.94]
     # 4台で同じにする値。前の制動配分は、どの車も、前軸の重量配分 ＋ 重心の高さ ÷ ホイールベース ＋ 0.02。
     assert all(entry[group] == cars["kazane"][group] for entry in cars.values() for group in ("steering", "lsd", "rest", "outputs"))
-    assert {(entry["drivetrain"]["shift_ticks"], entry["suspension"]["bump_loss"], entry["data_version"]) for entry in cars.values()} == {(13, 0.2, 1)}
+    assert {(entry["drivetrain"]["shift_ticks"], entry["drivetrain"]["shift_cue_k"], entry["suspension"]["bump_loss"], entry["data_version"]) for entry in cars.values()} == {(13, 0.93, 0.2, 1)}
     # 車の形：断面の表は、試作の箱形クーペ（COUPE）から作る。半幅は、（車輪の外の面 − 0.015）÷ 0.86 倍（小数3桁）。屋根の2つの断面の上面は、全高から。
     coupe = (
         (-2.10, 0.70, 0.60, 0.70, 0.58), (-1.95, 0.84, 0.70, 0.82, 0.66), (-1.30, 0.86, 0.76, 0.86, 0.68), (-0.70, 0.86, 0.78, None, 0.56), (0.05, 0.86, 0.78, None, 0.57),
@@ -285,7 +285,7 @@ def test_datadefs_real_table_definitions_are_cars_tracks_assists_cameras_and_pal
         assert (rule.low, rule.high) == want, path
     lists = {path: rules_along(fields, path)[-1][1] for path in key_paths(fields) if type(rules_along(fields, path)[-1][1]) is ListOf}
     assert {path: (rule.min_len, rule.max_len) for path, rule in lists.items()} == {
-        "checkpoints_s_m": (2, 8), "sides": (0, 200), "corners": (1, 40), "scenery": (0, 100), "ideal.offsets_m": (8, 4000), "control_points": (4, 2000),
+        "checkpoints_s_m": (2, 8), "sides": (0, 200), "corners": (1, 40), "mesh.mark_sides": (2, 2), "scenery": (0, 100), "ideal.offsets_m": (8, 4000), "control_points": (4, 2000),
     }
     assert (lists["ideal.offsets_m"].item.low, lists["ideal.offsets_m"].item.high) == (-30.0, 30.0)
     groups = [fields, *(rule.fields for rule in fields.values() if type(rule) is Obj), *(rule.item.fields for rule in lists.values() if type(rule.item) is Obj)]
@@ -317,7 +317,8 @@ def test_datadefs_real_table_definitions_are_cars_tracks_assists_cameras_and_pal
     assert list(look["sections"].item.fields) == ["x_m", "sill_half_m", "belt_y_m", "belt_half_m", "top_y_m", "top_half_m"]
     assert look["paint"].choices == car_shape.PAINTS and set(car_shape.PAINTS) <= set(palette.ROLES)
     assert list(TABLES["tracks"].fields["mesh"].fields) == [
-        "step_m", "road_strips", "line_m", "kerb_stripe_m", "start_line_m", "seam_gap_m", "seam_m", "wall_height_m", "wall_stripe_m", "chunk_m",
+        "step_m", "road_strips", "line_m", "kerb_stripe_m", "start_line_m", "seam_gap_m", "seam_m",
+        "mark_gap_m", "mark_m", "mark_width_m", "mark_sides", "wall_height_m", "wall_stripe_m", "chunk_m",
         "far_step_m", "far_turn_deg", "far_line_m", "near_m", "slope_ratio", "ground_drop_m", "ground_tile_m",
     ]
     # 景観物。種類は、決めた4つ。空でよい。
@@ -377,6 +378,7 @@ def test_datadefs_values_that_would_divide_by_zero_cannot_be_zero():
     assert zero_is_outside(turbo["base"]) and turbo["base"].high == 1.0
     assert all(turbo[key].low > 1.0 / 60.0 for key in ("lag_up_s", "lag_down_s"))  # 1 tickより短い遅れだと、過給が行き過ぎる
     assert (car["drivetrain"].fields["shift_ticks"].low, car["drivetrain"].fields["shift_ticks"].high) == (1, 60)
+    assert zero_is_outside(car["drivetrain"].fields["shift_cue_k"]) and car["drivetrain"].fields["shift_cue_k"].high == 1.0  # 上げる回転数より後に、合図しない
     assert car["suspension"].fields["bump_loss"].high < 1.0  # 1だと、荒れた路面で、グリップが0になる
     assert car["body"].fields["front_weight"].high < 1.0  # 1でも、後軸の荷重が0になる
     assert zero_is_outside(car["drivetrain"].fields["gears"].item) and zero_is_outside(car["engine"].fields["torque_curve"].item.fields["ratio"])
@@ -400,7 +402,7 @@ def test_datadefs_values_that_would_divide_by_zero_cannot_be_zero():
     mesh = loop["mesh"].fields
     assert zero_is_outside(mesh["step_m"]) and zero_is_outside(mesh["chunk_m"]) and zero_is_outside(mesh["line_m"]) and mesh["road_strips"].low == 1
     # 縁石と壁の色、継ぎ目の数は、距離を、これで割って決める。帯の長さが0だと、つぶれた三角形になる。
-    assert all(zero_is_outside(mesh[key]) for key in ("kerb_stripe_m", "wall_stripe_m", "seam_gap_m", "start_line_m", "seam_m"))
+    assert all(zero_is_outside(mesh[key]) for key in ("kerb_stripe_m", "wall_stripe_m", "seam_gap_m", "start_line_m", "seam_m", "mark_gap_m", "mark_m", "mark_width_m"))
     assert mesh["seam_m"].high < mesh["seam_gap_m"].low  # 隣の継ぎ目と、重ならない
     assert 2.0 * mesh["line_m"].high < width.low and 2.0 * mesh["far_line_m"].high < width.low  # 白線2本は、舗装の幅の下限に収まる（路面の幅が、0にならない）
     # 遠い版の断面の間隔、法面の傾き、地面の板を下げる量。0だと、断面が選べない、法面がつぶれる、板と舗装が同じ高さで競り合う。
@@ -676,6 +678,21 @@ BROKEN = {
     "tracks mesh far step shorter than the step": (
         "tracks", "mesh.far_step_m", loop_group("mesh", far_step_m=2.0),
         ["tracks/test_loop.json:mesh.far_step_m: 2.0 is not a whole multiple of step_m (4.0): the far version picks its cross-sections from the near one"],
+    ),
+    # 路面の印。横の位置は、ちょうど2つで、舗装の半分に対する割合（0〜1）。長さは、間隔より短い。白線の内側に収まる（舗装の、いちばん狭い所で見る）。
+    "tracks mesh marks in one row": (
+        "tracks", "mesh.mark_sides", loop_group("mesh", mark_sides=[0.17]), ["tracks/test_loop.json:mesh.mark_sides: expected a list of 2..2 items, got 1"],
+    ),
+    "tracks mesh marks beyond the asphalt": (
+        "tracks", "mesh.mark_sides", loop_group("mesh", mark_sides=[0.17, 1.5]), ["tracks/test_loop.json:mesh.mark_sides[1]: 1.5 is outside 0.0..1.0"],
+    ),
+    "tracks mesh marks as long as the gap": (
+        "tracks", "mesh.mark_m", loop_group("mesh", mark_m=8.0),
+        ["tracks/test_loop.json:mesh.mark_m: 8.0 is not shorter than mark_gap_m (8.0): the marks would join into one line"],
+    ),
+    "tracks mesh marks over the white line": (
+        "tracks", "mesh.mark_sides", akane(lambda doc: doc["mesh"].update(mark_sides=[0.17, 0.96])),
+        ["tracks/akane_short.json:mesh.mark_sides[1]: a mark at 0.96 of the half width reaches 5.12 m from the centre line, over the white line (5.05 m)"],
     ),
     # 景観物の置き場所（項目をまたぐ検査。cp_core/scenery.py。決まりの1つずつは tests/test_scenery.py）。
     "tracks scenery inside the walls": (
@@ -1722,7 +1739,8 @@ def test_datadefs_generated_broken_cases_are_built_from_the_key_paths_and_fixed_
     numbers = [path for table in TABLES.values() for path in key_paths(table.fields) if type(rules_along(table.fields, path)[-1][1]) is Num]
     # 車の78（うち形の8と、断面の中の6、目標速度の限界の3、ターボの5。変速の長さは、整数）、操作補正の42（固定の値の39と、後退の条件の3）、カメラの8。パレットには無い（背景の寸法は整数で、波の始まりの角度は並び）。コースの56は、表の刻み2と壁の寄り方1、路面の種類12、壁2、ライン1、スタートの枠3、路肩の既定3と区間5、
     # コーナー2、メッシュ16（路面を割る数は、整数。遠い版と法面と地面の7を含む）、景観物3、理想ライン1、制御点5。
-    assert len(numbers) == 78 + 56 + 42 + 8
+    # 区切り8で、車に1（上げ時の合図 shift_cue_k）、メッシュに3（路面の印の、間隔、長さ、幅。横の位置は、並び）を足した。
+    assert len(numbers) == 79 + 59 + 42 + 8
     # 段階の値の並び（調整項目の17）は、並びとして壊す（中の値の件は、上の BROKEN に、手で書いてある）。
     assert len([path for path in key_paths(TABLES["assists"].fields) if type(rules_along(TABLES["assists"].fields, path)[-1][1]) is ListOf]) == 17
 
@@ -1906,7 +1924,7 @@ def test_datadefs_broken_case_guard_collects_the_key_paths_down_to_the_nested_ke
         "sides", "sides.side", "sides.from_s_m", "sides.to_s_m", "sides.kerb_m", "sides.grass_m", "sides.gravel_m",
         "corners", "corners.name", "corners.from_s_m", "corners.to_s_m",
         "mesh", "mesh.step_m", "mesh.road_strips", "mesh.line_m", "mesh.kerb_stripe_m", "mesh.start_line_m", "mesh.seam_gap_m", "mesh.seam_m",
-        "mesh.wall_height_m", "mesh.wall_stripe_m", "mesh.chunk_m",
+        "mesh.mark_gap_m", "mesh.mark_m", "mesh.mark_width_m", "mesh.mark_sides", "mesh.wall_height_m", "mesh.wall_stripe_m", "mesh.chunk_m",
         "mesh.far_step_m", "mesh.far_turn_deg", "mesh.far_line_m", "mesh.near_m", "mesh.slope_ratio", "mesh.ground_drop_m", "mesh.ground_tile_m",
         "scenery", "scenery.kind", "scenery.s_m", "scenery.lateral_m", "scenery.size_m",
         "ideal", "ideal.margin_m", "ideal.shape_digest", "ideal.offsets_m",
@@ -1944,7 +1962,7 @@ def test_datadefs_broken_case_guard_collects_the_key_paths_down_to_the_nested_ke
         "reverse", "reverse.stop_speed_m_s", "reverse.brake_hold_s", "reverse.pedal_press_min",
     ]
     car_paths = key_paths(TABLES["cars"].fields)
-    assert car_paths[:5] == ["id", "name", "data_version", "body", "body.mass_kg"] and len(car_paths) == 72 + 18 + 4 + 6 + 1  # 車の形（shape）と、その11の鍵と、断面の中の6つ。目標速度の限界（pace）と、その3つ。ターボと、その5つ。荒れで下がる割合
+    assert car_paths[:5] == ["id", "name", "data_version", "body", "body.mass_kg"] and len(car_paths) == 72 + 18 + 4 + 6 + 1 + 1  # 車の形（shape）と、その11の鍵と、断面の中の6つ。目標速度の限界（pace）と、その3つ。ターボと、その5つ。荒れで下がる割合。上げ時の合図
     assert [path for path in car_paths if path.startswith("engine.turbo")] == ["engine.turbo", *(f"engine.turbo.{key}" for key in ("base", "lag_up_s", "lag_down_s", "spool_low_rpm", "spool_high_rpm"))]
     assert "suspension.bump_loss" in car_paths and "drivetrain.shift_ticks" in car_paths
     assert [path for path in car_paths if path.startswith("pace")] == ["pace", "pace.lateral_g", "pace.brake_g", "pace.traction_g"]

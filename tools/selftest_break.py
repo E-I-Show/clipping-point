@@ -189,10 +189,10 @@ def stale_tour_result() -> str:
 
     3Dの絵の件（scenes）も、いまの見本の名と視点で、合格の形の値を入れる。
     """
-    screens, variants, build, canvas_type, _ = screen_check.load_ui()
+    names, variants, compose, _ = screen_check.load_ui()
     shots = []
-    for screen, variant in screen_check.plan(screens, variants):
-        canvas, _ = screen_check.build_canvas(screens, build, canvas_type, screen, variant)
+    for screen, variant in screen_check.plan(names, variants):
+        canvas, _ = screen_check.build_canvas(compose, screen, variant)
         count = len(canvas.commands) if canvas is not None else 0
         shots.append({
             "screen": screen, "variant": variant, "file": f"{screen}_{variant}.png", "commands": count, "checked": count,
@@ -209,16 +209,19 @@ def stale_tour_result() -> str:
 
 
 def command_kinds() -> Counter:
-    """全部の画面 × 変種の、描画命令の数を、種類ごとに数えたもの（実行の側を壊した件の、問題の数）。
+    """全部の画面 × 変種の、描画命令の数を、種類ごとに数えたもの（実行の側を壊した件の、問題の数）。flat_line は、線のうち、高さが1画素のもの
+    （横の線。下へ1画素ずらすと、矩形の内に、画素が1つも残らない）。
 
     1つも無い種類は0。種類を1つ捨てる壊し方をした複製でも、このファイルは読み込まれる（テスト `test_selftest_tool.py`）。引いて例外になると、
     その件は、狙ったテストでなく、読み込みの失敗で落ちる。
     """
-    screens, variants, build, canvas_type, _ = screen_check.load_ui()
+    names, variants, compose, _ = screen_check.load_ui()
     counts = Counter()
-    for screen, variant in screen_check.plan(screens, variants):
-        canvas, _ = screen_check.build_canvas(screens, build, canvas_type, screen, variant)
-        counts.update(command.kind for command in (canvas.commands if canvas is not None else ()))
+    for screen, variant in screen_check.plan(names, variants):
+        canvas, _ = screen_check.build_canvas(compose, screen, variant)
+        commands = canvas.commands if canvas is not None else ()
+        counts.update(command.kind for command in commands)
+        counts.update("flat_line" for command in commands if command.kind == "line" and command.bounds[3] == 1)
     return counts
 
 
@@ -337,10 +340,13 @@ DIRECT_READ = "self.triggers.read()\n"  # 直読みを、余分に1度呼ぶ文
 # 実在しないパスだと、アプリの絶対パスの検査が無くても、ファイルが見つからずに同じ落ち方になり、検査の有無を見分けられない。
 RELATIVE_SCRIPT = rep("tools/run.py", '        env["CP_SMOKE_SCRIPT"] = str(script_path)\n', f'        env["CP_SMOKE_SCRIPT"] = "../../{WORLD_SCRIPT_JSON}"\n')
 ABS_SCRIPT_CHECK = "        if not os.path.isabs(script_path):\n"  # アプリの、台本の絶対パスの検査
-# 開発用の重ねる表示 debug の、表示用の値へ、入力フレームと、車の値を入れる所。
+# 開発用の表示 debug の、表示用の値へ、入力フレームと、車の値を入れる所。
 DEBUG_VALUES = "            tick=session.tick, renders=self.renders, frame=self.frame, car=car_view(session),\n"
-# debug を重ねるかを決める所（世界があるときの、条件の中）。
-DEBUG_ON_TOP = "            if self.show_debug:\n                views = (*views, (SCREEN_DEBUG, self.debug_view(session)))\n"
+# 走行の画面（HUD）を、debug に差し替える所（世界があり、出す設定のときの、条件の中）。
+DEBUG_IN_PLACE = "                views = tuple((SCREEN_DEBUG, self.debug_view(session)) if name == SCREEN_RACE else (name, view) for name, view in views)\n"
+DEBUG_BY_DEFAULT = "        self.show_debug = False  #"  # 走行の画面に出すものの、始まりの値（HUD）
+DEBUG_TOGGLE = "            self.show_debug = not self.show_debug\n"  # F2 で、替える所
+DEBUG_VIEW_HEAD = "        return DebugView(\n"  # アプリが、debug の値を作る所
 MAKE_FLOW = "        self.flow = Flow(data, loaded.settings, selected.notice or loaded.notice, start)\n"  # アプリが、画面の状態を作る所
 STEER_AXIS_READ = "steer_analog=_clamp(-btnv(self._steer_axis) / AXIS_MAX, -1.0, 1.0)"
 DIRECT_ANALOG = "            throttle_analog, brake_analog = _clamp(float(right), 0.0, 1.0), _clamp(float(left), 0.0, 1.0)\n"
@@ -386,7 +392,7 @@ TOUR_ENV = "    env = child_env(CP_TOUR=result_path, CP_TOUR_DIR=WORK)\n"  # 道
 TOUR_RELATIVE_RESULT = rep(TOUR_TOOL_PY, TOUR_ENV, TOUR_ENV.replace("CP_TOUR=result_path", 'CP_TOUR="result.json"'))
 TOUR_BOTH_SWITCHES = rep(TOUR_TOOL_PY, TOUR_ENV, TOUR_ENV.replace("CP_TOUR_DIR=WORK", "CP_TOUR_DIR=WORK, CP_SMOKE=result_path"))
 TOUR_CLEAR_WHOLE = "    whole.cls(COL_BACK)\n"  # 巡回が、全体の絵を、描く前に消す所
-TOUR_BUILD = "fixtures.build(screen, variant)"  # 巡回が、見本データを作る所
+TOUR_BUILD = "fixtures.compose(screen, variant)"  # 巡回が、見本データで、画面を組み立てる所
 TOUR_WRITE_RESULT = "        json.dump(result, f, indent=1, sort_keys=True)\n"  # 巡回が、結果ファイルの中身を書く所
 RENDER_TEXT_AT = 'canvas.text(4, 25, f"RENDER {view.renders}", COL_TEXT)'  # debug の、実描画の回数の文字を置く所（tick の文字は、その上の (4, 17)）
 BAR_RECT = "canvas.rect(0, 0, SCREEN_W, 12, COL_BAR)"  # 題の帯
@@ -639,8 +645,13 @@ MESH_BAND = "    return (*((near,) if here_m > MESH_MIN_BAND_M else ()), *((far,
 MESH_BAND_ENDS = "        return kerb, wall if wall - grass <= GRAVEL_MIN_M else grass, wall\n"  # 描く帯の境（芝の端と壁）を決める所
 # 縁石と壁の色を決める所。
 MESH_STRIPES = "        stripes = [tuple(int((k + 0.5) * spacing / stripe) % 2 for stripe in (self.mesh_kerb_stripe, self.mesh_wall_stripe)) for k in range(count)]\n"
-MESH_START_LINE_AT = "[self.line_s] if low <= self.line_s < high else []"  # スタート線を置く所
+MESH_START_LINE_AT = "[(self.line_s, ((-1.0, 0.0), (1.0, 0.0)))] if low <= self.line_s < high else []"  # スタート線を置く所
 MESH_SEAMS_AT = "(self.line_s + (k + 0.5) * self.length / seam_count) % self.length"  # 路面の継ぎ目を置く所
+MESH_FAR_LINE = "            far += (line,) if line.triangles else ()\n"  # 遠い版の、路面に重ねる帯（スタート線だけ）
+MESH_BAR_LIFT = "length_m, MESH_SEAM_LIFT_M, rows, spacing)"  # 継ぎ目と印を、浮かせる高さ
+MESH_MARK_ROWS = "zip((0.25, 0.75), self.mesh_mark_sides)"  # 路面の印の、2つの列の、間隔の中の位置
+MESH_MARK_SHORT = "    if not mesh[\"mark_m\"] < mesh[\"mark_gap_m\"]:\n"  # 路面の印の、長さの検査
+MESH_MARK_REACH = "        if reach > edge:\n"  # 路面の印が、白線の内側に収まることの検査
 
 
 def loop_lines() -> tuple:
@@ -787,11 +798,17 @@ FLOW_NOTICE = "            return TitleView(cursor=cursor, notice=self._notice)\
 FLOW_HELD = "        self.held_ticks += 1\n"  # 画面の状態が、世界を進めなかった更新を数える所
 DIRECT_ONLY_FOR_TRIGGER = "        direct = self.triggers.read() if pedals == PEDALS_TRIGGER else None  # 直読みは、トリガーで踏む割り当てのときだけ\n"  # 直読みを呼ぶ所
 ASSIST_LOCK_KA = "[1.25, 1.1, 1.0, 0.92, 0.85]"  # 実物の操作補正の、SPEED LOCK の ka の段階
-SPEED_PLACE = "SPEED_BOX = (252, 170, 66, 19)"  # 大きい速度の囲みの、位置と大きさ
 CAR_MASS = '"mass_kg": 960.0'  # 実物の車の、質量（走りに効く値）
 DRIVE_FLOOR_ODOMETER = '("odometer_mm", ">=", 222_000)'  # 筋書き drive_900 の、走った距離の下限
 TURBO_LAG = '"lag_up_s": 0.55'  # シロガネの、過給が上がる時間（指紋では、筋書き akane_2400 だけが、ターボの車を走らせる）
-CAR_VIEW_GEAR_CHECK = '        if _whole("gear", self.gear) == 0:\n'  # debug の車の値が、ギアを検査する所（cp_core/views.py）
+VIEWS_GEAR_CHECK = '    if _whole("gear", value) == 0:\n'  # 表示用の値（HUDと debug）が、ギアを検査する所（cp_core/views.py）
+HUD_SPEED_PLACE = "HUD_SPEED_BOX = (232, 204, 86, 34)"  # HUDの、速度の囲みの、位置と大きさ
+HUD_LAP_PLACE = "LAP_BOX, LAP_AT = (2, 2, 46, 14), 20"  # 同じく、周の囲みと、番号の左端
+VIEWS_FINISHED = "    if finished is not None and sim.tick - finished.tick < DONE_TICKS:\n"  # 終えた周のタイムを、出し続けるかを決める所
+FLOW_RESYNC = "            elif event.kind == EVENT_RESYNC:\n                self._finished = None\n"  # ライン待ちに戻ったときに、終えた周を消す所
+FLOW_FORGET = "                self._forget_the_run()\n"  # RETURN TO TRACK で、終えた周と、逆向きの数えを消す所
+FLOW_BACKWARDS = "session.laps.progress < progress and cos(session.car.heading - session.track.pose_at(session.s)[2]) < 0.0"  # 逆向きに走っているかを見る所
+MAP_ROW = "round((self._top - z) * self._scale)"  # コース略図の、縦の画素を決める所（+z が上）
 # ブラウザ版でだけ、台本の筋書きの、最後の更新で、世界を進めた直後に、世界の値を、外から動かす文の頭
 # （回すtick数は tools/budgets.json の web_script_ticks。最後の更新の中では、回した更新の数は、まだ、それより1つ少ない）。
 ONLY_ON_WEB_AT_THE_END = f"        if sys.platform == 'emscripten' and self.ticks == {load_budgets()['web_script_ticks'] - 1}:\n"
@@ -858,12 +875,15 @@ PALETTE_UNSHADED = '"unshaded": [15, 30]'  # 実物のパレットの、陰影�
 # コースの、メッシュの寸法（どのコースも同じ値。作るのは tools/claude/track_file.py）。
 LOOP_MESH = (
     '  "mesh": {"step_m": 4.0, "road_strips": 4, "line_m": 0.2, "kerb_stripe_m": 4.0, "start_line_m": 2.0, "seam_gap_m": 25.0, "seam_m": 0.6, '
-    '"wall_height_m": 0.9, "wall_stripe_m": 8.0, "chunk_m": 60.0, '
+    '"mark_gap_m": 8.0, "mark_m": 2.4, "mark_width_m": 0.16, "mark_sides": [0.17, 0.55], "wall_height_m": 0.9, "wall_stripe_m": 8.0, "chunk_m": 60.0, '
     '"far_step_m": 8.0, "far_turn_deg": 12.0, "far_line_m": 0.4, "near_m": 40.0, "slope_ratio": 1.5, "ground_drop_m": 0.05, "ground_tile_m": 100.0},\n'
 )
 KAZANE_ROOF_SECTION = '{"x_m": 0.05, "sill_half_m": 0.805, '  # 実物の車（カザネ）の、屋根の前の断面
 SHIROGANE_REAR_ROOF_SECTION = '{"x_m": -0.7, "sill_half_m": 0.84, '  # 同じく、羽根の付く車（シロガネ）の、屋根の後ろの断面
 KAZANE_HEIGHT = '"height_m": 1.24,'  # 同じく、カザネの全高
+KAZANE_SHIFT = (  # 同じく、カザネの、ATが上げる回転数から、上げ時の合図まで
+    '"shift_up_rpm": 7000.0,\n        "shift_down_k": 0.75,\n        "shift_down_first_k": 0.55,\n        "shift_ticks": 13,\n        "shift_cue_k": 0.93'
+)
 KAZANE_PAINT = '"paint": "red"'  # 同じく、カザネの車体の色
 
 # --- 縦切りの描画（段0 区切り10の後半。3Dの場面、座標の変換、アプリの実描画、判定用の実描画、巡回の3Dの絵、走行の場面の筋書き） ---
@@ -983,7 +1003,7 @@ NO_3D_ON_A_PLAIN_START = rep(APP_PY, APP_DRAW_SCENE, APP_DRAW_SCENE.replace("   
 SCENE_WITHOUT_A_WORLD = rep(
     APP_PY, APP_NO_WORLD, "            self.scene.draw(self.back, camera.CHASE, camera.car_pose_at(self.scene.track, *self.scene.track.start_pose()), car_shape.REST)\n",
 )
-# debug を、タイトルでも出す（世界が無いので、見本データの値で）。
+# debug を、タイトルにも重ねる（世界が無いので、見本データの値で）。タイトルに、余計な2Dの絵が出る誤りの見本。
 DEBUG_ON_THE_TITLE = rep(
     APP_PY, RENDER_HEAD,
     '        if session is None:\n            from cp_ui import fixtures\n\n            views = (*views, (SCREEN_DEBUG, fixtures.build("debug", "typical")))\n' + RENDER_HEAD,
@@ -1013,6 +1033,7 @@ COMMANDS = {
 ALL_COMMANDS = sum(COMMANDS.values())
 COMMAND_KINDS = command_kinds()  # 種類ごとの、描画命令の数（全部の画面 × 変種）
 SHOTS = len(json.loads(STALE_TOUR_RESULT)["shots"])  # 巡回の、画面の絵の枚数（画面 × 変種）
+HUD_SHOTS = sum(shot["screen"].startswith("race") for shot in json.loads(STALE_TOUR_RESULT)["shots"])  # そのうち、HUDのある枚数（重ねた組も）
 SCREENS_OK = f"screen_check: OK screens={SHOTS}/{SHOTS} violations=0 not_checked=0"
 SCENE_COUNT = len(SCENE_SHOT_VIEWS)  # 巡回の、3Dの絵の枚数
 BUMPER_COUNT = list(SCENE_SHOT_VIEWS.values()).count("bumper")  # そのうち、バンパーの視点の枚数（車を描かない）
@@ -1256,11 +1277,16 @@ CASES = [
     # ブラウザ版でだけ、右のキーが届かない。既定の車のまま走行へ進むので、走行の絵を見る確かめは、どれも通る。
     ("web_play_right_key_does_not_reach_the_selection", [NO_RIGHT_KEY_ON_WEB], WEB_PLAY, {1}, "problems=1 failed=play.picked"),
     # ブラウザの実行役が、キーを押さない。タイトルのまま終わる。途中の絵を、1枚撮らない（ほかの絵で、代わりにしない）。
-    ("web_play_keys_are_not_pressed", [rep(WEBRUN_JS, KEY_DOWN, "")], WEB_PLAY, {1}, "problems=3 failed=play.picked,play.colors,play.moved"),
+    ("web_play_keys_are_not_pressed", [rep(WEBRUN_JS, KEY_DOWN, "")], WEB_PLAY, {1}, "problems=4 failed=play.picked,play.colors,play.moved,play.debug"),
     (
         "web_play_one_picture_is_not_taken", [rep(WEBRUN_JS, TAKE_SHOT, '      if (step.shot !== "play_select_1") shots.push({ name: step.shot,')],
-        WEB_PLAY, {1}, "problems=5 failed=play.shots,play.picked,play.colors,play.moved,play.no_overlay",
+        WEB_PLAY, {1}, "problems=6 failed=play.shots,play.picked,play.colors,play.moved,play.no_overlay,play.debug",
     ),
+    # F2 を押しても、HUDのまま。3Dの絵は動き続けるので、画面の全体を比べる形では、通る。
+    ("web_play_debug_key_does_nothing", [rep(APP_PY, DEBUG_TOGGLE, "            pass\n")], WEB_PLAY, {1}, "problems=1 failed=play.debug"),
+    # アプリが debug の値を作る所で、例外が出る。既定はHUDなので、debug を作って描く道を、実物で通すのは、この筋書きだけ（デスクトップ版の道具は、通る）。
+    ("web_play_debug_view_raises", [rep(APP_PY, DEBUG_VIEW_HEAD, "        raise RuntimeError('planted')\n" + DEBUG_VIEW_HEAD)], WEB_PLAY, {1}, "play.error_overlay"),
+    ("control_run_passes_when_the_debug_view_raises", [rep(APP_PY, DEBUG_VIEW_HEAD, "        raise RuntimeError('planted')\n" + DEBUG_VIEW_HEAD)], RUN, {0}, "run: OK driver=flip input=script"),
     # --- web-smoke：全部の筋書きを、道具の回し方（線を見ない筋書きは、同時に2本ずつ）で回す ---
     # 別々の筋書きで落ちる、2つの誤り（知らせが、画面に出ない。直読みの左右のトリガーを取り違える）。同時に回しても、狙いの筋書きの名で落ち、
     # ほかの筋書きは通る。
@@ -1285,6 +1311,7 @@ CASES = [
     # 進んだことを見ない。ポーズの重なりを見ない。撮れていない絵があっても通す。
     ("test_web_smoke_play_does_not_look_at_the_movement", [rep(WEB_SMOKE_PY, "type(side) is int and side >= side_min", "True")], tool("test", "-k", "web_smoke_play_each"), {1}, "reason=failed"),
     ("test_web_smoke_play_does_not_look_at_the_pause", [rep(WEB_SMOKE_PY, "type(sky) is int and sky <= sky_max", "True")], tool("test", "-k", "web_smoke_play_each"), {1}, "reason=failed"),
+    ("test_web_smoke_play_does_not_look_at_the_debug", [rep(WEB_SMOKE_PY, "type(panel) is int and panel >= panel_min", "True")], tool("test", "-k", "web_smoke_play_without_the_debug"), {1}, "reason=failed"),
     ("test_web_smoke_play_passes_with_a_picture_missing", [rep(WEB_SMOKE_PY, "    whole = names == PLAY_SHOTS\n", "    whole = bool(names)\n")], tool("test", "-k", "web_smoke_play_without"), {1}, "reason=failed"),
     ("web_probe_ticks_short", [rep(APP_PY, "self.ticks >= probe.ticks:", "self.ticks >= probe.ticks - 1:")], WEB_PROBE, {1}, "failed=probe.ticks"),
     ("web_summary_differs_from_desktop", [rep(APP_PY, IN_UPDATE, IN_UPDATE + ONLY_ON_WEB + "            self.flow.step(frame)\n")], WEB_PROBE, {1}, "failed=probe.sim"),
@@ -1467,24 +1494,40 @@ CASES = [
     # --- 画面の登録と配線：test（突き合わせのテストと、アプリから画面への配線の守りのテスト） ---
     ("test_screen_registered_without_fixtures", [SCREEN_WITHOUT_FIXTURES], tool("test", "-k", "test_fixtures"), {1}, "reason=failed"),
     ("test_logic_screen_without_registration", [rep(FLOW_PY, "SCREEN_NAMES = (*FLOW_SCREENS, SCREEN_DEBUG)", 'SCREEN_NAMES = (*FLOW_SCREENS, SCREEN_DEBUG, "options")')], tool("test", "-k", "test_fixtures"), {1}, "reason=failed"),
-    # アプリが、いちばん上の画面だけを描く（ポーズの下の、走行の1行が消える）。debug を、タイトルでも出す。どちらも、run は通る（走行の画面で終わるので）。
-    # 守りのテストで拾う。
+    # アプリが、いちばん上の画面だけを描く（ポーズの下の、HUDが消える）。debug を、既定で出す。HUDと差し替えずに、いちばん上へ重ねる。どれも、run は通る
+    # （2Dの絵は、描画命令の画素があることまでしか見ない）。守りのテストで拾う。
     (
         "test_app_draws_only_the_top_screen", [rep(APP_PY, "        for name, view in views:\n", "        for name, view in views[-1:]:\n")],
         tool("test", "-k", "screens and every_view_of_the_flow"), {1}, "reason=failed",
     ),
-    ("test_app_shows_the_debug_on_the_title", [DEBUG_ON_THE_TITLE], tool("test", "-k", "screens and every_view_of_the_flow"), {1}, "reason=failed"),
-    ("control_run_default_passes_when_the_title_shows_the_debug", [DEBUG_ON_THE_TITLE], RUN_DEFAULT, {0}, "run: OK driver=flip input=script"),
+    ("test_app_shows_the_debug_by_default", [rep(APP_PY, DEBUG_BY_DEFAULT, DEBUG_BY_DEFAULT.replace("False", "True"))], tool("test", "-k", "screens and every_view_of_the_flow"), {1}, "reason=failed"),
+    (
+        "control_run_default_passes_when_the_debug_is_shown_by_default", [rep(APP_PY, DEBUG_BY_DEFAULT, DEBUG_BY_DEFAULT.replace("False", "True"))],
+        RUN_DEFAULT, {0}, "run: OK driver=flip input=script",
+    ),
+    (
+        "test_app_draws_the_debug_over_the_hud", [rep(APP_PY, DEBUG_IN_PLACE, "                views = (*views, (SCREEN_DEBUG, self.debug_view(session)))\n")],
+        tool("test", "-k", "screens and every_view_of_the_flow"), {1}, "reason=failed",
+    ),
     # 画面の組み立て：選んでいる行の印を出さない（色だけになる）。無効の周のタイムの色を変えない。VOID の代わりに、時刻を出す。秒の頭の0を落とす。
     ("test_screens_picked_row_has_no_sign", [rep(SCREENS_PY, "                canvas.text(left + 4, y + 3, PICK_MARK, COL_TEXT)\n", "")], tool("test", "-k", "screens and picked_row"), {1}, "passed=0 failed=11 "),
-    ("test_screens_voided_lap_keeps_its_colour", [rep(SCREENS_PY, "COL_TEXT if view.lap_valid else COL_VOID", "COL_TEXT")], tool("test", "-k", "screens and voided_lap"), {1}, "reason=failed"),
+    ("test_screens_voided_lap_keeps_its_colour", [rep(SCREENS_PY, "TIME_VOID: COL_VOID", "TIME_VOID: COL_TEXT")], tool("test", "-k", "screens and colour_of_its_kind"), {1}, "passed=4 failed=1 "),
     ("test_screens_result_shows_the_time_of_a_void_lap", [rep(SCREENS_PY, "time_text(row.time_ms) if row.valid else VOID", "time_text(row.time_ms)")], tool("test", "-k", "screens and marks_the_void"), {1}, "reason=failed"),
     ("test_screens_time_text_drops_the_leading_zero", [rep(SCREENS_PY, "{value // 1000 % 60:02d}", "{value // 1000 % 60}")], tool("test", "-k", "screens and time_text"), {1}, "reason=failed"),
     # 選択の車名の幅を、いちばん長い車名より狭くする。出荷する4台の名では重ならず、試験用データの14字の名で、右の印と重なる。
     ("test_screens_select_is_narrower_than_the_longest_name", [rep(SCREENS_PY, "VALUE_AT, VALUE_CHARS = 84, 14", "VALUE_AT, VALUE_CHARS = 84, 12")], tool("test", "-k", "screens and every_car_of_the_test_pack"), {1}, "passed=0 failed=1 "),
-    # 走行の1行を、debug の上の帯に重なる所へ上げる（どちらも単独では収まるので、screen-check は通る）。ポーズの囲みを、debug の下の帯に重なる所へ下げる。
-    ("test_screens_race_line_lies_on_the_debug_band", [rep(SCREENS_PY, "RACE_BOX = (2, 34, 168, 9)", "RACE_BOX = (2, 26, 168, 9)")], tool("test", "-k", "screens and race_line_sits"), {1}, "passed=0 failed=2 "),
-    ("test_screens_pause_box_lies_on_the_debug_band", [rep(SCREENS_PY, "PAUSE_BOX = (96, 52, 128, 104)", "PAUSE_BOX = (96, 92, 128, 104)")], tool("test", "-k", "screens and pause_sits"), {1}, "passed=0 failed=5 "),
+    # 囲みどうしの重なり。はみ出しの検査は、文字どうしの重なりしか数えないので、テストで拾う：ポーズの囲みを、debug の下の帯に重なる所へ下げる。HUDの
+    # タイムの囲みを、ポーズの囲みに重なる所まで広げる。周の番号（大きい字）を、LAP の字に重ねる。
+    ("test_screens_pause_box_lies_on_the_debug_band", [rep(SCREENS_PY, "PAUSE_BOX = (96, 52, 128, 104)", "PAUSE_BOX = (96, 92, 128, 104)")], tool("test", "-k", "screens and do_not_touch"), {1}, "passed=0 failed=1 "),
+    ("test_screens_hud_times_lie_on_the_pause_box", [rep(SCREENS_PY, "TIMES_BOX, TIMES_RIGHT = (240, 2, 78, 31), 316", "TIMES_BOX, TIMES_RIGHT = (200, 2, 118, 60), 316")], tool("test", "-k", "screens and do_not_touch"), {1}, "passed=0 failed=1 "),
+    ("test_screens_hud_lap_number_lies_on_its_label", [rep(SCREENS_PY, HUD_LAP_PLACE, HUD_LAP_PLACE.replace("20", "12"))], tool("test", "-k", "screens and do_not_touch"), {1}, "passed=0 failed=1 "),
+    ("control_screen_check_passes_when_the_hud_lies_on_the_pause_box", [rep(SCREENS_PY, "TIMES_BOX, TIMES_RIGHT = (240, 2, 78, 31), 316", "TIMES_BOX, TIMES_RIGHT = (200, 2, 118, 60), 316")], SCREEN, {0}, SCREENS_OK),
+    # HUDの周の囲みを、ポーズの題の字の所へ動かす。どちらも単独では収まるので、重ねた組を回さないと、見えない。重ねた組を、道具へ渡さない。
+    (
+        "screen_check_hud_text_lies_under_the_pause_text", [rep(SCREENS_PY, HUD_LAP_PLACE, "LAP_BOX, LAP_AT = (100, 56, 46, 14), 118")],
+        SCREEN, {1}, "violations=2 not_checked=0 failed=race_pause/typical,race_pause/extreme kinds=text_overlap",
+    ),
+    ("test_fixtures_overlays_are_not_handed_to_the_tools", [rep(FIXTURES_PY, "    return (*SCREENS, *OVERLAYS)\n", "    return tuple(SCREENS)\n")], tool("test", "-k", "fixtures and overlays_are"), {1}, "reason=failed"),
     # はみ出しの検査が、囲みの外を数えない。
     ("test_overflow_check_ignores_the_boxes", [rep("clipping_point/cp_ui/check.py", "    if parent != SCREEN_BOX:\n", "    if False:\n")], tool("test", "-k", "test_ui_check"), {1}, "reason=failed"),
     # はみ出しの検査が、開かれなかった囲みを数えない。
@@ -1499,30 +1542,29 @@ CASES = [
     # 全体の絵を、描く前に消さない。前の件の絵が残る。命令の数も、画面が空でないことも変わらないので、道具は通る。
     ("test_tour_whole_picture_is_not_cleared", [rep(TOUR_APP_PY, TOUR_CLEAR_WHOLE, "    pass\n")], tool("test", "-k", "test_tour"), {1}, "reason=failed"),
     # 見本データの変種を取り違える（どの変種でも、ふつうの値で描く）。極端な値の名の画像が、ふつうの値の絵になる。
-    ("test_tour_draws_the_typical_values_for_every_variant", [rep(TOUR_APP_PY, TOUR_BUILD, 'fixtures.build(screen, "typical")')], tool("test", "-k", "test_tour"), {1}, "reason=failed"),
+    ("test_tour_draws_the_typical_values_for_every_variant", [rep(TOUR_APP_PY, TOUR_BUILD, 'fixtures.compose(screen, "typical")')], tool("test", "-k", "test_tour"), {1}, "reason=failed"),
     # --- 巡回：tour（実物の画素と照らす。問題があれば1） ---
     # 文字の幅の計算を小さく間違える。screen_check は通る（control_screen_check_passes_with_text_metrics_too_small）。
-    # 全部の画面の、文字の命令の全部。
+    # 全部の画面の、文字の命令の全部。HUDのベストの時刻は、数えた幅で右にそろえるので、狭く数えると、画面の右へも出る（HUDのある絵に、1つずつ）。
     (
         "tour_text_metrics_too_small", [FONT_TOO_NARROW],
-        TOUR, {1}, f"shots={SHOTS}/{SHOTS} commands={ALL_COMMANDS} scenes={SCENE_COUNT}/{SCENE_COUNT} problems={COMMAND_KINDS['text']} failed=ink_outside",
+        TOUR, {1}, f"shots={SHOTS}/{SHOTS} commands={ALL_COMMANDS} scenes={SCENE_COUNT}/{SCENE_COUNT} problems={COMMAND_KINDS['text'] + HUD_SHOTS} failed=ink_outside,margin_ink",
     ),
     # 実行の側で、縁だけの矩形を、命令より2ピクセル広く描く。
     (
         "tour_outline_drawn_wider_than_its_command", [rep(EXECUTE_PY, EXEC_RECTB, EXEC_RECTB.replace("command.w,", "command.w + 2,"))],
         TOUR, {1}, f"shots={SHOTS}/{SHOTS} commands={ALL_COMMANDS} scenes={SCENE_COUNT}/{SCENE_COUNT} problems={COMMAND_KINDS['rectb']} failed=ink_outside",
     ),
-    # 実行の側で、文字の命令を描かない。全体の絵は空にならないので、命令ごとに照らさないと見えない。
-    # 文字だけの画面（race）の2枚は、絵が空になるので、回り切れない（2）で終わる。
+    # 実行の側で、文字の命令を描かない。どの画面も、文字のほかの絵があり、全体の絵は空にならないので、命令ごとに照らさないと見えない。
     (
         "tour_text_commands_not_drawn", [rep(EXECUTE_PY, EXEC_TEXT, "            pass\n")],
-        TOUR, {2}, f"scenes={SCENE_COUNT}/{SCENE_COUNT} problems={COMMAND_KINDS['text']} failed=no_ink incomplete=blank_screen",
+        TOUR, {1}, f"shots={SHOTS}/{SHOTS} commands={ALL_COMMANDS} scenes={SCENE_COUNT}/{SCENE_COUNT} problems={COMMAND_KINDS['text']} failed=no_ink",
     ),
-    # 実行の側で、線を、命令より1ピクセル下に描く。
+    # 実行の側で、線を、命令より1ピクセル下に描く。どの線も、矩形の外へ出る。横の線は、矩形の内に、画素が残らない。
     (
         "tour_line_drawn_at_another_place",
         [rep(EXECUTE_PY, EXEC_LINE, EXEC_LINE.replace("command.y1 + oy,", "command.y1 + oy + 1,").replace("command.y2 + oy,", "command.y2 + oy + 1,"))],
-        TOUR, {1}, f"shots={SHOTS}/{SHOTS} commands={ALL_COMMANDS} scenes={SCENE_COUNT}/{SCENE_COUNT} problems={2 * COMMAND_KINDS['line']} failed=ink_outside,no_ink",
+        TOUR, {1}, f"shots={SHOTS}/{SHOTS} commands={ALL_COMMANDS} scenes={SCENE_COUNT}/{SCENE_COUNT} problems={COMMAND_KINDS['line'] + COMMAND_KINDS['flat_line']} failed=ink_outside,no_ink",
     ),
     # 画面が、余白へ描く（線が、画面の右へ4ピクセル出る）。はみ出しの検査も数える。
     ("tour_screen_draws_into_the_margin", [rep(SCREENS_PY, UNDER_BAR, UNDER_BAR.replace("SCREEN_W - 1", "SCREEN_W + 3"))], TOUR, {1}, f"problems={4 * len(HEADED)} failed=margin_ink,violation"),
@@ -2319,6 +2361,40 @@ CASES = [
     ("test_views_time_is_not_capped", [rep(VIEWS_PY, "min(value, TIME_MAX_MS)", "value")], tool("test", "-k", "views and widest_values"), {1}, "reason=failed"),
     ("test_views_void_lap_looks_valid", [rep(VIEWS_PY, "time_ms=_shown_time(time_ms), valid=valid)", "time_ms=_shown_time(time_ms), valid=True)")], tool("test", "-k", "views and marks_the_void"), {1}, "reason=failed"),
     ("test_views_result_laps_are_numbered_from_one", [rep(VIEWS_PY, VIEWS_FIRST_LAP, "    first = 1\n")], tool("test", "-k", "views and marks_the_void"), {1}, "reason=failed"),
+    # --- HUDの値：test（世界から作る所と、画面の状態が持つ物。道具 run と巡回は、描いた矩形の画素までしか見ない） ---
+    # コース略図：+z を下に描く（線も自車の点も、鏡写し）。自車の点だけ、上下が逆。
+    (
+        "test_views_course_map_draws_z_downwards", [rep(VIEWS_PY, "self._top = max(zs)", "self._top = min(zs)"), rep(VIEWS_PY, MAP_ROW, "round((z - self._top) * self._scale)")],
+        tool("test", "-k", "views and turns_the_same_way"), {1}, "passed=0 failed=2 ",
+    ),
+    (
+        "test_views_course_map_draws_only_the_car_upside_down",
+        [rep(VIEWS_PY, "max(0, min(self.view.height - 1, row))", "self.view.height - 1 - max(0, min(self.view.height - 1, row))")],
+        tool("test", "-k", "views and car_on_the_line"), {1}, "passed=0 failed=2 ",
+    ),
+    # 直線の途中の点を外すときに、折り返す所（同じ線の上を戻る、ヘアピンの先）も外す。
+    ("test_views_course_map_drops_the_tip_of_a_hairpin", [rep(VIEWS_PY, " or dx * ahead_x + dy * ahead_y < 0:", ":")], tool("test", "-k", "views and middle_of_a_straight"), {1}, "reason=failed"),
+    # 前周との差：引く向きが逆。無効の周も入れる。
+    ("test_views_difference_has_the_wrong_sign", [rep(VIEWS_PY, "times[-1] - times[-2]", "times[-2] - times[-1]")], tool("test", "-k", "views and last_two_valid_laps"), {1}, "reason=failed"),
+    ("test_views_difference_takes_the_void_laps", [rep(VIEWS_PY, "for time_ms, valid in history if valid]", "for time_ms, valid in history]")], tool("test", "-k", "views and last_two_valid_laps"), {1}, "reason=failed"),
+    # 無効の周を終えたタイムが、有効な周と同じ黄色。終えた周のタイムが、いつまでも残る。ライン待ちに戻っても残る。コース中央へ戻しても残る。
+    ("test_views_finished_void_lap_looks_valid", [rep(VIEWS_PY, "return TIME_DONE if finished.valid else TIME_VOID, ", "return TIME_DONE, ")], tool("test", "-k", "views and up_to_the_tick_179"), {1}, "passed=1 failed=1 "),
+    ("test_views_finished_lap_stays_for_ever", [rep(VIEWS_PY, VIEWS_FINISHED, "    if finished is not None:\n")], tool("test", "-k", "views and up_to_the_tick_179"), {1}, "passed=0 failed=2 "),
+    ("test_flow_finished_lap_stays_after_the_resync", [rep(FLOW_PY, FLOW_RESYNC, "")], tool("test", "-k", "flow and going_back_to_the_waiting"), {1}, "reason=failed"),
+    ("test_flow_finished_lap_stays_after_the_return", [rep(FLOW_PY, FLOW_FORGET, "")], tool("test", "-k", "flow and forgets_the_finished_lap"), {1}, "passed=1 failed=1 "),
+    # タコメーター：右端が、どの車でも同じ回転数（上限が違うのは、ツバメだけ）。上げられないギアでも、合図を出す。
+    ("test_views_revs_have_the_same_limit_for_every_car", [rep(VIEWS_PY, "_rev(car.rpm, spec.redline_rpm)", "_rev(car.rpm, 7200.0)")], tool("test", "-k", "views and limit_of_each_car"), {1}, "passed=3 failed=1 "),
+    ("test_views_shift_cue_in_the_top_gear", [rep(VIEWS_PY, "0 < car.gear < spec.n_gears and rev > rev_cue", "rev > rev_cue")], tool("test", "-k", "views and shift_cue_only"), {1}, "passed=0 failed=2 "),
+    # 逆向きの知らせ：壁から後退で離れるだけで出る。向きの差を折り返さない（バックの直線は、コースの向きが ±π なので、後退で出る。スタートの直線では、通る）。
+    # 逆を向いていれば、前へ滑っていても出る。ポーズ中も数える。60 tick目に出ない。
+    ("test_flow_wrong_way_comes_on_in_reverse_gear", [rep(FLOW_PY, FLOW_BACKWARDS, "session.laps.progress < progress")], tool("test", "-k", "flow and backing_away"), {1}, "passed=0 failed=2 "),
+    (
+        "test_flow_wrong_way_does_not_wrap_the_angle", [rep(FLOW_PY, FLOW_BACKWARDS, FLOW_BACKWARDS.replace("cos(", "abs(").replace("< 0.0", "> 1.5708"))],
+        tool("test", "-k", "flow and backing_away"), {1}, "passed=1 failed=1 ",
+    ),
+    ("test_flow_wrong_way_looks_at_the_heading_only", [rep(FLOW_PY, FLOW_BACKWARDS, FLOW_BACKWARDS.replace("session.laps.progress < progress and ", ""))], tool("test", "-k", "flow and distance_to_go_down"), {1}, "reason=failed"),
+    ("test_flow_wrong_way_counts_under_the_pause", [rep(FLOW_PY, FLOW_HELD, FLOW_HELD + "        self._backwards += 1 if self._backwards else 0\n")], tool("test", "-k", "flow and keeps_its_count"), {1}, "reason=failed"),
+    ("test_flow_wrong_way_comes_on_one_tick_late", [rep(FLOW_PY, "self._backwards >= WRONG_WAY_TICKS", "self._backwards > WRONG_WAY_TICKS")], tool("test", "-k", "flow and after_sixty_ticks"), {1}, "passed=0 failed=2 "),
     # 結果の start を、世界からでなく、渡された値から写す。正しく走っている間は、道具では見えない。守りのテスト（ソースを読む）で拾う。
     (
         "test_options_result_start_is_copied_from_the_given_value",
@@ -2363,23 +2439,24 @@ CASES = [
     ("test_input_pyxel_r_stick_is_upside_down", [rep(PYXEL_INPUT_PY, "_clamp(-stick / AXIS_MAX, 0.0, 1.0), _clamp(stick / AXIS_MAX, 0.0, 1.0)", "_clamp(stick / AXIS_MAX, 0.0, 1.0), _clamp(-stick / AXIS_MAX, 0.0, 1.0)")], tool("test", "-k", "input_pyxel and r_stick_up"), {1}, "reason=failed"),
     ("test_input_pyxel_button_still_reads_the_triggers", [rep(PYXEL_INPUT_PY, "        elif pedals == PEDALS_TRIGGER:\n", "        else:\n")], tool("test", "-k", "input_pyxel and only_its_own_axes"), {1}, "reason=failed"),
     ("test_input_pyxel_app_reads_the_browser_triggers_in_every_assignment", [rep(APP_PY, DIRECT_ONLY_FOR_TRIGGER, "        direct = self.triggers.read()\n")], tool("test", "-k", "input_pyxel and browser_triggers"), {1}, "reason=failed"),
-    # --- 大きい速度の表示：test、screen-check ---
-    # 囲み speed を、画面の中ほどへ上げる（はみ出しではないので、screen-check は通る）。横に広げて、真ん中へ出す。
-    ("test_screens_speed_box_goes_up_into_the_middle", [rep(SCREENS_PY, SPEED_PLACE, SPEED_PLACE.replace("170, 66", "150, 66")), rep(SCREENS_PY, "316, 172  #", "316, 152  #")], tool("test", "-k", "screens and leaves_the_middle"), {1}, "reason=failed"),
-    ("test_screens_speed_box_spreads_into_the_middle", [rep(SCREENS_PY, SPEED_PLACE, SPEED_PLACE.replace("252, 170, 66", "200, 170, 118"))], tool("test", "-k", "screens and leaves_the_middle"), {1}, "reason=failed"),
+    # --- 大きい字の表示：test、screen-check ---
+    # HUDの速度の囲みを、横に広げて、道路の真ん中へ出す（はみ出しではないので、screen-check は通る）。
+    ("test_screens_hud_spreads_over_the_road", [rep(SCREENS_PY, HUD_SPEED_PLACE, HUD_SPEED_PLACE.replace("232, 204, 86", "200, 204, 118"))], tool("test", "-k", "screens and leaves_the_middle"), {1}, "reason=failed"),
     # 大きい速度の数字を、2度並べる。極端な値（999999）のときだけ、囲みの外へ出る（ふつうの値の8787は、収まる）。
     ("screen_check_big_speed_leaves_its_box_only_when_extreme", [rep(SCREENS_PY, 'str(view.car.speed_kmh), SPEED_RIGHT', 'str(view.car.speed_kmh) * 2, SPEED_RIGHT')], SCREEN, {1}, "failed=debug/extreme kinds=out_of_box"),
     # 点の表の1つを、別の字と同じにする（6を8と読み違える）。無い字を、黙って空ける。
     ("test_digits_six_looks_like_eight", [rep(DIGITS_PY, '"6": ("###", "#..", ', '"6": ("###", "#.#", ')], tool("test", "-k", "digits and all_different"), {1}, "reason=failed"),
     ("test_digits_unknown_characters_are_skipped", [rep(DIGITS_PY, "    if strange:\n", "    text = ''.join(char for char in text if char in GLYPHS)\n    if False:\n")], tool("test", "-k", "digits and unknown_characters"), {1}, "reason=failed"),
-    # debug の車の値が、後退のギアを受けない。壁の筋書きの回だけが、後退に入ったtickの実描画で、例外になる（既定の run では、
+    # 時刻の : と . も、数字と同じ幅で並べる（字は合っているが、右にそろえた幅が、描いた幅と違う）。
+    ("test_digits_every_character_is_three_dots_wide", [rep(DIGITS_PY, "WIDTHS = {char: len(rows[0]) ", "WIDTHS = {char: 3 ")], tool("test", "-k", "digits and width_that_was_drawn"), {1}, "reason=failed"),
+    # HUDの値が、後退のギアを受けない。壁の筋書きの回だけが、後退に入ったtickの実描画で、例外になる（既定の run では、
     # 車が後退に入らないので、通る。壁の筋書きを、アプリに通す手順が要る理由）。
     (
-        "run_wall_reverse_gear_breaks_the_debug", [rep(VIEWS_PY, CAR_VIEW_GEAR_CHECK, CAR_VIEW_GEAR_CHECK.replace("== 0", "< 1"))],
+        "run_wall_reverse_gear_breaks_the_hud", [rep(VIEWS_PY, VIEWS_GEAR_CHECK, VIEWS_GEAR_CHECK.replace("== 0", "< 1"))],
         RUN_WALL, {1}, "reason=app_exit_code",
     ),
     (
-        "control_run_passes_when_reverse_gear_breaks_the_debug", [rep(VIEWS_PY, CAR_VIEW_GEAR_CHECK, CAR_VIEW_GEAR_CHECK.replace("== 0", "< 1"))],
+        "control_run_passes_when_reverse_gear_breaks_the_hud", [rep(VIEWS_PY, VIEWS_GEAR_CHECK, VIEWS_GEAR_CHECK.replace("== 0", "< 1"))],
         RUN, {0}, "run: OK driver=flip input=script",
     ),
     # --- 世界の要約の突き合わせ：web-smoke の筋書き script（デスクトップ版とブラウザ版。項目ごとの比べ方） ---
@@ -2552,6 +2629,27 @@ CASES = [
         "test_track_mesh_a_seam_lies_under_the_start_line", [rep(TRACK_PY, MESH_SEAMS_AT, MESH_SEAMS_AT.replace("(k + 0.5)", "k"))],
         tool("test", "-k", "track_mesh and seams_cross"), {1}, "reason=failed",
     ),
+    # 路面の印：遠い版にも置く（遠くで、ちらつく）。浮かせない（路面と同じ高さで競り合い、バンクの変わる所では沈む）。間隔を半分にする（速いと、逆に流れて
+    # 見える）。外側の列を、半分ずらさない（4本が横に並ぶ）。
+    (
+        "test_track_mesh_marks_in_the_far_version", [rep(TRACK_PY, MESH_FAR_LINE, "            far += tuple(part for part in (mark, line) if part.triangles)\n")],
+        tool("test", "-k", "track_mesh and no_seams_or_marks"), {1}, "reason=failed",
+    ),
+    (
+        "test_track_mesh_marks_do_not_float", [rep(TRACK_PY, MESH_BAR_LIFT, "length_m, 0.0 if name == MESH_MARK else MESH_SEAM_LIFT_M, rows, spacing)")],
+        tool("test", "-k", "track_mesh and bars_float"), {1}, "reason=failed",
+    ),
+    (
+        "test_track_mesh_marks_are_too_close", [rep(AKANE_JSON, '"mark_gap_m": 8.0', '"mark_gap_m": 4.0')],
+        tool("test", "-k", "track_mesh and run_backwards"), {1}, "reason=failed",
+    ),
+    (
+        "test_track_mesh_outer_marks_are_not_shifted", [rep(TRACK_PY, MESH_MARK_ROWS, MESH_MARK_ROWS.replace("0.75", "0.25"))],
+        tool("test", "-k", "track_mesh and two_rows"), {1}, "reason=failed",
+    ),
+    # 印の寸法の検査をしない：間隔より長い印（1本の線につながる）、白線に掛かる印。
+    ("test_track_mesh_long_marks_are_let_through", [rep(TRACK_PY, MESH_MARK_SHORT, "    if False:\n")], tool("test", "-k", "datadefs and broken_shipped_data and as_long_as_the_gap"), {1}, "passed=0 failed=1 "),
+    ("test_track_mesh_marks_over_the_line_are_let_through", [rep(TRACK_PY, MESH_MARK_REACH, "        if False:\n")], tool("test", "-k", "datadefs and broken_shipped_data and over_the_white_line"), {1}, "passed=0 failed=1 "),
     # 箱の面を1つ、内向きにする（車のミラーと、羽根の支柱の、前の面。ゲートの柱と梁も）。
     ("test_mesh_box_face_points_inwards", [rep(MESH_PY, BOX_FIRST_FACE, "BOX_FACES = ((1, 5, 6, 2), ")], tool("test", "-k", "test_mesh or car_shape"), {1}, "reason=failed"),
     # 判定用の、模型の右の印を、左（−Z）に置く（模型の座標を、ロジックの座標と取り違える。+z が左）。
@@ -2614,6 +2712,10 @@ CASES = [
         "check_data_track_mesh_far_step_is_not_a_multiple", [rep(LOOP_JSON, LOOP_MESH, LOOP_MESH.replace('"far_step_m": 8.0', '"far_step_m": 6.0'))],
         CHECK_DATA, {1}, "check: FAILED data=2 problems=1 failed=data",
     ),
+    # 路面の印が、間隔と同じ長さ。白線に掛かる。上げ時の合図が、ATが上げる回転数より後（0より大きく、1以下）。
+    ("check_data_track_mesh_marks_as_long_as_the_gap", [rep(LOOP_JSON, LOOP_MESH, LOOP_MESH.replace('"mark_m": 2.4', '"mark_m": 8.0'))], CHECK_DATA, {1}, "check: FAILED data=2 problems=1 failed=data"),
+    ("check_data_track_mesh_marks_over_the_white_line", [rep(LOOP_JSON, LOOP_MESH, LOOP_MESH.replace("[0.17, 0.55]", "[0.17, 0.97]"))], CHECK_DATA, {1}, "check: FAILED data=2 problems=1 failed=data"),
+    ("check_data_car_shift_cue_after_the_shift", [rep(CARS_JSON, KAZANE_SHIFT, KAZANE_SHIFT.replace("0.93", "1.05"))], CHECK_DATA, {1}, "check: FAILED data=2 problems=1 failed=data"),
     # 景観物が、自分の道の壁の内にある。向かいの道（ヘアピンの反対側）の上にある。
     ("check_data_track_scenery_inside_the_walls", [rep(AKANE_JSON, AKANE_TREE, AKANE_TREE.replace("16.0", "9.0"))], CHECK_DATA, {1}, "check: FAILED data=2 problems=1 failed=data"),
     (

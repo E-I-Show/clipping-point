@@ -8,15 +8,16 @@
 
 画面は6つ。どれも、背景は塗らない（消すのは、描く側。3Dの絵があれば、その上に重なる）。
   title、select、result  メニュー。黒1色の背景の上。上に題の帯、項目は縦に並べる。下の帯に、使うボタンの案内と、その上に、保存の知らせの1行
-  race    走行。3Dの絵の上に、周とタイムの1行だけ（HUDは、段1の「HUD」の区切りで作り替える）
+  race    走行（HUD）。3Dの絵の上に、画面の四隅の囲み4つ：lap（周）、times（タイム、ベスト、前周との差）、map（コース略図）、speed（速度、ギア、
+          タコメーター、作動の印）。逆向きに走っている間だけ、中央の上に、囲み wrong_way
   pause   ポーズ。走行の絵の中央に、暗い囲みで重ねる
-  debug   開発用の重ねる表示。世界があるときに、アプリが、いちばん上に重ねる
+  debug   開発用の表示。アプリが、走行の画面を、HUDの代わりに、これへ差し替える（F2 キー。既定はHUD）
 選んでいる行は、背景の帯と「>」の印で示す（色だけに頼らない）。項目の字は、ここが、項目の名から引く（ITEM_TEXTS、ROW_TEXTS）。
 時刻の字を作る関数は time_text() の1つ（走行も、リザルトも使う）。
 
-重なり方：debug は、上の帯と、下の帯に分け、画面の中ほどは、3Dの絵を隠さない。空けておくのは、y が44〜170の全幅と、170〜190の真ん中（x が
-68〜252）。下の帯の両肩だけが、170まで上がってよい（右の肩が、大きい速度とギアの囲み speed。左の肩が、作動の印の囲み marks）。走行の1行は、
-debug の上の帯と、空けておく範囲の間（y が34〜43）。ポーズの囲みは、空けておく範囲の内（どちらも tests/test_screens.py が見る）。
+重なり方：HUDの囲みは、四隅に置き、道路の真ん中を隠さない。囲みどうし、大きい字と内蔵フォントの字、HUDの囲みとポーズの囲みは、1画素も重ならない
+（どちらも tests/test_screens.py が見る。はみ出しの検査は、文字どうしの重なりしか数えない）。知らせ wrong_way だけは、ポーズの囲みと同じ所に出るので、
+ポーズを重ねている間は、出さない（決めるのは cp_core.flow）。
 """
 from cp_core import palette
 from cp_core.flow import ASSIST_VALUES
@@ -25,17 +26,23 @@ from cp_core.options import TRANSMISSIONS
 from cp_core.race import HISTORY_MAX
 from cp_core.vehicle import REVERSE
 from cp_core.views import (
-    ITEM_AGAIN, ITEM_FINISH, ITEM_RESTART, ITEM_RESUME, ITEM_RETURN, ITEM_TIME_ATTACK, ITEM_TITLE, PAUSE_ITEMS, RESULT_ITEMS, ROW_ASSIST, ROW_CAR,
-    ROW_TRANSMISSION, SELECT_ROWS, TITLE_ITEMS, CarView, DebugView, PauseView, PerfView, RaceView, ResultView, SelectView, TitleView,
+    ITEM_AGAIN, ITEM_FINISH, ITEM_RESTART, ITEM_RESUME, ITEM_RETURN, ITEM_TIME_ATTACK, ITEM_TITLE, MAP_W, PAUSE_ITEMS, RESULT_ITEMS, REV_FULL, ROW_ASSIST,
+    ROW_CAR, ROW_TRANSMISSION, SELECT_ROWS, TIME_DONE, TIME_RUN, TIME_VOID, TIME_WAIT, TITLE_ITEMS, CarView, DebugView, PauseView, PerfView, RaceView,
+    ResultView, SelectView, TitleView,
 )
-from cp_ui.canvas import FONT_W, SCREEN_W, Canvas
-from cp_ui.digits import big_text, big_text_width
+from cp_ui.canvas import FONT_W, SCREEN_W, Canvas, text_size
+from cp_ui.digits import GLYPH_H, big_text, big_text_width
 
 TITLE = "CLIPPING POINT"
 # 画面の色（色の役割の名で引く）。COL_BACK は、2Dだけを描くとき（メニューと、巡回の画面の絵）の背景の色。走行では、3Dの絵が背景になる。
 # COL_PANEL は、3Dの絵の上に重ねる文字の後ろに敷く、暗い色の矩形。COL_PICK は、選んでいる行の帯。COL_VOID は、無効の周のタイムと、VOID の字。
 COL_BACK, COL_BAR, COL_PANEL, COL_TEXT, COL_EDGE = palette.BLACK, palette.NAVY, palette.BLACK, palette.WHITE, palette.BLUE
-COL_PICK, COL_VOID = palette.BLUE_DARK, palette.ORANGE
+COL_PICK, COL_VOID = palette.BLUE_DARK, palette.PINK
+# HUDの色。COL_LABEL は、値の隣の、小さい字（BEST、DIFF、KM/H）と、略図の線。COL_LIT は、目に留めてほしいもの（終えた周のタイム、上げ時のギア、
+# 点いた作動の印、自車の点）。COL_DIM は、消えた作動の印。COL_FASTER と COL_SLOWER は、前周との差。COL_REV_… は、タコメーターの、地、上げ時の印、
+# 合図の回転数を超えた分。COL_WARN は、逆向きの知らせの地。
+COL_LABEL, COL_LIT, COL_DIM, COL_FASTER, COL_SLOWER = palette.SILVER, palette.YELLOW, palette.ASPHALT_LIGHT, palette.GRASS_LIGHT, palette.ORANGE
+COL_REV_BACK, COL_REV_CUE, COL_REV_OVER, COL_WARN = palette.ASPHALT_DARK, palette.ORANGE, palette.RED, palette.RED_DARK
 
 # --- メニューの字と、置き場所 ---
 ITEM_TEXTS = {  # 項目の名（cp_core.views）→ 画面の字
@@ -53,12 +60,27 @@ NOTICE_TOP, GUIDE_TOP = 211, 224  # 下の、知らせの1行と、案内の帯�
 PAUSE_BOX = (96, 52, 128, 104)  # ポーズの囲み（x, y, 幅, 高さ）
 NO_TIME = "-:--.---"  # まだ無い時刻の字
 NO_LAP, VOID = "NO LAP", "VOID"  # 1周も終えていないリザルトと、無効の周の字
-RACE_BOX = (2, 34, 168, 9)  # 走行の1行の囲み
+REVERSE_TEXT = "R"  # 後退のギアの字
+
+# --- HUD（走行の画面）の字と、置き場所。囲みは (x, y, 幅, 高さ)。…_RIGHT は、右にそろえる字の右端（その画素を含まない） ---
+# 大きさと位置は、実物の3Dの絵の上に描いて、道路の真ん中を隠さない所に決めた。見直すのは、2回目の試走と、段4。
+HUD_SCALE, HUD_WIDE = 2, 3  # 大きい字の倍率。周とタイムと、速度とギアと知らせ
+LAP_BOX, LAP_AT = (2, 2, 46, 14), 20  # 周の囲みと、周の番号（大きい字。3桁まで）の左端
+TIMES_BOX, TIMES_RIGHT = (240, 2, 78, 31), 316  # タイムの囲みと、3行の右端
+TIME_COLORS = {TIME_WAIT: COL_TEXT, TIME_RUN: COL_TEXT, TIME_VOID: COL_VOID, TIME_DONE: COL_LIT}  # 時刻の種類 → 1行目の色
+NO_DIFF = "-"  # 前周との差が、まだ無いときの字
+MAP_LEFT, MAP_BOTTOM, MAP_PAD = 2, 238, 3  # 略図の囲みの、左端、下端（その画素を含まない）、図のまわりの余白。高さは、図の高さで決まる
+CAR_DOT = 3  # 略図の、自車の点の1辺
+HUD_SPEED_BOX = (232, 204, 86, 34)  # 速度、ギア、タコメーター、作動の印の囲み
+HUD_SPEED_RIGHT, HUD_UNIT_AT, HUD_GEAR_RIGHT = 268, (271, 216), 313  # 速度（3桁まで）の右端、KM/H の左上、ギアの右端
+REV_BAR = (234, 223, 82, 5)  # タコメーターの棒 (x, y, 幅, 高さ)
+MARK_ITEMS = (("abs_active", "ABS", 234), ("tcs_active", "TCS", 252), ("counter", "CNTR", 270))  # 作動の印。(表示用の値の項目, 字, x)。消えていても、暗い字で出す
+MARKS_TOP = 231  # 作動の印の、字の上端
+WRONG_WAY, WRONG_WAY_TOP, WRONG_WAY_PAD = "WRONG WAY", 56, 4  # 逆向きの知らせの、字、囲みの上端、字のまわりの余白。幅は、字に合わせる
 
 # --- debug の字と、置き場所 ---
 NO_BUTTON = "-"  # 押しているボタンが無いときに出す字
 NOT_MEASURED = "-"  # 測れていない値（処理時間の、最初の数tick。デスクトップ版の PAGE）に出す字
-REVERSE_TEXT = "R"  # 後退のギアの字
 POSITION_WIDTH = 8  # 位置の字の幅（-20000.0 が収まる。コースの座標の上限は、cp_core.track の MAX_LENGTH_M）
 SPEED_DIGITS = 3  # 速度（km/h）の桁の数。見本データの極端な値（cp_ui.fixtures）は、ここから導く
 RPM_DIGITS = 5  # 回転数の桁の数
@@ -93,15 +115,23 @@ def _measured(value, whole_digits: int) -> str:
     return f"{text:>{whole_digits + 2}}"
 
 
-def gear_text(car: CarView) -> str:
+def gear_text(gear: int) -> str:
     """ギアの字（後退は R）。"""
-    return REVERSE_TEXT if car.gear == REVERSE else str(car.gear)
+    return REVERSE_TEXT if gear == REVERSE else str(gear)
+
+
+def diff_text(value) -> str:
+    """前周との差の字。value は、ミリ秒の整数（負は、速くなった）か、None（まだ無い）。-312 は -0.312、1204 は +1.204、0 は 0.000。"""
+    if value is None:
+        return NO_DIFF
+    size = -value if value < 0 else value
+    return f"{'-' if value < 0 else '+' if value > 0 else ''}{size // 1000}.{size % 1000:03d}"
 
 
 def car_lines(car: CarView) -> tuple:
     """車の値の2行。1行目は、速度（km/h）、ギア（後退は R）、回転数。2行目は、位置（m。小数第1位まで）と、路面の種類。"""
     return (
-        f"SPEED {car.speed_kmh:{SPEED_DIGITS}d} KM/H  GEAR {gear_text(car)}  RPM {car.rpm:{RPM_DIGITS}d}",
+        f"SPEED {car.speed_kmh:{SPEED_DIGITS}d} KM/H  GEAR {gear_text(car.gear)}  RPM {car.rpm:{RPM_DIGITS}d}",
         f"POS X {_tenths(car.x_dm):>{POSITION_WIDTH}} Z {_tenths(car.z_dm):>{POSITION_WIDTH}}  ON {car.surface.upper()}",
     )
 
@@ -189,15 +219,80 @@ def build_select(canvas: Canvas, view: SelectView) -> None:
 
 
 def build_race(canvas: Canvas, view: RaceView) -> None:
-    """走行の、周とタイムの1行。3Dの絵の上に重ねる。無効の周（コース中央へ戻した周）は、いまの周のタイムの、色だけを変える。"""
-    with canvas.box("lap", *RACE_BOX):
-        canvas.rect(*RACE_BOX, COL_PANEL)
-        x = RACE_BOX[0] + 4
-        for text, col in (
-            (f"LAP {view.lap}", COL_TEXT), (f"TIME {time_text(view.time_ms)}", COL_TEXT if view.lap_valid else COL_VOID), (f"BEST {time_text(view.best_ms)}", COL_TEXT),
-        ):
-            canvas.text(x, RACE_BOX[1] + 2, text, col)
-            x += (len(text) + 2) * FONT_W
+    """走行（HUD）。3Dの絵の上に、四隅の囲みで重ねる。どの囲みも、暗い矩形を敷く。逆向きに走っている間だけ、中央の上に、知らせを出す。"""
+    _hud_lap(canvas, view)
+    _hud_times(canvas, view)
+    _hud_map(canvas, view)
+    _hud_speed(canvas, view)
+    if view.wrong_way:
+        width = big_text_width(WRONG_WAY, HUD_WIDE)
+        left, pad = (SCREEN_W - width) // 2, WRONG_WAY_PAD
+        bounds = (left - pad, WRONG_WAY_TOP, width + 2 * pad, GLYPH_H * HUD_WIDE + 2 * pad)
+        with canvas.box("wrong_way", *bounds):
+            canvas.rect(*bounds, COL_WARN)
+            big_text(canvas, left, WRONG_WAY_TOP + pad, WRONG_WAY, COL_TEXT, HUD_WIDE)
+
+
+def _hud_lap(canvas: Canvas, view: RaceView) -> None:
+    """左上：いまの周の番号。"""
+    with canvas.box("lap", *LAP_BOX):
+        canvas.rect(*LAP_BOX, COL_PANEL)
+        canvas.text(LAP_BOX[0] + 2, LAP_BOX[1] + 5, "LAP", COL_TEXT)
+        big_text(canvas, LAP_AT, LAP_BOX[1] + 2, str(view.lap), COL_TEXT, HUD_SCALE)
+
+
+def _hud_times(canvas: Canvas, view: RaceView) -> None:
+    """右上：いまの周のタイム（大きい字。色は、時刻の種類で変える）、ベスト、前周との差（速くなれば緑、遅くなれば橙）。右にそろえる。"""
+    x, y, _, _ = TIMES_BOX
+    with canvas.box("times", *TIMES_BOX):
+        canvas.rect(*TIMES_BOX, COL_PANEL)
+        time = time_text(view.time_ms)
+        big_text(canvas, TIMES_RIGHT - big_text_width(time, HUD_SCALE), y + 2, time, TIME_COLORS[view.time_state], HUD_SCALE)
+        diff_col = COL_TEXT if not view.diff_ms else COL_FASTER if view.diff_ms < 0 else COL_SLOWER
+        for row, label, text, col in ((15, "BEST", time_text(view.best_ms), COL_TEXT), (23, "DIFF", diff_text(view.diff_ms), diff_col)):
+            canvas.text(x + 2, y + row, label, COL_LABEL)
+            canvas.text(TIMES_RIGHT - text_size(text)[0], y + row, text, col)
+
+
+def _hud_map(canvas: Canvas, view: RaceView) -> None:
+    """左下：コース略図。中心線、スタートラインの印、自車の点。囲みの下端は決まった所で、高さは、図の高さで決まる。"""
+    height = view.course.height + 2 * MAP_PAD
+    bounds = (MAP_LEFT, MAP_BOTTOM - height, MAP_W + 2 * MAP_PAD, height)
+    left, top = MAP_LEFT + MAP_PAD, bounds[1] + MAP_PAD  # 図の左上
+    with canvas.box("map", *bounds):
+        canvas.rect(*bounds, COL_PANEL)
+        points = view.course.points
+        for (x1, y1), (x2, y2) in zip(points, (*points[1:], points[0])):
+            canvas.line(left + x1, top + y1, left + x2, top + y2, COL_LABEL)
+        x1, y1, x2, y2 = view.course.line
+        canvas.line(left + x1, top + y1, left + x2, top + y2, COL_TEXT)
+        x, y = view.car_at
+        canvas.rect(left + x - CAR_DOT // 2, top + y - CAR_DOT // 2, CAR_DOT, CAR_DOT, COL_LIT)
+
+
+def _hud_speed(canvas: Canvas, view: RaceView) -> None:
+    """右下：速度とギア（大きい字。右にそろえる）、タコメーター、作動の印。
+
+    タコメーターの右端は、回転数の上限。上げ時の合図の回転数の所に、細い印を置く。合図を出す間（view.shift_cue）は、そこから先の棒を赤、ギアの字を
+    黄にする（印は、赤い棒に替わる）。作動の印は、消えているときも、暗い字で出す（囲みの形が変わって見えないように）。
+    """
+    with canvas.box("speed", *HUD_SPEED_BOX):
+        canvas.rect(*HUD_SPEED_BOX, COL_PANEL)
+        speed, gear, y = str(view.speed_kmh), gear_text(view.gear), HUD_SPEED_BOX[1] + 2
+        big_text(canvas, HUD_SPEED_RIGHT - big_text_width(speed, HUD_WIDE), y, speed, COL_TEXT, HUD_WIDE)
+        canvas.text(*HUD_UNIT_AT, "KM/H", COL_LABEL)
+        big_text(canvas, HUD_GEAR_RIGHT - big_text_width(gear, HUD_WIDE), y, gear, COL_LIT if view.shift_cue else COL_TEXT, HUD_WIDE)
+        left, top, width, height = REV_BAR
+        filled, cue = (min(width, value * width // REV_FULL) for value in (view.rev, view.rev_cue))
+        canvas.rect(*REV_BAR, COL_REV_BACK)
+        if filled:
+            canvas.rect(left, top, filled, height, COL_TEXT)
+        if view.shift_cue and filled > cue:
+            canvas.rect(left + cue, top, filled - cue, height, COL_REV_OVER)
+        else:
+            canvas.rect(left + min(cue, width - 1), top, 1, height, COL_REV_CUE)
+        for name, text, x in MARK_ITEMS:
+            canvas.text(x, MARKS_TOP, text, COL_LIT if getattr(view, name) else COL_DIM)
 
 
 def build_pause(canvas: Canvas, view: PauseView) -> None:
@@ -230,17 +325,17 @@ def build_result(canvas: Canvas, view: ResultView) -> None:
 
 
 def build_debug(canvas: Canvas, view: DebugView) -> None:
-    """開発用の重ねる表示。3Dの絵の上に重ねる。画面に出す文字は英数字と記号のみ。文字の後ろには、囲みごとに、暗い色の矩形を敷く。
+    """開発用の表示。HUDの代わりに、3Dの絵の上に重ねる。画面に出す文字は英数字と記号のみ。文字の後ろには、囲みごとに、暗い色の矩形を敷く。
 
     上の帯：題、tick数と実描画の回数、処理時間の2行。下の帯：入力フレームの値の2行、車の値の2行。
     下の帯の右の肩：速度（km/h）とギアの、大きい数字（走りながら読むため。文字の1行目と、同じ値）。
     下の帯の左の肩：アシストがブレーキ（ABS）とアクセル（TCS）を絞っている印と、カウンターの緩和が効いている印（CNTR）。1つも無ければ、囲みも作らない。
-    画面の中ほど（空けておく範囲は、このファイルの頭の注）には、何も置かない（3Dの絵を隠さない）。
+    画面の中ほどには、何も置かない（ポーズの囲みと、重ならない）。
     処理時間の2行は、実機で、人が読んで知らせるための表示（更新1回と実描画1回の時間、毎秒の回数、起動にかかった時間）。
     入力フレームの2行は、実機で、実物のコントローラーの値を見るための表示。
     1行目は、舵、アクセル、ブレーキのアナログ値（A。千分率の整数）とデジタル値（D）。舵は左が正。
     2行目は、押しているボタンの名（BUTTONS の並び）。10個とも押した状態でも、囲みの内に収まる。
-    車の値の2行は、実機で、車が動いていることを見るための表示（速度、ギア、回転数、位置、路面の種類。HUDは、段1の「HUD」の区切り）。
+    車の値の2行は、実機で、車が動いていることを見るための表示（速度、ギア、回転数、位置、路面の種類）。
     """
     # --- 上の帯 ---
     _heading(canvas, TITLE)
@@ -256,7 +351,7 @@ def build_debug(canvas: Canvas, view: DebugView) -> None:
     # --- 下の帯の、右の肩。桁が減っても、右端は動かない（頭の空きは、空けたまま） ---
     with canvas.box("speed", *SPEED_BOX):
         canvas.rect(*SPEED_BOX, COL_PANEL)
-        for text, right in ((str(view.car.speed_kmh), SPEED_RIGHT), (gear_text(view.car), GEAR_RIGHT)):
+        for text, right in ((str(view.car.speed_kmh), SPEED_RIGHT), (gear_text(view.car.gear), GEAR_RIGHT)):
             big_text(canvas, right - big_text_width(text, BIG_SCALE), BIG_TOP, text, COL_TEXT, BIG_SCALE)
     # --- 下の帯の、左の肩 ---
     lit = [(x, text) for name, text, x in MARKS if getattr(view.car, name)]

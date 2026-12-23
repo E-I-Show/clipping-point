@@ -85,6 +85,7 @@ def test_vehicle_spec_is_built_from_the_shipped_entry_and_cannot_be_changed():
     # 目標速度の計算（cp_core/ideal_line.py）だけが使う値。
     assert (made.pace_lateral_g, made.pace_brake_g, made.pace_traction_g) == (0.907, 0.92, 0.5)
     assert made.shift_ticks == 13 and made.boost_base == 1.0 and made.bump_loss == 0.2
+    assert made.shift_cue_rpm == pytest.approx(0.93 * made.shift_up_rpm) == pytest.approx(6510.0)  # 上げ時の合図（表示用）
     with pytest.raises(AttributeError):
         made.mass = 1.0
     with pytest.raises(TypeError):
