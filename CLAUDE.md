@@ -63,9 +63,9 @@ Pyxel 3.0の3D機能（Pyxel Cube）で作る、初代PS時代風ローポリゴ
 | 変更したファイルから触れた分野を引いて回す（基点の既定は、直近の区切りのコミット） | `python3 tools/verify.py --touched [--base REV]` |
 | 名を挙げた手順だけを回す（途中の確かめ用。区切りの検証には使わない） | `python3 tools/verify.py --steps 名,名` |
 | 分野ごとの組の表を出す | `python3 tools/verify.py --list` |
-| 静的な検査（構文、層の分離、規則ファイルの見張り、正本の見張り、分野の見張り、定義データの読み込み検査） | `python3 tools/check.py [--only syntax\|arch\|rules\|canon\|areas\|data]` |
+| 静的な検査（構文、層の分離、規則ファイルの見張り、正本の見張り、分野の見張り、定義データの読み込み検査、データの版の見張り） | `python3 tools/check.py [--only syntax\|arch\|rules\|canon\|areas\|data\|versions]` |
 | テスト（ファイルを組に分けて、同時に回す） | `python3 tools/test.py [-k "語 or 語"] [--jobs N]` |
-| ふるまいの写し（指紋、保存する項目の一覧）と照らす。`--update` は取り直し（理由を添えた単独のコミットでだけ） | `python3 tools/fingerprint.py [--update]` |
+| ふるまいの写し（指紋、保存する項目の一覧）と照らす。`--update` は取り直し（理由を添えた単独のコミットでだけ）。データの版の写しも、この口で書く（こちらは、定義データの変更と同じコミットに入れてよい） | `python3 tools/fingerprint.py [--update]` |
 | 2Dの全画面を、見本データで組み立てて、はみ出しを数える | `python3 tools/screen_check.py [--only 画面の名]` |
 | 各画面と、3Dの絵の画像を保存し、描画命令と画素を照らし、3Dの絵を判定する（画像は `out/tour/`。目で見る。`scene` は、3Dの絵だけ） | `python3 tools/tour.py [--only 画面の名\|scene]` |
 | 画面なしで回す（速い経路。道具の台本と、道具の走らせ方を渡す。`--pack` は、試験用データを重ねる。`--app-default` は、開始の指定を渡さず、タイトルから、決定を2度押す台本で走行まで進めて、アプリの既定で回す。台本、車、コースの引数とは、一緒に使えない） | `python3 tools/run.py [--ticks N] [--script FILE\|--no-script] [--car ID] [--track ID] [--app-default] [--pack 名]` |
@@ -184,7 +184,8 @@ Pyxel 3.0の3D機能（Pyxel Cube）で作る、初代PS時代風ローポリゴ
 | `.claude/rules/input.md` | 入力フレームと台本（`cp_core/input_frame.py`、`input_script.py`）、入力アダプタ、直読み、入力の跡（`cp_app/input_pyxel.py`、`input_web.py`、`input_trace.py`）、台本からの参照（`tools/input_reference.py`）、偽のコントローラー、そのテスト |
 | `.claude/rules/touch.md` | スワイプの舵（`cp_app/input_touch.py`。スマホで、走行中に、画面の左半分をなぞって舵を切る）、舵のガイド、そのテスト |
 | `.claude/rules/controls.md` | 操作補正とアシスト（`cp_core/controls.py`、`assist.py`、`data/assists.json`）、走らせ方と開始の指定（`cp_core/options.py`）、挙動の場面を回す部品（`tests/control_rig.py`）、そのテスト |
-| `.claude/rules/save.md` | 保存の口と保存する項目（`cp_core/storage.py`、`profile.py`）、保存先と、保存先を選ぶ所（`cp_app/storage_file.py`、`storage_web.py`、`storage_select.py`）、保存先に触れると例外にするスクリプト（`tools/web/block_storage.js`）、そのテスト |
+| `.claude/rules/save.md` | 保存の口（`cp_core/storage.py`）、保存先と、保存先を選ぶ所（`cp_app/storage_file.py`、`storage_web.py`、`storage_select.py`）、保存先に触れると例外にするスクリプト（`tools/web/block_storage.js`）、そのテスト |
+| `.claude/rules/options.md` | 保存する項目（設定と操作設定）と、読み込み、保存の係（`cp_core/profile.py`）、いつ保存するか、操作設定の差し替え（`Sim.set_options()`）、そのテスト |
 | `.claude/rules/data.md` | 定義データの読み込み検査（`cp_core/datadefs.py`）、ファイルを読む所（`cp_app/data_files.py`）、実物の定義データ（`clipping_point/data/`）、そのテスト |
 | `.claude/rules/packs.md` | 試験用データ（`testpacks/`）と、重ね方（`cp_core/datadefs.py`、`cp_app/data_files.py`） |
 | `.claude/rules/vehicle.md` | 車両モデル（`cp_core/vehicle.py`）、車の定義データ（`data/cars.json`）、そのテスト |

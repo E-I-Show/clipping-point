@@ -25,8 +25,8 @@
            ブラウザ版であること（sys.platform が emscripten）、Pythonの版。線は tools/budgets.json。
            保存：保存先の名が localstorage、保存の往復が通っている（知らせの1行は、見ない。走行の画面は、知らせを持たないので、いつも空。知らせが
            無いことは、shipped のタイトルの画素の数で見る）。道具が、ブラウザの localStorage の
-           往復の鍵（clippingpoint/selfcheck.settings）の値を自分で読み（ブラウザの実行役が、結果に入れる）、base64 と封筒を開けて、
-           往復の見本と比べる。ふつうの保存（名前空間 main）の鍵が、できていないことも見る。
+           往復の鍵（clippingpoint/selfcheck.settings と clippingpoint/selfcheck.controls）の値を自分で読み（ブラウザの実行役が、結果に入れる）、
+           base64 と封筒を開けて、往復の見本と比べる。ふつうの保存（名前空間 main）の鍵が、できていないことも見る。
            定義データ：結果の data の、表ごとの件数が、道具が定義データのファイルを自分で読んで数えた件数と同じ、警告が0件、
            試験用データを重ねていない（null）、設定を読んだ保存の口の名前空間が main。数え方と確かめは tools/data_reference.py。
            3Dの絵：結果の scene（アプリが、結果を出す直前に、判定用の実描画で数えた値）の確かめ9つ（view、backdrop、scene3d、mirror、palette、
@@ -179,8 +179,8 @@ DRIVE_TICKS = 1034
 # 仮の値：およそ9割（いまの値：351.8 m、毎秒29.9 m。T2の入口）。指紋の筋書きの下限と、同じ時に置き直す。
 DRIVE_FLOORS = (("odometer_mm", ">=", 316_000), ("top_speed_mm_s", ">=", 26_900), *fingerprint.NO_ACCIDENT)
 DRIVE_SCRIPT_FILE = "drive_script.json"  # その筋書きの台本を、デスクトップ版へ渡すために書く、置き場（WORK）の中のファイルの名
-# 保存の往復が残す値の、localStorage での鍵（clippingpoint/selfcheck.settings）と、ふつうの保存の鍵の頭（clippingpoint/main.）。
-SELFCHECK_STORAGE_KEY = f"{storage_web.PREFIX}{profile.SELFCHECK_NAMESPACE}{storage.NAMESPACE_SEPARATOR}{profile.SETTINGS_KEY}"
+# 保存の往復が残す値の、localStorage での鍵の頭（clippingpoint/selfcheck.。後ろは settings と controls）と、ふつうの保存の鍵の頭（clippingpoint/main.）。
+SELFCHECK_STORAGE_PREFIX = f"{storage_web.PREFIX}{profile.SELFCHECK_NAMESPACE}{storage.NAMESPACE_SEPARATOR}"
 MAIN_STORAGE_PREFIX = f"{storage_web.PREFIX}{storage.DEFAULT_NAMESPACE}{storage.NAMESPACE_SEPARATOR}"
 # 開始の指定（車、コース、走らせ方）。検証の口を通す筋書きは、これを渡して開く（drive だけは、指紋の筋書きの値）。渡さないのは、shipped、play、storage_blocked。
 START = input_reference.tool_start()
@@ -602,20 +602,23 @@ def storage_checks(result: dict, backend: str) -> list:
     ]
 
 
-def read_stored_settings(entries) -> tuple:
+def read_stored_round_trip(entries) -> tuple:
     """ブラウザの localStorage の中身（{鍵: 値}）から、保存の往復が残した値を、道具が自分で読む。返すのは (合っているか, 合わないときの文)。
 
-    値は base64 の文字列。開けて、封筒を開けて、形式バージョンと本体を、往復の見本と比べる。
+    見るのは、全部の鍵（設定と操作設定）。値は base64 の文字列。開けて、封筒を開けて、形式バージョンと本体を、往復の見本と比べる。
     """
-    value = entries.get(SELFCHECK_STORAGE_KEY) if isinstance(entries, dict) else None
-    if not isinstance(value, str):
-        return False, f"localStorage に、保存の往復の鍵（{SELFCHECK_STORAGE_KEY}）が無い"
-    try:
-        version, payload = storage.unwrap(base64.b64decode(value, validate=True))
-    except (ValueError, storage.CorruptError) as exc:
-        return False, f"localStorage の、保存の往復の値が読めない（{type(exc).__name__}: {exc}）：{value[:80]!r}"
-    want = (profile.SETTINGS_VERSION, profile.encode(profile.SELFCHECK_SETTINGS))
-    return (version, payload) == want, f"localStorage の、保存の往復の値が、往復の見本と違う（形式バージョン {version}、本体 {payload[:120]!r}）"
+    for key, sample in profile.SELFCHECK_SAMPLES:
+        name = SELFCHECK_STORAGE_PREFIX + key.name
+        value = entries.get(name) if isinstance(entries, dict) else None
+        if not isinstance(value, str):
+            return False, f"localStorage に、保存の往復の鍵（{name}）が無い"
+        try:
+            version, payload = storage.unwrap(base64.b64decode(value, validate=True))
+        except (ValueError, storage.CorruptError) as exc:
+            return False, f"localStorage の、保存の往復の値（{name}）が読めない（{type(exc).__name__}: {exc}）：{value[:80]!r}"
+        if (version, payload) != (key.version, profile.encode(sample)):
+            return False, f"localStorage の、保存の往復の値（{name}）が、往復の見本と違う（形式バージョン {version}、本体 {payload[:120]!r}）"
+    return True, ""
 
 
 def stored_value_checks(page: dict) -> list:
@@ -625,7 +628,7 @@ def stored_value_checks(page: dict) -> list:
     if not isinstance(entries, dict):
         unread = f"ブラウザの実行役が、localStorage を読めていない（{seen.get('error')!r}）"
         return [("storage_value", False, unread), ("storage_main", False, unread)]
-    ok, message = read_stored_settings(entries)
+    ok, message = read_stored_round_trip(entries)
     main_keys = sorted(str(key) for key in entries if str(key).startswith(MAIN_STORAGE_PREFIX))
     return [
         ("storage_value", ok, message),

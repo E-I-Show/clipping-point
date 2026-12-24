@@ -1,12 +1,15 @@
 """指紋の照合。決まった筋書きで世界を回した要約（指紋）と、保存する項目の一覧を、ふるまいの写しと照らす。
 
   python3 tools/fingerprint.py            2つのふるまいの写しと照らす
-  python3 tools/fingerprint.py --update   2つのふるまいの写しを取り直す
+  python3 tools/fingerprint.py --update   2つのふるまいの写しと、データの版の写しを取り直す
 
-ふるまいの写しは2つ。取り直す口は、ここの --update だけ（2つとも書き、変わったほうの名を出す）。
+ふるまいの写しは2つ。取り直す口は、ここの --update だけ（3つとも書き、変わったものの名を出す）。
 取り直しは、単独のコミットで、理由を添える（cp_core や cp_ui の変更と、同じコミットにしない）。
   tests/snapshots/fingerprint.json     指紋の写し。筋書きごとの世界の要約と、環境の値（Pythonの版、数学関数の試し値）
-  tests/snapshots/profile_schema.json  保存する項目の一覧の写し（cp_core/profile.py の schema()）
+  tests/snapshots/profile_schema.json  保存する項目の一覧の写し（cp_core/profile.py の schema()。鍵ごとの、形式バージョンと、項目の型、範囲、選べる値）
+もう1つ、ふるまいの写しではない写しも、同じ口で書く。照らすのは、ここではなく、道具 check の versions の節（tools/data_versions.py）。
+  tests/snapshots/data_versions.json   データの版の写し。定義データの変更と、同じコミットに入れてよい
+走りに効く値が変わったのに、データの版が上がっていなければ、--update は、何も書かずに1（最後の1行に reason=version_not_raised）。
 筋書き（SCENARIOS）は、名と、台本を作る組（tools/scripted.py）と、走行の下限。台本、回すtick数、車、コース、走らせ方は、組から引く。いまは7本：
   script_120、no_script_120   車は、スタート位置から、ほとんど動かない（世界用の台本と、何も押していない入力）
   drive_900                   運転役（デジタル操作）が、仮の周回路を走る。発進、加速、変速、最初のコーナー
@@ -41,6 +44,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
+import data_versions
 import input_reference
 import scripted
 from _common import FAIL, INCOMPLETE, OK, ROOT, finish
@@ -58,8 +62,8 @@ FINGERPRINT_NOTE = (
     "取り直しは python3 tools/fingerprint.py --update。単独のコミットで、理由を添える。"
 )
 SCHEMA_NOTE = (
-    "保存する項目の一覧の写し（cp_core/profile.py の schema()）。項目を足す、消す、型を変えると、tools/fingerprint.py と守りのテストが落ちる。"
-    "形式バージョンを上げるか（移行を書くのは、公開の後から）、NOT_SAVED に理由つきで入れるかを決めてから、python3 tools/fingerprint.py --update で取り直す"
+    "保存する項目の一覧の写し（cp_core/profile.py の schema()）。項目を足す、消す、型、範囲、選べる値を変えると、tools/fingerprint.py と守りのテストが落ちる。"
+    "その鍵の形式バージョンを上げるか（移行を書くのは、公開の後から）、NOT_SAVED に理由つきで入れるかを決めてから、python3 tools/fingerprint.py --update で取り直す"
     "（単独のコミットで、理由を添える）。"
 )
 
@@ -245,8 +249,13 @@ def unmade_words(unmade: dict) -> str:
 
 
 def current_schema() -> dict:
-    """いまのコードの、保存する項目の一覧。"""
+    """いまのコードの、保存する項目の一覧。{鍵: {"version": 形式バージョン, "items": {項目: 型、範囲、選べる値}}}。"""
     return profile.schema()
+
+
+def field_count(schema: dict) -> int:
+    """保存する項目の数（全部の鍵の合計）。最後の1行の fields=。"""
+    return sum(len(entry["items"]) for entry in schema.values())
 
 
 # --- ふるまいの写しを読む ---
@@ -270,11 +279,15 @@ def read_fingerprint_snapshot(root: Path = ROOT):
 
 
 def read_schema_snapshot(root: Path = ROOT):
-    """保存する項目の一覧の写しを読む。返すのは {"version": …, "fields": {…}}。無いか、形が違えば None。"""
+    """保存する項目の一覧の写しを読む。返すのは current_schema() と同じ形。無いか、形が違えば（鍵ごとになる前の形も）None。"""
     data = read_json(Path(root) / SCHEMA_SNAPSHOT)
-    if not isinstance(data, dict) or type(data.get("version")) is not int or not isinstance(data.get("fields"), dict):
+    keys = data.get("keys") if isinstance(data, dict) else None
+    if not isinstance(keys, dict) or not keys:
         return None
-    return {"version": data["version"], "fields": data["fields"]}
+    for entry in keys.values():
+        if not isinstance(entry, dict) or type(entry.get("version")) is not int or not isinstance(entry.get("items"), dict):
+            return None
+    return {name: {"version": entry["version"], "items": entry["items"]} for name, entry in keys.items()}
 
 
 def recorded_summary(snapshot: dict, scenario: Scenario):
@@ -313,9 +326,16 @@ def compare_scenarios(recorded: dict, current: dict) -> list:
 
 
 def compare_schema(recorded: dict, current: dict) -> list:
-    """保存する項目の一覧の違い。返すのは、文の一覧（同じなら空）。"""
-    lines = diff_values({"version": recorded["version"]}, {"version": current["version"]}, "保存する項目の一覧")
-    return lines + diff_values(recorded["fields"], current["fields"], "保存する項目")
+    """保存する項目の一覧の違い。返すのは、文の一覧（同じなら空）。鍵ごとに、形式バージョンと、項目の1つずつを見る。"""
+    lines = []
+    for name in sorted(set(recorded) | set(current)):
+        if name not in recorded or name not in current:
+            lines.append(f"保存の鍵 {name}: {'ふるまいの写しに無い' if name not in recorded else 'ふるまいの写しにあるが、いまは無い'}")
+            continue
+        old, new = recorded[name], current[name]
+        lines += diff_values({"version": old["version"]}, {"version": new["version"]}, f"保存の鍵 {name} の形式バージョン")
+        lines += diff_values(old["items"], new["items"], f"保存する項目 {name}")
+    return lines
 
 
 def environment_changed(recorded: dict, current: dict) -> list:
@@ -330,9 +350,10 @@ def snapshot_text(note: str, body: dict) -> str:
     return json.dumps({"_notes": note, **body}, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
 
 
-def update(root: Path = ROOT, scenario_list=SCENARIOS) -> int:
-    """2つのふるまいの写しを書く。変わったほうの名を出す。走行の下限を満たさない筋書きが1本でもあれば、何も書かずに1。
+def update(root: Path = ROOT, scenario_list=SCENARIOS, versions=None) -> int:
+    """2つのふるまいの写しと、データの版の写しを書く。変わったものの名を出す。versions は、データの版と要約値（既定は、いまの定義データから作る）。
 
+    走行の下限を満たさない筋書きが1本でもあるか、走りに効く値が変わったのに、データの版が上がっていなければ、何も書かずに1。
     回せない筋書きが1本でもあれば、何も書かずに2。
     """
     scenarios, unmade = made_scenarios(scenario_list)
@@ -346,9 +367,18 @@ def update(root: Path = ROOT, scenario_list=SCENARIOS) -> int:
         for line in below:
             print(f"  fingerprint: {line}")
         return finish("fingerprint", FAIL, f"updated=0 reason=floor_not_met floors={len(below)}")
+    versions = data_versions.current() if versions is None else versions  # 定義データは、読める（筋書きの世界を、もう作ってある）
+    recorded = data_versions.read_snapshot(root)
+    forgotten = data_versions.compare(recorded, versions)[0] if recorded is not None else []
+    if forgotten:
+        # 写しだけを新しくすると、版の上げ忘れが、見えなくなる。
+        for line in forgotten:
+            print(f"  fingerprint: {line}")
+        return finish("fingerprint", FAIL, f"updated=0 reason=version_not_raised versions={len(forgotten)}")
     texts = {
         FINGERPRINT_SNAPSHOT: snapshot_text(FINGERPRINT_NOTE, {"environment": environment(), "scenarios": scenarios}),
-        SCHEMA_SNAPSHOT: snapshot_text(SCHEMA_NOTE, current_schema()),
+        SCHEMA_SNAPSHOT: snapshot_text(SCHEMA_NOTE, {"keys": current_schema()}),
+        data_versions.SNAPSHOT: snapshot_text(data_versions.NOTE, versions),
     }
     changed = []
     for rel, text in texts.items():
@@ -394,7 +424,7 @@ def check(root: Path = ROOT, scenario_list=SCENARIOS) -> int:
     for line in world_lines + schema_lines + below:
         print(f"  fingerprint: {line}")
     problems = len(world_lines) + len(schema_lines) + len(below)
-    summary = f"scenarios={len(scenarios)} fields={len(fields['fields'])} problems={problems}"
+    summary = f"scenarios={len(scenarios)} fields={field_count(fields)} problems={problems}"
     failed = [name for name, lines in (("world", world_lines), ("schema", schema_lines), ("floor", below)) if lines]
     if failed:
         summary += " failed=" + ",".join(failed)
@@ -406,7 +436,7 @@ def check(root: Path = ROOT, scenario_list=SCENARIOS) -> int:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="指紋と、保存する項目の一覧を、ふるまいの写しと照らす")
-    ap.add_argument("--update", action="store_true", help="2つのふるまいの写しを取り直す（単独のコミットで、理由を添える）")
+    ap.add_argument("--update", action="store_true", help="2つのふるまいの写し（単独のコミットで、理由を添える）と、データの版の写しを取り直す")
     args = ap.parse_args()
     return update() if args.update else check()
 

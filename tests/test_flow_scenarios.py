@@ -15,10 +15,11 @@ import fingerprint
 import flow_scenarios
 import input_reference
 from conftest import ROOT
+from cp_core import profile
 from cp_core.audio_model import AudioModel, heard_from
-from cp_core.flow import FLOW_SCREENS, GEAR_EVENTS, Flow
+from cp_core.flow import FLOW_SCREENS, GEAR_EVENTS
 from cp_core.input_frame import NEUTRAL
-from cp_core.profile import Settings
+from cp_core.storage import MemoryBackend, SaveStore
 
 EACH = pytest.mark.parametrize("scenario", flow_scenarios.SCENARIOS, ids=[scenario.name for scenario in flow_scenarios.SCENARIOS])
 DRIVE, MENU = flow_scenarios.SCENARIOS
@@ -30,7 +31,7 @@ def script_of(scenario):
 
 def play(scenario, change=lambda tick, frame: frame) -> tuple:
     """台本を、タイトルから始めた画面の状態に流す。返すのは (終わりの Flow, 更新ごとの画面の名)。change は、流す前に入力フレームを替える関数。"""
-    flow, script, screens = Flow(input_reference.load_data(), Settings(), "", None), script_of(scenario), []
+    flow, script, screens = input_reference.make_flow(), script_of(scenario), []
     for tick in range(script.total_ticks):
         flow.step(change(tick, script.frame_at(tick)))
         screens.append(flow.screen)
@@ -59,6 +60,18 @@ def test_flow_scenarios_numbers_and_the_reference_agree_with_the_flow(scenario):
 
 
 @EACH
+def test_flow_scenarios_the_saves_agree_with_the_flow_and_the_keeper(scenario):
+    # 表に数と字で書いた、終わりの保存（saved）。アプリと同じつなぎ方（1つの保存の口から読んで、保存の係を渡す）で、台本を流した後の、保存先の中身と同じ。
+    store = SaveStore(MemoryBackend())
+    read = profile.load_all(store, input_reference.nothing_saved().controls)
+    flow, script = input_reference.make_flow(saved=read, keep=profile.Keeper(store, read).keep), script_of(scenario)
+    for tick in range(script.total_ticks):
+        flow.step(script.frame_at(tick))
+    seen = {key: store.get(key) for key in store.keys()}
+    assert {key: (version, json.loads(payload)) for key, (version, payload) in seen.items()} == scenario.saved
+
+
+@EACH
 def test_flow_scenarios_parts_are_cut_where_the_script_presses_the_buttons(scenario):
     # 世界が進む所の境目は、台本のボタンの、押した瞬間のtick。始めは、決定か、ポーズを閉じるボタンの次。終わりは、ポーズを開くボタンか、台本の終わり。
     # 終わりより前の世界（earlier）も、同じ。残りの更新は、どの世界も進めていない（held_ticks）。
@@ -80,7 +93,7 @@ def test_flow_scenarios_parts_are_cut_where_the_script_presses_the_buttons(scena
 @EACH
 def test_flow_scenarios_the_sounds_are_counted_over_every_world(scenario):
     # 鳴らす音の数の参照（道具 run の確かめ audio）。画面の状態を通した、アプリと同じ流し方（世界を進めなかった更新は None）と、同じ数になる。
-    flow, script, model, want = Flow(input_reference.load_data(), Settings(), "", None), script_of(scenario), AudioModel(audio_reference.audio_values()), []
+    flow, script, model, want = input_reference.make_flow(), script_of(scenario), AudioModel(audio_reference.audio_values()), []
     for tick in range(script.total_ticks):
         held = flow.held_ticks
         flow.step(script.frame_at(tick))

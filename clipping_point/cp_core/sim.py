@@ -3,7 +3,7 @@
 世界は、tick を数え、受け取った入力フレームを畳み込み、用途ごとの乱数の流れを持ち、車1台（4車種のどれか）を、コースの上で走らせて、
 周回とラップを数える（ほかの車と一緒に走るのは、段3）。
 作るとき：種、読み込んだ定義（cp_core.datadefs の GameData）、車の id、コースの id、走らせ方（cp_core.options の RunOptions）を受ける
-  （既定の値は、置かない。決めるのは、アプリと道具）。走らせ方は、操作補正の値（control_params）に引き直し、options にも持つ（書き換えられない）。
+  （既定の値は、置かない。決めるのは、アプリと道具）。走らせ方は、操作補正の値（control_params）に引き直し、options にも持つ。
   セッティングの段階（options.setup）は、車の値（spec）と、切る速さの倍率（steer_scale）に直す（cp_core.setup）。
   定義は、ここで1度だけ引く（車の項目、コースの項目、操作補正の項目）。毎tickは引かない。無い id は、分かる文の ValueError。
   車は、コースのスタート位置に、止まった状態で置く。
@@ -26,11 +26,13 @@
 周回（laps。cp_core.race の LapCounter）：進行距離、数えた周、次の門、ラップ。要約に入れるのは、数えた周、次の門、進行距離、
   直近のラップ、ベスト。直近のtickの出来事（周の始まり、通過点、周の終わりなど）は lap_events。
 コース中央へ戻す（return_to_center）：いまの所の、中心線の上へ、コースの向きで、止めて置く。その周は、無効になる。
+操作設定を差し替える（set_options）：走っている途中で、走らせ方のうち、調整項目の段階とペダルの割り当てだけを替える。tick は進めない。
 世界の要約（summary）が、指紋。決まった筋書きで回した要約を、ふるまいの写し（tests/snapshots/fingerprint.json）と比べる
 （tools/fingerprint.py と tests/test_fingerprint.py）。要約は、整数と文字列だけの、入れ子の無い辞書。車の状態は、量子化した整数
 （round(値 × 倍率)。入力フレームの量子化と同じ形）で入れる。小数を、そのまま入れない。
 要約の項目の名、倍率、デスクトップ版とブラウザ版の比べ方は、ここの表（SUMMARY_FIELDS）の1か所に持つ。道具とテストは、ここから引く。
 """
+from dataclasses import fields
 from math import atan, cos, pi, sin
 
 from cp_core import controls, race, track, vehicle
@@ -86,6 +88,7 @@ HEADING_TURN_E5 = round(2.0 * pi * E5)  # 要約の向き（heading_e5）の、1
 # 走った距離に足す、1 tickの変化の上限（m）。これを超える変化は、走った分ではない（置き直しや、照会が別の道へ飛んだ分を、走った距離に
 # 入れないための守り）。周回判定が、置き直しと見る線と、同じ値。
 ODOMETER_MAX_STEP_M = race.JUMP_M
+SWAPPABLE_OPTIONS = ("analog_levels", "digital_levels", "pedals")  # 走らせ方（RunOptions）のうち、世界を作り直さずに差し替えてよい項目（Sim.set_options()）
 
 
 def summary_compare() -> dict:
@@ -124,7 +127,8 @@ class Sim:
         self.spec = vehicle.spec_from_entry(car_setup.apply_setup(entry, options.setup))  # 車の値（セッティングの段階を当てたもの）
         self.steer_scale = car_setup.steer_scale(entry, options.setup)  # 切る速さの倍率（セッティングのステアリング）。操作補正へ、毎tick渡す
         self.track = track.build_track(_entry(data, "tracks", track_id, "track"))  # コースの表
-        self.control_params = controls.resolve(_entry(data, "assists", controls.DEFAULT_SET, "assist set"), options)  # 操作補正の値
+        self._assists = _entry(data, "assists", controls.DEFAULT_SET, "assist set")  # 操作補正の項目。差し替えるとき（set_options）に、また引き直すので、持ち続ける
+        self.control_params = controls.resolve(self._assists, options)  # 操作補正の値
         self.options = options  # 走らせ方（アシスト、調整項目の段階、ペダルの割り当て、変速の方式、セッティングの段階）。要約には入れない
         self.car_id = self.spec.car_id  # 車の id（要約の car）
         self.track_id = self.track.track_id  # コースの id（要約の track）
@@ -229,6 +233,23 @@ class Sim:
         self._settle(x, z, heading, 0.0)
         self.laps.void_lap()
         self.recoveries += 1
+
+    def set_options(self, options: RunOptions) -> None:
+        """操作設定を差し替える。替えてよいのは、走らせ方のうち SWAPPABLE_OPTIONS（調整項目の段階の2組と、ペダルの割り当て）だけ。tick は進めない。
+
+        ほかの項目（変速、アシスト、セッティング。後から足した項目も）が、いまと違えば ValueError（何も変えない）。
+        操作補正の値は、ここで引き直す。操作補正の状態は、アシストの5つの欄だけを始まりに戻し、舵角も、踏んでいる量も、そのまま。
+        車の値と、切る速さの倍率（セッティングの分）には、触れない。
+        """
+        if type(options) is not RunOptions:
+            raise TypeError(f"Sim.set_options takes RunOptions, got {type(options).__name__}")
+        fixed = [item.name for item in fields(RunOptions) if item.name not in SWAPPABLE_OPTIONS]
+        changed = [name for name in fixed if getattr(options, name) != getattr(self.options, name)]
+        if changed:
+            raise ValueError(f"Sim.set_options cannot change {', '.join(changed)}: a new world is needed")
+        self.control_params = controls.resolve(self._assists, options)
+        self.options = options
+        self.control.restart_assist()
 
     def step(self, frame: InputFrame) -> None:
         """世界を1 tick進める。frame は、このtickの入力フレーム（必須）。"""

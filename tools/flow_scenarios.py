@@ -15,9 +15,10 @@
   終わりの画面、世界を進めなかった更新の数、世界のtick、戻した回数、変速の回数、視点、開始の指定は、下の表に、数で書く。
   世界の要約は、世界を直に回して作る（reference()）。どの更新で世界が進み、どこまで離すまで0が掛かり、どこで中央へ戻すかは、表の parts に、更新の番号で書く。
   音の数え（アプリの結果の audio の参照）は、手放した世界の分も要るので、終わりより前の世界の進み方も、同じ形で、表の earlier に書く。
+  終わりに、ふつうの保存の名前空間にあるはずの鍵と値は、表の saved に、数と字で書く（選択の画面で決定した値が、既定と違うときだけ、書かれる）。
 番号は、台本を、1つずつ数えて書いた。台本を変えたら、数え直す（テスト tests/test_flow_scenarios.py が、台本の区間と照らす）。
 """
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import input_reference
@@ -48,6 +49,9 @@ class FlowScenario:
     screen: str = "race"  # 終わりの画面
     # 終わりより前の世界（手放した世界）の進み方。世界ごとに、parts と同じ形。音の数え（tools/audio_reference.py）は、アプリが鳴らした全部の世界の分なので、要る
     earlier: tuple = ()
+    # 終わりに、ふつうの保存の名前空間（main。試験用データを重ねた回は pack_<名>）にあるはずの、全部の鍵。{鍵: (形式バージョン, 本体のJSONを読んだ値)}。
+    # 空なら、1つも無いはず
+    saved: dict = field(default_factory=dict)
 
 
 # 選んだ値：3台目の車（シロガネ）、MT、アシストOFF。
@@ -65,12 +69,15 @@ SCENARIOS = (
             ("lateral_mm", ">=", -20), ("lateral_mm", "<=", 20),  # 中央へ戻した後は、まっすぐ走る（戻す前は、中央の左、約4.1 m）
             ("odometer_mm", ">=", 19_800),  # 走った距離（踏み直して、進んでいる）。仮の値：いまの値 22.1 m の、およそ9割。車の値を合わせて、満たさなくなった時に、置き直す
         ),
+        # 36 で選択を決めたときに、MT とアシストOFFが、設定に入る。操作設定は、替えていないので、書かれない。
+        saved={"settings": (1, {"sfx_volume": 8, "bgm_volume": 8, "transmission": "MT", "assist": False, "view": "chase", "race_serial": 0})},
     ),
     FlowScenario(
         "flow_menu", TOOLS / "input_script_flow_menu.json", input_reference.app_start(),
         # 138 で RESTART を選んで、新しい世界。181 でポーズ、204 で閉じる（この間も、アクセルは踏んだまま）。217 で視点を替える（世界は進む）。
         ((139, 181, 139), (205, 270, 205)),
         held_ticks=79, sim_ticks=107, recoveries=0, shifts=0, view=camera.BUMPER,
+        # 保存は、1つも無い：11 で決めた選択は、既定のまま。視点は、決めた後に替えたので、書かれない。
         # 11 で選択を決めて、1つ目の世界。64 でポーズ、81 で FINISH。92 で AGAIN を決めて、2つ目の世界。125 でポーズ。
         earlier=(((12, 64, 12),), ((93, 125, 93),)),
     ),

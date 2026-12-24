@@ -1,6 +1,6 @@
 """静的な検査。ゲームは1 tickも回さない。
 
-  python3 tools/check.py [--only syntax|arch|rules|canon|areas|data]
+  python3 tools/check.py [--only syntax|arch|rules|canon|areas|data|versions]
 
   syntax   clipping_point/、tools/、tests/ の全 .py が compile できる
   arch     層の分離（tools/arch_check.py。純Pythonの層のソースをASTで解析し、許可した一覧と照らす）
@@ -12,6 +12,8 @@
            testpacks/ の下の各試験用データを重ねたもの（あるだけ調べる。0個でもよい）。どの組でも、警告を、問題として数える
            （道具 run の --pack も、警告0件を求める。同じ向き）。
            件数は、調べた組の数（読み込み検査まで届いた組。問題があった組も数える）
+  versions データの版の見張り（tools/data_versions.py）。車とコースの、走りに効く値の要約値とデータの版が、写し（tests/snapshots/data_versions.json）と同じ。
+           件数は、照らした車とコースの数。写しが無いか、定義データが読めなければ、0件
 終了コード：0＝全節が合格、1＝問題のある節がある、2＝調べた件数が0の節か、回り切れなかった節がある。
 最後の1行の「節=数」は、その節で調べた件数。
 """
@@ -21,6 +23,7 @@ from pathlib import Path
 
 import arch_check
 import canon_guard
+import data_versions
 import rules_guard
 import verify
 from _common import APP, FAIL, INCOMPLETE, OK, ROOT, TESTS, TOOLS, finish, load_budgets
@@ -111,7 +114,11 @@ def data() -> tuple:
     return data_sets(APP / "data", ROOT / "testpacks")
 
 
-SECTIONS = {"syntax": syntax, "arch": arch, "rules": rules, "canon": canon, "areas": areas, "data": data}
+def versions() -> tuple:
+    return data_versions.check_versions(ROOT)
+
+
+SECTIONS = {"syntax": syntax, "arch": arch, "rules": rules, "canon": canon, "areas": areas, "data": data, "versions": versions}
 
 
 def main() -> int:

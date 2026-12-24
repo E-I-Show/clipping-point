@@ -11,6 +11,7 @@ paths:
 ## 約束
 
 - 指紋の写し（`tests/snapshots/fingerprint.json`）を取り直す口は `python3 tools/fingerprint.py --update` だけ。単独のコミットで、理由を添える。合否は要約だけで決め、環境の値の違いは `env=changed` と出すだけ。
+- `--update` は、写しを3つ書く：指紋の写し、保存する項目の一覧の写し（`options.md`）、データの版の写し（`tests/snapshots/data_versions.json`。`data.md`）。3つ目は、ふるまいの写しではない：定義データの変更と、同じコミットに入れてよく、照らすのは道具 check。走りに効く値が変わったのに、データの版が上がっていなければ、3つとも書かずに1（`reason=version_not_raised`）。
 - 筋書き（`Scenario`）は、組（`recipe`）を持つ。台本、tick数、車、コース、走らせ方は、組から引く。写しの `script` の欄は、組の名。
 - 筋書きの名の数字は、設計で付けた名。いまのtick数ではない（`lap_2700` は2,250、`akane_2400` は2,100、`wall_780` は450 tick）。
 - 筋書きの走行の下限（`Scenario.floors`）は、要約の値だけで判定する（`floor_problems()`）。満たさなければ、写しと同じでも1。`--update` は、何も書かずに1。

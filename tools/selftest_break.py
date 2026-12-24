@@ -34,6 +34,7 @@ from pathlib import Path
 
 import audio_reference
 import data_reference
+import data_versions
 import drive
 import fingerprint
 import frame_rate
@@ -119,7 +120,7 @@ STALE_BUMPER_SCENE = {
 # 場面が見せている車とコース（世界の id と照らす）と、三角形の最大。
 STALE_SCENE_STATS = {"car": input_reference.CAR_ID, "track": input_reference.TRACK_ID, "triangles_drawn": 1800, "triangles_max": 1800, "data_ms": 90.0}
 # いまの結果の形に合わせる（入力の出どころ、入力アダプタと直読みを呼んだ回数、種と乱数の流れの状態つきの世界の要約、3Dの絵の判定の値、
-# 鳴らした音の数、保存の往復、定義データ）。読まれたら合格になる形。保存の往復が残したファイル（STALE_SAVE）も、一緒に置く。
+# 鳴らした音の数、保存の往復、定義データ）。読まれたら合格になる形。保存の往復が残したファイル（STALE_SAVES）も、一緒に置く。
 STALE_LISTENER = audio_reference.Listener()
 STALE_FIELDS = {
     "ticks": 120, "renders": 60,
@@ -135,9 +136,8 @@ STALE_RESULT = json.dumps({**STALE_FIELDS, "data": STALE_DATA}) + "\n"
 # 試験用データ（extreme）を重ねて回した形の、前回の結果。
 STALE_PACK_DATA = {"tables": data_reference.expected_tables("extreme")[0], "warnings": 0, "pack": "extreme", "namespace": "pack_extreme"}
 STALE_PACK_RESULT = json.dumps({**STALE_FIELDS, "data": STALE_PACK_DATA}) + "\n"
-# 前回の実行が残した、保存の往復の値（封筒つき）。置き場は、run が out/run/saves、ブラウザ版が localStorage。
-STALE_SAVE = storage.wrap(profile.encode(profile.SELFCHECK_SETTINGS), profile.SETTINGS_VERSION)
-STALE_SAVE_FILE = "out/run/saves/selfcheck.settings.sav"
+# 前回の実行が残した、保存の往復の値（封筒つき。鍵ごとに1つ）。置き場は、run が out/run/saves（下の STALE_SAVES）、ブラウザ版が localStorage。
+STALE_ROUND_TRIP = {key.name: storage.wrap(profile.encode(sample), key.version) for key, sample in profile.SELFCHECK_SAMPLES}
 EXIT_0_TEST = "import os\n\n\ndef test_zz_exit():\n    os._exit(0)\n"
 # 前回の実行が残した、合格の形の、ブラウザの実行役の結果（240 tickの probe。入力アダプタから、何も押していない入力を読んだ形）。
 STALE_WEB_RESULT = {
@@ -162,7 +162,7 @@ STALE_WEB_PAGE = json.dumps({
     ],
     "localStorage": {
         "prefix": "clippingpoint/", "error": None,
-        "entries": {"clippingpoint/selfcheck.settings": base64.b64encode(STALE_SAVE).decode("ascii")},
+        "entries": {f"clippingpoint/selfcheck.{name}": base64.b64encode(blob).decode("ascii") for name, blob in STALE_ROUND_TRIP.items()},
     },
 }) + "\n"
 
@@ -292,6 +292,7 @@ def tool(name, *args):
     return [PY, f"tools/{name}.py", *args]
 
 
+STALE_SAVES = [add_bytes(f"out/run/saves/selfcheck.{name}.sav", blob) for name, blob in STALE_ROUND_TRIP.items()]
 CHECK, TEST, RUN, RUN_RT, EXPORT = tool("check"), tool("test"), tool("run"), tool("run", "--realtime"), tool("export")
 # テストを1件、集められない名前に変える。件数だけが1つ減る。
 # テストのファイルを丸ごと消す形にしない（規則ファイルの当て先の空振りが先に落ちて、件数の下限まで届かない）。
@@ -351,7 +352,8 @@ DEBUG_IN_PLACE = "                views = tuple((SCREEN_DEBUG, self.debug_view(s
 DEBUG_BY_DEFAULT = "        self.show_debug = False  #"  # 走行の画面に出すものの、始まりの値（HUD）
 DEBUG_TOGGLE = "            self.show_debug = not self.show_debug\n"  # F2 で、替える所
 DEBUG_VIEW_HEAD = "        return DebugView(\n"  # アプリが、debug の値を作る所
-MAKE_FLOW = "        self.flow = Flow(data, loaded.settings, selected.notice or loaded.notice, start)\n"  # アプリが、画面の状態を作る所
+# アプリが、画面の状態を作る所。
+MAKE_FLOW = "        self.flow = Flow(data, replace(saved, notice=selected.notice or saved.notice), profile.Keeper(store, saved).keep, start)\n"
 STEER_AXIS_READ = "steer_analog = _clamp(-btnv(self._steer_axis) / AXIS_MAX, -1.0, 1.0)"
 DIRECT_ANALOG = "            throttle_analog, brake_analog = _clamp(float(right), 0.0, 1.0), _clamp(float(left), 0.0, 1.0)\n"
 # 直読みができたtickにも、Pyxel経由の2値のトリガーをデジタル値へ入れる。
@@ -430,10 +432,11 @@ WEB_BLOCKED = tool("web_smoke", "--only", "storage_blocked")
 CHECKSUM_CHECK = "    if zlib.crc32(blob[:ENVELOPE.size + length]) != checksum:\n"  # 封筒のチェックサムを見る所
 NEWER_GUARD = "            if existing_version is not None and existing_version > version:\n"  # put の、新しい形式バージョンを上書きしない守り
 FILE_WRITE = "                f.write(data)  # 全部を、1度に書く\n"  # ファイルの保存先が、一時ファイルへ書く所
-TO_PLAIN = "    return {name: getattr(settings, name) for name in saved_names(Settings)}\n"  # 設定を、保存の本体の辞書にする所
-LAST_SETTING = "    race_serial: int = 0  # レースの通し番号。0以上\n"  # 設定の、最後の項目
-LOAD_NEWER = "        return Loaded(Settings(), NOTICE_NEWER_VERSION, False)\n"  # 読み込みが、新しい形式バージョンを、触れずに返す所
-LOAD_UNREADABLE = "    except StorageError:\n        return Loaded(Settings(), NOTICE_BACKEND_UNREADABLE, False)\n"  # 読み込みが、保存先の例外を捕まえる所
+TO_PLAIN = 'item.metadata["rule"].dump(getattr(value, item.name)) for item in saved_items(type(value))}\n'  # 保存する値を、保存の本体の辞書にする所
+LAST_SETTING = "    race_serial: int = _item(Whole(0), default=0)  # レースの通し番号\n"  # 設定の、最後の項目
+ONE_MORE_SETTING = LAST_SETTING + "    hud_visible: bool = _item(YesNo(), default=True)\n"  # 設定に、項目を1つ足す
+LOAD_NEWER = "        return Loaded(default, NOTICE_NEWER_VERSION, False)\n"  # 読み込みが、新しい形式バージョンを、触れずに返す所
+LOAD_UNREADABLE = "    except StorageError:\n        return Loaded(default, NOTICE_BACKEND_UNREADABLE, False)\n"  # 読み込みが、保存先の例外を捕まえる所
 SELFCHECK_STORE = "        store = SaveStore(backend, SELFCHECK_NAMESPACE)\n"  # 保存の往復の、名前空間
 WEB_READ = "            return base64.b64decode(value, validate=True)\n"  # localStorage の保存先が、読んだ値を開ける所
 WEB_NOT_BASE64 = '            return value.encode("utf-8", "surrogatepass")\n'  # base64 として読めない値を、バイト列で返す所
@@ -449,7 +452,7 @@ SAVE_DIR_ENV_ARG = "**{storage_select.SAVE_DIR_ENV: save_dir})"  # 道具 run �
 HELD_BITS = "        button_bits(frame.held),\n"  # 入力の量子化の、押しているボタンのビット
 # 押しているボタンを、ビットの和でなく、名の集合を回した順の番号の列（16進の桁）で返す。2個以上を押していると、回した順で値が変わる。
 HELD_IN_SET_ORDER = "        sum(BUTTONS.index(name) * 16 ** place for place, name in enumerate(frame.held)),\n"
-NO_NOTICE_IN_VIEW = rep(APP_PY, MAKE_FLOW, MAKE_FLOW.replace("selected.notice or loaded.notice", '""'))  # 知らせを、画面の状態へ渡さない
+NO_NOTICE_IN_VIEW = rep(APP_PY, MAKE_FLOW, MAKE_FLOW.replace("selected.notice or saved.notice", '""'))  # 知らせを、画面の状態へ渡さない
 # 世界の式を変える（入力の要約値へ入れる、入力フレームの量子化。どのtickの値も変わる）。畳み込みの定数（DIGEST_PRIME）は、変えない：
 # コースの平面の形の要約値も、同じ畳み込みを使うので、定義データの読み込みで先に止まり、世界の要約の違いを見る件にならない。
 WORLD_FORMULA = rep(FRAME_PY, "        button_bits(frame.pressed),\n    )", "        button_bits(frame.pressed) + 1024,\n    )")
@@ -458,11 +461,13 @@ FILE_DROPS_LAST_BYTE = rep(FILE_STORAGE_PY, FILE_WRITE, "                f.write
 ROUND_TRIP_IN_MAIN = rep(PROFILE_PY, SELFCHECK_STORE, "        store = SaveStore(backend)\n")
 NO_PROBE = rep(SELECT_PY, PROBE_CALL, '        state = "ok"\n')
 SELFCHECK_PASSED = '    return True, ""\n'  # 保存の往復が、通ったと返す所
-# 保存の往復の終わりに、既定値で書き直す。封筒は読めて、アプリの申告（往復が通った）も合っている。本体だけが、往復の見本と違う。
-ROUND_TRIP_ENDS_WITH_DEFAULTS = rep(PROFILE_PY, SELFCHECK_PASSED, "    save_settings(store, Settings())\n" + SELFCHECK_PASSED)
+# 保存の往復の終わりに、別の値で書き直す（設定は、既定値。操作設定は、アナログの組とデジタルの組を入れ替えた値）。封筒は読めて、アプリの申告
+# （往復が通った）も合っている。本体だけが、往復の見本と違う。
+ROUND_TRIP_ENDS_WITH_DEFAULTS = rep(PROFILE_PY, SELFCHECK_PASSED, "    save(store, SETTINGS, Settings())\n" + SELFCHECK_PASSED)
+ROUND_TRIP_ENDS_WITH_OTHER_CONTROLS = rep(PROFILE_PY, SELFCHECK_PASSED, "    save(store, CONTROLS, other)\n" + SELFCHECK_PASSED)
 PROFILE_IMPORT_END = "    StorageError,\n)\n"  # 保存する項目のモジュールが、保存の口から読み込む名の並びの、終わり
 SET_ASIDE_CATCH = (  # 読み込みが、退避の失敗を捕まえる所
-    "    except StorageError:\n        return Loaded(Settings(), NOTICE_UNREADABLE, False)  # 退避できない。元の鍵に触れない\n"
+    "    except StorageError:\n        return Loaded(default, NOTICE_UNREADABLE, False)  # 退避できない。元の鍵に触れない\n"
 )
 # 読み込みが、退避の失敗のうち、容量超過（StorageFull）だけを捕まえる（名を読み込ませてから、捕まえる型を狭める）。
 SET_ASIDE_CATCHES_ONLY_FULL = [
@@ -762,10 +767,10 @@ DIGITS_PY = "clipping_point/cp_ui/digits.py"
 READ_START = "    start = start_from_value(json.loads(start_text)) if start_text else None  # 同じく、起動時に例外\n"  # デスクトップ版が、開始の指定を読む所
 BRIDGE_START = "    return Probe(ticks, warmup_ticks, parsed, trace_max, parsed_start)\n"  # ブラウザ版が、開始の指定を渡す所
 CHOOSE_START = "    start = run_config.start if run_config is not None else probe.start if probe is not None else None\n"  # 渡された開始の指定を決める所
-GIVEN_OPTIONS_DROPPED = "    start = StartSpec(start.car, start.track, default_start(data, loaded.settings).options)\n"  # 渡された走らせ方を、既定で上書きする
+GIVEN_OPTIONS_DROPPED = "    start = StartSpec(start.car, start.track, default_start(saved.settings, saved.controls).options)\n"  # 渡された走らせ方を、既定で上書きする
 # 画面の状態が、開始の指定から、世界を作る所（car と track を、別の id に替える件で使う）。
 FLOW_WORLD = "        self.session = Sim(WORLD_SEED, self._data, start.car, start.track, start.options)\n"
-DEFAULT_LEVELS = '    analog, digital = controls.preset_levels(data.entry("assists", controls.DEFAULT_SET))\n'  # アプリの既定の、段階の組（cp_core/flow.py の default_start()）
+DEFAULT_LEVELS = '    analog, digital = controls.preset_levels(data.entry("assists", controls.DEFAULT_SET))\n'  # アプリの既定の、段階の組（cp_core/flow.py の default_controls()）
 # --- MT の変速と、画面の状態（段1 区切り7の1回目） ---
 OPTIONS_PY = "clipping_point/cp_core/options.py"
 OPTIONS_READ = '_fields_of("start.options", options, OPTION_KEYS)'  # 開始の指定の、options の鍵を読む所
@@ -797,8 +802,10 @@ NO_SHIFT_UP_IN_APP = rep(
     APP_PY, IN_UPDATE, '        import dataclasses\n\n        frame = dataclasses.replace(frame, pressed=frame.pressed - {"shift_up"})\n' + IN_UPDATE,
 )
 FLOW_SCENARIOS_PY = "tools/flow_scenarios.py"
-FLOW_CHOSEN_CAR = "car=self._cars[self._car][0], "  # 選んだ車を、開始の指定に入れる所
-FLOW_CHOSEN_OPTIONS = "            options = replace(self._default.options, assist=self._assist, transmission=self._transmission)\n"  # 選んだアシストと変速を、入れる所
+FLOW_CHOSEN_CAR = ", car=self._cars[self._car][0]"  # 選んだ車を、開始の指定に入れる所
+# 選択の画面の決定で、選んだ変速とアシスト、いまの視点を、いまの設定に入れて、保存の係を呼ぶ所。
+FLOW_DECIDED = "            self._save(replace(self._settings, transmission=self._transmission, assist=self._assist, view=self.viewpoint))\n"
+FLOW_CHOICE_DROPPED = rep(FLOW_PY, FLOW_DECIDED, "            self._save(replace(self._settings, view=self.viewpoint))\n")  # 選んだ変速とアシストを、入れない
 VIEWS_FIRST_LAP = "    first = laps.laps - len(laps.history) + 1  # 残っている周のうち、いちばん古いものの番号\n"  # リザルトの、周の番号の始まり
 REPORT_START = "StartSpec(session.car_id, session.track_id, session.options).as_value()"  # 結果の start を作る所
 MAKE_SCENE = "    scene = render.Scene(pyxel, data, first.car, first.track)\n"  # アプリが、3Dの場面を作る所
@@ -1086,15 +1093,43 @@ SWIPE_ENTERS = "            if entered:\n                self._origin = self._x\
 SWIPE_KEEPS_ZERO = "        self.finger, self._left = None, self._release_ticks\n"  # 離した後に、0を返す長さを置く所
 SWIPE_LOADS = "        self._observer.observe(cross)\n"  # 十字の絵の大きさが変わったら（読み込まれた、画面を回した）、ガイドを置き直す合図
 SWIPE_HIDES_CROSS = '        self._cross.style.visibility = "hidden" if racing else "visible"\n'  # 走行中に、十字の絵を隠す所
+# --- 操作設定（段1 区切り11の1回目）：保存の係、画面の状態が保存の係を呼ぶ時、世界の差し替え、データの版の見張り ---
+VOLUME_RANGE = "VOLUME_MIN, VOLUME_MAX = 0, 10\n"  # 音量の範囲
+PEDALS_ITEM = "    pedals: str = _item(OneOf(PEDALS))  # ペダルの割り当て\n"  # 操作設定の、割り当ての項目
+LOAD_CONTROLS = "load(store, CONTROLS, default_controls)\n"  # 全部の鍵を読む所の、操作設定（渡された既定で読む）
+CONTROLS_DEFAULT_INSIDE = "load(store, CONTROLS, ControlSettings(analog_levels=(3,) * 8, digital_levels=(3,) * 8, pedals=PEDALS_TRIGGER))\n"  # 既定を、モジュールの中の値にする
+SET_ASIDE_ONE_KEY = "        store.quarantine(key.name)\n"  # 壊れた値を、退避する所
+KEEPER_SKIPS = "            if key.name not in self._writable or value == self._known[key.name]:\n"  # 保存の係が、書かない鍵を決める所
+KEEPER_MOVES_ON = "            else:\n                self._known[key.name] = value\n"  # 保存の係が、書けた値を、比べる元にする所
+FLOW_KEEPS = "        notice = self._keep(self._settings, self._controls)\n"  # 画面の状態が、保存の係を呼ぶ所
+FLOW_TOLD = "        if notice:  # 起動時の文より新しいので、替える。書けたときは、前の文を消さない\n"  # 書けなかったときの文を、知らせにする所
+FLOW_READ_NOTICE = "        self._notice = saved.notice\n"  # 画面の状態が、作られるときに、読み込みの知らせを受ける所
+FLOW_SELECT_BACK = '        elif action == "back":\n            self._open(SCREEN_TITLE)\n'  # 選択の画面で、決定せずに戻る所
+APP_LOADS_SAVED = "    saved = profile.load_all(store, default_controls(data))\n"  # アプリが、起動時に、保存を読む所
+SIM_SWAP = "        self.control_params = controls.resolve(self._assists, options)\n        self.options = options\n        self.control.restart_assist()\n"  # 世界が、操作設定を差し替える所
+SIM_SWAPPABLE = 'SWAPPABLE_OPTIONS = ("analog_levels", "digital_levels", "pedals")'  # 差し替えてよい項目
+CONTROL_RESTART = "        self.brake_sent = self.throttle_sent = 0.0\n"  # 操作補正の状態が、アシストの欄を始まりへ戻す所の、終わり
+RUN_PACK_FLOW_DRIVE = tool("run", "--pack", "extreme", "--scenario", "flow_drive")  # 試験用データを重ねて、値を替えて決定する筋書きを回す
+VERSIONS_PY = "tools/data_versions.py"
+VERSIONS_JSON = data_versions.SNAPSHOT  # データの版の写し
+CHECK_VERSIONS = tool("check", "--only", "versions")
+HEAVIER_CAR = rep(CARS_JSON, CAR_MASS, '"mass_kg": 961.0')  # 走りに効く値を、1つだけ変える（車）
+GRIPPIER_TRACK = rep(AKANE_JSON, '"asphalt": {"mu": 1.0,', '"asphalt": {"mu": 1.01,')  # 同じく、コース
+VERSION_RAISED = rep(CARS_JSON, CAR_VERSION, CAR_VERSION.replace(": 1,", ": 2,"))  # カザネの、データの版を上げる
+VERSIONS_STALE = "            elif old != new:\n"  # 見張りが、版の違いを見る所
+UPDATE_REFUSES = "    if forgotten:\n"  # 写しの取り直しが、版の上げ忘れを断る所
 
 
 # --- 件数 ---
 # 期待の語の中の件数。数字を、件の行に直に書かない（件数が変わるたびに、数十か所を直すことになる）。道具の側から数えられるものは、数える。
 SCENARIO_COUNT = len(fingerprint.SCENARIOS)  # 指紋の筋書きの数
+FIELD_COUNT = fingerprint.field_count(fingerprint.current_schema())  # 保存する項目の数（全部の鍵の合計）
+VERSION_COUNT = sum(len(entries) for entries in data_versions.current().values())  # データの版を見張る、車とコースの数
+SNAPSHOT_COUNT = 3  # 道具 fingerprint の --update が書く写しの数（ふるまいの写し2つと、データの版の写し）
 # 壁の手順だけ、MTの手順だけ、その両方が終わらないときの、fingerprint の最後の1行（残りの筋書きと、保存する項目は、照らしてあって、違いが無い）。
-WALL_NOT_FINISHED = f"scenarios={SCENARIO_COUNT - 1} fields=6 problems=0 unmade=wall_780 reason=steps_not_finished env="
-MANUAL_NOT_FINISHED = f"scenarios={SCENARIO_COUNT - 1} fields=6 problems=0 unmade=manual_650 reason=steps_not_finished env="
-REVERSE_NOT_REACHED = f"scenarios={SCENARIO_COUNT - 2} fields=6 problems=0 unmade=wall_780,manual_650 reason=steps_not_finished env="
+WALL_NOT_FINISHED = f"scenarios={SCENARIO_COUNT - 1} fields={FIELD_COUNT} problems=0 unmade=wall_780 reason=steps_not_finished env="
+MANUAL_NOT_FINISHED = f"scenarios={SCENARIO_COUNT - 1} fields={FIELD_COUNT} problems=0 unmade=manual_650 reason=steps_not_finished env="
+REVERSE_NOT_REACHED = f"scenarios={SCENARIO_COUNT - 2} fields={FIELD_COUNT} problems=0 unmade=wall_780,manual_650 reason=steps_not_finished env="
 WEB_SCENARIO_WORDS = f"scenarios={len(web_smoke.SCENARIOS)} " + " ".join(f"{name}=ok" for name in web_smoke.SCENARIOS)
 # 画面の描画命令の数。変種ごと（ふつうの値、極端な値）と、合わせた数。
 COMMANDS = {
@@ -1224,9 +1259,9 @@ CASES = [
     ("control_tour_only_the_scenes", [], TOUR_SCENES, {0}, f"tour: OK shots=0/0 commands=0 scenes={SCENE_COUNT}/{SCENE_COUNT} problems=0"),
     # 期待の語は `env=` で止める（下の、世界の式や設定の項目を変える件も同じ）。環境の値（Pythonの版、数学関数の試し値）が、
     # 指紋の写しと違うだけで、この道具を落とさない。env=same になることは、一時の置き場で取り直して照らすテスト（tests/test_fingerprint.py）が見る。
-    ("control_fingerprint", [], FINGERPRINT, {0}, f"fingerprint: OK scenarios={SCENARIO_COUNT} fields=6 problems=0 env="),
+    ("control_fingerprint", [], FINGERPRINT, {0}, f"fingerprint: OK scenarios={SCENARIO_COUNT} fields={FIELD_COUNT} problems=0 env="),
     # 環境の値（Pythonの版、数学関数の試し値）だけが、指紋の写しと違っても、合否は変えない。最後の1行に出すだけ。
-    ("control_fingerprint_passes_when_only_the_environment_changed", OTHER_ENVIRONMENT, FINGERPRINT, {0}, f"fingerprint: OK scenarios={SCENARIO_COUNT} fields=6 problems=0 env=changed"),
+    ("control_fingerprint_passes_when_only_the_environment_changed", OTHER_ENVIRONMENT, FINGERPRINT, {0}, f"fingerprint: OK scenarios={SCENARIO_COUNT} fields={FIELD_COUNT} problems=0 env=changed"),
     ("control_test_fingerprint_passes_when_only_the_environment_changed", OTHER_ENVIRONMENT, TEST_FINGERPRINT, {0}, "test: OK"),
     ("control_web_smoke_storage_blocked", [], WEB_BLOCKED, {0}, "web_smoke: OK scenarios=1 storage_blocked=ok blocked_save=memory"),
     # 指紋の筋書きに無い回し方（回すtick数が違う）。指紋の確かめを外して、通る。
@@ -1245,7 +1280,7 @@ CASES = [
     ("control_run_pack_drive_checks_the_floor", [], RUN_PACK_DRIVE, {0}, f"pack=extreme namespace=pack_extreme save=file checks={CHECKS_PACK_DRIVE} problems=0 fingerprint=skipped not_yet="),
     # 指紋の写しを取り直しても、変わらない（いまの写しは、いまのコードの値）。期待の語に、変わったファイルの名を入れない
     # （環境の値が、写しを取ったときと違うと、fingerprint.json だけが変わる）。
-    ("control_fingerprint_update", [], tool("fingerprint", "--update"), {0}, "fingerprint: OK updated=2 changed="),
+    ("control_fingerprint_update", [], tool("fingerprint", "--update"), {0}, f"fingerprint: OK updated={SNAPSHOT_COUNT} changed="),
     # 文字の幅の計算を小さく間違えても、ためた命令だけを調べる検査は通る（検査の穴。巡回が拾うことは tour_text_metrics_too_small）。
     ("control_screen_check_passes_with_text_metrics_too_small", [FONT_TOO_NARROW], SCREEN, {0}, SCREENS_OK),
     # --- check：構文 ---
@@ -1347,7 +1382,7 @@ CASES = [
     ("run_not_presented", [rep(APP_PY, PRESENT, "        pass\n")], RUN, {1}, "failed=screen_diff"),
     (
         "run_stale_result_is_not_reused",
-        [add("out/run/result.json", STALE_RESULT), add_bytes(STALE_SAVE_FILE, STALE_SAVE), rep(APP_PY, IN_UPDATE, QUIT_EARLY)],
+        [add("out/run/result.json", STALE_RESULT), *STALE_SAVES, rep(APP_PY, IN_UPDATE, QUIT_EARLY)],
         RUN, {2}, "reason=no_result_file",
     ),
     ("run_too_few_ticks", [], tool("run", "--ticks", "3"), {2}, "reason=too_few_ticks"),
@@ -1762,9 +1797,12 @@ CASES = [
     # ファイルの保存先が、最後の1バイトを落として書く（run の側は run_file_backend_drops_the_last_byte）。
     ("test_file_backend_drops_the_last_byte", [FILE_DROPS_LAST_BYTE], tool("test", "-k", "test_storage_file"), {1}, "reason=failed"),
     # 設定の項目を1つ、保存の本体から落とす。
-    ("test_settings_item_dropped_from_the_payload", [rep(PROFILE_PY, TO_PLAIN, TO_PLAIN.replace("(Settings)}", '(Settings) if name != "view"}'))], tool("test", "-k", "test_profile"), {1}, "reason=failed"),
+    ("test_settings_item_dropped_from_the_payload", [rep(PROFILE_PY, TO_PLAIN, TO_PLAIN.replace("(value))}", '(value)) if item.name != "view"}'))], tool("test", "-k", "test_profile"), {1}, "reason=failed"),
     # 設定に項目を足して、保存する項目の一覧の写しを直さない。回すのは、一覧の写しのテスト1件だけ（道具の側は fingerprint_settings_item_added_without_the_snapshot）。
-    ("test_settings_item_added_without_the_snapshot", [rep(PROFILE_PY, LAST_SETTING, LAST_SETTING + "    hud_visible: bool = True\n")], TEST_SCHEMA_SNAPSHOT, {1}, "reason=failed"),
+    ("test_settings_item_added_without_the_snapshot", [rep(PROFILE_PY, LAST_SETTING, ONE_MORE_SETTING)], TEST_SCHEMA_SNAPSHOT, {1}, "reason=failed"),
+    # 範囲と、選べる値だけを変えて、形式バージョンも、一覧の写しも、そのまま（音量の上限。ペダルの割り当て）。
+    ("test_settings_range_changed_without_the_snapshot", [rep(PROFILE_PY, VOLUME_RANGE, VOLUME_RANGE.replace("10", "20"))], TEST_SCHEMA_SNAPSHOT, {1}, "reason=failed"),
+    ("test_controls_choice_changed_without_the_snapshot", [rep(PROFILE_PY, PEDALS_ITEM, PEDALS_ITEM.replace("(PEDALS)", '((*PEDALS, "auto"))'))], TEST_SCHEMA_SNAPSHOT, {1}, "reason=failed"),
     # 保存しない項目の一覧に、無い項目の名を足す。
     ("test_not_saved_list_names_an_item_that_does_not_exist", [rep(PROFILE_PY, "NOT_SAVED = {}\n", 'NOT_SAVED = {"Settings.no_such_item": "planted: an item that does not exist"}\n')], tool("test", "-k", "test_profile"), {1}, "reason=failed"),
     # 新しい形式バージョンの値を、読み込みが退避して、既定値で上書きする。
@@ -1781,6 +1819,28 @@ CASES = [
     # 知らせを、表示用の値へ渡さない。ふつうの起動では知らせが無いので、run も、web-smoke の probe も通る。守りのテストで拾う
     # （ブラウザ版で実際に落ちることは web_blocked_notice_is_not_passed_to_the_view）。
     ("test_notice_is_not_passed_to_the_view", [NO_NOTICE_IN_VIEW], tool("test", "-k", "test_screens"), {1}, "reason=failed"),
+    # 操作設定が壊れているときに、設定まで退避する（逆も）。操作設定の既定を、渡された値でなく、モジュールの中の値で埋める。
+    ("test_load_sets_every_key_aside", [rep(PROFILE_PY, SET_ASIDE_ONE_KEY, "        for each in SAVED_KEYS:\n            store.quarantine(each.name)\n")], tool("test", "-k", "profile and leaves_the_other_one_alone"), {1}, "passed=0 failed=2 "),
+    ("test_load_fills_the_controls_with_defaults_of_its_own", [rep(PROFILE_PY, LOAD_CONTROLS, CONTROLS_DEFAULT_INSIDE)], tool("test", "-k", "profile and load_all_reads_both"), {1}, "passed=0 failed=1 "),
+    # 保存の係：値が変わっていないのに書く、書けなかった鍵を、次の時に書き直さない、書いてよくない鍵に書こうとする。
+    ("test_keeper_writes_unchanged_values", [rep(PROFILE_PY, KEEPER_SKIPS, "            if key.name not in self._writable:\n")], tool("test", "-k", "profile_keeper and only_once"), {1}, "passed=0 failed=1 "),
+    ("test_keeper_forgets_what_could_not_be_written", [rep(PROFILE_PY, KEEPER_MOVES_ON, "            self._known[key.name] = value\n")], tool("test", "-k", "profile_keeper and writes_again"), {1}, "passed=0 failed=2 "),
+    ("test_keeper_writes_a_key_that_may_not_be_written", [rep(PROFILE_PY, KEEPER_SKIPS, "            if value == self._known[key.name]:\n")], tool("test", "-k", "profile_keeper and may_not_be_written"), {1}, "passed=0 failed=2 "),
+    # 画面の状態：決定しても、保存の係を呼ばない。作られるとき（起動時）に呼ぶ。決定せずに戻った変速を、保存する。書けなかった知らせを、出さない。
+    ("test_flow_decision_is_not_kept", [rep(FLOW_PY, FLOW_KEEPS, '        notice = ""\n')], tool("test", "-k", "flow and kept_once"), {1}, "passed=0 failed=1 "),
+    ("test_flow_keeps_at_the_start", [rep(FLOW_PY, FLOW_READ_NOTICE, FLOW_READ_NOTICE + "        keep(saved.settings, saved.controls)\n")], tool("test", "-k", "flow and nothing_is_kept"), {1}, "passed=0 failed=1 "),
+    (
+        "test_flow_keeps_a_choice_that_was_not_decided",
+        [rep(FLOW_PY, FLOW_SELECT_BACK, FLOW_SELECT_BACK + "            self._save(replace(self._settings, transmission=self._transmission, assist=self._assist))\n")],
+        tool("test", "-k", "flow and nothing_is_kept"), {1}, "passed=0 failed=1 ",
+    ),
+    ("test_flow_failed_save_is_not_told", [rep(FLOW_PY, FLOW_TOLD, "        if False:\n")], tool("test", "-k", "flow and failed_save"), {1}, "passed=0 failed=1 "),
+    ("test_flow_successful_save_clears_the_notice", [rep(FLOW_PY, FLOW_TOLD, "        if True:\n")], tool("test", "-k", "flow and failed_save"), {1}, "passed=0 failed=1 "),
+    # 世界の差し替え口：走らせ方だけを替えて、値を引き直さない。アシストの違いを受ける。舵角を0へ戻す。アシストの上限を戻さない。
+    ("test_sim_set_options_keeps_the_old_values", [rep(SIM_PY, SIM_SWAP, SIM_SWAP.split("\n", 1)[1])], tool("test", "-k", "sim_set_options and from_the_same_entry"), {1}, "passed=0 failed=3 "),
+    ("test_sim_set_options_accepts_another_assist", [rep(SIM_PY, SIM_SWAPPABLE, SIM_SWAPPABLE.replace(")", ', "assist")'))], tool("test", "-k", "sim_set_options and refuses"), {1}, "reason=failed"),
+    ("test_sim_set_options_puts_the_steering_back_to_zero", [rep(CONTROLS_PY, CONTROL_RESTART, CONTROL_RESTART + "        self.steer = 0.0\n")], tool("test", "-k", "sim_set_options and moving_car_jump"), {1}, "passed=0 failed=1 "),
+    ("test_sim_set_options_keeps_the_caps", [rep(SIM_PY, SIM_SWAP, SIM_SWAP.replace("self.control.restart_assist()", "pass"))], tool("test", "-k", "sim_set_options and every_field"), {1}, "passed=0 failed=1 "),
     # 保存する項目の一覧の写しを消す。黙って作り直さない。
     ("test_schema_snapshot_deleted", [rm(SCHEMA_JSON)], TEST_SCHEMA_SNAPSHOT, {1}, "reason=failed"),
     # 乱数の式を変える。
@@ -1789,7 +1849,7 @@ CASES = [
     # 世界の式を変える（入力の要約値へ入れる、入力フレームの量子化）。参照（いまのコードで計算し直す値）との確かめは通り、指紋の写しとの確かめだけが落ちる。
     ("test_world_formula_changed", [WORLD_FORMULA], TEST_FINGERPRINT, {1}, "reason=failed"),
     # 問題は、筋書きごとに1件（入力の要約値）。
-    ("fingerprint_world_formula_changed", [WORLD_FORMULA], FINGERPRINT, {1}, f"scenarios={SCENARIO_COUNT} fields=6 problems={SCENARIO_COUNT} failed=world env="),
+    ("fingerprint_world_formula_changed", [WORLD_FORMULA], FINGERPRINT, {1}, f"scenarios={SCENARIO_COUNT} fields={FIELD_COUNT} problems={SCENARIO_COUNT} failed=world env="),
     ("run_world_formula_changed", [WORLD_FORMULA], RUN, {1}, "failed=fingerprint not_yet="),
     ("run_realtime_world_formula_changed", [WORLD_FORMULA], RUN_RT, {1}, "failed=fingerprint not_yet="),
     # 乱数の式を変える。流れの状態（要約の rng_ai）が変わる。
@@ -1797,7 +1857,7 @@ CASES = [
     # 世界の式を変え、指紋の写しの環境の値も違う。環境が変わったことを、最後の1行に出す（退行とは限らない）。
     ("fingerprint_world_and_environment_changed", [WORLD_FORMULA, *OTHER_ENVIRONMENT], FINGERPRINT, {1}, f"problems={SCENARIO_COUNT} failed=world env=changed"),
     # 設定に項目を足して、保存する項目の一覧の写しを直さない。
-    ("fingerprint_settings_item_added_without_the_snapshot", [rep(PROFILE_PY, LAST_SETTING, LAST_SETTING + "    hud_visible: bool = True\n")], FINGERPRINT, {1}, "problems=1 failed=schema env="),
+    ("fingerprint_settings_item_added_without_the_snapshot", [rep(PROFILE_PY, LAST_SETTING, ONE_MORE_SETTING)], FINGERPRINT, {1}, f"fields={FIELD_COUNT + 1} problems=1 failed=schema env="),
     # 指紋の写しを消す。黙って作り直さない。
     ("test_fingerprint_snapshot_deleted", [rm(FINGERPRINT_JSON)], TEST_FINGERPRINT, {1}, "reason=failed"),
     ("fingerprint_snapshot_deleted", [rm(FINGERPRINT_JSON)], FINGERPRINT, {2}, "reason=no_snapshot missing=fingerprint.json"),
@@ -1822,6 +1882,17 @@ CASES = [
     # 保存の往復の終わりに、既定値で書き直す。ファイルはあり、封筒も読める。落ちるのは、道具が本体を往復の見本と比べる所だけ
     # （ほかの save_file の件は、ファイルが無いか、封筒が読めないかで落ちる。「封筒が読めれば合格」の道具では、この件だけが通ってしまう）。
     ("run_round_trip_ends_with_the_defaults", [ROUND_TRIP_ENDS_WITH_DEFAULTS], RUN, {1}, f"save=file checks={CHECKS_RUN} problems=1 failed=save_file not_yet="),
+    ("run_round_trip_ends_with_other_controls", [ROUND_TRIP_ENDS_WITH_OTHER_CONTROLS], RUN, {1}, f"save=file checks={CHECKS_RUN} problems=1 failed=save_file not_yet="),
+    # --- ふつうの保存：run（save_main） ---
+    # アプリが、起動時に設定を書く。保存の係が、読んだ値と同じでも書く（既定のまま決定する run-default で、分かる）。
+    ("run_settings_are_written_at_the_start", [rep(APP_PY, APP_LOADS_SAVED, APP_LOADS_SAVED + "    profile.save(store, profile.SETTINGS, saved.settings)\n")], RUN, {1}, f"checks={CHECKS_RUN} problems=1 failed=save_main not_yet="),
+    ("run_default_keeper_writes_unchanged_values", [rep(PROFILE_PY, KEEPER_SKIPS, "            if key.name not in self._writable:\n")], RUN_DEFAULT, {1}, f"checks={CHECKS_PACK} problems=1 failed=save_main fingerprint=skipped"),
+    # 選択の画面で決定しても、保存しない。重ねた試験用データの回でも、同じ筋書きの保存を見る（名前空間は pack_extreme。main に書けば落ちる）。
+    ("run_flow_drive_decision_is_not_saved", [rep(FLOW_PY, FLOW_KEEPS, '        notice = ""\n')], RUN_FLOW_DRIVE, {1}, "problems=1 failed=save_main fingerprint=skipped"),
+    ("control_run_pack_flow_drive", [], RUN_PACK_FLOW_DRIVE, {0}, f"pack=extreme namespace=pack_extreme save=file checks={CHECKS_FLOW_DRIVE} problems=0 fingerprint=skipped"),
+    ("run_pack_flow_drive_saves_into_the_main_namespace", [NAMESPACE_NOT_PASSED], RUN_PACK_FLOW_DRIVE, {1}, "problems=2 failed=save_main,data_namespace fingerprint=skipped"),
+    # 操作設定の既定を、定義データからでなく、モジュールの中の値で埋める。世界が使った段階が、アプリの既定と違う。
+    ("run_default_controls_default_is_inside_the_module", [rep(PROFILE_PY, LOAD_CONTROLS, CONTROLS_DEFAULT_INSIDE)], RUN_DEFAULT, {1}, f"checks={CHECKS_PACK} problems=1 failed=sim_ids fingerprint=skipped"),
     # デスクトップ版が、保存のファイルの置き場を読まない（メモリの保存先になる）。
     ("run_save_directory_is_ignored", [rep(SELECT_PY, SAVE_DIR_READ, '    directory = ""\n')], RUN, {1}, f"save=memory checks={CHECKS_RUN} problems=2 failed=save,save_file not_yet="),
     # 道具が、置き場を相対パスで渡す。アプリは、起動時に例外にする（pyxel.init が作業ディレクトリを変えるため）。
@@ -1884,8 +1955,23 @@ CASES = [
     ("check_data_test_pack_has_a_table_file_in_the_other_shape", [add(f"{PACK_DIR}/tracks.json", '{"tracks": []}\n')], CHECK_DATA, {1}, "check: FAILED data=2 problems=1 failed=data"),
     # 試験用データの置き場が、空（ファイルが1つも無い）。重ねられないので、組に数えない（調べた組は1つ）。問題は1件。
     ("check_data_test_pack_directory_is_empty", [rm(PACK_CARS_JSON), rm(PACK_LOOP_JSON)], CHECK_DATA, {1}, "check: FAILED data=1 problems=1 failed=data"),
-    # 節を絞らない check でも、落ちる（data の節が、全体の check に入っている）。
-    ("check_all_sections_data_unknown_key", [DATA_UNKNOWN_KEY], CHECK, {1}, "data=2 problems=1 failed=data"),
+    # 節を絞らない check でも、落ちる（data の節が、全体の check に入っている）。定義データが読めないので、versions の節は、何も照らせない（終了コードは2）。
+    ("check_all_sections_data_unknown_key", [DATA_UNKNOWN_KEY], CHECK, {2}, "data=2 versions=0 problems=2 failed=data empty=versions"),
+    # --- データの版の見張り：check --only versions、fingerprint --update ---
+    ("control_check_versions", [], CHECK_VERSIONS, {0}, f"check: OK versions={VERSION_COUNT} problems=0"),
+    # 走りに効く値を変えて、版を上げ忘れる（車とコースで、1つずつ）。版を上げただけで、写しを取り直さない。
+    ("check_versions_car_value_changed", [HEAVIER_CAR], CHECK_VERSIONS, {1}, f"check: FAILED versions={VERSION_COUNT} problems=1 failed=versions"),
+    ("check_versions_track_value_changed", [GRIPPIER_TRACK], CHECK_VERSIONS, {1}, f"check: FAILED versions={VERSION_COUNT} problems=1 failed=versions"),
+    ("check_versions_version_raised_without_the_snapshot", [HEAVIER_CAR, VERSION_RAISED], CHECK_VERSIONS, {1}, f"check: FAILED versions={VERSION_COUNT} problems=1 failed=versions"),
+    ("check_versions_snapshot_deleted", [rm(VERSIONS_JSON)], CHECK_VERSIONS, {2}, "check: INCOMPLETE versions=0 problems=1 empty=versions"),
+    # 写しの取り直しは、版の上げ忘れを通さない。版を上げてあれば、書く。
+    ("fingerprint_update_refuses_a_forgotten_data_version", [HEAVIER_CAR], tool("fingerprint", "--update"), {1}, "updated=0 reason=version_not_raised versions=1"),
+    ("control_fingerprint_update_after_the_version_is_raised", [HEAVIER_CAR, VERSION_RAISED], tool("fingerprint", "--update"), {0}, f"updated={SNAPSHOT_COUNT} changed="),
+    # 見張りが、値の変化を見ない（車とコースで、1つずつ。要約から、走りに効く鍵を除く）。版が違っても通す。取り直しが、上げ忘れを通す。
+    ("test_versions_digest_misses_a_car_key", [rep(VERSIONS_PY, '"pace", "shape"', '"pace", "shape", "body"')], tool("test", "-k", "check_tool_versions and only_the_named_keys"), {1}, "passed=1 failed=1 "),
+    ("test_versions_digest_misses_a_track_key", [rep(VERSIONS_PY, '"mesh", "scenery"', '"mesh", "scenery", "line"')], tool("test", "-k", "check_tool_versions and only_the_named_keys"), {1}, "passed=1 failed=1 "),
+    ("test_versions_raised_version_alone_passes", [rep(VERSIONS_PY, VERSIONS_STALE, '            elif old["digest"] == "never":\n')], tool("test", "-k", "check_tool_versions and stale_snapshot"), {1}, "passed=0 failed=2 "),
+    ("test_versions_update_lets_a_forgotten_version_through", [rep(FINGERPRINT_PY, UPDATE_REFUSES, "    if False:\n")], tool("test", "-k", "fingerprint and data_version_did_not"), {1}, "passed=0 failed=2 "),
     # --- 定義データ：起動時の読み込み検査（run、tour、export） ---
     # 出荷するデータに問題があると、アプリは、起動時に例外で止まる。巡回の口でも、定義データを読む。
     ("run_data_unknown_key", [DATA_UNKNOWN_KEY], RUN, {1}, "reason=app_exit_code"),
@@ -1910,8 +1996,8 @@ CASES = [
     ("run_pack_test_pack_broken", [PACK_NAME_TOO_LONG], RUN_PACK, {1}, "reason=app_exit_code"),
     # デスクトップ版が、重ねる口（CP_DATA_PACK）を読まない。重ねていない結果が返る。
     ("run_pack_variable_is_not_read", [rep(DATA_FILES_PY, READ_PACK_ENV, '        name = ""\n')], RUN_PACK, {1}, f"pack=none namespace=main save=file checks={CHECKS_PACK} problems=3 failed=data_tables,data_pack,data_namespace fingerprint=skipped"),
-    # 重ねたのに、アプリが、設定を読む保存の口へ、名前空間を渡さない。結果の名前空間が main になる。段0の起動は、設定を書かないので、
-    # 保存のファイルでは分からない（save_main は通る）。落ちるのは、結果の名前空間の確かめだけ。
+    # 重ねたのに、アプリが、設定を読む保存の口へ、名前空間を渡さない。結果の名前空間が main になる。この回は、設定を書かないので、
+    # 保存のファイルでは分からない（save_main は通る）。落ちるのは、結果の名前空間の確かめだけ。値を替えて決定する回では、ファイルでも分かる（下の件）。
     ("run_pack_namespace_is_not_passed_to_the_settings_store", [NAMESPACE_NOT_PASSED], RUN_PACK, {1}, f"pack=extreme namespace=main save=file checks={CHECKS_PACK} problems=1 failed=data_namespace fingerprint=skipped"),
     # 上の件の対。同じ壊し方でも、重ねない run は通る（重ねて回す手順が要る理由）。守りのテスト（app.py のソースを読む）は落ちる。
     ("control_run_passes_when_the_namespace_is_not_passed", [NAMESPACE_NOT_PASSED], RUN, {0}, f"pack=none namespace=main save=file checks={CHECKS_RUN} problems=0 not_yet="),
@@ -1923,7 +2009,7 @@ CASES = [
     # アプリが、何も回さずに終了コード0で終わる。前回の、重ねて回した合格の形の結果が残っていても、読まない。
     (
         "run_pack_stale_result_is_not_reused",
-        [add("out/run/result.json", STALE_PACK_RESULT), add_bytes(STALE_SAVE_FILE, STALE_SAVE), rep(APP_PY, IN_UPDATE, QUIT_EARLY)],
+        [add("out/run/result.json", STALE_PACK_RESULT), *STALE_SAVES, rep(APP_PY, IN_UPDATE, QUIT_EARLY)],
         RUN_PACK, {2}, "reason=no_result_file",
     ),
     # --- 定義データ：test（読み込み検査と、道具の判定の関数。狙ったテストに絞る） ---
@@ -2212,7 +2298,7 @@ CASES = [
     ("test_sim_ground_of_the_old_place_after_a_return", [rep(SIM_PY, SIM_SETTLE_GROUND, SIM_SETTLE_WALL)], tool("test", "-k", "sim and leaves_the_ground_of_the_old_place"), {1}, "reason=failed"),
     # 世界の要約から、車の項目を1つ落とす（位置の x）。指紋の写しとも、違う（筋書きごとに1件）。
     ("test_sim_summary_drops_a_car_item", [rep(SIM_PY, SIM_FIELD_X, "")], tool("test", "-k", "sim and field_table"), {1}, "reason=failed"),
-    ("fingerprint_summary_drops_a_car_item", [rep(SIM_PY, SIM_FIELD_X, "")], FINGERPRINT, {1}, f"scenarios={SCENARIO_COUNT} fields=6 problems={SCENARIO_COUNT} failed=world env="),
+    ("fingerprint_summary_drops_a_car_item", [rep(SIM_PY, SIM_FIELD_X, "")], FINGERPRINT, {1}, f"scenarios={SCENARIO_COUNT} fields={FIELD_COUNT} problems={SCENARIO_COUNT} failed=world env="),
     # 要約に、小数をそのまま入れる（量子化しない）。
     (
         "test_sim_summary_holds_floats", [rep(SIM_PY, SIM_QUANTIZE, SIM_QUANTIZE.replace("round(values[name] * scale)", "values[name] * scale"))],
@@ -2281,7 +2367,7 @@ CASES = [
     # 走行の下限を、届かない値に上げる。世界の要約は、指紋の写しと同じ。それでも、下限を満たさなければ、落とす。
     (
         "fingerprint_floor_not_met_with_the_same_snapshot", [rep(FINGERPRINT_PY, DRIVE_FLOOR_ODOMETER, '("odometer_mm", ">=", 999_000)')],
-        FINGERPRINT, {1}, f"scenarios={SCENARIO_COUNT} fields=6 problems=1 failed=floor env=",
+        FINGERPRINT, {1}, f"scenarios={SCENARIO_COUNT} fields={FIELD_COUNT} problems=1 failed=floor env=",
     ),
     # 車の値を1つ変える（質量。走りに効く値）。道具 run は、参照（いまのデータで計算し直す値）とは合い、指紋の写しとの確かめだけが落ちる。
     ("fingerprint_car_value_changed", [rep(CARS_JSON, CAR_MASS, '"mass_kg": 1000.0')], FINGERPRINT, {1}, "failed=world"),
@@ -2439,7 +2525,7 @@ CASES = [
     ("test_flow_confirm_and_pause_both_work", [rep(FLOW_PY, FLOW_MENU_STEP, FLOW_MENU_STEP + '            if "pause" in frame.pressed:\n                self.request_pause()\n')], tool("test", "-k", "flow and shared_key"), {1}, "passed=2 failed=2 "),
     # やり直しが、前の世界のまま。もう一度が、既定の開始の指定で始まる。前の画面の、カーソルを残す。端で、折り返す。
     ("test_flow_restart_keeps_the_old_world", [rep(FLOW_PY, FLOW_RESTART, "                pass\n")], tool("test", "-k", "flow and same_start_in_a_new_world"), {1}, "reason=failed"),
-    ("test_flow_again_uses_the_default_start", [rep(FLOW_PY, FLOW_AGAIN, FLOW_AGAIN.replace("self._start", "self._default"))], tool("test", "-k", "flow and same_start_in_a_new_world"), {1}, "reason=failed"),
+    ("test_flow_again_uses_the_default_start", [rep(FLOW_PY, FLOW_AGAIN, FLOW_AGAIN.replace("self._start", "default_start(self._settings, self._controls)"))], tool("test", "-k", "flow and same_start_in_a_new_world"), {1}, "reason=failed"),
     ("test_flow_cursor_is_kept_when_a_screen_opens", [rep(FLOW_PY, FLOW_OPEN, "        self._stack = stack\n        self._cursor = min(self._cursor, len(MENU_ITEMS.get(stack[-1], SELECT_ROWS)) - 1)\n")], tool("test", "-k", "flow and opened_again_starts"), {1}, "reason=failed"),
     ("test_flow_cursor_wraps_around", [rep(FLOW_PY, FLOW_MOVED, "    return (index + step) % count\n")], tool("test", "-k", "flow and stops_at_both_ends"), {1}, "passed=1 failed=3 "),
     # ポーズ中に、直前の出来事を渡し続ける（同じ音が、鳴り続ける）。視点を、走行を始めるたびに、設定の値へ戻す。
@@ -2447,7 +2533,7 @@ CASES = [
     ("test_flow_view_goes_back_with_a_new_race", [rep(FLOW_PY, FLOW_WAIT, FLOW_WAIT + "        self.viewpoint = VIEWS[0]\n")], tool("test", "-k", "flow and changes_the_viewpoint"), {1}, "reason=failed"),
     # 選んだ車、変速、アシストを、世界へ渡さない。
     ("test_flow_selected_car_is_not_used", [rep(FLOW_PY, FLOW_CHOSEN_CAR, "")], tool("test", "-k", "flow and every_selected_car"), {1}, "passed=3 failed=9 "),
-    ("test_flow_selected_options_are_not_used", [rep(FLOW_PY, FLOW_CHOSEN_OPTIONS, "            options = self._default.options\n")], tool("test", "-k", "flow and same_start_in_a_new_world"), {1}, "reason=failed"),
+    ("test_flow_selected_options_are_not_used", [FLOW_CHOICE_DROPPED], tool("test", "-k", "flow and same_start_in_a_new_world"), {1}, "reason=failed"),
     # 知らせが、タイトルに出ない（選択とリザルトには出る）。
     ("test_flow_notice_is_not_shown_on_the_title", [rep(FLOW_PY, FLOW_NOTICE, FLOW_NOTICE.replace("self._notice", '""'))], tool("test", "-k", "flow and notice_goes"), {1}, "reason=failed"),
     # 世界を進めなかった更新を、数えない（アプリは、これで音なしを決めるので、世界の無いタイトルで、音を作ろうとして、例外で止まる）。2度数える。
@@ -2466,7 +2552,7 @@ CASES = [
     ("run_flow_drive_app_never_sets_the_car", list(APP_NEVER_SETS_THE_CAR), RUN_FLOW_DRIVE, {1}, "problems=2 failed=car_paint,scene_ids fingerprint=skipped"),
     # 選んだ車と、選んだアシストと変速を、世界へ渡さない（走りが違うので、鳴らす音の数も違う。下の件も同じ）。
     ("run_flow_drive_selected_car_is_dropped", [rep(FLOW_PY, FLOW_CHOSEN_CAR, "")], RUN_FLOW_DRIVE, {1}, "problems=4 failed=car_paint,sim,sim_ids,audio fingerprint=skipped"),
-    ("run_flow_drive_selected_options_are_dropped", [rep(FLOW_PY, FLOW_CHOSEN_OPTIONS, "            options = self._default.options\n")], RUN_FLOW_DRIVE, {1}, "problems=4 failed=shifts,sim,sim_ids,audio fingerprint=skipped"),
+    ("run_flow_drive_selected_options_are_dropped", [FLOW_CHOICE_DROPPED], RUN_FLOW_DRIVE, {1}, "problems=5 failed=shifts,sim,sim_ids,audio,save_main fingerprint=skipped"),
     # RETURN TO TRACK が、車を戻さない：画面の状態が、世界の口を呼ばない。世界の口が、数えるだけで、車を動かさない（参照も同じ世界で作るので、
     # 下限の、横のずれだけが拾う）。
     ("run_flow_drive_return_is_not_called", [rep(FLOW_PY, FLOW_RETURN, "                pass\n")], RUN_FLOW_DRIVE, {1}, "problems=4 failed=recoveries,sim,audio,floor fingerprint=skipped"),

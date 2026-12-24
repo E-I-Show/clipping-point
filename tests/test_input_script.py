@@ -8,9 +8,7 @@ import pytest
 
 import input_reference
 from cp_core import input_script
-from cp_core.flow import Flow
 from cp_core.input_frame import BUTTONS, DIGEST_START, NEUTRAL, QUANTIZED_FIELDS, InputFrame, fold, quantize
-from cp_core.profile import Settings
 
 ANALOG_KEYS = ("steer_analog", "throttle_analog", "brake_analog")
 SMOKE_MAX_TICKS = 100  # 道具の台本の合計の上限
@@ -220,7 +218,7 @@ def test_input_script_world_file_changes_nothing_but_the_world():
     # 世界用の台本は、画面の操作を1つも含まない。画面の状態を通しても、世界は、毎tick進む（開始の指定で始めた走行のまま、視点も変わらない）。
     _, parsed = input_reference.load_script(input_reference.WORLD_SCRIPT)
     start = input_reference.tool_start()
-    flow = Flow(input_reference.load_data(), Settings(), "", start)
+    flow = input_reference.make_flow(start)
     for tick in range(120):
         flow.step(parsed.frame_at(tick))
     assert (flow.screen, flow.viewpoint, flow.held_ticks, flow.session.tick) == ("race", "chase", 0, 120)
@@ -232,7 +230,7 @@ def test_input_script_menu_file_goes_from_the_title_to_the_race_with_two_presses
     _, parsed = input_reference.load_script(input_reference.MENU_SCRIPT)
     assert set().union(*(frame.held for frame in frames(parsed))) == {"confirm"} and all(quantize(frame)[:6] == (0,) * 6 for frame in frames(parsed))
     assert parsed.total_ticks == 20 and [tick for tick, frame in enumerate(frames(parsed)) if frame.pressed] == [5, 13]
-    flow, ticks = Flow(input_reference.load_data(), Settings(), "", None), []
+    flow, ticks = input_reference.make_flow(), []
     for tick in range(120):
         flow.step(parsed.frame_at(tick))
         ticks.append(None if flow.session is None else flow.session.tick)

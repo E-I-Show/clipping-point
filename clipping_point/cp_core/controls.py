@@ -32,7 +32,7 @@
   presets   既定の段階。アナログ操作の組と、デジタル操作の組（その扱いで意味の無い項目は3で、読まない）
   fixed     画面に出さない、固定の値
   reverse   後退の条件
-段階を値に引き直すのは、世界を作るときの1度だけ。毎tickの計算（step）は、段階も、ペダルの割り当ても見ない。
+段階を値に引き直すのは、世界を作るときと、操作設定を差し替えたとき（Sim.set_options()）だけ。毎tickの計算（step）は、段階も、ペダルの割り当ても見ない。
 項目をまたぐ検査（段階の並び、対の順）は assist_problems()。読み込み検査（cp_core.datadefs の表の定義）が呼ぶ。
 """
 from dataclasses import dataclass
@@ -194,6 +194,14 @@ class ControlState:
         self.brake_sent = 0.0  # 前のtickに、車へ出したブレーキの量
         self.throttle_sent = 0.0  # 同じく、アクセルの量
 
+    def restart_assist(self) -> None:
+        """アシストの5つの欄だけを、始まりの値に戻す。舵角、踏んでいる量、扱いなど、ほかの欄は、そのまま（走っている車が、跳ねない）。
+
+        値（ControlParams）を引き直したときに、世界（Sim.set_options()）が呼ぶ。上限は、前の値で決めたものなので、持ち越さない。
+        """
+        self.brake_cap = self.rear_brake_cap = self.throttle_cap = 1.0
+        self.brake_sent = self.throttle_sent = 0.0
+
 
 def preset_levels(entry: dict) -> tuple:
     """既定の段階。返すのは (アナログ操作の組, デジタル操作の組)。どちらも、並びは ITEMS。entry は、表 assists の項目。"""
@@ -202,7 +210,7 @@ def preset_levels(entry: dict) -> tuple:
 
 
 def resolve(entry: dict, options: RunOptions) -> ControlParams:
-    """段階を値に引き直して、操作補正とアシストの値を作る。世界を作るときに、1度だけ呼ぶ。
+    """段階を値に引き直して、操作補正とアシストの値を作る。世界を作るときと、操作設定を差し替えたときに呼ぶ（毎tickは呼ばない）。
 
     entry は、表 assists の項目（読み込み検査を通ったもの。GameData.entry("assists", DEFAULT_SET)）。options は、走らせ方。
     ペダルの遊びは、fixed の値。割り当てが r_stick のときだけ、アナログの組の DEAD ZONE の値（右スティックも、スティックなので）。

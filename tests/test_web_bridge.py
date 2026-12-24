@@ -10,10 +10,8 @@ import pytest
 
 import input_reference
 from cp_app import web_bridge
-from cp_core.flow import Flow
 from cp_core.input_frame import NEUTRAL, InputFrame
 from cp_core.options import StartSpec
-from cp_core.profile import Settings
 
 JS_NULL = object()  # JavaScriptの null の代わり。Pyodideでは None と別の物になる
 
@@ -278,7 +276,7 @@ class Browser:
         self.document, self.window, self.stops = FakeTarget(), FakeTarget(), 0
         self.tab = web_bridge.HiddenTab(self.stop)
         self.tab.watch(FakeJs(document=self.document, window=self.window))
-        self.flow = Flow(input_reference.load_data(), Settings(), "", start)
+        self.flow = input_reference.make_flow(start)
 
     def stop(self) -> None:
         self.stops += 1

@@ -18,9 +18,8 @@ from cp_core import audio_model, vehicle
 from cp_core.audio_model import CONTACT, ENGINE_NA, ENGINE_TURBO, ROUGH, SHIFT, SILENT, SKID, AudioFrame, AudioModel, Effect, Heard, Tyre
 from cp_core.controls import IDLE
 from cp_core.datadefs import TABLES
-from cp_core.flow import Flow, GearEvent, gear_events
+from cp_core.flow import GearEvent, gear_events
 from cp_core.input_frame import NEUTRAL, InputFrame
-from cp_core.profile import Settings
 
 DATA = input_reference.load_data()
 ENTRY = DATA.entry("audio", audio_model.DEFAULT_SET)
@@ -310,7 +309,7 @@ def test_audio_model_a_real_hit_is_heard_and_the_downshift_after_it_is_not(model
 def test_audio_model_pausing_right_after_a_hit_does_not_play_it_again():
     # アプリと同じ決め方（世界を進めなかった更新は None）で、当たった次の更新にポーズを開き、閉じる。ポーズを閉じた更新は、画面は走行でも、世界は進まず、
     # 世界には、当たり始めの速さが、残っている。
-    flow, model, contacts = Flow(DATA, Settings(), "", input_reference.tool_start("kazane", "akane_short")), AudioModel(VALUES), 0
+    flow, model, contacts = input_reference.make_flow(input_reference.tool_start("kazane", "akane_short")), AudioModel(VALUES), 0
     session = flow.session
     x, z, heading = session.track.pose_at(session.s)
     session.place_car(x, z, heading + 1.5, 20.0)

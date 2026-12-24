@@ -1,4 +1,5 @@
-"""道具 check（tools/check.py）の、data の節の関数（data_sets）のテスト。一時の置き場（tmp_path）と、作り物の表の定義で回す。
+"""道具 check（tools/check.py）の、data の節の関数（data_sets）と、versions の節の関数（tools/data_versions.py）のテスト。一時の置き場（tmp_path）で回す。
+data の節は、作り物の表の定義で、versions の節は、実物の車とコースの値から作った写しで見る。
 
 道具を別プロセスで回すこと（実物の定義データを壊すと、`check --only data` が1になること）は、道具 selftest-break が見る。
 ここでは、節の関数が、調べた組の数と、問題の一覧を、決めたとおりに返すことを見る。
@@ -11,9 +12,13 @@
 """
 import json
 
+import pytest
+
 import check
+import data_versions
+import input_reference
 from conftest import ROOT
-from cp_core.datadefs import ONE_ENTRY, ONE_TABLE, Ident, Label, Ref, TableDef
+from cp_core.datadefs import ONE_ENTRY, ONE_TABLE, DataError, Ident, Label, Ref, TableDef
 
 # 作り物の表の定義。車が、音を参照する。参照されていない音は、警告になる。
 TABLES = {
@@ -141,4 +146,100 @@ def test_check_tool_real_data_section_passes_and_counts_the_real_sets():
     packs = sorted(path.name for path in (ROOT / "testpacks").iterdir() if path.is_dir())
     assert "extreme" in packs
     assert check.data() == (1 + len(packs), [])
-    assert check.SECTIONS["data"] is check.data and list(check.SECTIONS)[-1] == "data"
+    assert check.SECTIONS["data"] is check.data and list(check.SECTIONS)[-2:] == ["data", "versions"]
+
+
+# --- データの版の見張り（versions の節。tools/data_versions.py） ---
+DATA = input_reference.load_data()
+CAR_ENTRY, TRACK_ENTRY = DATA.entry("cars", "kazane"), DATA.entry("tracks", "akane_short")
+# 走りに効く値の、見本の変え方。鍵ごとに1つずつ、要約に入っていることを見る。
+CAR_KEYS = ["body", "steering", "engine", "drivetrain", "lsd", "tires", "suspension", "brakes", "aero", "rest", "outputs", "setup"]
+TRACK_KEYS = ["layout", "table", "surfaces", "wall", "line", "grid", "checkpoints_s_m", "sides_default", "sides", "ideal", "control_points"]
+
+
+def write_versions(root, versions) -> None:
+    write(root / data_versions.SNAPSHOT, versions)
+
+
+def edited_version(table: str, ident: str, **changes) -> dict:
+    """いまの値の、1つの車かコースだけを替えたもの。"""
+    now = data_versions.current()
+    return {**now, table: {**now[table], ident: {**now[table][ident], **changes}}}
+
+
+@pytest.mark.parametrize("table, entry, keys", [("cars", CAR_ENTRY, CAR_KEYS), ("tracks", TRACK_ENTRY, TRACK_KEYS)])
+def test_check_tool_versions_digest_leaves_out_only_the_named_keys(table, entry, keys):
+    # 項目の鍵は、要約に入るか、除くかの、どちらか。除く鍵を並べる形なので、後から足した鍵は、要約に入る。
+    assert set(data_versions.EXCLUDED[table]) | set(keys) == set(entry) and not set(data_versions.EXCLUDED[table]) & set(keys)
+    before = data_versions.digest_of(table, entry)
+    for key in data_versions.EXCLUDED[table]:
+        assert data_versions.digest_of(table, {**entry, key: "changed"}) == before, key
+    for key in keys:
+        assert data_versions.digest_of(table, {**entry, key: "changed"}) != before, key
+    assert data_versions.digest_of(table, {**entry, "added_later": 1}) != before
+    assert data_versions.digest_of(table, dict(reversed(entry.items()))) == before  # 鍵の並びの順には、頼らない
+
+
+def test_check_tool_versions_digest_sees_a_small_change_deep_inside():
+    # 入れ子の奥の、最後の桁だけの違い。スタートラインと、表の刻みも。
+    heavier = {**CAR_ENTRY, "body": {**CAR_ENTRY["body"], "mass_kg": CAR_ENTRY["body"]["mass_kg"] + 0.001}}
+    assert data_versions.digest_of("cars", heavier) != data_versions.digest_of("cars", CAR_ENTRY)
+    points = [list(point) if type(point) is list else point for point in TRACK_ENTRY["control_points"]]
+    points[0], points[1] = points[1], points[0]
+    assert data_versions.digest_of("tracks", {**TRACK_ENTRY, "control_points": points}) != data_versions.digest_of("tracks", TRACK_ENTRY)
+
+
+def test_check_tool_versions_that_match_the_snapshot_pass(tmp_path):
+    write_versions(tmp_path, data_versions.current())
+    assert data_versions.check_versions(tmp_path) == (6, [])  # 車4台と、コース2本
+
+
+@pytest.mark.parametrize("table, ident", [("cars", "tsubame"), ("tracks", "test_loop")])
+def test_check_tool_versions_tell_a_forgotten_version_from_a_stale_snapshot(tmp_path, table, ident):
+    write_versions(tmp_path, data_versions.current())
+    # 値が違い、版が同じ：上げ忘れ。
+    count, problems = data_versions.check_versions(tmp_path, edited_version(table, ident, digest="0" * 16))
+    assert count == 6 and len(problems) == 1 and problems[0].startswith(f"{table}.{ident}: ") and "版を上げ忘れている" in problems[0]
+    # 版を上げただけでは、通らない：写しを取り直す（取り直し忘れると、次の値の変化が、通ってしまう）。値が同じでも、違っても。
+    for changes in ({"data_version": 2}, {"data_version": 2, "digest": "0" * 16}):
+        count, problems = data_versions.check_versions(tmp_path, edited_version(table, ident, **changes))
+        assert count == 6 and len(problems) == 1 and "写しを取り直す" in problems[0] and "版を上げ忘れている" not in problems[0]
+
+
+def test_check_tool_versions_name_every_car_and_track_that_was_added_or_removed(tmp_path):
+    now = data_versions.current()
+    fewer = {**now, "cars": {ident: row for ident, row in now["cars"].items() if ident != "arashi"}}
+    write_versions(tmp_path, fewer)
+    count, problems = data_versions.check_versions(tmp_path)
+    assert count == 6 and len(problems) == 1 and problems[0].startswith("cars.arashi: 写しに無い")
+    write_versions(tmp_path, now)
+    count, problems = data_versions.check_versions(tmp_path, fewer)
+    assert count == 6 and len(problems) == 1 and problems[0].startswith("cars.arashi: 写しにあるが、いまは無い")
+
+
+@pytest.mark.parametrize("text", [None, "{not json", "[]", "{}", '{"cars": {}}', '{"cars": {"kazane": 1}, "tracks": {}}', '{"cars": [], "tracks": {}}',
+                                  '{"cars": {"kazane": {"data_version": "1", "digest": "x"}}, "tracks": {}}', '{"cars": {"kazane": {"data_version": 1}}, "tracks": {}}'])
+def test_check_tool_versions_without_a_readable_snapshot_check_nothing(tmp_path, text):
+    # 件数は0（道具 check は、2にする）。黙って作らない。
+    if text is not None:
+        write_versions(tmp_path, text)
+    count, problems = data_versions.check_versions(tmp_path)
+    assert count == 0 and len(problems) == 1 and "無いか、読めない" in problems[0]
+    assert (tmp_path / data_versions.SNAPSHOT).exists() is (text is not None)
+
+
+def test_check_tool_versions_with_data_that_cannot_be_read_check_nothing(tmp_path, monkeypatch):
+    write_versions(tmp_path, data_versions.current())
+
+    def broken():
+        raise DataError(["cars.json: broken"])
+
+    monkeypatch.setattr(data_versions, "current", broken)
+    count, problems = data_versions.check_versions(tmp_path)
+    assert count == 0 and len(problems) == 1 and "照らせない" in problems[0]
+
+
+def test_check_tool_real_versions_section_passes():
+    # いまのリポジトリ。値を変えたら、その車かコースの data_version を上げてから、python3 tools/fingerprint.py --update で、写しを取り直す。
+    assert check.versions() == (6, [])
+    assert data_versions.read_snapshot(ROOT) == data_versions.current()

@@ -49,8 +49,9 @@ PAD_TICKS = web_smoke.pad_ticks(STAGE)
 FIELD = {name: index for index, name in enumerate(QUANTIZED_FIELDS)}
 WARN_LINE = {"t": 5, "type": "warning", "text": input_web.WARN_MARK + " direct trigger read failed: AttributeError: mapping"}
 # 保存の往復が、ブラウザの localStorage に残す値（base64 の文字列）と、その鍵。
-SELFCHECK_KEY = "clippingpoint/selfcheck.settings"
-SELFCHECK_BLOB = storage.wrap(profile.encode(profile.SELFCHECK_SETTINGS), profile.SETTINGS_VERSION)
+SELFCHECK_KEY, SELFCHECK_CONTROLS_KEY = "clippingpoint/selfcheck.settings", "clippingpoint/selfcheck.controls"
+SELFCHECK_BLOB = storage.wrap(profile.encode(profile.SELFCHECK_SETTINGS), 1)
+SELFCHECK_CONTROLS_BLOB = storage.wrap(profile.encode(profile.SELFCHECK_CONTROLS), 1)
 # 道具が、定義データのファイルを自分で読んで数えた、表ごとの項目の数（実物）。probe の筋書きが、結果の data と照らす。
 DATA_TABLES = web_smoke.data_reference.expected_tables()[0]
 # 道具が、定義データのファイルを自分で読んだ、パレットの32色（実物）。probe と drive の筋書きが、結果の scene と照らす。
@@ -82,6 +83,9 @@ def stored(blob: bytes = SELFCHECK_BLOB) -> str:
     return base64.b64encode(blob).decode("ascii")
 
 
+ROUND_TRIP = {SELFCHECK_KEY: stored(), SELFCHECK_CONTROLS_KEY: stored(SELFCHECK_CONTROLS_BLOB)}  # 保存の往復が残す、2つの鍵
+
+
 def page(**changes) -> dict:
     """問題の無い、ブラウザの実行役の結果。localStorage は、頼まなければ読まない（null）。"""
     base = {
@@ -99,7 +103,7 @@ def page(**changes) -> dict:
 
 def local_storage(entries=None, error=None) -> dict:
     """ブラウザの実行役が読んだ、localStorage の中身。既定は、保存の往復が残した値だけ。"""
-    entries = {SELFCHECK_KEY: stored()} if entries is None and error is None else entries
+    entries = ROUND_TRIP if entries is None and error is None else entries
     return {"prefix": storage_web.PREFIX, "entries": entries, "error": error}
 
 
@@ -272,9 +276,10 @@ def test_web_smoke_shipped_storage_check_comes_last_and_only_once():
 @pytest.mark.parametrize(
     "entries",
     [
-        {SELFCHECK_KEY: stored()},  # 検証の口でないのに、保存の往復を回した
+        ROUND_TRIP,  # 検証の口でないのに、保存の往復を回した
         {storage_web.PREFIX + storage_web.PROBE_KEY: storage_web.PROBE_VALUE},  # 試し書きの鍵を、消していない
         {"clippingpoint/main.settings": stored()},  # 何も操作していないのに、設定を書いた
+        {"clippingpoint/main.controls": stored(SELFCHECK_CONTROLS_BLOB)},
         {"clippingpoint/main.settings.bad": "x"},
         {"clippingpoint/": ""},
         {SELFCHECK_KEY: stored(), "clippingpoint/storage-probe": "cp", "clippingpoint/main.settings": stored()},
@@ -515,8 +520,8 @@ def test_web_smoke_probe_each_storage_deviation_fails_under_its_own_name(res, na
     assert probe_failed(res) == names
 
 
-def blob_of(settings=profile.SELFCHECK_SETTINGS, version: int = profile.SETTINGS_VERSION) -> bytes:
-    return storage.wrap(profile.encode(settings), version)
+def blob_of(value=profile.SELFCHECK_SETTINGS, version: int = 1) -> bytes:
+    return storage.wrap(profile.encode(value), version)
 
 
 @pytest.mark.parametrize(
@@ -524,13 +529,20 @@ def blob_of(settings=profile.SELFCHECK_SETTINGS, version: int = profile.SETTINGS
     [
         ({}, ["storage_value"]),  # 保存の往復の鍵が無い
         ({"clippingpoint/other.settings": stored()}, ["storage_value"]),
-        ({SELFCHECK_KEY: None}, ["storage_value"]),
-        ({SELFCHECK_KEY: "not base64 at all!"}, ["storage_value"]),
-        ({SELFCHECK_KEY: stored(SELFCHECK_BLOB[:-1])}, ["storage_value"]),  # 最後の1バイトが欠けた封筒
-        ({SELFCHECK_KEY: stored(b"not an envelope")}, ["storage_value"]),
-        ({SELFCHECK_KEY: stored(blob_of(profile.Settings()))}, ["storage_value"]),  # 往復の見本でない設定（既定値）
-        ({SELFCHECK_KEY: stored(blob_of(version=profile.SETTINGS_VERSION + 1))}, ["storage_value"]),  # 形式バージョンが違う
-        ({SELFCHECK_KEY: stored(), "clippingpoint/main.settings": stored()}, ["storage_main"]),  # ふつうの鍵に触れている
+        ({**ROUND_TRIP, SELFCHECK_KEY: None}, ["storage_value"]),
+        ({**ROUND_TRIP, SELFCHECK_KEY: "not base64 at all!"}, ["storage_value"]),
+        ({**ROUND_TRIP, SELFCHECK_KEY: stored(SELFCHECK_BLOB[:-1])}, ["storage_value"]),  # 最後の1バイトが欠けた封筒
+        ({**ROUND_TRIP, SELFCHECK_KEY: stored(b"not an envelope")}, ["storage_value"]),
+        ({**ROUND_TRIP, SELFCHECK_KEY: stored(blob_of(profile.Settings()))}, ["storage_value"]),  # 往復の見本でない設定（既定値）
+        ({**ROUND_TRIP, SELFCHECK_KEY: stored(blob_of(version=2))}, ["storage_value"]),  # 形式バージョンが違う
+        # 操作設定の鍵だけが、合わない（設定が合っていれば通る、にしない）。
+        ({SELFCHECK_KEY: stored()}, ["storage_value"]),
+        ({**ROUND_TRIP, SELFCHECK_CONTROLS_KEY: stored(SELFCHECK_CONTROLS_BLOB[:-1])}, ["storage_value"]),
+        ({**ROUND_TRIP, SELFCHECK_CONTROLS_KEY: stored(blob_of(input_reference.nothing_saved().controls))}, ["storage_value"]),
+        ({**ROUND_TRIP, SELFCHECK_CONTROLS_KEY: stored(blob_of(profile.SELFCHECK_CONTROLS, 2))}, ["storage_value"]),
+        ({**ROUND_TRIP, SELFCHECK_CONTROLS_KEY: stored()}, ["storage_value"]),  # 設定の値が、操作設定の鍵に入っている
+        ({**ROUND_TRIP, "clippingpoint/main.settings": stored()}, ["storage_main"]),  # ふつうの鍵に触れている
+        ({**ROUND_TRIP, "clippingpoint/main.controls": "x"}, ["storage_main"]),
         ({"clippingpoint/main.settings": stored()}, ["storage_value", "storage_main"]),  # 往復を、名前空間 main で回した
     ],
 )
@@ -541,7 +553,7 @@ def test_web_smoke_probe_checks_the_stored_value_it_read_itself(entries, names):
 
 def test_web_smoke_probe_other_keys_under_the_prefix_do_not_fail():
     # 退避の鍵や、後の段で足す鍵があっても、落とさない。見るのは、保存の往復の鍵と、ふつうの保存（名前空間 main）の鍵だけ。
-    entries = {SELFCHECK_KEY: stored(), "clippingpoint/selfcheck.settings.bad": "x", "clippingpoint/pack.settings": "y"}
+    entries = {**ROUND_TRIP, "clippingpoint/selfcheck.settings.bad": "x", "clippingpoint/pack.settings": "y"}
     assert probe_failed(result(), a_page=probe_page(localStorage=local_storage(entries))) == []
 
 
@@ -552,13 +564,15 @@ def test_web_smoke_probe_local_storage_that_was_not_read_fails_both_value_checks
 
 
 def test_web_smoke_reads_the_stored_settings_from_base64_and_the_envelope():
-    assert web_smoke.read_stored_settings({SELFCHECK_KEY: stored()})[0] is True
-    assert web_smoke.SELFCHECK_STORAGE_KEY == SELFCHECK_KEY
+    assert web_smoke.read_stored_round_trip(ROUND_TRIP) == (True, "")
+    assert [web_smoke.SELFCHECK_STORAGE_PREFIX + key.name for key in profile.SAVED_KEYS] == list(ROUND_TRIP)
     assert web_smoke.MAIN_STORAGE_PREFIX == "clippingpoint/main."
-    ok, message = web_smoke.read_stored_settings({SELFCHECK_KEY: stored(blob_of(profile.Settings()))})
-    assert ok is False and "往復の見本と違う" in message
+    ok, message = web_smoke.read_stored_round_trip({**ROUND_TRIP, SELFCHECK_KEY: stored(blob_of(profile.Settings()))})
+    assert ok is False and "往復の見本と違う" in message and SELFCHECK_KEY in message
+    ok, message = web_smoke.read_stored_round_trip({SELFCHECK_KEY: stored()})
+    assert ok is False and SELFCHECK_CONTROLS_KEY in message
     for entries in (None, [], {}, {SELFCHECK_KEY: 5}):
-        assert web_smoke.read_stored_settings(entries)[0] is False
+        assert web_smoke.read_stored_round_trip(entries)[0] is False
 
 
 # --- 定義データ（probe の筋書き）：結果の data を、道具が自分で数えた件数と照らす ---
@@ -2124,7 +2138,7 @@ def test_web_smoke_clean_play_scenario_passes_without_looking_at_the_storage():
     checks = web_smoke.judge_play(play_page(), SHA, BUDGETS)
     assert failed(checks) == [] and [name for name, _, _ in checks][-7:] == ["started", "shots", "picked", "colors", "moved", "no_overlay", "debug"]
     entries = {"clippingpoint/main.settings": stored()}
-    assert failed(web_smoke.judge_play(play_page(localStorage=local_storage(entries)), SHA, BUDGETS)) == []  # 後の区切りで、設定を書く
+    assert failed(web_smoke.judge_play(play_page(localStorage=local_storage(entries)), SHA, BUDGETS)) == []  # 選択の画面で決定すると、設定を書くことがある
 
 
 @pytest.mark.parametrize(

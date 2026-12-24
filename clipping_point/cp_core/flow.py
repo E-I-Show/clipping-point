@@ -2,7 +2,7 @@
 
 Flow が、いまの画面（積み重ね）、カーソル、選択の値、世界（Sim）、いまの視点を持つ。更新のたびに step(入力フレーム) を1回呼ぶ。
   title    タイトル。TIME ATTACK だけ。決定で select
-  select   仮の選択（車、変速、アシスト）。上下で行、左右で値、どの行でも、決定で走行、戻るで title。1度決めた値は、戻ってきたときも残す（保存はしない）
+  select   仮の選択（車、変速、アシスト）。上下で行、左右で値、どの行でも、決定で走行、戻るで title。1度決めた値は、戻ってきたときも残す
   race     走行。タイムアタック（周回は無制限）。世界を進めるのは、この画面だけ
   pause    ポーズ。走行の上に重ねる。再開、コース中央へ戻す、やり直し、終えてリザルトへ、タイトルへ
   result   リザルト。もう一度、タイトルへ。戻るで select
@@ -16,6 +16,9 @@ Flow が、いまの画面（積み重ね）、カーソル、選択の値、世
   戻る（X、B）が、アクセルとブレーキと同じキーなので）。離したとみなすのは、デジタル値が0になるか、重なっているメニューのボタン（PEDAL_BUTTONS）が
   押されていないとき（どちらか）。デジタル値だけで見ると、戻らずに1のまま届くトリガー（ブラウザ版で、直読みができないとき）で、いつまでも終わらない。
   アナログ値には掛けない（離しても0に戻りきらないトリガーをつないだ人が、いつまでも走れなくなる）。開始の指定で始めた回の、始まりには掛けない
+保存：選択の画面で決定したときにだけ、設定に、選んだ変速とアシスト、いまの視点を入れて、保存の係（作るときに受け取る keep。cp_core/profile.py の Keeper）を
+  1回呼ぶ。車は保存しない。何を書くかは、保存の係が決める（値が変わっていなければ、書かない）。返った文が空でなければ、知らせを、それに替える（空なら、前の文を
+  消さない）。起動時と、走行中の視点の切り替えでは、呼ばない（走行中に書くと、引っ掛かる）。替えただけで、決定していない値は、保存しない
 世界は、Flow が作って、進める。種は WORLD_SEED、車とコースの既定は CAR_ID と TRACK_ID、既定の走らせ方は default_start()。
 走行の画面（HUD）のために、世界のほかに3つを持つ（どれも、世界にも、その要約にも入れない）：
   コース略図の元（views.CourseMap）  世界を作るときに、コースの表から作る。同じコースなら、作り直さない
@@ -37,7 +40,7 @@ from cp_core import controls
 from cp_core.fixed_loop import TICK_HZ
 from cp_core.input_frame import InputFrame
 from cp_core.options import PEDALS_TRIGGER, TRANSMISSIONS, RunOptions, StartSpec
-from cp_core.profile import VIEWS, Settings
+from cp_core.profile import VIEWS, ControlSettings, Saved, Settings
 from cp_core.race import EVENT_LAP, EVENT_RESYNC, EVENT_VOID_LAP
 from cp_core.setup import STANDARD
 from cp_core.sim import Sim
@@ -67,16 +70,21 @@ WRONG_WAY_TICKS = TICK_HZ  # 逆向きに走った状態が、これだけ（tic
 EVENT_SHIFT_UP, EVENT_SHIFT_DOWN, EVENT_REVERSE, EVENT_FORWARD = GEAR_EVENTS = ("shift_up", "shift_down", "reverse", "forward")
 
 
-# --- 開始の指定の既定 ---
-def default_start(data, settings: Settings) -> StartSpec:
-    """開始の指定が渡されていないときの、アプリの既定。data は、読み込んだ定義。settings は、保存した設定。
+# --- 操作設定の既定と、開始の指定の既定 ---
+def default_controls(data) -> ControlSettings:
+    """保存が無いときの、操作設定。定義データの既定の段階と、TRIGGER。data は、読み込んだ定義。"""
+    analog, digital = controls.preset_levels(data.entry("assists", controls.DEFAULT_SET))
+    return ControlSettings(analog_levels=analog, digital_levels=digital, pedals=PEDALS_TRIGGER)
 
-    割り切り：アシストと変速の方式のほかは、いつも同じ値。調整項目の段階とペダルの割り当ては、まだ保存する項目に無い（段1の「操作設定」の区切りで見直す）。
+
+def default_start(settings: Settings, control_settings: ControlSettings) -> StartSpec:
+    """開始の指定が渡されていないときの、アプリの既定。settings は、保存した設定。control_settings は、保存した操作設定。
+
     割り切り：セッティングは、いつも標準（STANDARD）。選ぶ画面と、保存が、まだ無い。見直す時は、段3の「セッティング画面」の区切り。
     """
-    analog, digital = controls.preset_levels(data.entry("assists", controls.DEFAULT_SET))
     options = RunOptions(
-        assist=settings.assist, analog_levels=analog, digital_levels=digital, pedals=PEDALS_TRIGGER, transmission=settings.transmission, setup=STANDARD,
+        assist=settings.assist, analog_levels=control_settings.analog_levels, digital_levels=control_settings.digital_levels,
+        pedals=control_settings.pedals, transmission=settings.transmission, setup=STANDARD,
     )
     return StartSpec(CAR_ID, TRACK_ID, options)
 
@@ -118,23 +126,25 @@ def _moved(index: int, step: int, count: int) -> int:
 class Flow:
     """画面の状態。更新のたびに step() を1回呼び、描くときに view() を読む。"""
 
-    def __init__(self, data, settings: Settings, notice: str, start: StartSpec | None = None) -> None:
-        """data は、読み込んだ定義（GameData）。settings は、保存した設定。notice は、保存についての知らせの1行（無ければ空。省けない）。
+    def __init__(self, data, saved: Saved, keep, start: StartSpec | None = None) -> None:
+        """data は、読み込んだ定義（GameData）。saved は、保存の読み込みの結果（cp_core.profile の Saved。設定、操作設定、知らせの1行）。
 
+        keep は、保存の係を呼ぶ関数（Keeper.keep と同じ形。(設定, 操作設定) → 書けなかったときの知らせの1行か、空）。省けない（渡し忘れて、黙って保存しない、を作らない）。
         start は、開始の指定（検証の口から渡されたとき）。渡せば、その車、コース、走らせ方の走行で始まる。渡さなければ、タイトルで始まる。
         """
-        if type(settings) is not Settings:
-            raise TypeError(f"settings must be a Settings, got {type(settings).__name__}")
-        if type(notice) is not str:
-            raise TypeError(f"notice={notice!r} must be str")
+        if type(saved) is not Saved:
+            raise TypeError(f"saved must be a Saved, got {type(saved).__name__}")
+        if not callable(keep):
+            raise TypeError(f"keep must be callable, got {type(keep).__name__}")
         self._data = data
-        self._notice = notice
-        # --- 仮の選択の値。始まりは、アプリの既定（既定の車と、保存した設定） ---
-        self._default = default_start(data, settings)
+        self._keep = keep
+        self._settings, self._controls = saved.settings, saved.controls  # いまの設定（決定した値）と、操作設定
+        self._notice = saved.notice
+        # --- 仮の選択の値。始まりは、既定の車と、保存した設定 ---
         self._cars = tuple((ident, data.entry("cars", ident)["name"]) for ident in data.ids("cars"))  # 選べる車の (id, 表示名)。定義データの順
-        self._car = [ident for ident, _ in self._cars].index(self._default.car)  # 選んでいる車の、並びの中の番号
-        self._transmission = self._default.options.transmission
-        self._assist = self._default.options.assist
+        self._car = [ident for ident, _ in self._cars].index(CAR_ID)  # 選んでいる車の、並びの中の番号
+        self._transmission = saved.settings.transmission
+        self._assist = saved.settings.assist
         # --- いまの画面 ---
         self._stack = (SCREEN_TITLE,)  # 画面の積み重ね。下から順
         self._cursor = 0  # いちばん上の画面の、カーソルの番号（MENU_ITEMS の並びの中）
@@ -146,7 +156,7 @@ class Flow:
         self._course = None  # いまのコースの、略図の元（views.CourseMap）。世界を作るときに作る
         self._finished = None  # 直近に終えた周（views.FinishedLap）。無ければ None
         self._backwards = 0  # 逆向きに走っている長さ（tick）
-        self.viewpoint = settings.view  # いまの視点の名（profile.VIEWS）。アプリを閉じるまで残す（走行を始め直しても、戻さない）
+        self.viewpoint = saved.settings.view  # いまの視点の名（profile.VIEWS）。アプリを閉じるまで残す（走行を始め直しても、戻さない）
         self.events = ()  # 直近の step() の出来事（周回の LapEvent と、変速の GearEvent）。世界を進めなかったtickは、空
         self.held_ticks = 0  # 世界を進めなかった step() の回数
         if start is not None:
@@ -278,8 +288,8 @@ class Flow:
 
     def _step_select(self, action, row: str) -> None:
         if action == "confirm":  # どの行でも、走行へ
-            options = replace(self._default.options, assist=self._assist, transmission=self._transmission)
-            self._make_world(replace(self._default, car=self._cars[self._car][0], options=options))
+            self._save(replace(self._settings, transmission=self._transmission, assist=self._assist, view=self.viewpoint))
+            self._make_world(replace(default_start(self._settings, self._controls), car=self._cars[self._car][0]))
             self._go_race()
         elif action == "back":
             self._open(SCREEN_TITLE)
@@ -291,6 +301,13 @@ class Flow:
                 self._transmission = TRANSMISSIONS[_moved(TRANSMISSIONS.index(self._transmission), step, len(TRANSMISSIONS))]
             elif row == ROW_ASSIST:
                 self._assist = ASSIST_VALUES[_moved(ASSIST_VALUES.index(self._assist), step, len(ASSIST_VALUES))]
+
+    def _save(self, settings: Settings) -> None:
+        """いまの設定を settings に替えて、保存の係を1回呼ぶ。書けなくても、替えた値で走る。"""
+        self._settings = settings
+        notice = self._keep(self._settings, self._controls)
+        if notice:  # 起動時の文より新しいので、替える。書けたときは、前の文を消さない
+            self._notice = notice
 
     def _step_pause(self, item: str) -> None:
         if item == ITEM_FINISH:

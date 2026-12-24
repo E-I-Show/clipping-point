@@ -124,6 +124,113 @@ def test_sim_options_decide_the_control_values_and_are_not_in_the_summary():
     assert controls.resolve(entry, wide) != controls.resolve(entry, OPTIONS)
 
 
+# --- 操作設定の差し替え ---
+ANALOG_SWAP, DIGITAL_SWAP = (5, 1, 5, 1, 5, 5, 1, 5), (1, 5, 1, 5, 1, 1, 5, 1)
+
+
+def swapped(options):
+    """段階の2組と、ペダルの割り当てだけが違う走らせ方。"""
+    return dataclasses.replace(options, analog_levels=ANALOG_SWAP, digital_levels=DIGITAL_SWAP, pedals="r_stick")
+
+
+# 差し替えたときに、保つ欄と、始まりへ戻す欄。欄を足したら、どちらかに入れるまで、下のテストが落ちる。
+SWAP_KEEPS = {
+    "steer", "limit", "steer_is_digital", "steer_pressed", "steer_held_s", "counter_strength",
+    "throttle", "brake", "throttle_is_digital", "brake_is_digital", "brake_hold_ticks",
+}
+SWAP_RESTARTS = {"brake_cap": 1.0, "rear_brake_cap": 1.0, "throttle_cap": 1.0, "brake_sent": 0.0, "throttle_sent": 0.0}
+
+
+@pytest.mark.parametrize("options", [OPTIONS, MANUAL, dataclasses.replace(MANUAL, assist=False)], ids=["at", "mt", "mt_assist_off"])
+def test_sim_set_options_makes_the_control_values_again_from_the_same_entry(options):
+    data = data_files.load({}, None)
+    sim = Sim(0, data, CAR_ID, TRACK_ID, options)
+    run(sim, GAS, 200)
+    before, spec, scale = sim.control_params, sim.spec, sim.steer_scale
+    data.entry = None  # 定義を、もう1度は引かない（作るときに引いた項目を、持ち続ける）
+    sim.set_options(swapped(options))
+    want = controls.resolve(game_data().entry("assists", controls.DEFAULT_SET), swapped(options))
+    assert sim.control_params == want != before and sim.options == swapped(options)
+    assert sim.spec is spec and sim.steer_scale == scale and sim.car.auto is (options.transmission == "AT")  # 車の値と、セッティングの分には、触れない
+    run(sim, GAS, 60)
+    assert sim.car.speed > 5.0
+
+
+def test_sim_set_options_before_the_first_tick_drives_like_a_world_made_with_them():
+    # 引き直した値が、毎tickの計算に使われる。差し替えずに走った世界とは、違う走りになる。
+    sims = [make(), make(), Sim(0, game_data(), CAR_ID, TRACK_ID, swapped(OPTIONS))]
+    sims[0].set_options(swapped(OPTIONS))
+    for sim in sims:
+        run(sim, GAS, 240)
+        run(sim, InputFrame(steer_digital=1, throttle_digital=1), 60)
+        run(sim, InputFrame(steer_analog=-0.4), 60)
+    assert sims[0].summary() == sims[2].summary() != sims[1].summary()
+
+
+def test_sim_set_options_keeps_or_restarts_every_field_of_the_control_state_as_the_table_says():
+    assert SWAP_KEEPS | set(SWAP_RESTARTS) == set(controls.ControlState.__slots__) and not SWAP_KEEPS & set(SWAP_RESTARTS)
+    assert len(SWAP_KEEPS) == 11 and len(controls.ControlState.__slots__) == 16
+    sim, fresh = make(), controls.ControlState()
+    for name in controls.ControlState.__slots__:  # 始まりと違う値を、全部の欄に入れる
+        start = getattr(fresh, name)
+        setattr(sim.control, name, True if type(start) is bool else start + type(start)(3))
+    before = {name: getattr(sim.control, name) for name in SWAP_KEEPS}
+    sim.set_options(swapped(OPTIONS))
+    assert {name: getattr(sim.control, name) for name in SWAP_KEEPS} == before
+    assert {name: getattr(sim.control, name) for name in SWAP_RESTARTS} == SWAP_RESTARTS == {name: getattr(fresh, name) for name in SWAP_RESTARTS}
+
+
+def test_sim_set_options_does_not_make_the_moving_car_jump():
+    # 曲がりながら踏んでいる途中で替えても、次のtickの、舵角と踏んでいる量は、続きから動く。
+    sim = make()
+    run(sim, GAS, 240)
+    run(sim, InputFrame(steer_analog=0.8, throttle_analog=0.7), 40)
+    steer, throttle, car = sim.control.steer, sim.control.throttle, (sim.car.x, sim.car.z, sim.car.vx, sim.car.steer)
+    assert steer > 0.02 and throttle > 0.5
+    sim.set_options(swapped(OPTIONS))
+    assert (sim.car.x, sim.car.z, sim.car.vx, sim.car.steer) == car and (sim.control.steer, sim.control.throttle) == (steer, throttle)
+    sim.step(InputFrame(steer_analog=0.8, throttle_analog=0.7))
+    assert abs(sim.control.steer - steer) <= sim.control_params.steer_rate_max_rad_s * controls.DT + 1e-9
+    assert abs(sim.control.throttle - throttle) <= controls.DT / sim.control_params.pedal_analog_s + 1e-9
+
+
+@pytest.mark.parametrize("options", [OPTIONS, dataclasses.replace(MANUAL, assist=False)], ids=["at", "mt_assist_off"])
+def test_sim_set_options_with_the_same_values_leaves_the_summary_alone(options):
+    sim, other = (Sim(0, game_data(), CAR_ID, TRACK_ID, options) for _ in range(2))
+    for world_ in (sim, other):
+        run(world_, GAS, 200)
+        run(world_, InputFrame(steer_digital=1, throttle_digital=1), 30)
+    before = sim.summary()
+    sim.set_options(dataclasses.replace(options))
+    assert sim.summary() == before == other.summary() and sim.control_params == other.control_params
+    if not options.assist:  # アシストOFFなら、戻す5つの欄は、いつも始まりの値。続きの走りも、同じ
+        for world_ in (sim, other):
+            run(world_, InputFrame(steer_digital=-1, brake_digital=1), 60)
+        assert sim.summary() == other.summary()
+
+
+@pytest.mark.parametrize("changes, word", [
+    ({"assist": False}, "assist"), ({"transmission": "MT"}, "transmission"), ({"setup": (3, 3, 3, 3, 3, 1)}, "setup"),
+    ({"assist": False, "setup": (1, 3, 3, 3, 3, 2)}, "assist, setup"),
+])
+def test_sim_set_options_refuses_what_needs_a_new_world_and_changes_nothing(changes, word):
+    sim = make()
+    run(sim, GAS, 60)
+    sim.control.throttle_cap = 0.5
+    params = sim.control_params
+    with pytest.raises(ValueError, match=word):
+        sim.set_options(dataclasses.replace(swapped(OPTIONS), **changes))
+    assert sim.options is OPTIONS and sim.control_params is params and sim.control.throttle_cap == 0.5
+    # 替えてよい項目を並べる形なので、後から走らせ方に足した項目は、決めるまで、差し替えられない。
+    assert set(world.SWAPPABLE_OPTIONS) == {"analog_levels", "digital_levels", "pedals"}
+
+
+@pytest.mark.parametrize("options", [None, {}, "trigger", (1,) * 8])
+def test_sim_set_options_takes_only_run_options(options):
+    with pytest.raises(TypeError):
+        make().set_options(options)
+
+
 # --- 変速の方式（AT と MT） ---
 def test_sim_transmission_decides_whether_the_car_shifts_by_itself():
     auto, manual = make(), make_manual()

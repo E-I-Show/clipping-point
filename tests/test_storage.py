@@ -349,11 +349,11 @@ def test_storage_put_reports_a_backend_that_cannot_be_read():
 
 
 # --- 知らせの文 ---
-def test_storage_notices_are_the_four_documented_ones():
+def test_storage_notices_are_the_five_documented_ones():
     assert NOTICES == (
-        storage.NOTICE_MEMORY_FALLBACK, storage.NOTICE_UNREADABLE, storage.NOTICE_NEWER_VERSION, storage.NOTICE_BACKEND_UNREADABLE,
+        storage.NOTICE_MEMORY_FALLBACK, storage.NOTICE_UNREADABLE, storage.NOTICE_NEWER_VERSION, storage.NOTICE_BACKEND_UNREADABLE, storage.NOTICE_NOT_SAVED,
     )
-    assert len(set(NOTICES)) == 4 and all(NOTICES)
+    assert len(set(NOTICES)) == 5 and all(NOTICES) and storage.NOTICE_NOT_SAVED == "SAVE FAILED. CHANGES WILL NOT BE KEPT"
 
 
 @pytest.mark.parametrize("notice", NOTICES)

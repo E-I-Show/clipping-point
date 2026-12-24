@@ -11,9 +11,9 @@ import pytest
 
 import input_reference
 from cp_core import controls, options, profile
-from cp_core.flow import CAR_ID, TRACK_ID, WORLD_SEED, default_start
+from cp_core.flow import CAR_ID, TRACK_ID, WORLD_SEED, default_controls, default_start
 from cp_core.options import PEDALS, TRANSMISSIONS, RunOptions, StartSpec, start_from_value
-from cp_core.profile import Settings
+from cp_core.profile import ControlSettings, Settings
 from cp_core.setup import STANDARD
 from test_screens import APP_PY, app_method, assigned_once, self_attribute_values
 
@@ -133,7 +133,7 @@ def test_options_of_the_tools_are_the_presets_with_the_curves_and_the_dead_zone_
 @pytest.mark.parametrize("transmission", ["AT", "MT"])
 @pytest.mark.parametrize("assist", [True, False])
 def test_options_app_default_start_comes_from_the_constants_the_saved_settings_and_the_presets(assist, transmission):
-    made = default_start(input_reference.load_data(), Settings(assist=assist, transmission=transmission))
+    made = default_start(Settings(assist=assist, transmission=transmission), default_controls(input_reference.load_data()))
     assert (made.car, made.track) == ("kazane", "akane_short") == (CAR_ID, TRACK_ID)  # コースは、道具の既定（test_loop）と違う
     assert made.options.assist is assist and made.options.transmission == transmission
     # アナログの組と、デジタルの組を、取り違えない。
@@ -141,7 +141,20 @@ def test_options_app_default_start_comes_from_the_constants_the_saved_settings_a
     assert made.options.pedals == "trigger" and WORLD_SEED == 0 and made.options.setup == (3, 3, 3, 3, 3, 2)  # セッティングは、選ぶ画面ができるまで、標準
     # 道具の側に書いた、アプリの既定（設定が保存されていないので、アシストはON、変速は AT）と同じ。
     want = dataclasses.replace(input_reference.app_start().options, assist=assist, transmission=transmission)
-    assert made == dataclasses.replace(input_reference.app_start(), options=want) and default_start(input_reference.load_data(), Settings()) == input_reference.app_start()
+    assert made == dataclasses.replace(input_reference.app_start(), options=want)
+    assert default_start(Settings(), default_controls(input_reference.load_data())) == input_reference.app_start()
+
+
+def test_options_the_app_takes_the_levels_and_the_pedals_from_the_saved_control_settings():
+    # 保存した操作設定があれば、定義データの既定でなく、その値。アナログの組とデジタルの組を、取り違えない。
+    made = default_start(Settings(), ControlSettings(analog_levels=ANALOG, digital_levels=DIGITAL, pedals="r_stick")).options
+    assert (made.analog_levels, made.digital_levels, made.pedals) == (ANALOG, DIGITAL, "r_stick")
+    assert (made.assist, made.transmission, made.setup) == (True, "AT", STANDARD)
+
+
+def test_options_default_controls_are_the_presets_of_the_data_and_the_triggers():
+    made = default_controls(input_reference.load_data())
+    assert (made.analog_levels, made.digital_levels) == shipped_presets() and made.pedals == "trigger"
 
 
 def test_options_app_takes_the_default_start_and_the_seed_from_the_flow():
@@ -165,8 +178,10 @@ def test_options_app_uses_the_given_start_and_the_default_only_without_one():
     main = main_of_the_app()
     start, first = assigned_once(main, "start"), assigned_once(main, "first")
     assert [ast.unparse(node.value) for node in start] == ["run_config.start if run_config is not None else probe.start if probe is not None else None"]
-    assert [ast.unparse(node.value) for node in first] == ["start if start is not None else default_start(data, loaded.settings)"]
-    assert [ast.unparse(value) for value in self_attribute_values(app_method("__init__"), "flow")] == ["Flow(data, loaded.settings, selected.notice or loaded.notice, start)"]
+    assert [ast.unparse(node.value) for node in first] == ["start if start is not None else default_start(saved.settings, saved.controls)"]
+    assert [ast.unparse(value) for value in self_attribute_values(app_method("__init__"), "flow")] == [
+        "Flow(data, replace(saved, notice=selected.notice or saved.notice), profile.Keeper(store, saved).keep, start)"
+    ]
 
 
 def test_options_app_reports_the_start_the_world_used_not_the_one_it_was_given():

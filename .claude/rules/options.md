@@ -1,0 +1,46 @@
+---
+paths:
+  - "clipping_point/cp_core/profile.py"
+  - "tests/test_profile.py"
+---
+
+# 保存する項目（設定と操作設定）、保存の係、操作設定の差し替え
+
+封筒、保存先、知らせの文は `.claude/rules/save.md`。段階の値と、値への引き直しは `controls.md`。操作設定の画面は、まだ無い（段1 区切り11の2回目で、決まりを、ここへ足す）。
+
+## 約束
+
+- 保存の鍵は2つ：`settings`（`Settings`）と `controls`（`ControlSettings`。段階の組2つと、割り当て）。形式バージョンは鍵ごと。分けたので、前にお渡ししたHTMLと行き来しても、設定は退避されない。
+- 鍵ごとの違いは、組 `SavedKey`（鍵の名、形式バージョン、値の型、移行の表）で持ち、読み書きは、どの鍵も同じ関数（`load()`、`save()`）。
+- 項目の規則（型、範囲、選べる値）は、型の宣言の `_item(規則)` に1つだけ書く。検査、本体への直し方、一覧（`schema()`）は、そこから作る。
+- 設定の既定値は、型の中。操作設定の既定は、型の中に持たず、読み込みが引数で受ける（元は `presets` と TRIGGER。`cp_core/flow.py` の `default_controls()`）。壊れた値を書き直す値も、それ。`presets` を変えても、保存した人の値は変わらない。
+- 読み込みは `load_all(保存の口, 既定の操作設定)` → `Saved(settings, controls, notice, writable)`。`StorageError` を外へ出さない。場合ごとの扱いは、`profile.py` の頭の表。片方の鍵が壊れていても、もう片方は、ふつうに読む。知らせは1行で、設定が先。
+- 壊れた値（知らない項目、足りない項目、型や範囲の外も）は、バイト列のまま `<鍵>.bad` へ退避してから、既定で書き直す。半分だけ読まない。bool と整数は `type(...) is` で見分ける。
+- 書くのは、保存の係 `Keeper` の `keep(設定, 操作設定)` だけ。最後に読めたか書けた値と違う鍵だけを、1回ずつ書く。書けなかった鍵は、次に呼ばれた時に、また書く。`writable` に無い鍵には書かず、知らせも返さない。
+- いつ書くかは、`Flow` が決める：選択の画面で決定したときだけ（変速、アシスト、いまの視点）。起動時と走行中には書かない。決定していない値を混ぜない。書けなかった文は、いまの知らせに替わる。書けても、前の文は消さない。
+- 保存の往復（`selfcheck`）は、検証の口のときだけ、名前空間 `selfcheck` で、2つの鍵とも回す。`main` に触れない。
+- 走っている世界の操作設定は `Sim.set_options(走らせ方)` で差し替える。替えてよいのは `SWAPPABLE_OPTIONS` だけで、ほかが違えば `ValueError`。値を引き直し、アシストの5つの欄（`ControlState.restart_assist()`）だけを始まりに戻す。舵角も、踏んでいる量も、保つ（車が跳ねない）。
+
+## 値を読む口
+
+- 鍵、保存しない項目、往復の見本：`profile.py` の `SETTINGS`、`CONTROLS`（全部は `SAVED_KEYS`）、`NOT_SAVED`、`SELFCHECK_SAMPLES`
+- 一覧の写し：`tests/snapshots/profile_schema.json`（照らすのは、道具 fingerprint と守りのテスト）
+- 筋書きの終わりに、ふつうの保存にあるはずの値：`tools/flow_scenarios.py` の `saved`
+
+## Xを足したらYも
+
+- 項目を足す、消す、型、範囲、選べる値（`controls.ITEMS` の並びも）を変えたら、その鍵の形式バージョンを上げるか、`NOT_SAVED` に理由つきで入れるかを決め、往復の見本も直す。据え置くと、前のHTMLが新しいHTMLの値を退避する。一覧の写しの取り直しは `python3 tools/fingerprint.py --update`（単独のコミットで、理由を添える）。
+- 既定値だけの変更は、形式バージョンを上げない。往復の見本が、既定値と違うことを見る。
+- 公開（段4の終わり）までは、移行を書かずに、古い値を退避でよい。公開の後は、上げるたびに `SavedKey` の `migrations` に関数を足し、残し続ける。
+- 鍵を足したら、`SAVED_KEYS`、`Saved`、`load_all()`、`Keeper`、`SELFCHECK_SAMPLES`。
+- `ControlState` に欄を足したら、差し替えで保つか戻すかを、`tests/test_sim.py` の `SWAP_KEEPS` か `SWAP_RESTARTS` に入れる。
+
+## テストと道具
+
+- テスト：`test_profile.py`、`test_flow.py`（保存の係を呼ぶ時）、`test_sim.py` の `set_options`、`test_data_files.py`（アプリの配線）。
+- 道具 run：往復の値（確かめ `save_file`）と、ふつうの保存（`save_main`。残るのは `flow_drive` の `settings` だけ。`--pack` の回は、`main` が0件であることも）を、自分で読んで照らす。
+- 壊す件：`test_load_`、`test_keeper_`、`test_flow_keeps_`、`test_settings_`、`test_sim_set_options_`、`run_settings_`、`run_flow_drive_decision_`。
+
+## 落とし穴
+
+- `options` だけを替えて、値を引き直さない誤りは、結果の `start` では見えない。`Sim.control_params` を見る。

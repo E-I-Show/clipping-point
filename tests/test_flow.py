@@ -1,7 +1,7 @@
 """画面の状態（cp_core.flow）のテスト。Pyxelは使わない。
 
 Flow：タイトルから、選択、走行、ポーズ、リザルトまで、入力フレームだけで回す。画面の移り変わりの全部、1押しで2つ起きないこと、離すまで0、
-端で止まるカーソル、世界を進めるtickと進めないtick、出来事、視点、開始の指定。HUDのために Flow が持つ物（終えた周のタイム、逆向きの数え、略図）。
+端で止まるカーソル、世界を進めるtickと進めないtick、出来事、視点、保存の係を呼ぶ時、開始の指定。HUDのために Flow が持つ物（終えた周のタイム、逆向きの数え、略図）。
 開発用の表示 debug の値（cp_core.views）：表示用の値の型、世界から車の値を作る所、測った値を、表示の桁に収める所。ほかの画面の、表示用の値は
 tests/test_views.py。
 既定の開始の指定（default_start）は tests/test_options.py。
@@ -18,8 +18,8 @@ from cp_app.input_pyxel import BRAKE_KEYS, BUTTON_KEYS, THROTTLE_KEYS
 from cp_core import camera, flow, race, views
 from cp_core.flow import SCREEN_NAMES, Flow, GearEvent
 from cp_core.input_frame import BUTTONS, NEUTRAL, InputFrame
-from cp_core.profile import VIEWS, Settings
-from cp_core.storage import NOTICES
+from cp_core.profile import VIEWS, ControlSettings, Settings
+from cp_core.storage import NOTICE_NOT_SAVED, NOTICES
 from cp_core.vehicle import REVERSE
 from cp_core.views import (
     PERF_FIELDS, PERF_NOT_MEASURED, CarView, DebugView, PauseView, PerfView, RaceView, ResultView, SelectView, TitleView, car_view,
@@ -35,8 +35,8 @@ DATA = input_reference.load_data()
 
 
 # --- Flow を動かす道具 ---
-def make(settings: Settings = Settings(), notice: str = "", start=None) -> Flow:
-    return Flow(DATA, settings, notice, start)
+def make(settings: Settings = Settings(), notice: str = "", start=None, keep=lambda settings, controls: "") -> Flow:
+    return Flow(DATA, input_reference.nothing_saved(None, settings, notice), keep, start)
 
 
 def pressing(*names: str, **values) -> InputFrame:
@@ -94,13 +94,14 @@ def test_flow_starts_on_the_title_with_no_world():
     assert SCREEN_NAMES == (*flow.FLOW_SCREENS, "debug")  # debug は、アプリが差し替える。Flow の画面ではない
 
 
-def test_flow_needs_the_settings_and_the_notice():
-    for args in ((DATA,), (DATA, Settings())):  # 知らせは、省けない（渡し忘れて、黙って出さない、を作らない）
+def test_flow_needs_what_was_read_and_the_way_to_keep_it():
+    saved = input_reference.nothing_saved()
+    for args in ((DATA,), (DATA, saved)):  # 保存の係は、省けない（渡し忘れて、黙って保存しない、を作らない）
         with pytest.raises(TypeError):
             Flow(*args)
-    for settings, notice in ((None, ""), ({}, ""), (Settings(), None), (Settings(), 0)):
+    for read, keep in ((None, print), (Settings(), print), (saved.controls, print), (saved, None), (saved, "")):
         with pytest.raises(TypeError):
-            Flow(DATA, settings, notice)
+            Flow(DATA, read, keep)
     with pytest.raises(TypeError):
         make().step(None)
     with pytest.raises(TypeError):
@@ -356,6 +357,74 @@ def test_flow_the_selection_keeps_its_values_when_it_is_opened_again():
     for route in (("back", "confirm"), ("confirm", "pause", "down", "down", "down", "down", "confirm", "confirm"), ("confirm", "pause", "down", "down", "down", "confirm", "back")):
         tap(made, *route)
         assert made.screen == "select" and selected(made) == chosen
+
+
+# --- 保存 ---
+class Kept:
+    """偽の保存の係。渡された (設定, 操作設定) を、順に控えて、notice を返す。"""
+
+    def __init__(self, notice: str = "") -> None:
+        self.calls, self.notice = [], notice
+
+    def __call__(self, settings, controls) -> str:
+        self.calls.append((settings, controls))
+        return self.notice
+
+
+CONTROLS = ControlSettings(analog_levels=(1, 2, 3, 4, 5, 1, 2, 3), digital_levels=(5, 4, 3, 2, 1, 5, 4, 3), pedals="r_stick")  # 既定と違う操作設定
+
+
+def test_flow_the_decision_on_the_selection_is_kept_once_with_the_viewpoint():
+    # 選んだ変速とアシスト、いまの視点を入れる。ほかの項目（音量、通し番号）と、操作設定は、読んだ値のまま。
+    kept = Kept()
+    read = Settings(sfx_volume=2, bgm_volume=3, race_serial=7)
+    made = make(read, keep=kept)
+    tap(made, "confirm", "confirm", "view")  # 1度目は、既定のまま決定。走行中に、視点を替える
+    assert kept.calls == [(read, input_reference.nothing_saved().controls)]
+    tap(made, "pause", "down", "down", "down", "confirm", "back", "down", "right", "down", "right")  # リザルトから、選択へ。MT とアシストOFF
+    assert made.screen == "select" and len(kept.calls) == 1  # 替えただけでは、呼ばない
+    tap(made, "confirm")
+    assert made.screen == "race" and len(kept.calls) == 2
+    assert kept.calls[1][0] == dataclasses.replace(read, transmission="MT", assist=False, view="bumper")
+
+
+def test_flow_nothing_is_kept_except_on_the_decision():
+    # 起動時（開始の指定で始めた回も）、走行中の視点、ポーズの全部の項目、もう一度、戻る、では呼ばない（走行中に書くと、引っ掛かる）。
+    kept = Kept()
+    make(keep=kept)
+    given = make(start=input_reference.tool_start(), keep=kept)
+    tap(given, "view", "pause", "confirm", "pause", "down", "confirm", "pause", "down", "down", "confirm", "view", "pause", "down", "down", "down", "confirm")
+    tap(given, "confirm", "pause", "down", "down", "down", "down", "confirm")
+    assert given.screen == "title" and kept.calls == []
+    tap(given, "confirm", "down", "right", "down", "right", "back")  # 選択で替えて、決定せずに、戻る
+    assert given.screen == "title" and kept.calls == []
+
+
+def test_flow_the_race_uses_the_saved_control_settings():
+    # 保存した操作設定が、世界の走らせ方と、入力アダプタへ渡す割り当てに届く。やり直しと、もう一度でも、同じ。
+    saved = dataclasses.replace(input_reference.nothing_saved(), controls=CONTROLS)
+    made = tap(Flow(DATA, saved, Kept(), None), "confirm", "confirm")
+    for route in ((), ("pause", "down", "down", "confirm"), ("pause", "down", "down", "down", "confirm", "confirm")):
+        tap(made, *route)
+        used = made.session.options
+        assert (made.screen, used.analog_levels, used.digital_levels, used.pedals) == ("race", CONTROLS.analog_levels, CONTROLS.digital_levels, "r_stick")
+        assert made.pedals == "r_stick" and made.session.control_params.pedal_dead == made.session.control_params.stick_dead
+
+
+def test_flow_a_failed_save_replaces_the_notice_and_the_race_goes_on():
+    kept = Kept(NOTICE_NOT_SAVED)
+    made = make(notice=NOTICES[1], keep=kept)
+    assert made.view()[0][1].notice == NOTICES[1]
+    tap(made, "confirm", "down", "right", "confirm")
+    assert made.screen == "race" and made.session.options.transmission == "MT"  # 書けなくても、選んだ値で走る
+    tap(made, "pause", "down", "down", "down", "confirm")
+    assert made.view()[0][1].notice == NOTICE_NOT_SAVED  # リザルト
+    tap(made, "back")
+    assert made.view()[0][1].notice == NOTICE_NOT_SAVED  # 選択
+    # 書けても、前の文は消さない。
+    kept.notice = ""
+    tap(made, "confirm", "pause", "down", "down", "down", "down", "confirm")
+    assert len(kept.calls) == 2 and made.view() == (("title", TitleView(cursor="time_attack", notice=NOTICE_NOT_SAVED)),)
 
 
 # --- 離すまで0 ---
@@ -841,7 +910,7 @@ def test_flow_the_pedals_of_the_adapter_follow_the_world():
 
 def test_flow_works_with_the_longest_names_of_the_test_pack():
     # 試験用データの、いちばん長い車名（14字）まで、選べる。
-    made = tap(Flow(input_reference.load_data("extreme"), Settings(), "", None), "confirm", *["right"] * 10)
+    made = tap(input_reference.make_flow(pack="extreme"), "confirm", *["right"] * 10)
     view = made.view()[0][1]
     assert view.car_number == view.car_count > 4 and view.car_name == "WWWWWWWWWWWWWW"
     tap(made, "confirm")

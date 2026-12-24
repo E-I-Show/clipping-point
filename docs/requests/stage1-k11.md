@@ -26,6 +26,20 @@
 
 保存する項目の一覧の写し（`tests/snapshots/profile_schema.json`）は、1回目に形が変わる。実装役が、作業ツリーで `python3 tools/fingerprint.py --update` を回す（変わるのが、この写しと、細目19で新しくできる `data_versions.json` だけであること。指紋の写しは動かない）。主が、`profile_schema.json` を別のコミットに分ける。`data_versions.json` は、実装のコミットに入れる。
 
+### 1回目の結果から、2回目へ（2026-12-24）
+
+1回目は済み（主が、別のやり方でも確かめた）。2回目は、いまのコードの次の口を使う。
+
+- 名：鍵ごとの組は `SavedKey`（`SETTINGS`、`CONTROLS`）。読み込みは `load_all()`、書くのは `Keeper.keep()`。既定の操作設定は `default_controls(読み込んだ定義)`、既定の開始の指定は `default_start(設定, 操作設定)`。注と規則では、`keep` を「保存の係」と呼ぶ（「保存の口」は `SaveStore`）。
+- `options` を閉じるとき：先に `Flow._controls` を替えてから、`Flow._save(replace(self._settings, 音量2つ, view=self.viewpoint))`。`_settings` は決定済みの値だけなので、決定していない変速とアシストは混ざらない。
+- 「変わっていれば差し替える」の比べる相手は、`options` を開いた時の操作設定。世界の走らせ方とは比べない（開始の指定で始めた回は、世界の値と、保存の値が違う。比べると、開いて閉じただけで、渡した値が上書きされる）。
+- 世界へ渡す走らせ方は `replace(self.session.options, 段階の2組, pedals)`。`self._start` の走らせ方も、同じ3つを替える。次に始める走行は、`default_start(self._settings, self._controls)` が拾う。
+- 道具とテストが `Flow` を作る所は、`tools/input_reference.py` の `make_flow()` と `nothing_saved()`。
+- `flow_scenarios.py` の `saved`（ふつうの保存にあるはずの値）は、できている。`flow_menu` に、`(形式バージョン, 値)` の形で2つの鍵を足す。
+- ポーズの項目が増えると、下を押す数がずれるテスト：`test_flow.py` の `ENTRIES`、`at("result")` と、保存のテスト。
+- 大きさの上限の際にある規則ファイル（バイト）：`controls` 7,999、`flow` 7,997、`ui` 7,995、`web-smoke` 7,973、`input` 7,961、`sim-core` 7,956。`options.md` の空きは約2,700。根の `CLAUDE.md` は200行ちょうどで、行は足せない（行の中は直してよい）。
+- まだ残っている古い文：`input_pyxel.py` の `read()` の注、`input.md` の `r_stick` の落とし穴、`save.md` の最後の行（再読み込み）、`options.md` の頭と「いつ書くか」、言葉の表の、画面の表記（OPTIONS、両端の言葉、PRESET、割り当て、音量）。
+
 ## 主が決めた細目
 
 ### 保存（`cp_core/profile.py`、`storage.py`）

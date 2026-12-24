@@ -37,10 +37,10 @@ if str(APP) not in sys.path:
 from cp_app import data_files  # noqa: E402 - pyxel を読み込まないモジュール
 from cp_core import controls, input_script  # noqa: E402
 from cp_core import sim as world  # noqa: E402
-from cp_core.flow import Flow  # noqa: E402
+from cp_core.flow import Flow, default_controls  # noqa: E402
 from cp_core.input_frame import DIGEST_START, NEUTRAL, fold, quantize  # noqa: E402
 from cp_core.options import LEVEL_MIN, PEDALS_TRIGGER, TRANSMISSION_AT, RunOptions, StartSpec  # noqa: E402
-from cp_core.profile import Settings  # noqa: E402
+from cp_core.profile import SAVED_KEYS, Saved, Settings  # noqa: E402
 from cp_core.setup import STANDARD  # noqa: E402
 from cp_core.sim import Sim  # noqa: E402
 
@@ -136,6 +136,16 @@ def sim_summary(script, ticks: int, seed: int = 0, pack=None, start: StartSpec =
     return sim.summary()
 
 
+def nothing_saved(pack=None, settings: Settings = Settings(), notice: str = "") -> Saved:
+    """保存が、まだ無いときの、読み込みの結果。settings と notice は、テストが替える値。操作設定は、読み込んだ定義の既定。"""
+    return Saved(settings, default_controls(load_data(pack)), notice, frozenset(key.name for key in SAVED_KEYS))
+
+
+def make_flow(start: StartSpec | None = None, pack=None, saved: Saved | None = None, keep=lambda settings, controls: "") -> Flow:
+    """画面の状態（アプリと同じ Flow）。道具とテストは、ここから作る。既定は、保存が無く、書いても何も残さない（keep は、書けたふりをする）。"""
+    return Flow(load_data(pack), nothing_saved(pack) if saved is None else saved, keep, start)
+
+
 def flow_reference(script, ticks: int, start: StartSpec | None = tool_start(), pack=None) -> dict:
     """画面の状態（アプリと同じ Flow。設定は既定、知らせは無し）に、台本の入力フレームを、順に ticks 回流した後の、参照の値。
 
@@ -143,7 +153,7 @@ def flow_reference(script, ticks: int, start: StartSpec | None = tool_start(), p
     sim（世界の要約）と、view（いまの視点）。世界が無ければ、sim と recoveries は None。start が None なら、タイトルで始める。
     アプリと同じ Flow を通すので、Flow の誤りは、ここでは見えない（道具は、画面、止まった数、戻した回数、視点を、数でも持つ）。
     """
-    flow = Flow(load_data(pack), Settings(), "", start)
+    flow = make_flow(start, pack)
     for tick in range(ticks):
         flow.step(frame_at(script, tick))
     session = flow.session

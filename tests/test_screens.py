@@ -8,9 +8,8 @@ import input_reference
 import scripted
 from conftest import ROOT
 from cp_core import palette, storage, views
-from cp_core.flow import SCREEN_NAMES, Flow
+from cp_core.flow import SCREEN_NAMES
 from cp_core.input_frame import BUTTONS, NEUTRAL, InputFrame
-from cp_core.profile import Settings
 from cp_core.vehicle import REVERSE
 from cp_core.views import PERF_NOT_MEASURED, CarView, DebugView, LapRow, PauseView, PerfView, RaceView, ResultView, SelectView, TitleView, car_view
 from cp_ui import fixtures, screens
@@ -208,7 +207,7 @@ def test_screens_debug_car_lines_sit_in_their_own_box_below_the_input_frame():
 def test_screens_race_and_debug_build_without_violations_on_every_tick_of_the_scripts(recipe, surfaces):
     # アプリが描く道と同じ形：世界の状態から、走行の値（HUD）と、debug の値を作って、組み立てる（出すのは、どちらか1つ。同じ Canvas へは重ねない）。
     # 後退のギア、芝、壁に当たっている間も。
-    made, script = Flow(input_reference.load_data(), Settings(), "", recipe.start), scripted.script_of(recipe)[1]
+    made, script = input_reference.make_flow(recipe.start), scripted.script_of(recipe)[1]
     seen = set()
     for tick in range(recipe.ticks):
         frame = script.frame_at(tick)
@@ -631,7 +630,7 @@ def test_screens_select_shows_the_car_its_number_and_where_it_can_go(number, mar
 def test_screens_select_fits_every_car_of_the_test_pack():
     # 見本データでなく、実物の試験用データ（testpacks/extreme）を重ねた画面の状態から、全部の車の、選択の画面を組み立てる。いちばん長い車名（14字）が、
     # 右の印にも、台数の字にも重ならず、囲みに収まる（巡回は、見本データで描くので、試験用データを重ねても、何も変わらない）。
-    flow = Flow(input_reference.load_data("extreme"), Settings(), storage.NOTICES[0], None)
+    flow = input_reference.make_flow(pack="extreme", saved=input_reference.nothing_saved("extreme", notice=storage.NOTICES[0]))
     flow.step(InputFrame(held=frozenset({"confirm"}), pressed=frozenset({"confirm"})))
     names = []
     while True:
@@ -825,7 +824,7 @@ def test_screens_app_asks_for_the_sound_after_every_step_and_listens_to_the_tab(
     assert order[at - 1:at + 2] == ["held_ticks = self.flow.held_ticks", "self.flow.step(frame)", "self.audio.step(self.audio_model.step(self.heard(held_ticks)))"]
     assert order.index("started_s = time.perf_counter()") < at + 1 < order.index("ended_s = time.perf_counter()")
     given = values_given_to(init, "AudioPlayer")
-    assert given == {0: "pyxel", 1: "audio_entry", 2: "loaded.settings.sfx_volume"}
+    assert given == {0: "pyxel", 1: "audio_entry", 2: "saved.settings.sfx_volume"}
     starts = [call for call in ast.walk(init) if isinstance(call, ast.Call) and is_attribute_of(call.func, "pyxel", "init")]
     assert self_attribute_values(init, "audio")[0].lineno > starts[0].lineno  # チャンネルと音色は、Pyxelを始めた後にしか、足せない
     assert [ast.unparse(value) for value in self_attribute_values(init, "tab")] == ["web_bridge.HiddenTab(self.audio.stop_all)"]
@@ -845,7 +844,9 @@ def test_screens_app_passes_the_notice_to_the_view_and_reports_it_from_the_view(
     # (1) __init__() が、画面の状態を1度だけ作り、知らせを渡す。保存先の切り替えの知らせが先で、無ければ、読み込みの知らせ（一度に出すのは、多くて1つ）。
     # どの画面が知らせを持つかは、tests/test_flow.py（タイトル、選択、リザルト）。
     init = app_method("__init__")
-    assert [ast.unparse(value) for value in self_attribute_values(init, "flow")] == ["Flow(data, loaded.settings, selected.notice or loaded.notice, start)"]
+    assert [ast.unparse(value) for value in self_attribute_values(init, "flow")] == [
+        "Flow(data, replace(saved, notice=selected.notice or saved.notice), profile.Keeper(store, saved).keep, start)"
+    ]
     # (2) render() が、描いたもの（表示用の値の並びを持つ）を、描いた後に self.drawn に残す。
     render = app_method("render")
     assert [ast.unparse(node) for node in render.body[1:]] == ["picture = self.picture()", "self.paint(picture)", "self.drawn = picture"]

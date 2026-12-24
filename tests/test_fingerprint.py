@@ -16,6 +16,7 @@ import sys
 
 import pytest
 
+import data_versions
 import fingerprint
 import input_reference
 import scripted
@@ -348,19 +349,20 @@ def last_line(capsys) -> str:
     return capsys.readouterr().out.strip().splitlines()[-1]
 
 
-def test_fingerprint_update_writes_both_snapshots_and_names_what_changed(tmp_path, capsys):
+def test_fingerprint_update_writes_the_three_snapshots_and_names_what_changed(tmp_path, capsys):
     assert fingerprint.update(tmp_path) == 0
-    assert "updated=2 changed=fingerprint.json,profile_schema.json" in last_line(capsys)
+    assert "updated=3 changed=fingerprint.json,profile_schema.json,data_versions.json" in last_line(capsys)
     written = fingerprint.read_fingerprint_snapshot(tmp_path)
     assert written["scenarios"] == fingerprint.current_scenarios() and written["environment"] == fingerprint.environment()
     assert fingerprint.read_schema_snapshot(tmp_path) == fingerprint.current_schema()
+    assert data_versions.read_snapshot(tmp_path) == data_versions.current()
     # もう一度書いても、変わらない。
     assert fingerprint.update(tmp_path) == 0
-    assert "updated=2 changed=none" in last_line(capsys)
-    # 片方だけが古ければ、その名だけを出す。
+    assert "updated=3 changed=none" in last_line(capsys)
+    # 1つだけが古ければ、その名だけを出す。鍵ごとになる前の、古い形の一覧も、書き直す。
     write_snapshots(tmp_path, schema_text=json.dumps({"version": 1, "fields": {}}))
     assert fingerprint.update(tmp_path) == 0
-    assert "updated=2 changed=profile_schema.json" in last_line(capsys)
+    assert "updated=3 changed=profile_schema.json" in last_line(capsys)
     assert fingerprint.check(tmp_path) == 0
     assert "problems=0 env=same" in last_line(capsys)
 
@@ -368,9 +370,35 @@ def test_fingerprint_update_writes_both_snapshots_and_names_what_changed(tmp_pat
 def test_fingerprint_snapshot_files_explain_themselves(tmp_path, capsys):
     fingerprint.update(tmp_path)
     capsys.readouterr()
-    for rel in (fingerprint.FINGERPRINT_SNAPSHOT, fingerprint.SCHEMA_SNAPSHOT):
+    for rel, words in (
+        (fingerprint.FINGERPRINT_SNAPSHOT, "単独のコミット"), (fingerprint.SCHEMA_SNAPSHOT, "単独のコミット"), (data_versions.SNAPSHOT, "同じコミットに入れてよい"),
+    ):
         data = json.loads((tmp_path / rel).read_text(encoding="utf-8"))
-        assert "tools/fingerprint.py --update" in data["_notes"] and "単独のコミット" in data["_notes"]
+        assert "tools/fingerprint.py --update" in data["_notes"] and words in data["_notes"]
+
+
+def changed_version(table: str, ident: str, **changes) -> dict:
+    """いまのデータの版の値の、1つの車かコースだけを替えたもの。"""
+    now = data_versions.current()
+    return {**now, table: {**now[table], ident: {**now[table][ident], **changes}}}
+
+
+@pytest.mark.parametrize("table, ident", [("cars", "kazane"), ("tracks", "akane_short")])
+def test_fingerprint_update_writes_nothing_when_a_value_changed_and_the_data_version_did_not(tmp_path, capsys, table, ident):
+    # 走りに効く値が変わったのに、版が同じ（か、下がっている）。写しだけを新しくすると、上げ忘れが見えなくなるので、3つとも、何も書かずに1。
+    fingerprint.update(tmp_path)
+    write_snapshots(tmp_path, schema_text="{}")  # 書けば変わるもの
+    before = {path.name: path.read_bytes() for path in (tmp_path / "tests" / "snapshots").iterdir()}
+    for version in (1, 0):
+        capsys.readouterr()
+        assert fingerprint.update(tmp_path, versions=changed_version(table, ident, digest="0" * 16, data_version=version)) == 1
+        out = capsys.readouterr().out
+        assert "updated=0 reason=version_not_raised versions=1" in out.strip().splitlines()[-1] and f"{table}.{ident}: " in out and "版を上げ忘れている" in out
+        assert {path.name: path.read_bytes() for path in (tmp_path / "tests" / "snapshots").iterdir()} == before
+    # 版を上げてあれば、書く。
+    raised = changed_version(table, ident, digest="0" * 16, data_version=2)
+    assert fingerprint.update(tmp_path, versions=raised) == 0
+    assert "updated=3 changed=profile_schema.json,data_versions.json" in last_line(capsys) and data_versions.read_snapshot(tmp_path) == raised
 
 
 @pytest.mark.parametrize("missing", ["fingerprint.json", "profile_schema.json"])
@@ -389,7 +417,10 @@ def test_fingerprint_unreadable_fingerprint_snapshot_reads_as_none(tmp_path, tex
     assert fingerprint.read_fingerprint_snapshot(tmp_path) is None
 
 
-@pytest.mark.parametrize("text", ["{not json", "[]", "{}", '{"version": "1", "fields": {}}', '{"version": 1, "fields": []}', '{"version": true, "fields": {}}'])
+@pytest.mark.parametrize("text", [
+    "{not json", "[]", "{}", '{"version": 1, "fields": {}}', '{"keys": {}}', '{"keys": []}', '{"keys": {"settings": []}}',
+    '{"keys": {"settings": {"version": "1", "items": {}}}}', '{"keys": {"settings": {"version": 1, "items": []}}}', '{"keys": {"settings": {"version": true, "items": {}}}}',
+])
 def test_fingerprint_unreadable_schema_snapshot_reads_as_none(tmp_path, text):
     write_snapshots(tmp_path, schema_text=text)
     assert fingerprint.read_schema_snapshot(tmp_path) is None
@@ -418,7 +449,7 @@ def test_fingerprint_a_scenario_that_cannot_run_is_2_but_the_rest_is_still_compa
     data = json.loads(path.read_text(encoding="utf-8"))
     data["scenarios"]["never"] = data["scenarios"]["script_120"]  # 写しにはある。「いまは無い」とは、数えない
     path.write_text(json.dumps(data), encoding="utf-8")
-    fields = len(fingerprint.current_schema()["fields"])
+    fields = fingerprint.field_count(fingerprint.current_schema())
     capsys.readouterr()
     assert fingerprint.check(tmp_path, (SCRIPT_SCENARIO, never)) == 2
     out = capsys.readouterr().out
@@ -451,13 +482,14 @@ def test_fingerprint_check_fails_on_a_schema_change_and_names_it(tmp_path, capsy
     fingerprint.update(tmp_path)
     path = tmp_path / fingerprint.SCHEMA_SNAPSHOT
     data = json.loads(path.read_text(encoding="utf-8"))
-    del data["fields"]["Settings.view"]
+    del data["keys"]["settings"]["items"]["view"]
+    data["keys"]["controls"]["items"]["analog_levels"]["max"] = 7  # 範囲だけの違いも、拾う
     path.write_text(json.dumps(data), encoding="utf-8")
     capsys.readouterr()
     assert fingerprint.check(tmp_path) == 1
     out = capsys.readouterr().out
-    assert "Settings.view" in out
-    assert "problems=1 failed=schema env=same" in out.strip().splitlines()[-1]
+    assert "settings.view" in out and "controls.analog_levels" in out
+    assert "problems=2 failed=schema env=same" in out.strip().splitlines()[-1]
 
 
 def test_fingerprint_check_passes_when_only_the_environment_changed(tmp_path, capsys):
@@ -502,7 +534,7 @@ def test_fingerprint_check_fails_on_an_unmet_floor_even_when_the_snapshot_is_the
     assert fingerprint.check(tmp_path, with_an_unmet_floor()) == 1  # 写しと同じでも、走行が成り立っていなければ、落とす
     out = capsys.readouterr().out
     assert "筋書き no_script_120 の走行の下限：odometer_mm が 0（>= 1 のはず）" in out
-    assert "scenarios=7 fields=6 problems=1 failed=floor env=same" in out.strip().splitlines()[-1]
+    assert "scenarios=7 fields=9 problems=1 failed=floor env=same" in out.strip().splitlines()[-1]
 
 
 def test_fingerprint_update_writes_nothing_when_a_floor_is_not_met(tmp_path, capsys):

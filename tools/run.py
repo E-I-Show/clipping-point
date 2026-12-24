@@ -45,15 +45,16 @@ tool_options()）。参照の世界も、同じ車、コース、走らせ方で
 満たさない（確かめの名は floor。指紋を照らさない --pack の回でも、見る）、
 鳴らした音の数（結果の audio。種類ごとの、鳴らしたtickの数、スキールの鳴り始め、効果音の数、外からの合図で止めた回数）が、世界を直に回して数えた参照
 （tools/audio_reference.py）と1つでも違う（確かめの名は audio。音そのものは、道具 audio が見る）、
-保存の往復が通っていない・保存先の名が file でない、道具が自分で読んだ保存のファイルが往復の見本と違う、
-名前空間 main のファイルができている、
+保存の往復が通っていない・保存先の名が file でない、道具が自分で読んだ保存のファイル（設定と操作設定の2つ）が往復の見本と違う、
+ふつうの保存の名前空間（main。--pack の回は pack_<名>）に、あるはずの鍵と値のほかのものがある・あるはずのものが無い（確かめの名は save_main。あるはずの
+ものを持つのは、画面を進める筋書きだけ（tools/flow_scenarios.py の saved）。ほかの回は、0件。--pack の回は、main のファイルが0件であることも見る）、
 結果の data が合わない（表ごとの件数が、道具が定義データのファイルを自分で読んで数えた件数と違う。警告が0件でない。
 重ねた試験用データの名が、渡した名と違う（渡していなければ null）。設定を読んだ保存の口の名前空間が、main
 （渡していれば pack_<名>）でない）。数え方と確かめは tools/data_reference.py。
 保存は、置き場（out/run/saves）を、環境変数 CP_SAVE_DIR でアプリへ渡す。アプリは、検証の口のときだけ、名前空間 selfcheck で
 保存の往復を回して、書いた鍵を残す。道具は、そのファイルを自分で読み、封筒を開けて、往復の見本と比べる（アプリの申告だけに頼らない）。
-「名前空間 main のファイルができていない」は、保存の往復が main に触れないことの確かめ。試験用データを重ねたときの、
-名前空間の切り替えは、結果の data の namespace で見る（段0の起動は、設定を書かないので、ファイルでは分からない）。
+ふつうの保存の確かめは、保存の往復が main に触れないこと、起動時に書かないこと、選択の画面で決定した値だけが書かれることの確かめ。試験用データを重ねたときの、
+名前空間の切り替えは、結果の data の namespace でも見る（値を替えて決定する筋書きのほかは、何も書かないので、ファイルでは分からない）。
 指紋の筋書きに無い回し方（--ticks N、--script FILE、--car ID、--app-default、--pack 名 など）では、指紋の確かめを外して、最後の1行に
 fingerprint=skipped と出す。運転役の台本と、壁とMTの手順の台本（tools/scripted.py）は、道具が作って out/run/script.json に書き、アプリへ渡す。
 最後の1行の scenario= は、名指しした筋書き（無ければ none）。start= は、開始の指定を渡したか（given）、渡さなかったか（app_default）、画面の操作で
@@ -95,38 +96,73 @@ import scripted
 from _common import APP, FAIL, INCOMPLETE, OK, OUT, ROOT, child_env, finish, load_budgets, run, show_tail
 
 from cp_app import data_files, storage_file, storage_select  # noqa: E402 - cp_app への道は、input_reference が足す。pyxel を読み込まないモジュールだけ
-from cp_core import camera, profile, storage  # noqa: E402
+from cp_core import camera, datadefs, profile, storage  # noqa: E402
 
 DEFAULT_TICKS = 120  # 回すtick数の既定
 SCRIPT_FILE = "script.json"  # 名指しした筋書きの台本を書く、置き場の中のファイルの名
 NOT_YET = ()  # 後の区切りで足す確かめ。いまは、無い（scene3d と mirror は、段0 区切り10で足した）
 
 
-def read_saved_settings(save_dir: Path) -> tuple:
-    """保存の往復が残したファイルを、道具が自分で読む。返すのは (合っているか, 合わないときの文)。
+def save_file_name(namespace: str, key: str) -> str:
+    """保存のファイルの名。"""
+    return f"{namespace}{storage.NAMESPACE_SEPARATOR}{key}{storage_file.SUFFIX}"
 
-    見るのは、名前空間 selfcheck の設定のファイル。封筒を開けて、形式バージョンと本体を、往復の見本と比べる。
-    """
-    name = f"{profile.SELFCHECK_NAMESPACE}{storage.NAMESPACE_SEPARATOR}{profile.SETTINGS_KEY}{storage_file.SUFFIX}"
+
+def open_save_file(save_dir: Path, name: str) -> tuple:
+    """保存のファイルを、道具が自分で読んで、封筒を開ける。返すのは (形式バージョン, 本体, 読めないときの文)。読めたら、文は空。"""
     try:
         blob = (save_dir / name).read_bytes()
     except OSError as exc:
-        return False, f"保存の往復のファイル（{name}）が読めない：{type(exc).__name__}"
+        return None, b"", f"保存のファイル（{name}）が読めない：{type(exc).__name__}"
     try:
         version, payload = storage.unwrap(blob)
     except storage.CorruptError as exc:
-        return False, f"保存の往復のファイル（{name}）の封筒が読めない：{exc}"
-    want = (profile.SETTINGS_VERSION, profile.encode(profile.SELFCHECK_SETTINGS))
-    return (version, payload) == want, f"保存の往復のファイル（{name}）が、往復の見本と違う（形式バージョン {version}、本体 {payload[:120]!r}）"
+        return None, b"", f"保存のファイル（{name}）の封筒が読めない：{exc}"
+    return version, payload, ""
 
 
-def main_namespace_files(save_dir: Path) -> list:
-    """置き場にある、ふつうの保存（名前空間 main）のファイルの名。保存の往復は、ここに触れないはず。"""
-    prefix = storage.DEFAULT_NAMESPACE + storage.NAMESPACE_SEPARATOR
+def read_round_trip(save_dir: Path) -> tuple:
+    """保存の往復が残したファイルを、道具が自分で読む。返すのは (合っているか, 合わないときの文)。
+
+    見るのは、名前空間 selfcheck の、全部の鍵（設定と操作設定）のファイル。封筒を開けて、形式バージョンと本体を、往復の見本と比べる。
+    """
+    for key, sample in profile.SELFCHECK_SAMPLES:
+        name = save_file_name(profile.SELFCHECK_NAMESPACE, key.name)
+        version, payload, unread = open_save_file(save_dir, name)
+        if unread:
+            return False, f"保存の往復が残すはずのものを、読めない。{unread}"
+        if (version, payload) != (key.version, profile.encode(sample)):
+            return False, f"保存の往復のファイル（{name}）が、往復の見本と違う（形式バージョン {version}、本体 {payload[:120]!r}）"
+    return True, ""
+
+
+def namespace_files(save_dir: Path, namespace: str) -> list:
+    """置き場にある、名前空間 namespace のファイルの名（整列した順）。"""
+    prefix = namespace + storage.NAMESPACE_SEPARATOR
     try:
         return sorted(path.name for path in save_dir.iterdir() if path.name.startswith(prefix))
     except OSError:
         return []
+
+
+def check_kept_saves(save_dir: Path, pack, want: dict) -> tuple:
+    """ふつうの保存の名前空間に、あるはずの鍵と値だけがあるか。返すのは (合っているか, 合わないときの文)。
+
+    pack は、重ねた試験用データの名（無ければ None）。want は {鍵: (形式バージョン, 本体のJSONを読んだ値)}（flow_scenarios.py の saved と同じ形。空なら、0件のはず）。
+    """
+    namespace = storage.DEFAULT_NAMESPACE if pack is None else datadefs.PACK_NAMESPACE_PREFIX + pack
+    in_main = namespace_files(save_dir, storage.DEFAULT_NAMESPACE)
+    if pack is not None and in_main:
+        return False, f"試験用データを重ねた回なのに、ふだんの保存（名前空間 {storage.DEFAULT_NAMESPACE}）のファイルができている：{in_main}"
+    seen, names = namespace_files(save_dir, namespace), {save_file_name(namespace, key): value for key, value in want.items()}
+    if seen != sorted(names):
+        return False, f"ふつうの保存（名前空間 {namespace}）のファイルが {seen}（{sorted(names)} のはず。書くのは、選択の画面で決定した値が、読んだ値と違うときだけ）"
+    for name, (version, value) in names.items():
+        got_version, payload, unread = open_save_file(save_dir, name)
+        # 本体は、JSONの文にして比べる（true と 1、3 と 3.0 を、同じに見ない）。
+        if unread or (got_version, payload.decode("utf-8", "replace")) != (version, json.dumps(value, sort_keys=True, separators=(",", ":"))):
+            return False, unread or f"ふつうの保存のファイル（{name}）が、形式バージョン {got_version}、本体 {payload!r}（{version} と {value} のはず）"
+    return True, ""
 
 
 def named_scenario(name: str) -> tuple:
@@ -400,9 +436,8 @@ def main() -> int:
         f"保存の往復が通っていない（保存先 {saved.get('backend')!r}、通ったか {saved.get('ok')!r}、理由 {saved.get('detail')!r}。"
         f"保存先は {storage_select.BACKEND_FILE!r} のはず）",
     )
-    checks["save_file"] = read_saved_settings(save_dir)
-    main_files = main_namespace_files(save_dir)
-    checks["save_main"] = (not main_files, f"ふつうの保存（名前空間 {storage.DEFAULT_NAMESPACE}）のファイルができている：{main_files}（保存の往復は、名前空間 {profile.SELFCHECK_NAMESPACE} で回す）")
+    checks["save_file"] = read_round_trip(save_dir)
+    checks["save_main"] = check_kept_saves(save_dir, args.pack, {} if flow is None else flow.saved)
     # 定義データ。アプリの申告（表ごとの件数、警告、重ねた名、保存の名前空間）を、道具が自分で数えた件数と、渡した名と照らす。
     want_tables, why = data_reference.expected_tables(args.pack)
     for name, ok, message in data_reference.data_checks(data, want_tables, args.pack, f"（数えられなかった：{why}）" if why else ""):

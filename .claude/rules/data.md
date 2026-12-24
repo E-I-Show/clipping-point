@@ -41,14 +41,14 @@ paths:
 - 表を足したら、`TABLES`、実物のファイル、`tests/test_datadefs.py` の `BROKEN`（知らない鍵の件）と `HEADS`、`tools/verify.py` の `AREAS`（実物のファイルは、1つずつ並べる）に足す。
 - 項目（鍵）を足したら、表の定義、実物のファイル、試験用データの項目に足す。
 - `BROKEN` は、鍵の道（`engine.idle_rpm`）ごとに1件以上。数、入れ子、並びの鍵の件は、鍵の道から作られる。並びの中の値（操作補正の段階など）の件は、手で書く。
-- データの版（`data_version`）は、段1の間は、走りに効く値を変えても1のまま（ラップの記録を保存するのは段3で、比べる古い版が、まだ無い）。値が変わったのに版が同じなら落とす見張りは、「操作設定」の区切りで足す。
+- 車かコースの、走りに効く値を変えたら、その項目のデータの版（`data_version`）を1つ上げて、`python3 tools/fingerprint.py --update` で、写し（`tests/snapshots/data_versions.json`）を取り直す（同じコミットに入れてよい）。上げ忘れても、取り直し忘れても、道具 check の `versions` の節が落とす。要約から除く鍵は `tools/data_versions.py` の `EXCLUDED`（後から足した鍵は、要約に入る）。`assists.json` は、版を持たないので、見張らない。試験用データも見ない。
 - 実物の `id` と表示名を変えたら、`tools/selftest_break.py` の、定義データを壊す件（文字を置き換える所）を確かめる。
 - 検査の決まりを足したら、`tools/selftest_break.py` に壊す件を足す。
 
 ## テストと道具
 
 - テスト：`test_datadefs.py`（実物、壊した場合、規則の部品、作り物の表の定義、項目をまたぐ検査、重ね方、複製、問題の順）、`test_data_files.py`（置き場を読む、試験用データの名、環境の辞書と js、実物の試験用データ、アプリの配線の守りのテスト）。
-- 道具 `python3 tools/check.py --only data`：出荷するデータと、各試験用データを重ねた組（どの組も、警告を問題に数える）。節の関数のテストは `tests/test_check_tool.py`。
+- 道具 `python3 tools/check.py --only data`：出荷するデータと、各試験用データを重ねた組（どの組も、警告を問題に数える）。`--only versions`：データの版の見張り。節の関数のテストは `tests/test_check_tool.py`。壊す件は `check_versions_`、`test_versions_`。
 - 道具 web-smoke の筋書き `probe`：ブラウザ版が、出荷物の中の定義データを読めていること。道具 export：出荷物の `data/` が、ソースの木と同じで、表の定義が求めるファイルがあること。
 
 ## 落とし穴

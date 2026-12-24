@@ -9,9 +9,17 @@ from cp_app.storage_file import FileBackend
 from cp_app.storage_select import BACKEND_FILE, BACKEND_MEMORY, BACKEND_WEB, SAVE_DIR_ENV, Selected, select
 from cp_app.storage_web import WebStorageBackend
 from cp_core import storage
-from cp_core.profile import SELFCHECK_SETTINGS, Settings, load_settings, save_settings
+from cp_core.profile import SELFCHECK_SETTINGS, SETTINGS, Loaded, Settings, load, save
 from cp_core.storage import MemoryBackend, SaveStore, StorageFull
 from test_storage_web import JS_NULL, BlockedJs, FakeJs, FakeJsException, FakeStorage, JsWithoutStorage
+
+
+def load_settings(store: SaveStore) -> Loaded:
+    return load(store, SETTINGS, Settings())
+
+
+def save_settings(store: SaveStore, settings: Settings) -> None:
+    save(store, SETTINGS, settings)
 
 
 # --- ブラウザ版：試し書きの3通り ---
@@ -25,7 +33,7 @@ def test_storage_select_working_local_storage_is_used_without_a_notice():
     # 選んだ保存先で、保存の往復ができる。
     store = SaveStore(selected.backend)
     save_settings(store, SELFCHECK_SETTINGS)
-    assert load_settings(store).settings == SELFCHECK_SETTINGS
+    assert load_settings(store).value == SELFCHECK_SETTINGS
     assert sorted(fake.items) == ["clippingpoint/main.settings"]
 
 
@@ -36,7 +44,7 @@ def test_storage_select_full_local_storage_is_kept_without_a_notice():
     assert isinstance(selected.backend, WebStorageBackend)
     assert (selected.name, selected.notice) == (BACKEND_WEB, "")
     store = SaveStore(selected.backend)
-    assert load_settings(store) == load_settings(SaveStore(MemoryBackend()))  # 鍵が無い。既定値、知らせ無し
+    assert load_settings(store) == Loaded(Settings(), "", True)  # 鍵が無い。既定値、知らせ無し
     with pytest.raises(StorageFull):
         save_settings(store, SELFCHECK_SETTINGS)
 
@@ -59,7 +67,7 @@ def test_storage_select_unusable_local_storage_falls_back_to_memory_with_the_not
     # 切り替えた先で、保存の往復ができる（このセッションの中だけで持つ）。
     store = SaveStore(selected.backend)
     save_settings(store, SELFCHECK_SETTINGS)
-    assert load_settings(store).settings == SELFCHECK_SETTINGS
+    assert load_settings(store).value == SELFCHECK_SETTINGS
 
 
 def test_storage_select_browser_does_not_read_the_environment():
@@ -83,7 +91,7 @@ def test_storage_select_desktop_with_a_save_directory_uses_files(tmp_path):
     assert not saves.exists()  # 選んだだけでは、置き場を作らない
     save_settings(SaveStore(selected.backend), SELFCHECK_SETTINGS)
     assert sorted(path.name for path in saves.iterdir()) == ["main.settings.sav"]
-    assert load_settings(SaveStore(select(None, {SAVE_DIR_ENV: str(saves)}).backend)).settings == SELFCHECK_SETTINGS
+    assert load_settings(SaveStore(select(None, {SAVE_DIR_ENV: str(saves)}).backend)).value == SELFCHECK_SETTINGS
 
 
 @pytest.mark.parametrize("env", [{}, {SAVE_DIR_ENV: ""}, {"CP_SMOKE": "/tmp/result.json"}])
@@ -91,7 +99,7 @@ def test_storage_select_desktop_without_a_save_directory_uses_memory_without_a_n
     selected = select(None, env)
     assert isinstance(selected.backend, MemoryBackend)
     assert (selected.name, selected.notice) == (BACKEND_MEMORY, "")
-    assert load_settings(SaveStore(selected.backend)).settings == Settings()
+    assert load_settings(SaveStore(selected.backend)).value == Settings()
 
 
 @pytest.mark.parametrize("path", ["saves", "./saves", "out/run/saves", "../saves"])

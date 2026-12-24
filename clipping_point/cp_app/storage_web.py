@@ -17,7 +17,7 @@ SecurityError は stack を持つ（JavaScriptの側で実測）が、Pythonか�
 pyodide をimportせずに済む）で、見分けるのは「容量超過（name が QuotaExceededError）か、そのほかか」だけ。
 
 読んだ値が base64 として読めなければ、例外にせず、その文字列を符号化したバイト列で返す。封筒の検査で壊れた値になり、
-読み込み（cp_core/profile.py の load_settings）が退避する。読みで例外にすると、退避のための読みも例外になり、退避できない。
+読み込み（cp_core/profile.py の load）が退避する。読みで例外にすると、退避のための読みも例外になり、退避できない。
 """
 import base64
 
