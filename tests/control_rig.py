@@ -622,7 +622,7 @@ def corner_exit_gain(car_id: str, options=ON, pedal: float = 1.0, lock: float | 
     return (rig.car.speed - began) * KMH, peak
 
 
-# --- セッティングの段階の順（tests/test_setup.py と、下の order_table()）。どの量も、測った条件は、この関数の注のとおり ---
+# --- セッティングの段階の順（tests/test_setup.py と、下の setup_order_table()）。どの量も、測った条件は、この関数の注のとおり ---
 def level_setup(item: str, level: int) -> tuple:
     """項目 item だけを、段階 level にした、段階の組。"""
     return tuple(level if name == item else step for name, step in zip(car_setup.ITEMS, STANDARD))
@@ -849,6 +849,9 @@ def setup_edge_table() -> None:
             for car_id in CAR_IDS for kmh, way in ((50, 1), (60, 1), (70, 1), (80, 1), (100, 1), (120, 1), (70, -1)) for by_key in (False, True)
         ]
         found = [f"1と2 {worst_of(turns)}"]
+        caught = [(slide(car_id, kmh, with_setup(OFF, setup), react=0.25), f"{car_id} {kmh}") for car_id in ("kazane", "shirogane") for kmh in (50, 60, 70, 80, 100, 120)]
+        slowest = max((math.inf if run.recovered_s is None else run.recovered_s, where) for run, where in caught if run.started)
+        found.append(f"3 OFF {worst_of([(run.peak, where) for run, where in caught])}  戻るまでの最長 {slowest[0]:.2f}秒（{slowest[1]}）")
         for word, surface in (("グラベル", GRAVEL), ("芝", GRASS), ("mu 0.5", SLIPPERY)):
             found.append(f"10 {word} " + worst_of([
                 (pull_away(car_id, surface, share, forward, on)[0], f"{car_id} {'前' if forward else '後'} 舵{share}") for car_id in CAR_IDS for forward in (True, False) for share in (0.0, 0.5)

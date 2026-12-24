@@ -766,6 +766,7 @@ FLOW_WORLD = "        self.session = Sim(WORLD_SEED, self._data, start.car, star
 DEFAULT_LEVELS = '    analog, digital = controls.preset_levels(data.entry("assists", controls.DEFAULT_SET))\n'  # アプリの既定の、段階の組（cp_core/flow.py の default_start()）
 # --- MT の変速と、画面の状態（段1 区切り7の1回目） ---
 OPTIONS_PY = "clipping_point/cp_core/options.py"
+OPTIONS_READ = '_fields_of("start.options", options, OPTION_KEYS)'  # 開始の指定の、options の鍵を読む所
 VIEWS_PY = "clipping_point/cp_core/views.py"
 MANUAL_ONLY = "    if shift == SHIFT_NONE and not car.auto and not backwards:\n"  # 操作補正が、上げ下げの指示を見るかを決める所
 MANUAL_REFUSED = "    if up == down or car.shift_left > 0:"  # 上げ下げを、両方押したときと、変速中に、断る所
@@ -1144,6 +1145,11 @@ RIG_STEER_SCALE = "frame, car, self.spec, mean, self.steer_scale)"  # 場面の�
 RIG_SPEC = "        self.spec = made or spec(car_id, options.setup)\n"  # 場面の部品が、段階を当てた車の値を引く所
 RIG_CIRCLE = "    circle = on_the_circle(spec(car_id, options.setup), 60.0, 0.85)\n"  # 場面7が、円に車を乗せる所
 DRIVE_USE_FULL = "    full = params.drive_target * (1.0 - (1.0 - car.spec.drive_use_k) * moving)\n"  # アシストが、駆動の直進の許容に、車の値の倍率を掛ける所
+
+
+def filled_options(pair: str) -> str:
+    """開始の指定の options に、足りない鍵を黙って埋めてから読む形。options が辞書でなければ、そのまま渡す（狙いと違う件が、別の例外で落ちないように）。"""
+    return OPTIONS_READ.replace("options, ", f"{{{pair}, **options}} if type(options) is dict else options, ")
 
 
 def kazane_levels(item: str, key: str, change) -> list:
@@ -2375,8 +2381,7 @@ CASES = [
     # 変速の方式の無い開始の指定を、黙って AT で埋める（道具とアプリの食い違いに、気づけない）。
     (
         "test_options_missing_transmission_becomes_at",
-        [rep(OPTIONS_PY, '_fields_of("start.options", options, OPTION_KEYS)', '_fields_of("start.options", {"transmission": "AT", **options}, OPTION_KEYS)')],
-        tool("test", "-k", "options and another_shape"), {1}, "reason=failed",
+        [rep(OPTIONS_PY, OPTIONS_READ, filled_options('"transmission": "AT"'))], tool("test", "-k", "options and another_shape"), {1}, " failed=1 ",
     ),
     # --- MT の変速：test、fingerprint ---
     # 上げ下げを、AT でも受ける。変速中も受ける。上限の回転数を超える下げを、断らない。同じtickに両方なら、上げる。
@@ -3341,9 +3346,11 @@ CASES = [
     ("run_setup_is_not_written", [rep(OPTIONS_PY, ', "setup": list(options.setup),', ",")], RUN, {1}, "reason=app_exit_code"),
     (
         "test_options_missing_setup_becomes_the_standard",
-        [rep(OPTIONS_PY, '_fields_of("start.options", options, OPTION_KEYS)', '_fields_of("start.options", {"setup": [3, 3, 3, 3, 3, 2], **options}, OPTION_KEYS)')],
-        tool("test", "-k", "options and another_shape"), {1}, "reason=failed",
+        [rep(OPTIONS_PY, OPTIONS_READ, filled_options('"setup": [3, 3, 3, 3, 3, 2]'))], tool("test", "-k", "options and another_shape"), {1}, " failed=1 ",
     ),
+    # 両端の車でも、駆動の絞りの崩れが、横滑り防止に隠れない（15度の線だけだと、通る）。アシストOFFで滑ってから逆へ切ると、スピンする（緩和が無い）。
+    ("test_setup_edges_assist_never_limits_the_throttle", [rep(ASSIST_PY, THROTTLE_LIMIT, "")], tool("test", "-k", "setup and edges_full_steer"), {1}, "reason=failed"),
+    ("test_setup_edges_counter_never_widens_the_limit", [rep(CONTROLS_PY, COUNTER_WIDEN, "            if False:\n")], tool("test", "-k", "setup and edges_steering_into_the_slide"), {1}, "reason=failed"),
     ("test_options_setup_range_is_not_checked", [rep(OPTIONS_PY, "        car_setup.check_levels(self.setup)\n", "")], tool("test", "-k", "options and wrong_values"), {1}, "reason=failed"),
     # --- スワイプの舵（スマホ）。本物の指の出来事で通す筋書きと、単体のテスト ---
     ("control_web_swipe", [], WEB_SWIPE, {0}, "web_smoke: OK scenarios=1 swipe=ok"),

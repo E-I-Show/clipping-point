@@ -308,11 +308,23 @@ def test_setup_order_of_the_steering_from_mild_to_quick(car_id):
 # --- 両端の車：必ず守る線。組と速さは、表で、いちばん悪かったもの ---
 @CARS
 def test_setup_edges_full_steer_and_full_throttle_stay_within_15_degrees(car_id):
-    # 場面1と2。実測の最大は、サスペンション1、トラクション5の崩れやすい組の、シロガネ、時速120 kmの 6.3度。
+    # 場面1と2。実測の最大は、サスペンション1、トラクション5の崩れやすい組の、シロガネ、時速120 kmの 6.3度。横滑り防止の始まり（7度）にも届かないこと：
+    # 届くと、ほかの働きの崩れを、横滑り防止が隠し、舵いっぱいの全開のたびに、勝手に減速する車になる（標準の車の場面1、2と同じ見方）。
+    begins = math.degrees(rig.params(ON).slide_from_rad)
+    assert 5.0 < begins < 15.0
     for name in ("unstable_susp1_trac5", "unstable_susp1_trac1"):
         for kmh, by_key in ((50, False), (100, False), (120, False), (70, True)):
             run = rig.slide(car_id, kmh, with_setup(ON, UNSTABLE[name]), by_key, keys_only=by_key)
-            assert run.peak <= 15.0 and run.turned > 60.0, (name, kmh, by_key, run)
+            assert run.peak < begins and run.turned > 60.0, (name, kmh, by_key, run)
+
+
+@pytest.mark.parametrize("car_id", ["kazane", "shirogane"])
+def test_setup_edges_steering_into_the_slide_without_the_assist_never_spins_the_car(car_id):
+    # 場面3（アシストOFF。滑ってから0.25秒で、スティックで逆へ切る）。標準の車の線（30度と40度、2秒以内に戻る）は、両端では見ない：トラクション5の
+    # シロガネは、47.5度まで流れて、2.75秒で戻る（表 edges）。立ち上がり重視に振って、アシストを切った車の性格とみて、スピンしないことだけを守る。
+    for levels in (level_setup("traction", 5), UNSTABLE["unstable_susp1_trac5"], level_setup("gear_ratio", 1)):
+        runs = {kmh: rig.slide(car_id, kmh, with_setup(OFF, levels), react=0.25) for kmh in (50, 60, 70)}
+        assert all(run.started and run.peak <= rig.SPIN_DEG and run.end < 3.0 for run in runs.values()), (levels, runs)
 
 
 @CARS
