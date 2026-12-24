@@ -221,8 +221,8 @@ def test_verify_input_files_map_to_the_input_area_and_the_direct_read_to_the_web
 
 
 def test_verify_focused_plan_for_the_input_area_follows_the_plan_table():
-    # 計画の表の「操作補正と入力」：run、drive、web-smoke。車が走る筋書きの回（run-drive、run-akane、run-wall）を足してある
-    # （操作補正の、舵の上限と、後退の出入りを、アプリを通して通すのは、この3つの回）。アプリの既定の走らせ方を通す回（run-default）と、
+    # 計画の表の「操作補正と入力」：run、run-drive、run-wall、drive、web-smoke。run-akane を足してある（操作補正の、舵の上限と、後退の出入りを、
+    # アプリを通して通すのは、run-drive、run-akane、run-wall の3つの回）。アプリの既定の走らせ方を通す回（run-default）と、
     # MT で走る回（run-flow-drive）も足してある。
     plan, kind, not_yet = verify.plan_for([area(INPUT)], [], focused=True)
     assert kind == "focused"
@@ -233,8 +233,8 @@ def test_verify_focused_plan_for_the_input_area_follows_the_plan_table():
 
 
 def test_verify_vehicle_and_track_files_map_to_their_areas_and_follow_the_plan_table():
-    # 計画の表の「車両」：テストの絞りは、車両、世界、指紋、セッティングの順（setup）。足す手順は run、drive。
-    # 計画の表に無い run-drive、run-akane、run-wall（車が走る筋書きを、アプリに通す回）を足してある。既定の run では、車が、ほとんど動かない。
+    # 計画の表の「車両」：テストの絞りは、車両、世界、指紋、セッティングの順（setup）。足す手順は run、run-drive、run-wall、drive。
+    # 計画の表に無い run-akane（ターボの車が走る筋書きを、アプリに通す回）を足してある。既定の run では、車が、ほとんど動かない。
     for path in ("clipping_point/cp_core/vehicle.py", "tests/test_vehicle.py", "tests/test_vehicle_handling.py"):
         assert names_of(path) == [VEHICLE], path
     assert names_of("tests/reference_cars.py") == [VEHICLE, TRACK]  # 車の項目の固定の写しは、参照値と、理想のラップの、両方のテストが使う
@@ -250,7 +250,7 @@ def test_verify_vehicle_and_track_files_map_to_their_areas_and_follow_the_plan_t
     assert plan[1][1][-2:] == ["-k", SETUP_WORDS]
     # セッティングの順は、車両、操作補正のどちらに触れても回す（操作補正を通して測る分を含むため）。
     assert all("setup" in area(name).tests.split(" or ") for name in (VEHICLE, INPUT))
-    # 計画の表の「コース」：テストの絞りは、コース（景観物の置き場所も。コースの表の高さと壁を使う）、世界、指紋、データ。足す手順は run、tour、drive（と、run-drive、run-akane、run-wall）。
+    # 計画の表の「コース」：テストの絞りは、コース（景観物の置き場所も。コースの表の高さと壁を使う）、世界、指紋、データ。足す手順は run、run-drive、run-wall、tour、drive（と、run-akane）。
     for path in ("clipping_point/cp_core/track.py", "tests/test_track.py", "clipping_point/cp_core/ideal_line.py", "tests/test_ideal_line.py"):
         assert names_of(path) == [TRACK], path
     plan, kind, not_yet = verify.plan_for([area(TRACK)], [], focused=True)
@@ -470,7 +470,7 @@ def test_verify_full_plan_runs_every_step_in_the_fixed_order():
 
 
 def test_verify_any_area_runs_everything_while_focus_is_off():
-    # 全体の検証が絞り始める目安を超えるまでは、どの分野でも全体を回す。
+    # 絞った検証へは切り替えていない。どの分野に触れても全体を回す（切り替えるかは、段の仕上げごとに見直す）。
     assert verify.FOCUS_ENABLED is False
     plan, kind, _ = verify.plan_for([area(UI)], [])
     assert step_names(plan) == FULL_STEPS and kind == "full"

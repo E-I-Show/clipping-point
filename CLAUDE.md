@@ -59,7 +59,7 @@ Pyxel 3.0の3D機能（Pyxel Cube）で作る、初代PS時代風ローポリゴ
 
 | すること | コマンド |
 | --- | --- |
-| 全体の検証（約4分。check → test → selftest-break --plant-only → fingerprint → screen-check → run → run --app-default → run --realtime → run --pack extreme → run --scenario（drive_900 → akane_2400 → wall_780 → flow_drive → flow_menu）→ drive → audio → tour → export → web-smoke。`--selftest` を付けると約1時間） | `python3 tools/verify.py --all [--selftest]` |
+| 全体の検証（約4分。check → test → selftest-break --plant-only → fingerprint → screen-check → run → run --app-default → run --realtime → run --pack extreme → run --scenario（drive_900 → akane_2400 → wall_780 → flow_drive → flow_menu）→ drive → audio → tour → export → web-smoke。`--selftest` を付けると約2時間） | `python3 tools/verify.py --all [--selftest]` |
 | 変更したファイルから触れた分野を引いて回す（基点の既定は、直近の区切りのコミット） | `python3 tools/verify.py --touched [--base REV]` |
 | 名を挙げた手順だけを回す（途中の確かめ用。区切りの検証には使わない） | `python3 tools/verify.py --steps 名,名` |
 | 分野ごとの組の表を出す | `python3 tools/verify.py --list` |
@@ -75,7 +75,7 @@ Pyxel 3.0の3D機能（Pyxel Cube）で作る、初代PS時代風ローポリゴ
 | 配布物のHTMLを作って検査する | `python3 tools/export.py` |
 | 音の回帰（約15秒。決めた音の要求を、実時間で鳴らして録り、高さ、大きさ、ポーズ中の無音、頭打ちを見る。録れていなければ2。音の良し悪しは見ない） | `python3 tools/audio_check.py` |
 | ブラウザ版の煙テスト（約110秒。`drive` は、走行の場面。`play` は、キーで、タイトルから走行まで。`tab` は、走行中にタブが隠れて戻る形。`swipe` は、スマホの形で、指で舵を切る。`options` は、操作設定を替えて読み直す。`r_stick` は、右スティックで踏む。画面の絵は `out/web_smoke/` の `drive.png` と `play_….png`） | `python3 tools/web_smoke.py [--only shipped\|probe\|script\|gamepad\|storage_blocked\|drive\|play\|tab\|swipe\|options\|r_stick]` |
-| 道具をわざと壊して確かめる（約1時間。時間に頼らない件は、同時に4件ずつ回す） | `python3 tools/selftest_break.py [--only 名前の頭] [--jobs N]` |
+| 道具をわざと壊して確かめる（全件で1時間半から2時間。背景で回せる上限の2時間を超えることがある。時間に頼らない件は、同時に4件ずつ回す） | `python3 tools/selftest_break.py [--only 名前の頭] [--jobs N]` |
 | 壊す件の、壊す所が当たるかだけを見る（数秒。全体の検証の selftest-plants） | `python3 tools/selftest_break.py --plant-only [--only 名前の頭]` |
 | 環境のセットアップ（新しいコンテナで1度。環境に登録してある） | `bash tools/setup_env.sh` |
 | ランタイムの写しの取得と照合 | `python3 tools/web/fetch_runtime.py [--check]` |
@@ -83,7 +83,7 @@ Pyxel 3.0の3D機能（Pyxel Cube）で作る、初代PS時代風ローポリゴ
 | 正本の要約値の写しを取り直す（採られた改訂案を当てるコミットでだけ） | `python3 tools/claude/canon_digest.py --update` |
 
 - 終了コードは、0＝合格、1＝問題あり、2＝回り切れない・何も調べていない。報告には、各道具の最後の1行をそのまま写す。
-- どの区切りでも、`python3 tools/verify.py --all` を回す（全体の検証が3分を超えるまで）。道具か検査の決まりに触れた区切りと、段の仕上げでは、selftest-break も回す。全件は、主が区切りの最後に1回（`--selftest`）。実装役は、触れた件だけを `python3 tools/selftest_break.py --only` で回す。
+- どの区切りでも、`python3 tools/verify.py --all` を回す（絞った検証へは切り替えていない。段の仕上げごとに見直す）。道具か検査の決まりに触れた区切りと、段の仕上げでは、selftest-break も回す。全件は、主が区切りの最後に1回（`--selftest`）。実装役は、触れた件だけを `python3 tools/selftest_break.py --only` で回す。
 - 分野ごとの組の表は、`tools/verify.py` の1か所にだけ持つ。出荷するコードかテストのファイルを足したら、その表に足す（足さないと check が落ちる）。
 
 ## ディレクトリ

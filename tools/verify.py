@@ -35,10 +35,10 @@ from _common import APP, FAIL, INCOMPLETE, OK, OUT, ROOT, TESTS, TOOLS, finish, 
 
 PY = sys.executable
 ALL = "ALL"  # テストの絞りでは「全部」、足す手順では「全体の検証」
-# 割り切り：全体の検証が、絞り始める目安（tools/budgets.json の verify_full_limit_s）を超えるまでは、
-# どの分野に触れても全体を回す。超えた時に True にする（docs/plan.md の「検証の組」）。
+# 割り切り：どの分野に触れても全体を回す。全体の検証は、絞り始める目安（tools/budgets.json の verify_full_limit_s）を段1で超えたが、触れる区切りの
+# ほとんどが土台（定義データ、アプリの本体、世界）に当たり、絞っても全部を回すことになるので、切り替えていない。段の仕上げごとに見直す（docs/plan.md の「検証の組」）。
 FOCUS_ENABLED = False
-STEP_TIMEOUT_S = 3600  # 手順1つの時間切れ（秒）。いちばん長い手順（selftest-break）で約30分（段0 区切り10の実測）。その2倍に置く
+STEP_TIMEOUT_S = 14400  # 手順1つの時間切れ（秒）。いちばん長い手順（selftest-break の全件）で約2時間（段1の終わりの1,057件。機械が遅い時）。その2倍に置く
 SUMMARY_MAX = 400  # 表に出す、道具の最後の1行の長さの上限
 # 手順の名前と、回すコマンド。並びは、全体の検証で回す順。
 STEPS = {
@@ -114,9 +114,9 @@ AREAS = (
         # 計画の表のテストの絞りは「車両、世界、指紋、セッティングの順」。セッティングの順（setup）は、段1 区切り10で足した。
         # 操作補正の場面（control_scenes）を足した。車両の式を変えると、その合格の線も動く。
         "vehicle or sim or fingerprint or control_scenes or setup",
-        # 計画の表は run、drive。計画の表に無い run-drive と run-wall（段0 区切り9）、run-akane（ターボの車。段1 区切り4）を足した。
-        # 既定の run（世界用の台本）では、車が、ほとんど動かない。アプリを通して、車が長く走るのは、この3つの回（画面を進める筋書き run-flow-drive も、
-        # 短く走る。見るのは、画面を進める道なので、ここには足さない）。
+        # 計画の表は run、run-drive、run-wall、drive。計画の表に無い run-akane（ターボの車。段1 区切り4）を足した。
+        # 既定の run（世界用の台本）では、車が、ほとんど動かない。アプリを通して、車が長く走るのは、run-drive、run-akane、run-wall の3つの回（画面を進める
+        # 筋書き run-flow-drive も、短く走る。見るのは、画面を進める道なので、ここには足さない）。
         ("run", "run-drive", "run-akane", "run-wall", "drive"),
     ),
     Area(
@@ -131,7 +131,7 @@ AREAS = (
         ),
         # 計画の表のテストの絞りは「コース、世界、指紋、データ」。データは、読み込み検査（datadefs）と、ファイルを読む所（data_files）。
         "track or scenery or ideal_line or sim or fingerprint or datadefs or data_files",
-        # 計画の表は run、tour、drive。run-drive、run-akane、run-wall を足した（上の「車両」と同じ理由。アカネ・ショートをアプリに通すのは、run-akane）。
+        # 計画の表は run、run-drive、run-wall、tour、drive。run-akane を足した（上の「車両」と同じ理由。アカネ・ショートをアプリに通すのは、run-akane）。
         ("run", "run-drive", "run-akane", "run-wall", "tour", "drive"),
     ),
     Area(
@@ -148,8 +148,8 @@ AREAS = (
         # セッティングの順（setup）は、操作補正を通して測るので、ここでも回す（段1 区切り10で足した）。
         # 走らせ方と開始の指定（options）は、段1 区切り3で足した。
         "input_frame or input_script or input_pyxel or input_trace or controls or control_scenes or options or profile or setup",
-        # 計画の表は run、drive、web-smoke。run-drive、run-akane、run-wall を足した（上の「車両」と同じ理由。
-        # 操作補正の、舵の上限と、後退の出入りを、アプリを通して通すのは、この3つの回）。run-default は、アプリの既定の走らせ方を通す。
+        # 計画の表は run、run-drive、run-wall、drive、web-smoke。run-akane を足した（上の「車両」と同じ理由。操作補正の、舵の上限と、
+        # 後退の出入りを、アプリを通して通すのは、run-drive、run-akane、run-wall の3つの回）。run-default は、アプリの既定の走らせ方を通す。
         # run-flow-drive は、アプリを通して MT で走る、ただ1つの回（段1 区切り7）。
         ("run", "run-default", "run-drive", "run-akane", "run-wall", "run-flow-drive", "drive", "web-smoke"),
     ),
@@ -276,7 +276,7 @@ AREAS = (
     ),
     Area(
         # 計画の表の「件数の下限とふるまいの写し」。テストを1件足す（件数の下限が上がる）か、写しを取り直すだけで、selftest-break の全件
-        # （約20分）が回らないように、下の「検証の道具と検査の決まり」から分けた（段1の準備）。テストの絞りは、写しを読むテスト
+        # （1時間半から2時間）が回らないように、下の「検証の道具と検査の決まり」から分けた（段1の準備）。テストの絞りは、写しを読むテスト
         # （指紋の写しと、保存する項目の一覧は fingerprint、正本の要約値の写しは canon_guard）。件数の下限を見るのは、全部を回した test だけ。
         "件数の下限とふるまいの写し",
         ("tests/count_floor.txt", "tests/snapshots/**"),
@@ -492,7 +492,7 @@ def print_table() -> None:
         print(f"| {area.name} | {'、'.join(f'`{p}`' for p in area.paths)} | {tests} | {steps} |")
     print("| （どの分野にも当たらないファイル） | — | 全部 | 全体の検証 |")
     print(f"まだ無い手順（いまは回さない）：{'、'.join(NOT_YET)}")
-    print(f"絞った検証：{'有効' if FOCUS_ENABLED else f'無効（全体の検証が {limit_s} 秒を超えるまでは、どの分野でも全体を回す）'}")
+    print(f"絞った検証：{'有効' if FOCUS_ENABLED else f'無効（どの分野に触れても全体を回す。絞り始める目安は {limit_s} 秒。切り替えるかは、段の仕上げごとに見直す）'}")
 
 
 def main() -> int:
@@ -558,7 +558,7 @@ def main() -> int:
     limit_s = load_budgets()["verify_full_limit_s"]
     selftest_s = sum(row["seconds"] for row in rows if row["step"] == SELFTEST)
     if total - selftest_s > limit_s and not FOCUS_ENABLED:
-        print(f"  verify: 全体の検証が {limit_s} 秒を超えた（{total - selftest_s:.0f} 秒）。絞った検証へ切り替える時（tools/verify.py の FOCUS_ENABLED）。")
+        print(f"  verify: 全体の検証が {limit_s} 秒を超えた（{total - selftest_s:.0f} 秒）。絞った検証へは切り替えない。段の仕上げごとに見直す（docs/plan.md の「検証の組」）。")
     summary = f"{head} steps={len(plan)} ok={len(plan) - len(bad)} failed={len(bad)}"
     if bad:
         summary += " failed_steps=" + ",".join(bad)
