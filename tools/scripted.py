@@ -216,9 +216,9 @@ WORLD = FileRecipe(input_reference.WORLD_SCRIPT, input_reference.tool_start(), 1
 NO_SCRIPT = FileRecipe(None, input_reference.tool_start(), 120)
 _KEYS = DriverConfig(analog=False, grip=0.72, seed=1)  # デジタル操作。グリップの使い方は、周回の条件と同じ
 DRIVE = DriveRecipe("driver_test_loop", input_reference.tool_start(), _KEYS, 900)
-# 1周を数え終わるまで（実測で2,226 tick）。走りに効く値を変えて、1周を数えなくなったら（走行の下限で落ちる）、測り直す。
-LAP = DriveRecipe("driver_test_loop_lap", input_reference.tool_start(), _KEYS, 2250)
-# ターボの車（シロガネ）で、アカネ・ショートの、T4の終わりを越えるまで（実測で2,065 tick）。グリップの使い方は、周回の条件より控えめ（設計の値）。
-AKANE = DriveRecipe("driver_akane_short", input_reference.tool_start("shirogane", "akane_short"), DriverConfig(analog=False, grip=0.65, seed=1), 2100)
+# 1周を数え終わるまで（実測で2,022 tick）。走りに効く値を変えて、1周を数えなくなったら（走行の下限で落ちる）、測り直す。
+LAP = DriveRecipe("driver_test_loop_lap", input_reference.tool_start(), _KEYS, 2050)
+# ターボの車（シロガネ）で、アカネ・ショートの、T4の終わりを越えるまで（実測で1,873 tick）。グリップの使い方は、周回の条件より控えめ（設計の値）。
+AKANE = DriveRecipe("driver_akane_short", input_reference.tool_start("shirogane", "akane_short"), DriverConfig(analog=False, grip=0.65, seed=1), 1900)
 WALL = WallRecipe("wall_test_loop", input_reference.tool_start())
 MANUAL = ManualRecipe("manual_test_loop", input_reference.tool_start(transmission=TRANSMISSION_MT))

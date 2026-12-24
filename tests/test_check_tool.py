@@ -201,7 +201,8 @@ def test_check_tool_versions_tell_a_forgotten_version_from_a_stale_snapshot(tmp_
     count, problems = data_versions.check_versions(tmp_path, edited_version(table, ident, digest="0" * 16))
     assert count == 6 and len(problems) == 1 and problems[0].startswith(f"{table}.{ident}: ") and "版を上げ忘れている" in problems[0]
     # 版を上げただけでは、通らない：写しを取り直す（取り直し忘れると、次の値の変化が、通ってしまう）。値が同じでも、違っても。
-    for changes in ({"data_version": 2}, {"data_version": 2, "digest": "0" * 16}):
+    raised = data_versions.current()[table][ident]["data_version"] + 1
+    for changes in ({"data_version": raised}, {"data_version": raised, "digest": "0" * 16}):
         count, problems = data_versions.check_versions(tmp_path, edited_version(table, ident, **changes))
         assert count == 6 and len(problems) == 1 and "写しを取り直す" in problems[0] and "版を上げ忘れている" not in problems[0]
 

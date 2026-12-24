@@ -152,7 +152,7 @@ def test_datadefs_shipped_data_loads_with_no_warnings():
     assert data.ids("cameras") == ("chase", "bumper") and data.ids("palettes") == ("evening",)
     car, loop, assist = data.entry("cars", "kazane"), data.entry("tracks", "test_loop"), data.entry("assists", "default")
     chase, evening = data.entry("cameras", "chase"), data.entry("palettes", "evening")
-    assert (car["id"], car["name"], car["data_version"]) == ("kazane", "KAZANE", 1)
+    assert (car["id"], car["name"], car["data_version"]) == ("kazane", "KAZANE", 2)
     assert (loop["id"], loop["name"], loop["data_version"]) == ("test_loop", "TEST LOOP", 1)
     akane = data.entry("tracks", "akane_short")
     assert (akane["id"], akane["name"], akane["data_version"]) == ("akane_short", "AKANE SHORT", 1)
@@ -221,12 +221,18 @@ def test_datadefs_the_four_cars_have_the_same_keys_in_the_same_order_and_the_val
     assert [entry["drivetrain"]["front_drive"] for entry in cars.values()] == [0.0, 1.0, 0.0, 0.4]
     assert [(entry["body"]["mass_kg"], entry["engine"]["power_ps"]) for entry in cars.values()] == [(960.0, 145.0), (1040.0, 165.0), (1340.0, 280.0), (1390.0, 280.0)]
     assert [entry["engine"]["turbo"]["base"] for entry in cars.values()] == [1.0, 1.0, 0.55, 0.5]
-    # 挙動の「始めの値」（段1の設計の「挙動の課題」）：後輪のグリップの倍率、ダウンフォースの前軸の取り分、カザネだけの摩擦楕円。
-    assert [entry["tires"]["grip_rear"] for entry in cars.values()] == pytest.approx([1.05, 1.03, 1.02 * 1.03, 1.03], abs=1e-12)
+    # グリップ：摩擦係数、重心の高さ、ブレーキの強さは、試作の値の 1.25倍、1.25分の1、1.25倍（2回目の試走の後）。制動の限界も、同じ。
+    assert [entry["tires"]["mu"] for entry in cars.values()] == pytest.approx([1.25 * mu for mu in (1.0, 1.0, 1.05, 1.05)], abs=1e-12)
+    assert [entry["body"]["cg_height_m"] for entry in cars.values()] == pytest.approx([height / 1.25 for height in (0.46, 0.5, 0.5, 0.52)], abs=1e-12)
+    assert [entry["brakes"]["force_g"] for entry in cars.values()] == pytest.approx([1.25 * force for force in (1.25, 1.25, 1.3, 1.3)], abs=1e-12)
+    assert {entry["pace"]["brake_g"] for entry in cars.values()} == {1.15}
+    # 挙動の「始めの値」（段1の設計の「挙動の課題」）：後輪のグリップの倍率（カザネだけ、2回目の試走の後に0.015足した）、ダウンフォースの前軸の取り分、
+    # カザネだけの摩擦楕円。
+    assert [entry["tires"]["grip_rear"] for entry in cars.values()] == pytest.approx([1.065, 1.03, 1.02 * 1.03, 1.03], abs=1e-12)
     assert {entry["aero"]["front_share"] for entry in cars.values()} == {0.3} and [entry["tires"]["ellipse_k"] for entry in cars.values()] == [0.85, 0.94, 0.94, 0.94]
-    # 4台で同じにする値。前の制動配分は、どの車も、前軸の重量配分 ＋ 重心の高さ ÷ ホイールベース ＋ 0.02。
+    # 4台で同じにする値。前の制動配分は、どの車も、前軸の重量配分 ＋ 1.25 × 重心の高さ ÷ ホイールベース ＋ 0.02。
     assert all(entry[group] == cars["kazane"][group] for entry in cars.values() for group in ("steering", "lsd", "rest", "outputs"))
-    assert {(entry["drivetrain"]["shift_ticks"], entry["drivetrain"]["shift_cue_k"], entry["suspension"]["bump_loss"], entry["data_version"]) for entry in cars.values()} == {(13, 0.93, 0.2, 1)}
+    assert {(entry["drivetrain"]["shift_ticks"], entry["drivetrain"]["shift_cue_k"], entry["suspension"]["bump_loss"], entry["data_version"]) for entry in cars.values()} == {(13, 0.93, 0.2, 2)}
     # 車の形：断面の表は、試作の箱形クーペ（COUPE）から作る。半幅は、（車輪の外の面 − 0.015）÷ 0.86 倍（小数3桁）。屋根の2つの断面の上面は、全高から。
     coupe = (
         (-2.10, 0.70, 0.60, 0.70, 0.58), (-1.95, 0.84, 0.70, 0.82, 0.66), (-1.30, 0.86, 0.76, 0.86, 0.68), (-0.70, 0.86, 0.78, None, 0.56), (0.05, 0.86, 0.78, None, 0.57),
@@ -241,7 +247,7 @@ def test_datadefs_the_four_cars_have_the_same_keys_in_the_same_order_and_the_val
             assert (section["sill_half_m"], section["belt_half_m"], section["top_half_m"]) == pytest.approx((half * scale, half * scale, top_half * scale), abs=0.00051), (entry["id"], index)
     for entry in cars.values():
         body = entry["body"]
-        assert entry["brakes"]["front_share"] == pytest.approx(body["front_weight"] + body["cg_height_m"] / body["wheelbase_m"] + 0.02, abs=1e-12)
+        assert entry["brakes"]["front_share"] == pytest.approx(body["front_weight"] + 1.25 * body["cg_height_m"] / body["wheelbase_m"] + 0.02, abs=1e-12)
 
 
 def test_datadefs_shipped_entries_build_the_car_the_track_and_the_controls():
@@ -620,7 +626,7 @@ BROKEN = {
     ),
     "assists slip range upside down": ("assists", "fixed.slip_to", assist_at("fixed", slip_to=0.5), ["assists.json:assists[0].fixed.slip_to: 0.5 is not above slip_from (0.55)"]),
     "assists lowered target above the full one": (
-        "assists", "fixed.rear_brake_target_low", assist_at("fixed", rear_brake_target_low=1.2), ["assists.json:assists[0].fixed.rear_brake_target_low: 1.2 is above brake_target (1.0)"],
+        "assists", "fixed.rear_brake_target_low", assist_at("fixed", rear_brake_target_low=1.2), ["assists.json:assists[0].fixed.rear_brake_target_low: 1.2 is above brake_target (1.05)"],
     ),
     "assists bad id": ("assists", "id", assist(id="Default Set"), ["assists.json:assists[0].id: 'Default Set' is not an id (lowercase ASCII, digits, _)"]),
     "assists empty table": ("assists", None, edited(ASSISTS, lambda doc: doc["assists"].clear()), ["assists.json:assists: no entries"]),

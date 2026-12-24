@@ -22,7 +22,7 @@ KMH = 3.6  # m/s を km/h にする
 CAR_IDS = ("kazane", "tsubame", "shirogane", "arashi")  # 実物の車の id
 # 実装設計の「車両モデル」の表の値。{車の id: (0-100 km/h の秒数, 最高速 km/h, 100-0 km/h の制動距離 m, 最大横加速度 g)}
 DESIGN = {
-    "kazane": (6.5, 213.0, 42.0, 0.91), "tsubame": (6.9, 225.0, 43.0, 0.89), "shirogane": (5.5, 256.0, 39.0, 0.95), "arashi": (5.3, 248.0, 40.0, 0.94),
+    "kazane": (5.9, 213.0, 34.5, 1.13), "tsubame": (6.4, 225.0, 35.0, 1.11), "shirogane": (4.8, 256.0, 32.0, 1.19), "arashi": (5.3, 248.0, 33.0, 1.17),
 }
 NEAR = {"rel": 1e-9, "abs": 1e-9}  # 参照値との比べ方（数学関数の、最下位の桁の違いは通す。式の違いは通さない）
 
@@ -83,7 +83,7 @@ def test_vehicle_spec_is_built_from_the_shipped_entry_and_cannot_be_changed():
     power = max(torque * index * made.torque_step * 2.0 * math.pi / 60.0 for index, torque in enumerate(made.torque_table))
     assert power / vehicle.PS_TO_W == pytest.approx(145.0) and made.power_w == pytest.approx(power)
     # 目標速度の計算（cp_core/ideal_line.py）だけが使う値。
-    assert (made.pace_lateral_g, made.pace_brake_g, made.pace_traction_g) == (0.907, 0.92, 0.5)
+    assert (made.pace_lateral_g, made.pace_brake_g, made.pace_traction_g) == (1.134, 1.15, 0.625)
     assert made.shift_ticks == 13 and made.boost_base == 1.0 and made.bump_loss == 0.2
     assert made.shift_cue_rpm == pytest.approx(0.93 * made.shift_up_rpm) == pytest.approx(6510.0)  # 上げ時の合図（表示用）
     with pytest.raises(AttributeError):
@@ -533,7 +533,8 @@ def test_vehicle_engine_braking_goes_to_the_driven_wheels_as_a_braking_demand():
 def test_vehicle_differential_slows_the_outer_driven_wheel_while_engine_braking(car_id):
     # アクセルを離して曲がっている間も、デフは、速い輪（外側）から、遅い輪（内側）へ力を渡す。エンジンブレーキだけなら、左右の輪への要求は同じで、
     # 荷重の軽い内側の使用率のほうが、負に大きい。移しが働くと、逆になる（外側のほうが、強く引かれる）。旋回を抑える向き。
-    for turn, inner, outer in ((0.05, 0, 1), (-0.05, 1, 0)):  # 左へ曲がると、左が内側
+    # 舵角は、60 tickの後が、変速の間（エンジンブレーキが掛からない）に、どの車も当たらない値。
+    for turn, inner, outer in ((0.06, 0, 1), (-0.06, 1, 0)):  # 左へ曲がると、左が内側
         car = new_car(20.0, car_id=car_id)
         for _ in range(60):
             car.step(turn, 0.0, 0.0, 1.0)

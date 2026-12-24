@@ -265,7 +265,7 @@ def test_driver_front_wheel_drive_asks_for_more_steering():
         place(sim, 60.0, 3.0, 20.0)
         hand.decide(sim)
         aim, wanted = hand._wheel(sim)
-        bend = 2.0 * math.sin(aim) / 18.0  # 狙う点は、0.9秒ぶん（18 m）先
+        bend = 2.0 * math.sin(aim) / 17.0  # 狙う点は、0.85秒ぶん（17 m）先
         asked[car_id] = wanted / (bend * (sim.spec.wheelbase + driver.UNDERSTEER * 400.0 / GRAVITY))
     assert asked == {"kazane": pytest.approx(1.0), "tsubame": pytest.approx(1.0 + driver.FRONT_DRIVE_GAIN), "arashi": pytest.approx(1.0 + 0.4 * driver.FRONT_DRIVE_GAIN)}
 

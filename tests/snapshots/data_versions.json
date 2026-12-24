@@ -2,20 +2,20 @@
   "_notes": "データの版の写し。車とコースの、走りに効く値の要約値と、データの版（data_version）。tools/check.py の versions の節が照らす。要約から除く鍵は tools/data_versions.py の EXCLUDED。値を変えたら、その車かコースの data_version を1つ上げてから、python3 tools/fingerprint.py --update で取り直す（ふるまいの写しではないので、定義データの変更と、同じコミットに入れてよい）。",
   "cars": {
     "arashi": {
-      "data_version": 1,
-      "digest": "c966210b0d9e54d1"
+      "data_version": 2,
+      "digest": "8a9894b3117bbfca"
     },
     "kazane": {
-      "data_version": 1,
-      "digest": "2538c23987762ee5"
+      "data_version": 2,
+      "digest": "09755c35465e3a9c"
     },
     "shirogane": {
-      "data_version": 1,
-      "digest": "5d44918fc8e65bca"
+      "data_version": 2,
+      "digest": "5aa43cba6ee8a50b"
     },
     "tsubame": {
-      "data_version": 1,
-      "digest": "53db7f473ed32870"
+      "data_version": 2,
+      "digest": "4e4537036a415d3f"
     }
   },
   "tracks": {

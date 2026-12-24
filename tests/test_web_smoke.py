@@ -1654,7 +1654,7 @@ def test_web_smoke_clean_stick_scenario_passes_and_stops_before_the_reverse():
     # 上下を取り違えた。
     (stick_result([(*row[:2], row[4], row[3], row[2], *row[5:]) for row in stick_rows()]), None, ["pad_stage_3", "pad_stage_4"]),
     (stick_result(sim={"input_digest": 1}), None, ["sim_from_trace"]),
-    (stick_result(sim={"top_speed_mm_s": 7000, "vx_mm_s": 1000, "vz_mm_s": 0}), None, ["speeds_up"]),
+    (stick_result(sim={"top_speed_mm_s": 9000, "vx_mm_s": 1000, "vz_mm_s": 0}), None, ["speeds_up"]),
     (stick_result(sim={"vx_mm_s": 8600, "vz_mm_s": 0}), None, ["slows_down"]),  # ブレーキが効いていない
     (stick_result(sim={"vx_mm_s": 0, "vz_mm_s": -8600}), None, ["slows_down"]),  # 向きによらない（速さで見る）
     (stick_result(sim={"reverse_count": 1}), None, ["no_reverse"]), (stick_result(sim={"reverse_count": False}), None, ["no_reverse"]),
@@ -1983,7 +1983,7 @@ DRIVE_CYCLES = frame_rate.steady_cycles(WARMUP + 1, DRIVE_TICKS - 1)
 
 
 def drive_result(**changes) -> dict:
-    """問題の無い、走行の場面の筋書きの結果。台本から読み、慣らしの後の974 tickを測っている。"""
+    """問題の無い、走行の場面の筋書きの結果。台本から読み、慣らしの後の887 tickを測っている。"""
     measured = {"updates": DRIVE_TICKS - WARMUP, "renders": (DRIVE_TICKS - WARMUP) // 2, "span_s": 16.22, "updates_per_s": 60.0, "renders_per_s": 29.97, "update_ms_p95": 0.3, "render_ms_p95": 6.0}
     base = result(
         ticks=DRIVE_TICKS, renders=DRIVE_TICKS // 2, sim=dict(DRIVE_SIM),
@@ -2004,10 +2004,10 @@ def test_web_smoke_clean_drive_passes():
 
 
 def test_web_smoke_drive_is_the_head_of_the_fingerprint_scenario_on_the_course_of_the_app():
-    # アプリが走るコースの、指紋の筋書き akane_2400 の、頭の1,034 tick。
+    # アプリが走るコースの、指紋の筋書き akane_2400 の、頭の947 tick。
     whole = fingerprint.scenario_named(web_smoke.DRIVE_SCENARIO)
     assert web_smoke.DRIVE_SCENARIO == "akane_2400" and whole.recipe is scripted.AKANE
-    assert DRIVE_TICKS == web_smoke.DRIVE_TICKS == 1034 == DRIVE_SCRIPT.total_ticks < whole.ticks
+    assert DRIVE_TICKS == web_smoke.DRIVE_TICKS == 947 == DRIVE_SCRIPT.total_ticks < whole.ticks
     assert DRIVE.start == whole.start and DRIVE.start.track == input_reference.APP_TRACK_ID
     # 短く作った台本は、長い台本の頭と、全tickで同じ。
     full = fingerprint.script_of(whole)[1]

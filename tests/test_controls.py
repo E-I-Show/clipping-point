@@ -96,7 +96,7 @@ DESIGN_ITEMS = {
         "analog_full_s": [0.16, 0.12, 0.09, 0.07, 0.05], "digital_full_s": [0.50, 0.40, 0.32, 0.25, 0.19], "digital_return_s": [0.32, 0.26, 0.21, 0.17, 0.13],
     }),
     "speed_lock": ("SPEED LOCK", "WIDE", "TIGHT", {"ka": [1.25, 1.10, 1.00, 0.92, 0.85], "km": [0.50, 0.30, 0.20, 0.12, 0.08]}),
-    "counter": ("COUNTER", "OFF", "STRONG", {"gain": [0.0, 1.0, 1.0, 1.0, 1.0], "margin": [0.0, 0.0, 0.05, 0.10, 0.15], "rate": [1.0, 2.25, 2.5, 3.0, 3.5]}),
+    "counter": ("COUNTER", "OFF", "STRONG", {"gain": [0.0, 1.0, 1.0, 1.0, 1.0], "margin": [0.0, 0.0, 0.05, 0.10, 0.15], "rate": [1.0, 2.5, 3.0, 3.5, 4.0]}),
     "throttle_curve": ("THROTTLE CURVE", "LINEAR", "SOFT", {"k": [0.0, 0.2, 0.4, 0.6, 0.8]}),
     "brake_curve": ("BRAKE CURVE", "LINEAR", "SOFT", {"k": [0.0, 0.2, 0.4, 0.6, 0.8]}),
     "pedal_speed": ("PEDAL SPEED", "SLOW", "FAST", {
@@ -388,7 +388,7 @@ def test_controls_steer_limit_follows_the_formula_of_the_design():
     car, values = spec(), params()
     speed = 100.0 / KMH
     want = 1.0 * car.wheelbase * (1.0 * car.tire_mu * GRAVITY) / speed ** 2 + 0.2 * math.radians(7.5)
-    assert limit_of("analog", speed) == pytest.approx(want) == pytest.approx(0.0550, abs=1e-4)
+    assert limit_of("analog", speed) == pytest.approx(want) == pytest.approx(0.0623, abs=1e-4)
     want = 0.92 * car.wheelbase * (1.0 * car.tire_mu * GRAVITY) / speed ** 2 + 0.12 * math.radians(7.5)
     assert limit_of("digital", speed) == pytest.approx(want)
     # 路面の摩擦係数が小さいと、上限も小さい。0.5より下は、0.5として扱う。
@@ -418,7 +418,7 @@ def test_controls_full_stick_and_a_held_key_end_at_the_limit_not_at_the_full_loc
         state = ControlState()
         for _ in range(60):
             command = run(state, frame, speed)
-        assert command.steer == state.steer == pytest.approx(limit_of(kind, speed)) and command.steer < 0.06
+        assert command.steer == state.steer == pytest.approx(limit_of(kind, speed)) and command.steer < 0.07
         assert state.limit == limit_of(kind, speed)  # いまの上限は、状態から読める
         # 右は負。大きさは同じ。
         mirrored = ControlState()
@@ -594,18 +594,18 @@ def test_controls_counter_grows_with_the_slide_of_the_rear_and_is_off_without_on
 
 @BOTH_CORNERS
 def test_controls_counter_speeds_up_the_steer_in_both_directions(way):
-    # 切る速さと、舵そのものの速さの上限の、両方に、倍率（2.5）が掛かる。中央へ戻すときも（戻しが遅いと、逆側へ振り返す）。
+    # 切る速さと、舵そのものの速さの上限の、両方に、倍率（段階3で3.0）が掛かる。中央へ戻すときも（戻しが遅いと、逆側へ振り返す）。
     car = sliding(3.5, front_deg=10.0, way=way)
     state = ControlState()
     assert (math.radians(10.0) + 0.05 * spec().peak_slip) / 0.09 > 1.0 and 0.15 / 0.09 > 1.0  # どちらも、効くのは、舵そのものの速さの上限
-    assert run(state, into(way), **car).steer == pytest.approx(-way * 2.5 * DT)
+    assert run(state, into(way), **car).steer == pytest.approx(-way * 3.0 * DT)
     state.steer = -way * 0.15
-    assert run(state, NEUTRAL, **car).steer == pytest.approx(-way * (0.15 - 2.5 * DT))
+    assert run(state, NEUTRAL, **car).steer == pytest.approx(-way * (0.15 - 3.0 * DT))
     # 舵そのものの速さの上限を外すと、「上限に対する割合」の速さにも、同じ倍率が掛かっている。
     unlimited = dataclasses.replace(params(), steer_rate_max_rad_s=20.0)
     state = ControlState()
     state.steer = -way * 0.15
-    assert run(state, NEUTRAL, values=unlimited, **car).steer == pytest.approx(-way * (0.15 - 2.5 * 0.15 / 0.09 * DT))
+    assert run(state, NEUTRAL, values=unlimited, **car).steer == pytest.approx(-way * (0.15 - 3.0 * 0.15 / 0.09 * DT))
 
 
 def test_controls_counter_takes_its_level_from_the_set_of_the_handling_in_use():
@@ -617,7 +617,7 @@ def test_controls_counter_takes_its_level_from_the_set_of_the_handling_in_use():
     run(by_key, key, values=apart, **car)
     assert by_stick.limit == pytest.approx(math.radians(10.0) + 0.05 * spec().peak_slip)
     assert by_key.limit == pytest.approx(math.radians(10.0) + 0.30 * spec().peak_slip)
-    assert by_stick.steer == pytest.approx(-2.5 * DT)  # 舵そのものの速さの上限（毎秒1 rad）× 倍率
+    assert by_stick.steer == pytest.approx(-3.0 * DT)  # 舵そのものの速さの上限（毎秒1 rad）× 倍率
     assert by_key.steer == pytest.approx(-1.5 * 0.35 * by_key.limit / 0.32 * DT)  # キーの押し始めの速さ × 倍率
     # 片方だけ OFF（段階1）。
     for kind, frame, other in (("analog", INTO_THE_SLIDE, key), ("digital", key, INTO_THE_SLIDE)):
@@ -664,10 +664,10 @@ def settled(**sent) -> ControlState:
 
 
 def test_controls_assist_cuts_the_brake_by_how_far_the_front_wheels_are_over_their_share():
-    # まっすぐ：前輪の制動の使用率が、許容1.0を、25%超えている → ペダルの上限は、前に出した量 ÷ 1.25。
+    # まっすぐ：前輪の制動の使用率が、許容1.05を超えて、1.25 → ペダルの上限は、前に出した量 × 1.05 ÷ 1.25。
     state = settled(brake=1.0)
     command = run(state, FULL_BRAKE, 20.0, wheel_util=[-1.25, -1.0, -0.5, -0.5])
-    assert command.brake == pytest.approx(0.8) and command.rear_brake == 1.0 and command.abs_active
+    assert command.brake == pytest.approx(0.84) and command.rear_brake == 1.0 and command.abs_active
     # 前輪が、横にも使われていると、許容は、0.9まで下がる。
     state = settled(brake=1.0)
     assert run(state, FULL_BRAKE, 20.0, wheel_util=[-1.25, -1.0, -0.5, -0.5], wheel_sy=[1.0, 0.8, 0.0, 0.0]).brake == pytest.approx(0.9 / 1.25)
@@ -687,8 +687,8 @@ def test_controls_assist_takes_the_brake_off_the_rear_wheels_only_when_the_rear_
     assert (straight.brake, straight.rear_brake, straight.abs_active) == (1.0, 1.0, False)
     slid = run(settled(brake=1.0), FULL_BRAKE, 20.0, wheel_util=used, wheel_sy=[0.0, 0.0, 1.05, 0.2])
     assert slid.brake == 1.0 and slid.rear_brake == pytest.approx(0.15 / 0.6) and slid.abs_active
-    half = run(settled(brake=1.0), FULL_BRAKE, 20.0, wheel_util=used, wheel_sy=[0.0, 0.0, 0.2, -0.8])
-    assert half.rear_brake == pytest.approx((1.0 - 0.85 * 0.5) / 0.6)
+    half = run(settled(brake=1.0), FULL_BRAKE, 20.0, wheel_util=[-0.5, -0.5, -0.8, -0.4], wheel_sy=[0.0, 0.0, 0.2, -0.8])
+    assert half.rear_brake == pytest.approx((1.05 - 0.9 * 0.5) / 0.8)
     # 倍率も、前に出した倍率から割り戻す。ブレーキを離すと、戻す側。
     state = settled(brake=1.0)
     state.rear_brake_cap = 0.5
@@ -810,7 +810,7 @@ def test_controls_assist_reads_the_sign_of_the_use_from_the_gear_and_from_the_wa
     state = settled(brake=1.0)
     state.throttle = 1.0  # 後退中の制動は、アクセルのペダル
     command = run(state, FULL_GAS, 5.0, REVERSE, vx=-5.0, wheel_util=[1.25, 1.25, 0.5, 0.5])
-    assert command.brake == pytest.approx(0.8) and command.abs_active and not command.tcs_active
+    assert command.brake == pytest.approx(0.84) and command.abs_active and not command.tcs_active
 
 
 def test_controls_assist_keeps_a_little_throttle_while_the_rear_is_near_its_limit():
@@ -827,16 +827,16 @@ def test_controls_assist_keeps_a_little_throttle_while_the_rear_is_near_its_limi
 
 
 def test_controls_assist_keeps_the_front_brakes_on_while_the_rear_is_near_its_side_limit():
-    # 前輪の制動の使用率が、許容1.0を、25%超えていても、後輪が横の限界に近ければ、許容を足す（0.8から0.6まで足し、1.1で足し切る）。
+    # 前輪の制動の使用率が、許容1.05を超えて、1.25でも、後輪が横の限界に近ければ、許容を足す（0.8から0.6まで足し、1.1で足し切る）。
     used = [-1.25, -1.25, 0.0, 0.0]
-    for side, want in ((0.8, 1.0), (0.95, 1.3), (1.1, 1.6), (-1.1, 1.6)):  # 左右、どちらへ使われていても、同じ
+    for side, want in ((0.8, 1.05), (0.95, 1.35), (1.1, 1.65), (-1.1, 1.65)):  # 左右、どちらへ使われていても、同じ
         command = run(settled(brake=1.0), FULL_BRAKE, 20.0, wheel_util=used, wheel_sy=[0.0, 0.0, 0.2, side])
         assert command.brake == pytest.approx(min(1.0, want / 1.25)), side
     # 前輪が横に使われている分だけ下げた許容（0.9）にも、同じ量を足す。足した許容も超えたら、割り戻す。
     command = run(settled(brake=1.0), FULL_BRAKE, 20.0, wheel_util=[-3.0, -3.0, 0.0, 0.0], wheel_sy=[1.0, 0.0, 1.1, 0.0])
     assert command.brake == pytest.approx(1.5 / 3.0) and command.abs_active
     off = dataclasses.replace(params(), brake_hold=0.0)
-    assert run(settled(brake=1.0), FULL_BRAKE, 20.0, values=off, wheel_util=used, wheel_sy=[0.0, 0.0, 1.1, 1.1]).brake == pytest.approx(1.0 / 1.25)  # 0で、切れる
+    assert run(settled(brake=1.0), FULL_BRAKE, 20.0, values=off, wheel_util=used, wheel_sy=[0.0, 0.0, 1.1, 1.1]).brake == pytest.approx(1.05 / 1.25)  # 0で、切れる
 
 
 @pytest.mark.parametrize("way", [1.0, -1.0])
@@ -853,7 +853,7 @@ def test_controls_assist_brakes_and_takes_the_gas_away_while_the_body_slides(way
     assert run(settled(brake=1.0), FULL_BRAKE, 20.0, body_slip=slid).brake == 1.0
     # 足したブレーキも、ロック防止と、巻き込み防止を通る。
     command = run(settled(brake=0.8), NEUTRAL, 20.0, body_slip=slid, wheel_util=[-1.6, -1.6, -0.6, -0.6], wheel_sy=[0.0, 0.0, 1.05, 0.0])
-    assert command.brake == pytest.approx(0.8 / (1.6 / 1.5)) and command.rear_brake == pytest.approx(0.15 / 0.6) and command.abs_active
+    assert command.brake == pytest.approx(0.8 / (1.6 / 1.55)) and command.rear_brake == pytest.approx(0.15 / 0.6) and command.abs_active
 
 
 def test_controls_assist_slide_help_waits_for_speed_and_never_adds_gas():

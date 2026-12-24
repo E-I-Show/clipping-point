@@ -389,14 +389,15 @@ def test_fingerprint_update_writes_nothing_when_a_value_changed_and_the_data_ver
     fingerprint.update(tmp_path)
     write_snapshots(tmp_path, schema_text="{}")  # 書けば変わるもの
     before = {path.name: path.read_bytes() for path in (tmp_path / "tests" / "snapshots").iterdir()}
-    for version in (1, 0):
+    now = data_versions.current()[table][ident]["data_version"]
+    for version in (now, now - 1):
         capsys.readouterr()
         assert fingerprint.update(tmp_path, versions=changed_version(table, ident, digest="0" * 16, data_version=version)) == 1
         out = capsys.readouterr().out
         assert "updated=0 reason=version_not_raised versions=1" in out.strip().splitlines()[-1] and f"{table}.{ident}: " in out and "版を上げ忘れている" in out
         assert {path.name: path.read_bytes() for path in (tmp_path / "tests" / "snapshots").iterdir()} == before
     # 版を上げてあれば、書く。
-    raised = changed_version(table, ident, digest="0" * 16, data_version=2)
+    raised = changed_version(table, ident, digest="0" * 16, data_version=now + 1)
     assert fingerprint.update(tmp_path, versions=raised) == 0
     assert "updated=3 changed=profile_schema.json,data_versions.json" in last_line(capsys) and data_versions.read_snapshot(tmp_path) == raised
 

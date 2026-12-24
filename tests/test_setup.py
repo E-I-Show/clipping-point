@@ -45,7 +45,7 @@ FOR_EVERY_CAR = {
 EFFICIENCY = {**dict.fromkeys(CAR_IDS, (1.06, 1.03, 1.0, 0.99, 0.98)), "arashi": (1.06, 1.03, 1.0, 0.98, 0.97)}
 # 渡す強さの倍率 f と、走り出した後の駆動の許容の倍率 k。シロガネの f の段階1だけ、始めの決め（0.75）から動かした（OFF の出口の伸びの、段階1から2への下がりが0.54で、線の0.5を超えたため）。
 TRANSFER = {
-    "kazane": (0.75, 0.88, 1.0, 0.95, 0.90), "tsubame": (0.75, 0.88, 1.0, 1.05, 1.10), "shirogane": (0.76, 0.88, 1.0, 0.93, 0.86), "arashi": (0.75, 0.88, 1.0, 1.05, 1.10),
+    "kazane": (0.75, 0.88, 1.0, 0.95, 0.90), "tsubame": (0.75, 0.88, 1.0, 1.05, 1.10), "shirogane": (0.8, 0.88, 1.0, 0.93, 0.86), "arashi": (0.75, 0.88, 1.0, 1.05, 1.10),
 }
 DRIVE_USE = {
     "kazane": (0.86, 0.93, 1.0, 1.0, 1.05), "tsubame": (0.86, 0.94, 1.0, 1.05, 1.08), "shirogane": (0.76, 0.87, 1.0, 1.0, 1.0), "arashi": (0.80, 0.89, 1.0, 1.05, 1.10),
@@ -308,22 +308,23 @@ def test_setup_order_of_the_steering_from_mild_to_quick(car_id):
 # --- 両端の車：必ず守る線。組と速さは、表で、いちばん悪かったもの ---
 @CARS
 def test_setup_edges_full_steer_and_full_throttle_stay_within_15_degrees(car_id):
-    # 場面1と2。実測の最大は、サスペンション1、トラクション5の崩れやすい組の、シロガネ、時速120 kmの 6.3度。横滑り防止の始まり（7度）にも届かないこと：
+    # 場面1と2。実測の最大は、サスペンション1、トラクション5の崩れやすい組の、シロガネ、時速135 kmの 5.9度。横滑り防止の始まり（7度）にも届かないこと：
     # 届くと、ほかの働きの崩れを、横滑り防止が隠し、舵いっぱいの全開のたびに、勝手に減速する車になる（標準の車の場面1、2と同じ見方）。
     begins = math.degrees(rig.params(ON).slide_from_rad)
     assert 5.0 < begins < 15.0
     for name in ("unstable_susp1_trac5", "unstable_susp1_trac1"):
-        for kmh, by_key in ((50, False), (100, False), (120, False), (70, True)):
+        for kmh, by_key in ((50, False), (110, False), (135, False), (70, True)):
             run = rig.slide(car_id, kmh, with_setup(ON, UNSTABLE[name]), by_key, keys_only=by_key)
             assert run.peak < begins and run.turned > 60.0, (name, kmh, by_key, run)
 
 
 @pytest.mark.parametrize("car_id", ["kazane", "shirogane"])
 def test_setup_edges_steering_into_the_slide_without_the_assist_never_spins_the_car(car_id):
-    # 場面3（アシストOFF。滑ってから0.25秒で、スティックで逆へ切る）。標準の車の線（30度と40度、2秒以内に戻る）は、両端では見ない：トラクション5の
-    # シロガネは、47.5度まで流れて、2.75秒で戻る（表 edges）。立ち上がり重視に振って、アシストを切った車の性格とみて、スピンしないことだけを守る。
+    # 場面3（アシストOFF。滑ってから0.25秒で、スティックで逆へ切る）。標準の車の線（30度と40度、2秒以内に戻る）は、両端では見ない：グリップを
+    # 上げる前は、トラクション5のシロガネが、47.5度まで流れて、2.75秒で戻っていた（いまは、31.2度、0.83秒）。立ち上がり重視に振って、アシストを切った車の性格とみて、
+    # スピンしないことだけを守る。
     for levels in (level_setup("traction", 5), UNSTABLE["unstable_susp1_trac5"], level_setup("gear_ratio", 1)):
-        runs = {kmh: rig.slide(car_id, kmh, with_setup(OFF, levels), react=0.25) for kmh in (50, 60, 70)}
+        runs = {kmh: rig.slide(car_id, kmh, with_setup(OFF, levels), react=0.25) for kmh in (50, 60)}
         assert all(run.started and run.peak <= rig.SPIN_DEG and run.end < 3.0 for run in runs.values()), (levels, runs)
 
 
@@ -339,10 +340,10 @@ def test_setup_edges_pull_away_on_the_gravel_within_8_seconds(car_id):
 @CARS
 @pytest.mark.parametrize("name", list(UNSTABLE))
 def test_setup_edges_high_speed_braking_and_steering_never_spins_the_car(car_id, name):
-    # 場面13〜16。実測の最大は、15（ブレーキ0.3、時速80 km）の 19.1度と、16（キー、時速170 km）の 17.2度。
+    # 場面13〜16。実測の最大は、15（ブレーキ0.3、時速90 km）の 19.2度と、16（キー、時速190 km）の 16.7度。
     app = with_setup(APP, UNSTABLE[name])
     for number, word, play in rig.HARD_SCENES:
-        kmh = 80 if number == 15 else 170
+        kmh = 90 if number == 15 else 190
         run = play(car_id, kmh, None, app)
         assert run.peak <= rig.SPIN_DEG and run.turned > 5.0, (number, word, run)
 
@@ -352,12 +353,12 @@ def test_setup_edges_high_speed_braking_and_steering_never_spins_the_car(car_id,
 def test_setup_edges_the_same_scenes_slide_without_the_slide_help(car_id, name):
     # 場面が、ぬるくなっていない：2つの働き（前輪の制動を抜かない、横滑り防止）を切った値では、滑る。
     app, plain = with_setup(APP, UNSTABLE[name]), rig.without_slide_help(APP)
-    assert rig.light_braking_and_steering(car_id, 170, values=plain, options=app).peak > rig.SPIN_DEG
-    assert rig.one_rear_wheel_on_grass(car_id, 110, False, plain, app).peak > rig.SPIN_DEG
-    # 場面13は、シロガネだけ、サスペンション5の組で、スピンまでは行かない（実測は 33.8度）。
-    assert rig.braking_and_steering(car_id, 170, values=plain, options=app).peak > (30.0 if car_id == "shirogane" else rig.SPIN_DEG)
-    # 場面16は、サスペンション1の2組がスピン、サスペンション5の2組は、実測の最小が 22.6度。
-    assert rig.letting_the_brake_go(car_id, 170, values=plain, options=app).peak > (rig.SPIN_DEG if "susp1" in name else 20.0)
+    assert rig.light_braking_and_steering(car_id, 190, values=plain, options=app).peak > rig.SPIN_DEG
+    assert rig.one_rear_wheel_on_grass(car_id, 125, False, plain, app).peak > rig.SPIN_DEG
+    # 場面13は、シロガネだけ、サスペンション5の組で、スピンまでは行かない（実測は 27度。線の15度は、大きく超える）。
+    assert rig.braking_and_steering(car_id, 190, values=plain, options=app).peak > (25.0 if car_id == "shirogane" else rig.SPIN_DEG)
+    # 場面16は、サスペンション1の2組がスピン、サスペンション5の2組は、実測の最小が 21度。
+    assert rig.letting_the_brake_go(car_id, 190, values=plain, options=app).peak > (rig.SPIN_DEG if "susp1" in name else 20.0)
 
 
 @CARS
@@ -396,18 +397,19 @@ def quick(options, name: str, level: int):
 
 @CARS
 def test_setup_quick_a_short_tap_of_a_key_stays_within_the_line_of_the_standard_car(car_id):
-    # 場面9の線（0.1秒で1.0 m、0.2秒で4.0 m）。STEER SPEED が既定の段階3。実測の最大は、シロガネの 0.67 m、3.95 m。
+    # 場面9の線（0.1秒で1.0 m、0.2秒で4.0 m）。標準の車は、いまも内（tests/test_control_scenes.py）。両端の車は、0.2秒の線だけ、5.0 m にする：横へ動く量は、
+    # 舵の上限の式を通して、グリップに比例し、グリップを1.25倍に上げたため。STEER SPEED が既定の段階3。実測の最大は、シロガネの 0.79 m、4.69 m。
     assert input_reference.PRESET_DIGITAL[controls.ITEMS.index("steer_speed")] == 3
     for name in UNSTABLE:
-        for ticks, most in ((6, 1.0), (12, 4.0)):
+        for ticks, most in ((6, 1.0), (12, 5.0)):
             assert 0.1 < rig.tap_at_180(car_id, ticks, quick(ON, name, 3))[0] <= most, (name, ticks)
 
 
 @CARS
 def test_setup_quick_with_the_fastest_steer_speed_is_still_a_car_to_drive(car_id):
-    # STEER SPEED の段階5を重ねる。場面9の動きは、標準の車でも、0.95 m と 5.87 m で、上の線を超えるので、別の線（1.6 m、7.5 m）で見る。実測の最大は 1.47 m、6.86 m。
+    # STEER SPEED の段階5を重ねる。上の線を超えるので、別の線（2.0 m、9.4 m。グリップを上げる前の 1.6 m、7.5 m の、1.25倍）で見る。実測の最大は 1.72 m、8.16 m。
     name = "unstable_susp1_trac1"
-    for ticks, most in ((6, 1.6), (12, 7.5)):
+    for ticks, most in ((6, 2.0), (12, 9.4)):
         moved, _, slip = rig.tap_at_180(car_id, ticks, quick(ON, name, 5))
         assert 0.1 < moved <= most and slip < 3.0, (ticks, moved, slip)
     # 場面1と2。実測の最大は、シロガネの 6.3度。

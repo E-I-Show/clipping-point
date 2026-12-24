@@ -567,9 +567,9 @@ def test_sim_full_throttle_moves_the_car_down_the_straight_and_the_distance_grow
 def test_sim_drive_script_accelerates_shifts_brakes_and_turns_into_the_first_corner():
     sim = played(scripted.DRIVE, 900)
     summary = sim.summary()
-    assert summary["odometer_mm"] > 235_000 and summary["top_speed_mm_s"] > 24_000  # 約247 m、時速約92 km
-    assert summary["shifts"] == 1 and summary["gear"] == 2  # 1速 → 2速 と上げて、そのまま、コーナーへ入った
-    assert sim.car.speed < 0.7 * sim.top_speed  # コーナーの手前で、落としている
+    assert summary["odometer_mm"] > 265_000 and summary["top_speed_mm_s"] > 25_000  # 約281 m、時速約96 km
+    assert summary["shifts"] == 3 and summary["gear"] == 2  # 1速 → 2速 → 3速 と上げて、コーナーの手前で、2速へ下げた
+    assert sim.car.speed < 0.8 * sim.top_speed  # コーナーの手前で、落としている（終わりの所は、半円の出口の近くで、もう踏み始めている）
     assert (summary["surface"], summary["wall_hits"], summary["reverse_count"], summary["requery_count"]) == ("asphalt", 0, 0, 0)
     assert abs(sim.lateral - driver.ideal_of(sim).offset_at(sim.s)) < 2.0  # 理想ラインの近くを、回っている（スピンしていない）
     assert summary["heading_e5"] > 200_000  # 半円の中で、向きが、115度より大きく変わっている
@@ -793,7 +793,7 @@ def test_sim_gives_the_whole_command_to_the_car_and_keeps_the_last_one(monkeypat
     place(sim, 40.0, -5.0, speed=30.0)
     commands = []
     for index in range(100):
-        sim.step(InputFrame(steer_analog=1.0) if index < 40 else InputFrame(steer_analog=1.0, brake_analog=1.0))
+        sim.step(InputFrame(steer_analog=1.0) if index < 20 else InputFrame(steer_analog=1.0, brake_analog=1.0))
         commands.append(sim.command)
     assert given == [command[:4] for command in commands]
     assert min(command.rear_brake for command in commands) < 0.8 and any(command.abs_active for command in commands)  # 後輪が横に使われて、倍率が下がった

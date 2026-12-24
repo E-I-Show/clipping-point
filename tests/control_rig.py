@@ -52,8 +52,14 @@ GRAVEL = {"mu": 0.45, "roll_extra": 0.1, "bump": 0.5}  # 路面の種類の値�
 GRASS = {"mu": 0.55, "roll_extra": 0.03, "bump": 0.3}
 KERB = {"mu": 0.92, "roll_extra": 0.0, "bump": 0.5}
 SLIPPERY = {"mu": 0.5}  # 平らで、滑りやすい路面
+# 場面のきつさ。グリップを1.25倍に上げたとき（2回目の試走の後）、円の横加速度を1.25倍、始めの速さを約1.12倍（√1.25）にした。同じ値のままだと、場面が
+# ぬるくなり、「切ると滑る場面」が滑らない（限界に対する割合が、前と同じになる値）。止まる距離、高速の短い押し、走り出し、段階の順を測る速さは、前のまま。
+# 場面1〜3の、低いほうの3つも、前のまま（馬力は上げていないので、カザネは、時速70 kmを超えると、アシストを切って全開にしても、もう後輪が流れない）。
+EXIT_G, TURN_G, GRASS_G = 0.94, 1.06, 0.88  # 円の横加速度（G）。コーナーの出口（半径30 m）、旋回中の制動と離し（60 m）、芝に落ちる円（50 m）と曲がり込み（60 m）
+FULL_STEER_KMH = (50, 60, 70, 90, 110, 135)  # 場面1〜3の、始めの速さ
+HARD_KMH = (90, 125, 155, 190)  # 場面13〜16の、始めの速さ
 # 逆へ切る操作の24組：(反応, 戻しの遅れ) × 始め方（全開か、ブレーキを残すか）× 時速。
-STARTS = tuple(("throttle", kmh) for kmh in (50, 70, 100)) + tuple(("brake", kmh) for kmh in (100, 130, 160))
+STARTS = tuple(("throttle", kmh) for kmh in (50, 65, 110)) + tuple(("brake", kmh) for kmh in (110, 145, 180))
 ALL_COUNTERS = tuple((react, late, *start) for react in (0.25, 0.40) for late in (0.15, 0.30) for start in STARTS)
 FEW_COUNTERS = ALL_COUNTERS[:len(STARTS)]  # 反応0.25秒、戻しの遅れ0.15秒の6組
 
@@ -282,12 +288,12 @@ class PowerSlide(NamedTuple):
 
 
 def power_slide(car_id: str, options, by_key: bool) -> PowerSlide:
-    """半径30 m・0.75 G の円から、舵はその円の舵角のまま、全開。滑りの増えが4度を超えてから0.15秒で、アクセルを離して逆へ切る。5秒。
+    """半径30 m・EXIT_G の円から、舵はその円の舵角のまま、全開。滑りの増えが4度を超えてから0.15秒で、アクセルを離して逆へ切る。5秒。
 
     戻る速さが毎秒8度を超えるか、増えが3度未満になったら、中央へ。もう一度流れ出したら（6度）、また逆へ切る。
     逆へ切る大きさは、スティックなら、増えに比例（12度で、いっぱい）。キーなら、押す。
     """
-    circle = on_the_circle(spec(car_id, options.setup), 30.0, 0.75)
+    circle = on_the_circle(spec(car_id, options.setup), 30.0, EXIT_G)
     rig = Rig(car_id, options, circle=circle)
     car, delay = rig.car, 9
     steady = before = slip_deg(car)
@@ -344,8 +350,8 @@ def slalom(car_id: str, kmh: float, amplitude: float = 0.7) -> tuple:
 
 # --- 場面7：旋回中の全力ブレーキ ---
 def brake_in_a_turn(car_id: str, options) -> tuple:
-    """半径60 m・0.85 G の円から、舵はその円の舵角のまま、全力ブレーキ。2秒。返すのは (最大の滑り角（度）, 落ちた速さ km/h, ブレーキを絞ったtickの数)。"""
-    circle = on_the_circle(spec(car_id, options.setup), 60.0, 0.85)
+    """半径60 m・TURN_G の円から、舵はその円の舵角のまま、全力ブレーキ。2秒。返すのは (最大の滑り角（度）, 落ちた速さ km/h, ブレーキを絞ったtickの数)。"""
+    circle = on_the_circle(spec(car_id, options.setup), 60.0, TURN_G)
     rig = Rig(car_id, options, circle=circle)
     began, peak, limited = rig.car.speed, 0.0, 0
     for _ in range(120):
@@ -528,13 +534,13 @@ class Wild(NamedTuple):
 
 
 def wild(number: int, values=None, options=APP) -> Wild:
-    """組1つ。番号だけで決まる：車、始めの速さ（時速60〜180 km）、スティックかキー（4割）、0.2〜1.2秒ごとに引き直す、舵（±1と0が多め）と、
+    """組1つ。番号だけで決まる：車、始めの速さ（時速60〜200 km）、スティックかキー（4割）、0.2〜1.2秒ごとに引き直す、舵（±1と0が多め）と、
     アクセルかブレーキ（どちらか、両方離す、まれに両方）。半分の組は、途中の0.3〜1.5秒だけ、1輪、片側の2輪、4輪のどれかが、芝か縁石。8秒。
 
     乱数を引く順を変えると、番号と組の対応が変わる（tests/test_control_scenes.py が、直す前にスピンする組の番号を、名指しで回している）。
     """
     draw = random.Random(number)
-    car_id, kmh, by_key, patch = CAR_IDS[number % len(CAR_IDS)], draw.uniform(60.0, 180.0), draw.random() < 0.4, None
+    car_id, kmh, by_key, patch = CAR_IDS[number % len(CAR_IDS)], draw.uniform(60.0, 200.0), draw.random() < 0.4, None
     if draw.random() < 0.5:
         begin = draw.uniform(0.3, 3.0)
         end, surface = begin + draw.uniform(0.3, 1.5), draw.choice((GRASS, GRASS, KERB))
@@ -587,11 +593,11 @@ def steer_while_braking(car_id: str, options) -> tuple:
 
 # --- 線の無い場面：旋回の途中で、外側の2輪だけが、芝に落ちる ---
 def outside_wheels_drop(car_id: str, options) -> tuple:
-    """半径50 m・0.7 G の左回りの円から、外側（右）の2輪だけが芝に落ちて、舵はそのまま、全開で2秒。
+    """半径50 m・GRASS_G の左回りの円から、外側（右）の2輪だけが芝に落ちて、舵はそのまま、全開で2秒。
 
     返すのは (最大の滑り角（度）, 絞ったtickの数, 速さの変わった km/h)。
     """
-    circle = on_the_circle(spec(car_id, options.setup), 50.0, 0.7)
+    circle = on_the_circle(spec(car_id, options.setup), 50.0, GRASS_G)
     rig = Rig(car_id, options, circle=circle)
     began = rig.car.speed
     road = {"wheel_mu": (1.0, GRASS["mu"]) * 2, "wheel_bump": (0.0, GRASS["bump"]) * 2, "roll_extra": GRASS["roll_extra"] * 0.5}
@@ -604,7 +610,7 @@ def outside_wheels_drop(car_id: str, options) -> tuple:
 
 # --- コーナーの出口：駆動の絞りの比べ（設計の「アシスト」。LSDのロック率ごと）と、セッティングのトラクションの段階の順 ---
 def corner_exit_gain(car_id: str, options=ON, pedal: float = 1.0, lock: float | None = None) -> tuple:
-    """半径30 m・0.75 G の円から、舵はそのまま、アクセル pedal の一定で3秒。返すのは (速度の伸び km/h, 最大の滑り角（度）)。
+    """半径30 m・EXIT_G の円から、舵はそのまま、アクセル pedal の一定で3秒。返すのは (速度の伸び km/h, 最大の滑り角（度）)。
 
     車の値は、走らせ方のセッティングの段階から。lock を渡すと、段階を当てずに、LSDのロック率だけを替えた車で回す。
     """
@@ -613,7 +619,7 @@ def corner_exit_gain(car_id: str, options=ON, pedal: float = 1.0, lock: float | 
         entry = game_data().entry("cars", car_id)
         entry["lsd"]["lock"] = lock
         made = vehicle.spec_from_entry(entry)
-    circle = on_the_circle(made, 30.0, 0.75)
+    circle = on_the_circle(made, 30.0, EXIT_G)
     rig = Rig(car_id, options, circle=circle, made=made)
     began, peak = rig.car.speed, 0.0
     for _ in range(180):
@@ -672,10 +678,10 @@ def most_side_g(car_id: str, setup: tuple, bump: float = 0.0) -> float:
 
 
 def turn_in_under_braking(car_id: str, setup: tuple) -> float:
-    """旋回中の制動の曲がり込み。アシストOFF。半径60 m・0.7 G の円から、舵はその円の舵角、アクセル0。60 tickの、ヨーレートの合計の、ブレーキ0.3と0の比。"""
+    """旋回中の制動の曲がり込み。アシストOFF。半径60 m・GRASS_G の円から、舵はその円の舵角、アクセル0。60 tickの、ヨーレートの合計の、ブレーキ0.3と0の比。"""
     options, sums = with_setup(OFF, setup), []
     for brake in (0.3, 0.0):
-        circle = on_the_circle(spec(car_id, setup), 60.0, 0.7)
+        circle = on_the_circle(spec(car_id, setup), 60.0, GRASS_G)
         rig, total = Rig(car_id, options, circle=circle), 0.0
         for _ in range(60):
             rig.step(InputFrame(steer_analog=rig.stick_for(circle.steer), brake_analog=rig.pedal(brake)))
@@ -707,7 +713,8 @@ def turned_on_lift(car_id: str, setup: tuple) -> float:
     return math.degrees(total)
 
 
-EXIT_PEDALS = {"kazane": 0.7, "tsubame": 0.8, "shirogane": 0.6, "arashi": 1.0}  # コーナーの出口を、アシストOFFで測るときの、一定の踏み量（スピンしない量）
+# コーナーの出口を、アシストOFFで測るときの、一定の踏み量（スピンしない量）。内輪が空転し始める所に置く（少ないと、デフの差が、出口の伸びに出ない）。
+EXIT_PEDALS = {"kazane": 0.88, "tsubame": 1.0, "shirogane": 0.67, "arashi": 1.0}
 
 
 # --- セッティングの両端の組 ---
@@ -763,7 +770,6 @@ HARD_SCENES = (  # (場面の番号, 名, 走らせ方(車, 時速, 値, 走ら�
     (16, "ブレーキを1秒で離す、スティック", lambda car_id, kmh, values, options=APP: letting_the_brake_go(car_id, kmh, False, 1, values, options)),
     (16, "ブレーキを1秒で離す、キー", lambda car_id, kmh, values, options=APP: letting_the_brake_go(car_id, kmh, True, 1, values, options)),
 )
-HARD_KMH = (80, 110, 140, 170)
 MANUAL_SCENES = (  # MT でも回す場面。(場面の番号, 操作, 走らせ方(車, 時速, 向き, 走らせ方の指定) -> Hard)
     (13, "stick", lambda car_id, kmh, way, options: braking_and_steering(car_id, kmh, False, way, options=options)),
     (13, "key", lambda car_id, kmh, way, options: braking_and_steering(car_id, kmh, True, way, options=options)),
@@ -779,7 +785,7 @@ def manual_table() -> None:
         for car_id in CAR_IDS:
             peaks = [(play(car_id, kmh, 1, APP).peak, play(car_id, kmh, 1, MANUAL_APP)) for kmh in HARD_KMH]
             print(
-                f"{number} {name:5s} {car_id:9s} 時速80、110、140、170（AT → MT。括弧は、下げた直後の回転数の最大。上限に対する割合）："
+                f"{number} {name:5s} {car_id:9s} 時速{'、'.join(map(str, HARD_KMH))}（AT → MT。括弧は、下げた直後の回転数の最大。上限に対する割合）："
                 + "  ".join(f"{plain:4.1f} → {run.peak:4.1f}（{max(run.downs):.2f}）" for plain, run in peaks), flush=True,
             )
 
@@ -790,7 +796,7 @@ def hard_table() -> None:
         for car_id in CAR_IDS:
             for word, values in (("入", None), ("切", without_slide_help(APP))):
                 peaks = [play(car_id, kmh, values).peak for kmh in HARD_KMH]
-                print(f"{number} {name} {car_id:9s} {word} 時速80、110、140、170：" + " ".join("スピン" if peak > SPIN_DEG else f"{peak:5.1f}" for peak in peaks), flush=True)
+                print(f"{number} {name} {car_id:9s} {word} 時速{'、'.join(map(str, HARD_KMH))}：" +" ".join("スピン" if peak > SPIN_DEG else f"{peak:5.1f}" for peak in peaks), flush=True)
 
 
 def wild_table(count: int, first: int, off: bool) -> None:
@@ -846,10 +852,10 @@ def setup_edge_table() -> None:
         on, app = with_setup(ON, setup), with_setup(APP, setup)
         turns = [
             (slide(car_id, kmh, on, by_key, keys_only=by_key, way=way).peak, f"{car_id} {kmh} {'key' if by_key else 'stick'} {way}")
-            for car_id in CAR_IDS for kmh, way in ((50, 1), (60, 1), (70, 1), (80, 1), (100, 1), (120, 1), (70, -1)) for by_key in (False, True)
+            for car_id in CAR_IDS for kmh, way in (*((kmh, 1) for kmh in FULL_STEER_KMH), (70, -1)) for by_key in (False, True)
         ]
         found = [f"1と2 {worst_of(turns)}"]
-        caught = [(slide(car_id, kmh, with_setup(OFF, setup), react=0.25), f"{car_id} {kmh}") for car_id in ("kazane", "shirogane") for kmh in (50, 60, 70, 80, 100, 120)]
+        caught = [(slide(car_id, kmh, with_setup(OFF, setup), react=0.25), f"{car_id} {kmh}") for car_id in ("kazane", "shirogane") for kmh in FULL_STEER_KMH]
         slowest = max((math.inf if run.recovered_s is None else run.recovered_s, where) for run, where in caught if run.started)
         found.append(f"3 OFF {worst_of([(run.peak, where) for run, where in caught])}  戻るまでの最長 {slowest[0]:.2f}秒（{slowest[1]}）")
         for word, surface in (("グラベル", GRAVEL), ("芝", GRASS), ("mu 0.5", SLIPPERY)):
@@ -936,10 +942,10 @@ def main() -> None:
         return wild_table(args.random, args.first, args.off)
     for number, by_key in ((1, False), (2, True)):
         for car_id in CAR_IDS:
-            rows = [slide(car_id, kmh, ON, by_key, keys_only=by_key) for kmh in (50, 60, 70, 80, 100, 120)]
-            print(f"{number} {car_id:9s} 時速50、60、70、80、100、120：" + " ".join(f"{row.peak:5.1f}" for row in rows) + f"  舵 {rows[0].steer:.1f}〜{rows[-1].steer:.1f}度")
+            rows = [slide(car_id, kmh, ON, by_key, keys_only=by_key) for kmh in FULL_STEER_KMH]
+            print(f"{number} {car_id:9s} 時速{'、'.join(map(str, FULL_STEER_KMH))}：" +" ".join(f"{row.peak:5.1f}" for row in rows) + f"  舵 {rows[0].steer:.1f}〜{rows[-1].steer:.1f}度")
     for car_id in ("kazane", "shirogane"):
-        rows = [slide(car_id, kmh, OFF, False, 0.25) for kmh in (50, 60, 70, 80, 100, 120)]
+        rows = [slide(car_id, kmh, OFF, False, 0.25) for kmh in FULL_STEER_KMH]
         print(f"3 {car_id:9s} " + " ".join(f"{row.peak:5.1f}{'*' if row.started else ' '}" for row in rows) + "  （* は、逆へ切る操作が始まった）")
         print(f"3 {car_id:9s} 戻るまでの秒数 " + " ".join("  -  " if row.recovered_s is None else f"{row.recovered_s:5.2f}" for row in rows) + "  終わりの1秒の滑り角 " + " ".join(f"{row.end:.1f}" for row in rows))
         for by_key in (False, True):

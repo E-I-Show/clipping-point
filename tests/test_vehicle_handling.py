@@ -4,9 +4,9 @@
 挙動の場面（(a)〜(c)）は、段1の設計（docs/design/stage1.md の「挙動の課題」）の表のもので、線も、その表の値。場面の作り方は、設計の時の
 場面の計算（spikes/stage1/scenes.py）と同じ（試作のファイルは、読み込まない。spikes/ は、テストの外）。どれも、操作補正とアシストを通さない。
   (a)  時速180 km、アクセル0.12、舵をアナログの段階3の上限いっぱいへ切って、3秒
-  (b1) 半径60 m・0.85 G の円から、舵はその円の舵角のまま、アクセルを離して、2秒
+  (b1) 半径60 m・1.06 G（control_rig の TURN_G）の円から、舵はその円の舵角のまま、アクセルを離して、2秒
   (b2) (b1) と同じに離し、同時に、一定の踏み量でブレーキ。後輪ブレーキの倍率は0。踏み量は、前の2輪の制動の使用率が、どのtickでも1を超えない、いちばん大きい値
-  (c)  半径30 m・0.75 G の円から、舵はその円の舵角のまま、アクセルを踏んで、2.5秒。スピンは、滑り角が25度を超えること
+  (c)  半径30 m・0.94 G（control_rig の EXIT_G）の円から、舵はその円の舵角のまま、アクセルを踏んで、2.5秒。スピンは、滑り角が25度を超えること
 グラベルからの脱出は、世界（cp_core.sim）で、アシストONとOFFの両方で回す（ONは、アクセルを絞るので、出られなくなることがある）。アカネ・ショートの、T1の外側の
 グラベルの中央（手前の平らな所と、円弧の中）と、T4の手前の、バンクが変わる帯と、壁ぎわ。壁ぎわは、MT で、2〜5速のまま止まった所からも。
 円に乗せる運転は、tests/control_rig.py（操作補正の場面のテストと、同じもの）。
@@ -54,7 +54,7 @@ def fast_turn_in(car_id: str) -> float:
 
 def lift_off(car_id: str, pedal: float = 0.0) -> tuple:
     """(b1)（pedal が0）と (b2)。返すのは (最大の滑り角（度）, 前の2輪の制動の使用率の最大, 落ちた速さ m/s)。"""
-    car, steer, _ = on_the_circle(spec(car_id), 60.0, 0.85)
+    car, steer, _ = on_the_circle(spec(car_id), 60.0, control_rig.TURN_G)
     began, throttle, peak, used = car.speed, 0.4, 0.0, 0.0
     for _ in range(120):
         throttle = max(0.0, throttle - DT / 0.12)  # 約0.05秒で離す
@@ -65,7 +65,7 @@ def lift_off(car_id: str, pedal: float = 0.0) -> tuple:
 
 def corner_exit(car_id: str, pedal: float) -> tuple:
     """(c)。返すのは (最大の滑り角（度）, 滑り角が25度を超えた秒。超えなければ None)。"""
-    car, steer, _ = on_the_circle(spec(car_id), 30.0, 0.75)
+    car, steer, _ = on_the_circle(spec(car_id), 30.0, control_rig.EXIT_G)
     began, throttle, peak, spun_at = car.speed, 0.2, 0.0, None
     for tick in range(150):
         throttle = min(pedal, throttle + DT / 0.28)
@@ -79,13 +79,14 @@ def corner_exit(car_id: str, pedal: float) -> tuple:
 
 @pytest.mark.parametrize("car_id", CAR_IDS)
 def test_handling_a_turning_in_at_180_kmh_with_the_throttle_almost_closed_keeps_the_rear_in_line(car_id):
-    assert fast_turn_in(car_id) <= 15.0  # 実測は 7.7〜10.2度
+    assert fast_turn_in(car_id) <= 15.0  # 実測は 6.6〜7.1度
 
 
 @pytest.mark.parametrize("car_id", CAR_IDS)
 def test_handling_b1_letting_go_of_the_throttle_near_the_limit_does_not_swing_the_rear_out(car_id):
     peak, used, lost = lift_off(car_id)
-    assert peak <= 4.5  # 実測は 1.7〜3.2度
+    # 実測は 1.6〜2.7度。線は、デフが惰行中に働かない車（カザネで3.5度）を拾う所に置く（グリップを1.25倍に上げる前は、4.5）。
+    assert peak <= 3.2
     assert lost > 1.0 and (used > 0.0) is (spec(car_id).front_drive > 0.0)  # ブレーキは踏んでいない（前に掛かるのは、前輪も駆動する車の、エンジンブレーキだけ）
 
 
@@ -107,16 +108,18 @@ def test_handling_c_the_front_and_four_wheel_drive_cars_do_not_spin_on_full_thro
 
 
 def test_handling_c_kazane_forgives_a_part_throttle_and_spins_late_on_full_throttle():
-    # カザネは「素直に曲がり、パワーは控えめ」（正本）。踏み量0.7では流れず、全開でも、スピンまでに間がある（実測は 7.0度、1.37秒）。
-    peak, spun_at = corner_exit("kazane", 0.7)
+    # カザネは「素直に曲がり、パワーは控えめ」（正本）。踏み量0.8では流れず、全開でも、スピンまでに間がある（実測は 2.7度、2.43秒）。
+    # 後輪のグリップの倍率が1.0だと、0.8でも31度まで流れる（グリップを1.25倍に上げる前の、0.7に当たる量）。
+    peak, spun_at = corner_exit("kazane", 0.8)
     assert peak <= 15.0 and spun_at is None
     spun_at = corner_exit("kazane", 1.0)[1]
     assert spun_at is None or spun_at >= 1.2
 
 
 def test_handling_c_shirogane_steps_the_rear_out_on_full_throttle():
-    # シロガネは「立ち上がりで踏みすぎると、リアが流れる」（正本）。その性格が、残っている（実測は 1.32秒）。
-    assert 0.9 <= corner_exit("shirogane", 1.0)[1] <= 1.4
+    # シロガネは「立ち上がりで踏みすぎると、リアが流れる」（正本）。その性格が、残っている（実測は 1.43秒。グリップを1.25倍に
+    # 上げる前は 1.32秒で、上の端は1.4だった。馬力は上げていないので、その分だけ遅くなる）。
+    assert 0.9 <= corner_exit("shirogane", 1.0)[1] <= 1.6
 
 
 # --- グラベルからの脱出（詰みの確かめ） ---
@@ -179,18 +182,26 @@ def test_handling_every_car_backs_out_of_the_gravel_where_the_bank_changes(optio
     assert escape(car_id, options, 584.0, False) <= 15.0
 
 
-def out_of_the_gravel_with_the_keys(sim: Sim, pose: tuple, limit_s: float = 15.0) -> float:
-    """キーの踏みっぱなしで、グラベルから抜けるまでの秒数。前進と後退を、舵なし、左、右の順に試し、抜けられた中の、いちばん早いもの（無ければ、無限大）。
+def steer_back(sim: Sim, heading: float) -> int:
+    """車の向きが、heading（rad）から3度ずれていたら、戻すほうのキー（左が1、右が−1）。後退中は、逆。3度以内なら 0。"""
+    off = math.degrees(math.remainder(heading - sim.car.heading, 2.0 * math.pi)) * (-1.0 if sim.car.gear == REVERSE else 1.0)
+    return 0 if abs(off) < 3.0 else 1 if off > 0.0 else -1
 
-    抜けた：10 m動くか、車の中心が、舗装か縁石に乗った。途中で操作を変えない（人は変えられるので、ここで出られるなら、人も出られる）。
+
+def out_of_the_gravel_with_the_keys(sim: Sim, pose: tuple, limit_s: float = 15.0) -> float:
+    """キーの踏みっぱなしで、グラベルから抜けるまでの秒数。前進と後退を、舵なし、左、右、向きを保つ舵、の順に試し、抜けられた中の、いちばん早いもの（無ければ、
+    無限大）。
+
+    抜けた：10 m動くか、車の中心が、舗装か縁石に乗った。始めの3つは、途中で操作を変えない（人は変えられるので、ここで出られるなら、人も出られる）。向きを保つ舵は、
+    始めの向きから3度ずれたら、戻すほうのキーを押す（escape_with_the_manual() と同じ。人が、車が横を向いたら行う操作。アシストOFFの後輪駆動は、踏みっぱなしだと、
+    その場で回り続けることがある）。
     """
-    for steer in (0, 1, -1):
+    for steer in (0, 1, -1, None):
         found = math.inf
         for pedal in ("throttle_digital", "brake_digital"):
             sim.place_car(*pose)
-            frame = InputFrame(steer_digital=steer, **{pedal: 1})
             for tick in range(round(limit_s / DT)):
-                sim.step(frame)
+                sim.step(InputFrame(steer_digital=steer_back(sim, pose[2]) if steer is None else steer, **{pedal: 1}))
                 if math.hypot(sim.car.x - pose[0], sim.car.z - pose[1]) >= 10.0 or sim.surface in ("asphalt", "kerb"):
                     found = min(found, (tick + 1) * DT)
                     break
@@ -227,7 +238,7 @@ def escapes_from_the_wall(car_id: str, options) -> tuple:
 @pytest.mark.parametrize("car_id", CAR_IDS)
 def test_handling_every_car_leaves_the_gravel_with_the_keys_even_when_it_faces_the_wall(options, car_id):
     # 壁ぎわで、壁へ鼻先を向けて（尾を向けて、斜めに）止まった車。前は壁なので、出る道は1つだけになる。場所は、主が全周の5 mごと（2,320か所 × 4台）を総当たりで
-    # 回した中の、出にくかった所（グラベルの抵抗が0.12のとき、カザネが、290と1175で、同じ所を回って抜けられなかった。力で負けるのは、約0.17から）と、T4の出口の右（グラベルが、バンクの低い側まで
+    # 回した中の、出にくかった所（グラベルの抵抗が0.12のとき、カザネが、290と1175で、同じ所を回って抜けられなかった。力で負けるのは、約0.17から。グリップを1.25倍に上げてからは、約0.22から）と、T4の出口の右（グラベルが、バンクの低い側まで
     # 伸びていて、後輪駆動の2台が動けなかった所。いまは芝）。
     times, on_gravel = escapes_from_the_wall(car_id, options)
     assert len(times) == 11 and max(times.values()) <= 15.0, times
@@ -252,8 +263,7 @@ def escape_with_the_manual(sim: Sim, pose: tuple, gear: int, forward: bool, limi
         sim.step(InputFrame(held=UP, pressed=UP) if sim.car.gear < gear else InputFrame())
     x, z, gears = sim.car.x, sim.car.z, [sim.car.gear]
     for tick in range(round(limit_s / DT)):
-        off = math.degrees(math.remainder(pose[2] - sim.car.heading, 2.0 * math.pi)) * (-1.0 if sim.car.gear == REVERSE else 1.0)
-        steer = 0 if abs(off) < 3.0 else 1 if off > 0.0 else -1
+        steer = steer_back(sim, pose[2])
         sim.step(InputFrame(steer_digital=steer, throttle_digital=1, held=DOWN, pressed=DOWN) if forward else InputFrame(steer_digital=steer, brake_digital=1))
         if sim.car.gear != gears[-1]:
             gears.append(sim.car.gear)

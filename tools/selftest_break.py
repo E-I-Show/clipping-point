@@ -502,8 +502,8 @@ EXPORT_TOOL_PY = "tools/export.py"
 COMMON_PY = "tools/_common.py"
 CAR_NAME = '      "name": "KAZANE",\n'  # 実物の車の、表示名の行
 CAR_NAME_VALUE = '"name": "KAZANE"'
-CAR_VERSION = CAR_NAME + '      "data_version": 1,\n'  # 頭の車（カザネ）の、表示名とデータの版の行（版の行だけだと、4台に当たる）
-CAR_VERSION_ZERO, CAR_VERSION_TRUE = (CAR_VERSION.replace(": 1,", f": {value},") for value in ("0", "true"))
+CAR_VERSION = CAR_NAME + '      "data_version": 2,\n'  # 頭の車（カザネ）の、表示名とデータの版の行（版の行だけだと、4台に当たる）
+CAR_VERSION_ZERO, CAR_VERSION_TRUE = (CAR_VERSION.replace(": 2,", f": {value},") for value in ("0", "true"))
 CAR_TABLE_END = "    }\n  ]"  # 実物の車の表の、並びの終わり
 CAR_TABLE_HEAD = '  "cars": [\n'  # 実物の車の表の、並びの頭
 CAR_ENTRY_GAP = "\n    },\n"  # 実物の車の表の、項目と項目の間（項目の中の入れ子は、字下げが深い）
@@ -815,7 +815,7 @@ FLOW_HELD = "        self.held_ticks += 1\n"  # 画面の状態が、世界を�
 DIRECT_ONLY_FOR_TRIGGER = "        direct = self.triggers.read() if pedals == PEDALS_TRIGGER else None  # 直読みは、トリガーで踏む割り当てのときだけ\n"  # 直読みを呼ぶ所
 ASSIST_LOCK_KA = "[1.25, 1.1, 1.0, 0.92, 0.85]"  # 実物の操作補正の、SPEED LOCK の ka の段階
 CAR_MASS = '"mass_kg": 960.0'  # 実物の車の、質量（走りに効く値）
-DRIVE_FLOOR_ODOMETER = '("odometer_mm", ">=", 222_000)'  # 筋書き drive_900 の、走った距離の下限
+DRIVE_FLOOR_ODOMETER = '("odometer_mm", ">=", 252_000)'  # 筋書き drive_900 の、走った距離の下限
 TURBO_LAG = '"lag_up_s": 0.55'  # シロガネの、過給が上がる時間（指紋では、筋書き akane_2400 だけが、ターボの車を走らせる）
 VIEWS_GEAR_CHECK = '    if _whole("gear", value) == 0:\n'  # 表示用の値（HUDと debug）が、ギアを検査する所（cp_core/views.py）
 HUD_SPEED_PLACE = "HUD_SPEED_BOX = (232, 204, 86, 34)"  # HUDの、速度の囲みの、位置と大きさ
@@ -1119,7 +1119,7 @@ VERSIONS_JSON = data_versions.SNAPSHOT  # データの版の写し
 CHECK_VERSIONS = tool("check", "--only", "versions")
 HEAVIER_CAR = rep(CARS_JSON, CAR_MASS, '"mass_kg": 961.0')  # 走りに効く値を、1つだけ変える（車）
 GRIPPIER_TRACK = rep(AKANE_JSON, '"asphalt": {"mu": 1.0,', '"asphalt": {"mu": 1.01,')  # 同じく、コース
-VERSION_RAISED = rep(CARS_JSON, CAR_VERSION, CAR_VERSION.replace(": 1,", ": 2,"))  # カザネの、データの版を上げる
+VERSION_RAISED = rep(CARS_JSON, CAR_VERSION, CAR_VERSION.replace(": 2,", ": 3,"))  # カザネの、データの版を上げる
 VERSIONS_STALE = "            elif old != new:\n"  # 見張りが、版の違いを見る所
 UPDATE_REFUSES = "    if forgotten:\n"  # 写しの取り直しが、版の上げ忘れを断る所
 UPDATE_NAMES_KEYS = "    kept = keys_with_the_same_version(read_schema_snapshot(root), current_schema())\n"  # 写しの取り直しが、形式バージョンの同じ鍵を探す所
@@ -1209,7 +1209,7 @@ SIM_SETUP = "car_setup.apply_setup(entry, options.setup)"  # 世界が、段階�
 SIM_STEER_SCALE = "frame, car, spec, mu, self.steer_scale)"  # 世界が、切る速さの倍率を、操作補正へ渡す所
 RIG_STEER_SCALE = "frame, car, self.spec, mean, self.steer_scale)"  # 場面の部品が、同じく渡す所
 RIG_SPEC = "        self.spec = made or spec(car_id, options.setup)\n"  # 場面の部品が、段階を当てた車の値を引く所
-RIG_CIRCLE = "    circle = on_the_circle(spec(car_id, options.setup), 60.0, 0.85)\n"  # 場面7が、円に車を乗せる所
+RIG_CIRCLE = "    circle = on_the_circle(spec(car_id, options.setup), 60.0, TURN_G)\n"  # 場面7が、円に車を乗せる所
 DRIVE_USE_FULL = "    full = params.drive_target * (1.0 - (1.0 - car.spec.drive_use_k) * moving)\n"  # アシストが、駆動の直進の許容に、車の値の倍率を掛ける所
 
 
@@ -2143,9 +2143,9 @@ CASES = [
     # 同じ崩れを、挙動の場面（半径60 m・0.85 G から、アクセルを離す）でも拾うこと。
     ("test_vehicle_handling_without_the_rear_differential", [rep(VEHICLE_PY, COASTING_DIFF_REAR, "            elif False:\n")], tool("test", "-k", "handling_b1"), {1}, "reason=failed"),
     # カザネの後輪のグリップの倍率を、試作の値へ戻す。挙動の場面が、車の値の後戻りを拾うこと。
-    ("test_vehicle_handling_kazane_rear_grip_of_the_prototype", [rep(CARS_JSON, '"grip_rear": 1.05,', '"grip_rear": 1.0,')], tool("test", "-k", "handling_c_kazane"), {1}, "reason=failed"),
-    # グラベルの抵抗を、重くする（後輪駆動の車の、空転しているときの駆動は、重さの約0.17倍。壁へ向いて止まると、抜け出せない）。
-    ("test_vehicle_handling_gravel_too_heavy_to_leave", [rep(AKANE_JSON, '"gravel": {"mu": 0.45, "roll_extra": 0.1,', '"gravel": {"mu": 0.45, "roll_extra": 0.19,')], tool("test", "-k", "handling and faces_the_wall"), {1}, "reason=failed"),
+    ("test_vehicle_handling_kazane_rear_grip_of_the_prototype", [rep(CARS_JSON, '"grip_rear": 1.065,', '"grip_rear": 1.0,')], tool("test", "-k", "handling_c_kazane"), {1}, "reason=failed"),
+    # グラベルの抵抗を、重くする（後輪駆動の車の、空転しているときの駆動は、重さの約0.21倍。壁へ向いて止まると、抜け出せない）。
+    ("test_vehicle_handling_gravel_too_heavy_to_leave", [rep(AKANE_JSON, '"gravel": {"mu": 0.45, "roll_extra": 0.1,', '"gravel": {"mu": 0.45, "roll_extra": 0.24,')], tool("test", "-k", "handling and faces_the_wall"), {1}, "reason=failed"),
     # 抵抗と制動が、別々に、車体を止める力まで出る（合わせて行き過ぎ、グラベルの上で、震えたまま止まらない）。
     ("test_vehicle_shivers_when_braking_on_the_gravel", [rep(VEHICLE_PY, RESIST_LEFT_OVER, "")], tool("test", "-k", "vehicle and not_in_a_shiver"), {1}, "reason=failed"),
     # 傾きの、重力の分の符号を、逆にする（坂を登るほうへ引かれる。左右も）。
@@ -2257,7 +2257,7 @@ CASES = [
     ("test_control_scenes_assist_never_limits_the_throttle", [rep(ASSIST_PY, THROTTLE_LIMIT, "")], tool("test", "-k", "control_scenes and do_not_spin_the_kazane"), {1}, "reason=failed"),
     # 前輪の制動の許容を足さない（高速の全力ブレーキ中に舵を切ると、スピンに戻る）。横滑り防止を外す（軽いブレーキのまま舵いっぱいで、スピンに戻る）。
     # 横滑り防止が、滑り角の片側だけを見る（左へ切ったときだけ、または右へ切ったときだけ、効かない）。
-    ("test_control_scenes_front_brakes_let_go_in_a_slide", [rep(ASSIST_PY, BRAKE_HOLD, "")], tool("test", "-k", "control_scenes and scenes_13_turning"), {1}, "passed=1 failed=7 "),
+    ("test_control_scenes_front_brakes_let_go_in_a_slide", [rep(ASSIST_PY, BRAKE_HOLD, "")], tool("test", "-k", "control_scenes and scenes_13_turning"), {1}, "passed=2 failed=6 "),
     ("test_control_scenes_front_brakes_let_go_in_random_driving", [rep(ASSIST_PY, BRAKE_HOLD, "")], tool("test", "-k", "control_scenes and careless_random"), {1}, "reason=failed"),
     ("test_control_scenes_slide_help_is_off", [rep(ASSIST_PY, SLIDE_GATE, "    if False:\n")], tool("test", "-k", "control_scenes and scenes_14"), {1}, "passed=0 failed=4 "),
     ("test_control_scenes_slide_help_sees_left_slides_only", [rep(ASSIST_PY, SLIDE_SIZE, "slip")], tool("test", "-k", "control_scenes and scenes_14"), {1}, "passed=0 failed=4 "),
@@ -3532,7 +3532,7 @@ CASES = [
     # 駆動の許容の倍率を、止まりかけにも掛ける（左端の車が、グラベルから出るのが遅くなる）。アシストが、倍率を読まない。項目から、車の値へ渡さない。
     ("test_controls_drive_use_works_near_a_stop", [rep(ASSIST_PY, DRIVE_USE_FULL, "    full = params.drive_target * car.spec.drive_use_k\n")], tool("test", "-k", "controls and only_once_it_is_moving"), {1}, "passed=0 failed=2 "),
     ("test_controls_drive_use_is_not_read", [rep(ASSIST_PY, DRIVE_USE_FULL, "    full = params.drive_target\n")], tool("test", "-k", "controls and only_once_it_is_moving"), {1}, "passed=0 failed=2 "),
-    ("test_setup_drive_use_is_lost_on_the_way", [rep(VEHICLE_PY, 'drive_use_k=lsd["drive_use_k"]', "drive_use_k=1.0")], tool("test", "-k", "setup and order_of_the_traction"), {1}, "passed=0 failed=4 "),
+    ("test_setup_drive_use_is_lost_on_the_way", [rep(VEHICLE_PY, 'drive_use_k=lsd["drive_use_k"]', "drive_use_k=1.0")], tool("test", "-k", "setup and order_of_the_traction"), {1}, "passed=1 failed=3 "),
     # 開始の指定から、段階が落ちる：書き出さない、足りない鍵を黙って標準で埋める。走らせ方が、段階の範囲を見ない。
     ("test_options_setup_is_not_written", [rep(OPTIONS_PY, ', "setup": list(options.setup),', ",")], tool("test", "-k", "options and json_value_and_back"), {1}, "passed=0 failed=1 "),
     ("run_setup_is_not_written", [rep(OPTIONS_PY, ', "setup": list(options.setup),', ",")], RUN, {1}, "reason=app_exit_code"),
