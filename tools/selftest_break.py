@@ -1044,6 +1044,10 @@ MODEL_STARTS_OVER = "        if heard is None:\n            self._start_over()\n
 CONTACT_WAITS = "            self._contact_wait = values.contact_gap_ticks\n"
 SHIFT_AFTER_CONTACT = "        if heard.shifts and not (self._effect == CONTACT and self._effect_left > 0):\n"  # 接触の音の間は、変速の音を出さない所
 KERB_HOLDS = "        if self._effect_left == 0:\n"  # 効果音の間は、縁石の真偽を替えない所
+HEARD_FROM = "    return Heard(sim.car, sim.spec, sim.command, sim.wheel_surfaces, sim.impact, shifts)\n"  # 世界から、音に要る値を作る所（アプリも、参照も使う）
+ENGINE_NOTE = "@4 V127 @GLI1{*,*} O0 L24 C"  # 過給の無い車の、エンジンの音符
+ROUGH_MML = '"T600 Q100 @7 V127 O7 L24 C"'  # 芝とグラベルの走行音
+PLAYER_NEEDS_A_NOTE = "        if sound.total_sec() == 0.0:\n            raise ValueError(f\"the MML has no note: {mml!r}\")\n"  # 音符の無い MML を、起動時に止める所
 PLAYER_SCALE = "        self._scale = volume / VOLUME_MAX\n"  # 音量の設定
 PLAYER_WRITES = "            channel.detune, channel.gain = sound.cents, sound.gain * self._scale\n"  # 続く音の、高さと大きさを書く所
 PLAYER_STARTS = "            if changed:\n                channel.play(self._loops[name], loop=True)\n"  # 続く音を、鳴らし始める所
@@ -3109,6 +3113,18 @@ CASES = [
     # エンジンの高さの符号が、逆（回転数が上がると、下がる）。式のテストと、録った音の両方で拾う。
     ("test_audio_model_engine_pitch_is_reversed", [ENGINE_CENTS_REVERSED], tool("test", "-k", "audio_model and engine_pitch"), {1}, "reason=failed"),
     ("audio_engine_pitch_is_reversed", [ENGINE_CENTS_REVERSED], AUDIO_CHECK, {1}, "failed=pitch_na_900,"),
+    # エンジンの音符が、ちょうど1オクターブ高いか、低い。探す範囲の中では、期待する周波数と同じに見えるので、半分と2倍の所と比べて拾う。
+    ("audio_engine_is_an_octave_high", [rep(AUDIO_JSON, ENGINE_NOTE, ENGINE_NOTE.replace("O0", "O1"))], AUDIO_CHECK, {1}, "problems=2 failed=octave_na_900,octave_na_7000"),
+    ("audio_engine_is_an_octave_low", [rep(AUDIO_JSON, ENGINE_NOTE, ENGINE_NOTE.replace("O0", "O-1"))], AUDIO_CHECK, {1}, "problems=2 failed=octave_na_900,octave_na_7000"),
+    # 世界から値を作る所が、アクセルか、路面を渡し間違える。アプリも参照も同じ関数を使うので、鳴らした数（道具 run）では見えない。
+    (
+        "test_audio_model_world_throttle_is_dropped", [rep(AUDIO_MODEL_PY, HEARD_FROM, HEARD_FROM.replace("sim.command", "sim.command._replace(throttle=0.0)"))],
+        tool("test", "-k", "audio_model and of_the_real_world"), {1}, "reason=failed",
+    ),
+    (
+        "test_audio_model_world_road_is_dropped", [rep(AUDIO_MODEL_PY, HEARD_FROM, HEARD_FROM.replace("sim.wheel_surfaces", "(SURFACE_ASPHALT,) * 4"))],
+        tool("test", "-k", "audio_model and of_the_real_world"), {1}, "reason=failed",
+    ),
     # アクセルで、大きさが変わらない。変速中も、アクセルの分の大きさが残る。
     (
         "test_audio_model_throttle_does_not_change_the_gain", [rep(AUDIO_MODEL_PY, "values.engine_throttle * throttle", "values.engine_throttle")],
@@ -3175,6 +3191,9 @@ CASES = [
     # MML の、構文の打ち間違い（15分音符は無い）と、MML に合わない長さ。どちらも、起動時に、アプリが例外で止まる。
     ("run_audio_mml_does_not_parse", [rep(AUDIO_JSON, "@ENV1{127,8,40,16,0} O5 L16 C", "@ENV1{127,8,40,16,0} O5 L15 C")], RUN, {1}, "reason=app_exit_code app_exit=1"),
     ("run_audio_effect_length_is_wrong", [rep(AUDIO_JSON, '"ticks": 23', '"ticks": 30')], RUN, {1}, "reason=app_exit_code app_exit=1"),
+    # 音符の無い MML（Pyxel は例外にせず、黙って無音にする）。実物の Pyxel で、起動が止まることと、止める所を外すとテストが落ちること。
+    ("run_audio_mml_has_no_note", [rep(AUDIO_JSON, ROUGH_MML, ROUGH_MML.replace(" C", ""))], RUN, {1}, "reason=app_exit_code app_exit=1"),
+    ("test_audio_mml_without_a_note_is_accepted", [rep(AUDIO_PY, PLAYER_NEEDS_A_NOTE, "")], tool("test", "-k", "test_audio and stop_the_start"), {1}, "reason=failed"),
     # 音色の、無い番号を指す MML（Pyxel は例外にせず、黙って別の音で鳴らす）。
     ("check_data_audio_tone_is_not_defined", [rep(AUDIO_JSON, '"T600 Q100 @6 V127 O9 L24 Y3600 B"', '"T600 Q100 @8 V127 O9 L24 Y3600 B"')], CHECK_DATA, {1}, "problems=1 failed=data"),
     (

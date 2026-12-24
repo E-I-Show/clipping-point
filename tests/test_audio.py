@@ -34,6 +34,8 @@ class FakeSound:
         self.code = code
 
     def total_sec(self):
+        if not set(self.code) & set("CDEFGAB"):
+            return 0.0  # 音符が1つも無い（実物も、例外にしない）
         return None if self.code.endswith("]") else SECONDS.get(NAME_OF.get(self.code), 1 / 60)
 
 
@@ -120,6 +122,7 @@ def test_audio_prepares_eight_channels_and_eight_tones(player):
 @pytest.mark.parametrize("change, error, text", [
     (lambda entry: entry["skid"].update(mml="T600 @6 Z"), Exception, "Unexpected character 'Z'"),
     (lambda entry: entry["effects"]["contact"].update(mml="@7 Z"), Exception, "Unexpected character 'Z'"),
+    (lambda entry: entry["rough"].update(mml="T600 Q100 @7 V127 O7 L24"), ValueError, "the MML has no note: 'T600 Q100 @7 V127 O7 L24'"),  # 黙って無音にしない
     (lambda entry: entry["effects"]["contact"].update(ticks=22), ValueError, "audio.effects.contact.ticks is 22, but its MML lasts 0.375 s"),
     (lambda entry: entry["effects"]["shift"].update(ticks=13), ValueError, "audio.effects.shift.ticks is 13"),
     (lambda entry: entry["effects"]["shift"].update(mml="@1 [C]"), ValueError, "audio.effects.shift.ticks is 12, but its MML lasts None s"),

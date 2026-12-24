@@ -2,7 +2,7 @@
 
   python3 tools/audio_check.py
 
-別のプロセス（この道具を --feed で呼んだもの）が、Pyxelを画面なしで始め、決めた音の要求の列（PARTS）を、毎秒60回、出荷する鳴らす側（cp_app/audio.py の AudioPlayer。
+別のプロセス（この道具を --feed で呼んだもの）が、Pyxelを画面なしで始め、決めた音の要求の列（parts()）を、毎秒60回、出荷する鳴らす側（cp_app/audio.py の AudioPlayer。
 音量10）へ流す。音の出口は、SDLの「ファイルへ書く出口」（SDL_AUDIODRIVER=disk、SDL_DISKAUDIOFILE）で、全部のチャンネルを混ぜた後の音が、そのまま書かれる
 （16ビット、モノラル、毎秒22,050個。試作の実測）。調べるのは、標準ライブラリだけ。
 速い経路（道具 run の既定）では、音は実時間で進むので、録っても、時刻が合わない。だから、必ず実時間で流す。
@@ -10,6 +10,7 @@
 調べること：
   pitch_…       点火の周波数（回転数 ÷ 30。900回転で30.0 Hz、7,000回転で233.3 Hz）が、±3%の内。2つの音色の、両方の回転数。1つの回転数を2秒以上保ち、
                 その前後（÷1.4〜×1.4）だけを、細かく刻んだ周波数で探す（短い区間のFFTは、刻みが粗く、正しい音でも外れる）
+  octave_…      見つけた所が、その半分と2倍の所の、どちらよりも強い（探す範囲の中だけを見ると、ちょうど1オクターブ違う音の、倍音か、半分の成分を、点火と読む）
   engine_peak_… アクセル1、上限の回転数の、エンジンだけの山が、32767 × 0.22 の±20%の内（大きさを、二重に掛ける誤りを拾う）。2つの音色
   skid_rises    スキールの大きさが、滑りの量（0、0.5、1）とともに上がる
   silent        音なし（ポーズ）を受けた後が、無音（直前まで、エンジン、スキール、縁石、接触の全部が鳴っている所から）
@@ -18,7 +19,7 @@
 録った音の中の、どこが、どの要求の分かは、流す側が、要求の区切りごとに、書かれたファイルの大きさを控えて分ける（MARGIN_S の注）。
 終了コード：0＝合格、1＝問題あり、2＝回り切れない（流す側が落ちた、時間切れ、録れた長さが足りない、鳴っているはずの所の大きさが0。reason=not_recorded。
 無音の確かめは、録れていないだけでも通るので、先に見る）。
-最後の1行：recorded_s は録れた長さ（秒）、…_hz は測った点火の周波数、pitch_off は期待との差の最大（%）、engine_peak は山（32767 に対する割合。2つの音色）、
+最後の1行：recorded_s は録れた長さ（秒）、…_hz は測った点火の周波数、pitch_off は期待との差の最大（%）、octave_share は octave_… の割合の最大、engine_peak は山（32767 に対する割合。2つの音色）、
 skid_rms は量0、0.5、1の大きさ、silent_peak と clipped は、上のとおり。
 音の良し悪しは、見ない（人が聴いて決める）。
 """
@@ -150,11 +151,10 @@ def rms_of(samples) -> float:
     return math.sqrt(sum(value * value for value in samples) / len(samples)) if len(samples) else 0.0
 
 
-def strongest_hz(samples, low: float, high: float, rate: int = RATE) -> float:
-    """low〜high（Hz）の中で、いちばん強い周波数。samples は、同じ高さが続く区間（長いほど、細かく分かる）。
+def strength_meter(samples, high: float, rate: int = RATE) -> tuple:
+    """samples の中の、周波数（Hz。high まで）ごとの強さを返す関数と、見分けられる細かさ（1 ÷ 長さ。Hz）。samples は、同じ高さが続く区間。
 
-    先に、いくつかずつの平均で、値を減らす（探す周波数より、ずっと高い成分は、ならされて消える）。窓を掛け、刻みを「1 ÷ 長さ」で1度探し、
-    山のまわりを、その20分の1の刻みで探し直す。
+    先に、いくつかずつの平均で、値を減らし（high より、ずっと高い成分は、ならされて消える）、窓を掛けておく。
     """
     step = max(1, int(rate / (6.0 * high)))
     reduced = [sum(samples[index:index + step]) / step for index in range(0, len(samples) - step + 1, step)]
@@ -168,25 +168,42 @@ def strongest_hz(samples, low: float, high: float, rate: int = RATE) -> float:
             spin *= turn
         return abs(total)
 
-    grid = rate_reduced / count
+    return strength, rate_reduced / count
+
+
+def strongest_hz(samples, low: float, high: float, rate: int = RATE) -> float:
+    """low〜high（Hz）の中で、いちばん強い周波数。刻みを「1 ÷ 長さ」で1度探し、山のまわりを、その20分の1の刻みで探し直す。"""
+    strength, grid = strength_meter(samples, high, rate)
     coarse = max((low + index * grid for index in range(int((high - low) / grid) + 1)), key=strength)
     return max((coarse + index * grid / 20.0 for index in range(-20, 21)), key=strength)
 
 
+def octave_share(samples, hz: float) -> float:
+    """周波数 hz の半分と2倍の所の、強いほうの強さ（hz の所の強さに対する割合）。1より小さければ、hz が、オクターブの違う倍音や、半分の成分ではない。"""
+    strength, _ = strength_meter(samples, 2.0 * hz)
+    here = strength(hz)
+    return max(strength(hz / 2.0), strength(2.0 * hz)) / here if here else math.inf
+
+
 def judge(cuts: dict, samples, budgets: dict) -> tuple:
     """録れた音の確かめ。返すのは ([(名, 合っているか, 合わないときの文)], 最後の1行に出す値)。cuts は、区切りごとの値の並び。samples は、録れた全部。"""
-    checks, facts, off = [], [], 0.0
+    checks, facts, off, octave = [], [], 0.0, 0.0
     for tone in CAR_OF:
         for rpm in RPMS:
-            want = rpm / FIRING_DIVISOR
-            got = strongest_hz(cuts[f"{tone}_{rpm}"], want / SEARCH, want * SEARCH)
-            off = max(off, abs(got / want - 1.0))
+            want, part = rpm / FIRING_DIVISOR, cuts[f"{tone}_{rpm}"]
+            got = strongest_hz(part, want / SEARCH, want * SEARCH)
+            share = octave_share(part, got)
+            off, octave = max(off, abs(got / want - 1.0)), max(octave, share)
             facts.append(f"{tone}_{rpm}_hz={got:.2f}")
             checks.append((
                 f"pitch_{tone}_{rpm}", abs(got / want - 1.0) <= budgets[BUDGET_PITCH],
                 f"{rpm} 回転の点火の周波数が {got:.2f} Hz（{want:.2f} Hz の±{budgets[BUDGET_PITCH]:.0%} のはず。音色 {tone}）",
             ))
-    facts.append(f"pitch_off={off:.2%}")
+            checks.append((
+                f"octave_{tone}_{rpm}", share < 1.0,
+                f"{rpm} 回転の音で、{got:.2f} Hz の半分か2倍の所が、{share:.2f} 倍の強さ（1より小さいはず。1オクターブか、点火の山の数が違う。音色 {tone}）",
+            ))
+    facts += [f"pitch_off={off:.2%}", f"octave_share={octave:.2f}"]
     peaks = {tone: peak_of(cuts[f"peak_{tone}"]) / FULL for tone in CAR_OF}
     for tone, peak in peaks.items():
         checks.append((
@@ -197,7 +214,7 @@ def judge(cuts: dict, samples, budgets: dict) -> tuple:
     skid = [rms_of(cuts[f"skid_{amount}"]) for amount in SKID_AMOUNTS]
     checks.append(("skid_rises", all(low < high for low, high in zip(skid, skid[1:])), f"スキールの大きさが {[round(value) for value in skid]}（量 {SKID_AMOUNTS} とともに上がるはず）"))
     facts.append("skid_rms=" + "/".join(f"{value:.0f}" for value in skid))
-    silent, clipped = peak_of(cuts[SILENT_PART]),sum(1 for value in samples if value >= FULL or value <= -FULL)
+    silent, clipped = peak_of(cuts[SILENT_PART]), sum(1 for value in samples if value >= FULL or value <= -FULL)
     checks.append(("silent", silent <= budgets[BUDGET_SILENT], f"音なしの間の山が {silent}（{budgets[BUDGET_SILENT]} 以下のはず）"))
     checks.append(("clipped", clipped == 0, f"頭打ちが {clipped} 個ある（0 のはず）"))
     return checks, facts + [f"all_peak={peak_of(cuts['all']) / FULL:.3f}", f"silent_peak={silent}", f"clipped={clipped}"]

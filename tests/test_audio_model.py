@@ -1,10 +1,11 @@
 """音の要求（cp_core.audio_model）のテスト。pyxel は読み込まない。
 
 前半は、作り物の車で、式と、鳴り始めと鳴り止みの境目、効果音の優先を、1 tickずつ見る（値は、実物の定義データのもの）。後半は、本物の車と世界で回す：
-壁への接触（世界の impact）、ポーズを挟んだとき、スキールの合格の線（段1の設計の「走行音」。鳴らなくなる退行と、符号の取り違えを拾うため、上と下の両方がある）。
+壁への接触（世界の impact）、ポーズを挟んだとき、筋書きで、世界から渡る値（アクセル、回転数、路面）、スキールの合格の線（段1の設計の「走行音」。鳴らなくなる退行と、符号の取り違えを拾うため、上と下の両方がある）。
 鳴らす側は tests/test_audio.py、録れた音は、道具 audio（tools/audio_check.py）。
 """
 import copy
+import math
 from types import SimpleNamespace
 
 import pytest
@@ -331,16 +332,43 @@ def test_audio_model_pausing_right_after_a_hit_does_not_play_it_again():
     assert [update(NEUTRAL).effect for _ in range(30)] == [None] * 30
 
 
-# --- 合格の線（スキール） ---
-def shares(name: str) -> tuple:
-    """筋書きを、世界で回す。返すのは (スキールを鳴らしているtick ÷ 時速5 km以上のtick, 鳴り始めの数)。"""
+# --- 本物の世界で：筋書き ---
+def played(name: str):
+    """筋書きを、世界で回す。1 tick進めるごとに、(世界, 音の要求) を渡す。変速の出来事は、渡さない（効果音が鳴らないので、縁石は、いつも、いまの値）。"""
     scenario = fingerprint.scenario_named(name)
     _, script = fingerprint.script_of(scenario)
     sim, model = input_reference.make_sim(scenario.seed, start=scenario.start), AudioModel(audio_reference.audio_values())
-    rolling, kinds = 0, []
     for tick in range(scenario.ticks):
         sim.step(input_reference.frame_at(script, tick))
-        kinds.append(kind_of(model.step(audio_model.heard_from(sim, ()))))
+        yield sim, model.step(audio_model.heard_from(sim, ()))
+
+
+@pytest.mark.parametrize("name, seen", [("drive_900", "rough"), ("akane_2400", "kerb")])
+def test_audio_model_hears_the_throttle_and_the_road_of_the_real_world(name, seen):
+    # 世界から、音に要る値を作る所（heard_from）は、アプリも、道具の参照も使う。渡し間違いは、両方に同じに写り、鳴らした数を照らす道具 run では見えない。
+    # ここで、世界を直に読んで、手で書いた式の値と、1 tickずつ照らす。
+    counts = dict.fromkeys(("rough", "kerb", "open", "closed"), 0)
+    for sim, frame in played(name):
+        car, spec, off_road = sim.car, sim.spec, sum(surface in ("grass", "gravel") for surface in sim.wheel_surfaces)
+        throttle = 0.0 if car.shift_left else sim.command.throttle
+        revs = min(max((car.rpm - spec.idle_rpm) / (spec.redline_rpm - spec.idle_rpm), 0.0), 1.0)
+        assert frame.engine.gain == pytest.approx((0.10 + 0.12 * throttle) * (0.75 + 0.25 * revs)) and frame.engine.cents == round(1200 * math.log2(car.rpm / 1962.19))
+        rough = off_road >= 2 and car.speed >= 2.0
+        assert (kind_of(frame) == ROUGH) is rough and frame.kerb is ("kerb" in sim.wheel_surfaces and car.speed >= 2.0)
+        if rough:
+            assert frame.tyre.gain == pytest.approx(0.12 * min(car.speed / 30.0, 1.0))
+        for key, value in (("rough", rough), ("kerb", frame.kerb), ("open", throttle > 0.5), ("closed", throttle == 0.0)):
+            counts[key] += value
+    # 場面が、ぬるくなっていない（実測は、走行音が drive_900 で70、縁石が akane_2400 で3 tick。アクセルは、どちらも、開けも閉じもする）。
+    assert counts[seen] >= {"rough": 20, "kerb": 1}[seen] and min(counts["open"], counts["closed"]) > 100, counts
+
+
+# --- 合格の線（スキール） ---
+def shares(name: str) -> tuple:
+    """筋書きを、世界で回す。返すのは (スキールを鳴らしているtick ÷ 時速5 km以上のtick, 鳴り始めの数)。"""
+    rolling, kinds = 0, []
+    for sim, frame in played(name):
+        kinds.append(kind_of(frame))
         rolling += sim.car.speed >= FIVE_KMH
     return kinds.count(SKID) / rolling, starts_of(kinds)
 

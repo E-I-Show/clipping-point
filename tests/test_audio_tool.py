@@ -19,13 +19,17 @@ from cp_core.vehicle import REVERSE
 
 BUDGETS = load_budgets()
 RATE = audio_check.RATE
-CHECKS = ["pitch_na_900", "pitch_na_7000", "pitch_turbo_900", "pitch_turbo_7000", "engine_peak_na", "engine_peak_turbo", "skid_rises", "silent", "clipped"]
+CHECKS = [f"{name}_{tone}_{rpm}" for tone in ("na", "turbo") for rpm in (900, 7000) for name in ("pitch", "octave")]
+CHECKS += ["engine_peak_na", "engine_peak_turbo", "skid_rises", "silent", "clipped"]
 
 
-def wave(hz: float, seconds: float, size: float = 0.2, half: float = 0.3) -> array:
-    """点火の周波数 hz の、作り物のエンジンの音。山の高さが不ぞろいな形（半分の高さの成分 half）と、高い成分を混ぜる。山は、いちばん大きい値の size 倍。"""
+def wave(hz: float, seconds: float, size: float = 0.2, half: float = 0.3, double: float = 0.0) -> array:
+    """点火の周波数 hz の、作り物のエンジンの音。山の高さが不ぞろいな形（半分の高さの成分 half）と、倍音（2倍の double と、3倍）を混ぜる。山は、いちばん大きい値の size 倍。"""
     turn = 2.0 * math.pi * hz / RATE
-    values = [math.sin(turn * index) + half * math.sin(0.5 * turn * index) + 0.3 * math.sin(3.0 * turn * index) for index in range(round(seconds * RATE))]
+    values = [
+        math.sin(turn * index) + half * math.sin(0.5 * turn * index) + double * math.sin(2.0 * turn * index) + 0.3 * math.sin(3.0 * turn * index)
+        for index in range(round(seconds * RATE))
+    ]
     scale = size * audio_check.FULL / max(map(abs, values))
     return array("h", (round(scale * value) for value in values))
 
@@ -66,6 +70,11 @@ def test_audio_tool_clean_recording_passes():
     ({"na_900": wave(30.0 * 1.04, 1.6)}, ["pitch_na_900"]),
     ({"turbo_7000": wave(7000 / 30.0 * 0.96, 1.6)}, ["pitch_turbo_7000"]),
     ({"na_900": wave(35.65, 1.6)}, ["pitch_na_900"]),  # 高さの符号が逆（約4,280回転の音。そのエンジンの1周期の周波数が、探す範囲に入る）
+    # ちょうど1オクターブ高い（探す範囲に入るのは、弱い半分の成分）、低い（入るのは、2倍の倍音）。どちらも、見つけた所は、期待する周波数と同じになる。
+    ({"na_900": wave(60.0, 1.6, half=0.06)}, ["octave_na_900"]),
+    ({"turbo_7000": wave(7000 / 15.0, 1.6, half=0.06)}, ["octave_turbo_7000"]),
+    ({"turbo_900": wave(15.0, 1.6, double=0.5)}, ["octave_turbo_900"]),
+    ({"na_7000": wave(7000 / 60.0, 1.6, double=0.5)}, ["octave_na_7000"]),
     ({"peak_na": wave(240.0, 0.3, 0.22 * 0.22)}, ["engine_peak_na"]),  # 大きさを、二重に掛けた
     ({"peak_turbo": wave(240.0, 0.3, 0.30)}, ["engine_peak_turbo"]),
     ({"skid_0.5": wave(1374.0, 0.2, 0.2)}, ["skid_rises"]),

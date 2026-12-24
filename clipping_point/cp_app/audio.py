@@ -1,7 +1,7 @@
 """音の要求（cp_core/audio_model.py の AudioFrame）を、Pyxelの音源へ反映する（cp_app の中だけで使う）。決まりは docs/design/overview.md の「サウンド」。
 
 このモジュールは pyxel をimportしない。Pyxel（のモジュール）は引数で受ける。テストから偽の実装で確かめるため。Pyxelの音に触れるのは、ここだけ。
-作るとき（pyxel.init の後）：チャンネルと音色を8つずつにし、定義データの音色を書き、MML を全部、Pyxel に解析させる（構文の誤りは、ここで例外になる。
+作るとき（pyxel.init の後）：チャンネルと音色を8つずつにし、定義データの音色を書き、MML を全部、Pyxel に解析させる（構文の誤りと、音符の無い MML は、ここで例外になる。
 走行の途中では、起きない）。効果音の長さ（ticks。作る側が、残りを数えるのに使う）が、解析した長さと合わなければ ValueError。
 チャンネルの割り当て（正本の表）：0 エンジン、1 タイヤ、2 効果音と縁石。3（ほかの車）と4〜7（BGM）は、段3で使う。
 鳴らし方。Pyxelは、チャンネルの高さ（detune）と大きさ（gain）を、音符の鳴り始めにしか読まない（試作の実測。デスクトップ版もブラウザ版も同じ）：
@@ -59,9 +59,11 @@ class AudioPlayer:
         self._stops = 0  # 外からの合図で、全部を止めた回数
 
     def _parsed(self, mml: str):
-        """MML を解析した音。構文の誤りは、Pyxelの例外（位置つき）のまま、外へ出す。"""
+        """MML を解析した音。構文の誤りは、Pyxelの例外（位置つき）のまま、外へ出す。音符の無い MML は、例外にならず、黙って無音になるので、ここで止める。"""
         sound = self._pyxel.Sound()
         sound.mml(mml)
+        if sound.total_sec() == 0.0:
+            raise ValueError(f"the MML has no note: {mml!r}")
         return sound
 
     def _forget(self) -> None:

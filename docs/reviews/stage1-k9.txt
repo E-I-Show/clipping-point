@@ -1,0 +1,61 @@
+区切り：段1 区切り9：走行音
+
+== proof
+■ proof-1 [中/確かめた] 所：/home/user/clipping-point/tools/audio_check.py 153〜188行（strongest_hz() と judge() の pitch_…）、/home/user/clipping-point/clipping_point/data/audio.json 43〜44行（engine.mml）
+   直し：judge() で、期待する周波数の強さが、その半分と2倍の所の強さより大きいことも見る（正しい音では、点火の成分がどちらよりも強い）。test_audio_tool.py に、2倍と半分の高さの波（半分の成分つき）が落ちるテストを足し、selftest_break.py に「O0」を「O1」にする件を足す。
+   場合：高さの確かめが、ちょうど1オクターブの誤りを通す。strongest_hz() は、期待する周波数の ÷1.4〜×1.4 の中でいちばん強い所を返すだけで、範囲の外（2倍、半分）の強さと比べない。
+
+入力：audio.json の engine.mml の「O0」を「O1」に打ち間違える（1オクターブ上）。
+・900回転：波形表1周が15 Hz、点火は60 Hz。探す範囲21.4〜42 Hz に入る主な成分は、波形表の2次の30.0 Hz だけ。
+・7,000回転：同じく、点火は466.7 Hz。範囲167〜327 Hz に入るのは、2次の233.3 Hz だけ。
+どちらも期待値とちょうど同じになり、合格する。2次の成分は2つの音色の両方にある。na は山が不ぞろいで、turbo も1つおきの山の値が違う（波形表から手で計算すると、点火の成分の約6%。範囲の中では、ほかの成分より強い）。
+
+「O-1」（1オクターブ下）でも、点火の2倍の成分が30.0 Hz と233.3 Hz に来て通る。波形表の山の数の間違い（4つを2つ）も、同じ理由で通る。
+
+MML のオクターブを固定しているテストは無い（tests/test_audio.py は実物の MML をそのまま使い、test_datadefs.py は文字の種類だけを見る）。道具 run も数だけを比べる。頼みの文の細目22(a)「点火の周波数の±3%の内」が、整数倍の誤りには効いていない。計算とコードの読みで確かめた。録ってはいない。
+   反証：strongest_hz() は期待値の÷1.4〜×1.4の中の最大を返すだけで、範囲の外と比べない。O0をO1にすると、範囲に入る主な成分は2次の30.0 Hzと233.3 Hzだけで、turboの波形表を手計算しても点火の成分の約6%が残るので、期待値どおりと読んで合格する（計算とコードの読みで、録ってはいない）。探す範囲は細目22の決めだが、「点火の周波数の±3%」という確かめ自体が、1オクターブ違いを合格にする。オクターブを固定するテストは、ほかに無い。
+■ proof-2 [中/確かめた] 所：/home/user/clipping-point/clipping_point/cp_core/audio_model.py 183〜185行（heard_from()）、/home/user/clipping-point/tools/audio_reference.py 33行、/home/user/clipping-point/tools/run.py 379〜382行
+   直し：tests/test_audio_model.py に、本物の世界（drive_900 と akane_2400）を heard_from() で回し、踏んでいる間のエンジンの大きさが閉じた大きさより大きいこと、走行音と縁石の tick 数が下限以上であることを見るテストを足す。heard_from() の指令と路面を壊す件も、selftest_break.py に足す。
+   場合：世界から音の値を作る heard_from() を、アプリ（app.py 307行）と参照（Listener.hear()）が共に使う。道具 run の確かめ audio が比べるのは、tick 数と回数だけ（高さ、大きさ、音色は比べない）。そのため、heard_from() の誤りは両側に同じに写り、見えない。
+
+例1：heard_from() の3番目を、sim.command でなく、アクセル0の指令にする。アプリのエンジンは、踏んでも大きくならない。それでも engine の tick 数は同じなので、run の全手順が通る。アクセルと大きさのテスト（engine_gain、後退）は、Heard を手で組むので通る。道具 audio も heard_from() を通らない。
+
+例2：4番目の路面を、いつも舗装にする。アプリの走行音（rough）と縁石が、1度も鳴らない。参照も0なので、run-drive の確かめ audio は通る。verify.py 225行の「run-drive（芝）」は、この誤りを見ていない。
+
+heard_from() を通るテストは、壁の接触、ポーズ、スキールの割合、画面を進める筋書きの4つ。どれも、大きさ、走行音の数、縁石の数を、数で見ていない（画面を進める筋書きは、両側とも heard_from()）。主が回した約45.8万tickの突き合わせは1回きりで、後の区切りの退行は拾わない。
+   反証：heard_from() はアプリ（app.py 307行）と参照（Listener.hear()）の両方が使い、run の確かめ audio は回数とtick数しか比べない。そのため、指令や路面の渡し間違いは両側に同じに写る。heard_from() を通る4つのテストも、エンジンの大きさ、走行音、縁石の数を見ていない。いまのコードは正しく、中身は1行の受け渡しなので、重さは低でも足りる。
+■ proof-5 [低/確かめた] 所：/home/user/clipping-point/.claude/rules/audio.md 57行「壊す件：`test_audio_`、`audio_`、`run_audio_`、`web_tab_`、`test_web_bridge_`」
+   直し：57行に、run_flow_menu_audio_、run_akane_audio_、check_data_audio_、test_data_audio_、test_sim_impact_、test_flow_scenarios_earlier_ を足す。字数が足りなければ、件の名の頭を audio_ か run_audio_ にそろえる。
+   場合：この5つの頭で --only を回すと（selftest_break.py 3459行の startswith）、走行音の次の件が回らない：run_flow_menu_audio_goes_on_in_the_pause（ポーズ中も鳴る）、run_akane_audio_shifts_at_every_gate（周の出来事で変速の音）、check_data_audio_tone_is_not_defined、test_data_audio_check_is_not_called、test_sim_impact_ の2件、test_flow_scenarios_earlier_worlds_are_not_counted。
+
+実装役は、触れた件だけを --only で回す決まり（根の CLAUDE.md）。app.py の heard() や Sim.impact を直した人が、この行のとおりに回すと、ちょうどそこを見る件を飛ばす。
+   反証：--only は名前の頭の一致（startswith）で選ぶ。挙がった7件（run_flow_menu_audio_、run_akane_audio_、check_data_audio_、test_data_audio_、test_sim_impact_ の2件、test_flow_scenarios_earlier_）は、audio.md 57行の5つの頭のどれにも当たらない。run_flow_ と test_flow_ は flow.md、check_data_ は controls.md にあるが、run_akane_audio_、test_data_audio_、test_sim_impact_ は、どの規則ファイルの一覧にも無い。全件の回では拾うので、重さは低のままでよい。
+■ proof-6 [低/確かめた] 所：/home/user/clipping-point/tools/budgets.json 39行、/home/user/clipping-point/tools/audio_check.py 5行、/home/user/clipping-point/CLAUDE.md 78行、/home/user/clipping-point/docs/design/overview.md 730行、/home/user/clipping-point/.claude/rules/tools.md 33行
+   直し：(1) 6ページにして、割合を直す。(2) parts() と書く。(3) 約85秒にそろえる。(4)「1.06以上になったら」にする。(5)「audio_ と web_tab_ で始まる値は audio.md」を足す。
+   場合：コードかほかの文書と合わない文が、5か所ある。
+(1) budgets.json 39行：「全部の筋書きを回すと5ページなので、全部超えるのは、約3%」。tab が note_load() を呼ぶので、いまは6ページ（probe、script、gamepad、storage_blocked、drive、tab）。
+(2) audio_check.py 5行：「決めた音の要求の列（PARTS）」。PARTS という名は無く、実物は関数 parts()。
+(3) CLAUDE.md 78行：煙テストは「約80秒」。同じ区切りで直した web-smoke.md 46行は「約85秒」。
+(4) overview.md 730行：「1.06を超えたら」。コード（audio_model.py 262行の use >= values.skid_on）とテストは、1.06 ちょうどで鳴る。
+(5) tools.md 33行：道具の値の頭ごとに読む先（web_、scene_、drive_）を並べているが、足した audio_ が無い。
+   反証：5つとも、実物で食い違いを確かめた。note_load() を呼ぶ筋書きは6本、PARTS という名は無く関数 parts()、煙テストは約80秒と約85秒、「超えたら」に対してコードは use >= skid_on、tools.md 33行に audio_ が無い。(1)を直すときは、「約3%」が約1.6%になり、同じ注の「--only で1ページの回も同じ約3%」も合わなくなるので、一緒に直す。
+
+== 退けた指摘
+□ sound-1 [低] 引用と行番号は実物どおりで、rough と縁石の無音を拾う確かめがどこにも無いのも事実。ただし、起きるのは将来 MML から音符を丸ごと消し忘れたときだけで、出荷する値は正しく、破った決まりも無い（起動時に見るものは細目12、録って見るものは細目22が決めていて、実装はそのとおり。段1の区切り10と11の頼みの文に MML を直す予定は無く、MML を合わせるのは人が聴く試走と段4）。長さ0の音を loop=True で鳴らすと無音になるという結末も試作で測られておらず、確かめられない。直し方の案は、長さの検査では縁石の [R R]8 を拾えず、録る列を足すと細目29の「合わせて12秒ほど」（いま約12.6秒）をさらに超える。
+□ proof-3 [低] (a) 続く音の音符の長さを見る検査が無いのは事実。ただし、道具 audio で見ることは細目22の(a)〜(e)に決めてあり、追従はその外で、道具も見るとは書いていない。(b) 接触が無音になれば、壊す件 audio_effect_plays_on_into_the_pause（failed=silent を期待）が落ちるので、気づけないわけではない。直し方の案（区切りを3つ足す）は、録る列を12秒ほどに抑える細目29と、11〜13秒を見るテストに当たる。長さだけ見るなら、録らずに total_sec() で足りる。
+□ proof-4 [低] 実測の片方しか見ていない。主と実装役の記録は、どれも engine_peak=0.258/0.195（na/turbo）で、線の0.176〜0.264は2つの音色を上下に挟んでおり、片側に寄っていない。案のとおり中心を0.258、幅を±10%にすると、下限が約0.232になり、正しいturbo（0.195）が落ちる。±20%は細目22(b)の決めで、目的の二重掛けも拾う。
+
+== 役が書いた、見られなかった所
+・sound（レビュー役）: Pyxel 本体のソース（channel.rs など）は、この環境に無い。resume、stop、gain、detune の細かいふるまいは、.pyi の説明と、spikes/audio の実測の記録だけで照らした。
+・sound（レビュー役）: ブラウザ版で、更新の中の例外でメインループが止まった後に、鳴っていた続く音（エンジンなど）が止まるか。Pyxel のランタイム側の扱いで、読むだけでは分からない。走行中に例外が出る入力は、見つけていない。
+・sound（レビュー役）: 本物のタブの切り替えで、隠れている間に離したキーの扱い（Pyxel が押したままとみなすか）と、戻った後に AudioContext が自分で再開するか（特に iOS の Safari と、bfcache からの復帰）。実機が要る。
+・sound（レビュー役）: 処理落ちから追い付く間（1回の描画で、更新が続けて回る間）は、tick で数える効果音の残りが、実際の音より先に進む。どれだけ早く切れるかは、測っていない。
+・sound（レビュー役）: tools/web_smoke.py の筋書き tab の判定、tools/web/capture_audio.js、tools/selftest_break.py の壊す件の中身は、この観点では最後まで追っていない（web_smoke.py は、検索で当たった行だけ）。
+・sound（レビュー役）: docs/requests/stage1-k10.md は、表の行だけを読み、表の外の文は読んでいない。
+・proof（レビュー役）: 新しい壊す件と、期待の語を変えた件が、実際に期待どおりに落ちること。道具を回さない約束なので、壊す行、絞る語、期待の語を読んで突き合わせただけ。全件の selftest-break の結果は見ていない。
+・proof（レビュー役）: 録った音の山（0.258）、無音の山、スキールの大きさが、回ごとにどれだけ揺れるか。録音も out/ も見ていないので、proof-4 の実測は主の注の値を使った。
+・proof（レビュー役）: 接触の音が残っている間に、次の接触が resume=True で割り込んだとき、終わった後に前の効果音の続きへ戻らないか。Pyxel のソースの写しがリポジトリに無く、道具 audio の列でも、接触どうしは重ならない（25 tick 空き。音は23 tick）。
+・proof（レビュー役）: 規則ファイルの字数の上限（8,000バイト）と、根の CLAUDE.md の行数。数える道具を使えないので、主の検証（check の合格）に頼った。
+・proof（レビュー役）: 規則ファイルの sim-core.md、save.md、web.md は、差分に出た所と検索で当たった行だけを読んだ。正本のサウンドの所は、検索で当たった1行だけ。
+・proof（レビュー役）: docs/worklog.md、docs/handoff.md は、頼みの文のとおり見ていない。耳で聴くこと、本物のタブの切り替え、実機も確かめていない。
+review_summary: OK lenses=2 findings=7 passed=4 rejected=3 unevaluated=0 role_notes=12
