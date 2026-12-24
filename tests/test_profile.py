@@ -707,8 +707,41 @@ def test_profile_keeper_does_not_touch_a_key_that_may_not_be_written(newer, othe
     backend = CountingBackend()
     backend.items[newer] = raw({"from_the_future": 1}, 2)
     kept, keeper = backend.items[newer], keeper_on(backend)
-    assert keeper.keep(SELFCHECK_SETTINGS, SELFCHECK_CONTROLS) == ""  # 知らせも返さない（起動時の文が、もう出ている）
+    assert keeper.keep(DEFAULTS, DEFAULT_CONTROLS) == "" and backend.writes == []  # 替えていなければ、知らせない
+    # 書こうともしない。替えた値が残らないことは、知らせる。2度目も（また替えたのと同じ）。
+    assert keeper.keep(SELFCHECK_SETTINGS, SELFCHECK_CONTROLS) == storage.NOTICE_NEWER_VERSION
     assert backend.writes == [other] and backend.items[newer] == kept and SaveStore(backend).get(name)[0] == 1
+    assert keeper.keep(SELFCHECK_SETTINGS, SELFCHECK_CONTROLS) == storage.NOTICE_NEWER_VERSION and backend.writes == [other]
+
+
+def test_profile_keeper_tells_what_the_notice_of_the_start_did_not():
+    # 起動時の文だけでは、保存されないことが分からない形が、2つある。どちらも、値を替えたときに知らせる。
+    # (1) 壊れた操作設定を、退避できない（容量が足りない）。起動時の文は、退避できて書ける場合と同じ。元の鍵には、触れない。
+    backend = CountingBackend()
+    backend.items[MAIN_CONTROLS], backend.refuse = b"broken", {BAD_CONTROLS}
+    store = SaveStore(backend)
+    saved = load_all(store, DEFAULT_CONTROLS)
+    assert (saved.notice, saved.writable) == (storage.NOTICE_UNREADABLE, frozenset({"settings"}))
+    keeper = Keeper(store, saved)
+    backend.writes.clear()
+    assert keeper.keep(SELFCHECK_SETTINGS, SELFCHECK_CONTROLS) == storage.NOTICE_NOT_SAVED
+    assert backend.writes == [MAIN_KEY] and backend.items[MAIN_CONTROLS] == b"broken"
+    assert keeper.keep(DEFAULTS, DEFAULT_CONTROLS) == ""  # 設定だけを戻す。書けたので、知らせは無い
+    # (2) 壊れた設定（退避できた）の文に、操作設定の「新しい形式バージョン」の文が隠れている。
+    backend = CountingBackend()
+    backend.items = {MAIN_KEY: b"broken", MAIN_CONTROLS: raw(controls_plain(), 2)}
+    store = SaveStore(backend)
+    saved = load_all(store, DEFAULT_CONTROLS)
+    assert (saved.notice, saved.writable) == (storage.NOTICE_UNREADABLE, frozenset({"settings"}))
+    assert Keeper(store, saved).keep(DEFAULTS, SELFCHECK_CONTROLS) == storage.NOTICE_NEWER_VERSION
+
+
+def test_profile_keeper_on_a_backend_that_cannot_be_read_says_so_without_writing():
+    backend = UnreadableBackend()
+    store = SaveStore(backend)
+    keeper = Keeper(store, load_all(store, DEFAULT_CONTROLS))
+    assert keeper.keep(DEFAULTS, DEFAULT_CONTROLS) == ""
+    assert keeper.keep(SELFCHECK_SETTINGS, DEFAULT_CONTROLS) == storage.NOTICE_NOT_SAVED and backend.changes == 0
 
 
 def test_profile_keeper_says_so_when_a_newer_version_appeared_after_the_start():

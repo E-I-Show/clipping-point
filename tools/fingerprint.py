@@ -10,6 +10,8 @@
 もう1つ、ふるまいの写しではない写しも、同じ口で書く。照らすのは、ここではなく、道具 check の versions の節（tools/data_versions.py）。
   tests/snapshots/data_versions.json   データの版の写し。定義データの変更と、同じコミットに入れてよい
 走りに効く値が変わったのに、データの版が上がっていなければ、--update は、何も書かずに1（最後の1行に reason=version_not_raised）。
+保存する項目が変わったのに、形式バージョンが上がっていない鍵があれば、--update は、書いて0で終わるが、名を挙げて知らせる（最後の1行に
+same_format_version=鍵の名）。人にHTMLを渡す前の鍵なら、上げなくてよいため。
 筋書き（SCENARIOS）は、名と、台本を作る組（tools/scripted.py）と、走行の下限。台本、回すtick数、車、コース、走らせ方は、組から引く。いまは7本：
   script_120、no_script_120   車は、スタート位置から、ほとんど動かない（世界用の台本と、何も押していない入力）
   drive_900                   運転役（デジタル操作）が、仮の周回路を走る。発進、加速、変速、最初のコーナー
@@ -338,6 +340,14 @@ def compare_schema(recorded: dict, current: dict) -> list:
     return lines
 
 
+def keys_with_the_same_version(recorded, current: dict) -> list:
+    """保存する項目が変わったのに、形式バージョンが上がっていない、保存の鍵の名。recorded は、写しの一覧（無ければ None）。"""
+    return [
+        name for name, new in sorted(current.items())
+        if recorded and name in recorded and recorded[name]["items"] != new["items"] and new["version"] <= recorded[name]["version"]
+    ]
+
+
 def environment_changed(recorded: dict, current: dict) -> list:
     """環境の値の違い。返すのは、文の一覧（同じなら空）。合否には使わない。"""
     lines = diff_values({"python": recorded.get("python")}, {"python": current["python"]}, "環境")
@@ -375,6 +385,10 @@ def update(root: Path = ROOT, scenario_list=SCENARIOS, versions=None) -> int:
         for line in forgotten:
             print(f"  fingerprint: {line}")
         return finish("fingerprint", FAIL, f"updated=0 reason=version_not_raised versions={len(forgotten)}")
+    kept = keys_with_the_same_version(read_schema_snapshot(root), current_schema())
+    for name in kept:
+        # 断らない：人にHTMLを渡す前の鍵なら、上げなくてよい（cp_core/profile.py の頭の表）。渡したかどうかは、ここでは分からない。
+        print(f"  fingerprint: 保存の鍵 {name}: 項目が変わったのに、形式バージョンが上がっていない。人に渡したHTMLが使っている鍵なら、上げてから、もう1度取り直す")
     texts = {
         FINGERPRINT_SNAPSHOT: snapshot_text(FINGERPRINT_NOTE, {"environment": environment(), "scenarios": scenarios}),
         SCHEMA_SNAPSHOT: snapshot_text(SCHEMA_NOTE, {"keys": current_schema()}),
@@ -394,7 +408,7 @@ def update(root: Path = ROOT, scenario_list=SCENARIOS, versions=None) -> int:
     for rel in texts:
         print(f"  fingerprint: {rel}: {'変わった' if rel in changed else '変わっていない'}")
     names = ",".join(Path(rel).name for rel in changed) or "none"
-    return finish("fingerprint", OK, f"updated={len(texts)} changed={names}")
+    return finish("fingerprint", OK, f"updated={len(texts)} changed={names}" + (f" same_format_version={','.join(kept)}" if kept else ""))
 
 
 def check(root: Path = ROOT, scenario_list=SCENARIOS) -> int:

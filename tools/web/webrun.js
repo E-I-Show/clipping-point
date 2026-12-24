@@ -5,7 +5,7 @@
 //   node tools/web/webrun.js --html FILE --mirror DIR --json FILE
 //                            [--init-script JS] [--until REGEX] [--watch-ms N] [--timeout-ms N] [--shot FILE]
 //                            [--local-storage PREFIX] [--steps JSON --shot-dir DIR --regions JSON] [--phone 幅x高さ] [--look JSON]
-//                            [--reload-init-script JS]
+//                            [--reload-init-script JS] [--window 幅x高さ]
 //
 //   --html FILE      開くHTML。書き換えずに、そのまま file:// で開く
 //   --mirror DIR     ランタイムの写し（tools/web/fetch_runtime.py が組み立てた mirror/）
@@ -39,6 +39,7 @@
 //                    2度目にだけ、ページのどのスクリプトよりも前に実行する（空の文字列なら、何も差し込まない）。--steps と --watch-ms は1度目に、--until と
 //                    --shot は2度目に効く。結果の promptAt、clickedAt、state、canvas、localStorage は、2度目のもの。1度目のものは、結果の first に入れる
 //                    （{promptAt, clickedAt, state, localStorage}。読み直さなければ null）。1度目のエラー表示も、失敗に数え、そのときは読み直さない
+//   --window 幅x高さ  窓の大きさ（既定は 960x720）。--phone とは、一緒に使えない
 //
 // ランタイムへの要求（https://kitao.dev/…）は、ランタイムの写し（--mirror）のファイルで応える。
 // そこに無いファイルへの要求と、その外へ出る要求（ほかのホスト、ほかのファイル）は、通さずに失敗として記す。
@@ -106,7 +107,7 @@ function parseArgs(argv) {
     "--html": "html", "--mirror": "mirror", "--json": "json", "--init-script": "initScript",
     "--until": "until", "--watch-ms": "watchMs", "--timeout-ms": "timeoutMs", "--shot": "shot",
     "--local-storage": "localStorage", "--steps": "steps", "--shot-dir": "shotDir", "--regions": "regions",
-    "--phone": "phone", "--look": "look", "--reload-init-script": "reloadInitScript",
+    "--phone": "phone", "--look": "look", "--reload-init-script": "reloadInitScript", "--window": "window",
   };
   for (let i = 0; i < argv.length; i += 2) {
     const name = names[argv[i]];
@@ -115,10 +116,12 @@ function parseArgs(argv) {
   }
   for (const must of ["html", "mirror", "json"]) if (!opt[must]) usage(`--${must} is required`);
   if (!Number.isFinite(opt.watchMs) || !Number.isFinite(opt.timeoutMs)) usage("--watch-ms and --timeout-ms take numbers");
-  if (opt.phone) {
-    const size = /^(\d+)x(\d+)$/.exec(opt.phone);
-    if (!size) usage("--phone takes WIDTHxHEIGHT");
-    opt.phone = { width: Number(size[1]), height: Number(size[2]) };
+  if (opt.phone && opt.window) usage("--phone and --window cannot be used together");
+  for (const name of ["phone", "window"]) {
+    if (!opt[name]) continue;
+    const size = /^(\d+)x(\d+)$/.exec(opt[name]);
+    if (!size) usage(`--${name} takes WIDTHxHEIGHT`);
+    opt[name] = { width: Number(size[1]), height: Number(size[2]) };
   }
   if (opt.steps) {
     try {
@@ -321,7 +324,7 @@ async function startAndWatch(browser, page, opt, result, env, { steps, watchMs, 
   if (result.promptAt === null) {
     fail("no_start_prompt", "img#pyxel-prompt did not appear");
   } else {
-    const { width, height } = opt.phone || VIEWPORT;
+    const { width, height } = opt.phone || opt.window || VIEWPORT;
     if (opt.phone) await within(page.touchscreen.tap(width / 2, height / 2), ASK_TIMEOUT_MS, "page.touchscreen.tap");
     else await within(page.mouse.click(width / 2, height / 2), ASK_TIMEOUT_MS, "page.mouse.click");
     result.clickedAt = now();
@@ -457,7 +460,7 @@ async function main() {
   const browser = await chromium.launch();
   const closeBrowser = () => within(browser.close(), CLOSE_TIMEOUT_MS, "browser.close").catch(() => {});
   try {
-    const context = await browser.newContext(opt.phone ? { viewport: opt.phone, isMobile: true, hasTouch: true } : { viewport: VIEWPORT });
+    const context = await browser.newContext(opt.phone ? { viewport: opt.phone, isMobile: true, hasTouch: true } : { viewport: opt.window || VIEWPORT });
     if (opt.initScript) await context.addInitScript(opt.initScript);
     const refused = new Set(); // ここで通さなかった要求。読み込みの失敗として二重に数えない
     await context.route("**/*", async (route) => {

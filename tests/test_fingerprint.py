@@ -401,6 +401,29 @@ def test_fingerprint_update_writes_nothing_when_a_value_changed_and_the_data_ver
     assert "updated=3 changed=profile_schema.json,data_versions.json" in last_line(capsys) and data_versions.read_snapshot(tmp_path) == raised
 
 
+def test_fingerprint_update_names_the_key_whose_items_changed_without_a_new_format_version(tmp_path, capsys):
+    # 保存する項目が変わったのに、形式バージョンが同じ。人にHTMLを渡す前の鍵なら上げなくてよいので、書くが、黙って通さない。
+    now = fingerprint.current_schema()
+    volume = now["settings"]["items"]["sfx_volume"]
+    older = {name: value for name, value in now["settings"]["items"].items() if name != "view"}
+    for items, version, named in (
+        ({**now["settings"]["items"], "sfx_volume": {**volume, "max": volume["max"] + 2}}, 1, True),  # 範囲
+        (older, 1, True), (older, 2, True),  # 項目を足した（写しの形式バージョンのほうが、上のときも）
+        (older, 0, False),  # 上げてある
+        (now["settings"]["items"], 0, False),  # 形式バージョンだけ
+    ):
+        write_snapshots(tmp_path, schema_text=json.dumps({"keys": {**now, "settings": {"version": version, "items": items}}}))
+        capsys.readouterr()
+        assert fingerprint.update(tmp_path) == 0 and fingerprint.read_schema_snapshot(tmp_path) == now
+        out = capsys.readouterr().out
+        assert (" same_format_version=settings" in out.strip().splitlines()[-1]) is named and ("保存の鍵 settings: 項目が変わった" in out) is named
+    # 写しが無いか、鍵が増えただけなら、知らせない。
+    (tmp_path / fingerprint.SCHEMA_SNAPSHOT).unlink()
+    assert fingerprint.update(tmp_path) == 0 and "same_format_version" not in last_line(capsys)
+    write_snapshots(tmp_path, schema_text=json.dumps({"keys": {"settings": now["settings"]}}))
+    assert fingerprint.update(tmp_path) == 0 and "same_format_version" not in last_line(capsys)
+
+
 @pytest.mark.parametrize("missing", ["fingerprint.json", "profile_schema.json"])
 def test_fingerprint_check_with_a_missing_snapshot_is_2_and_writes_nothing(tmp_path, capsys, missing):
     fingerprint.update(tmp_path)

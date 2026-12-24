@@ -1562,9 +1562,9 @@ def test_web_smoke_options_keys_change_what_the_tool_expects():
     assert (want.analog_levels, want.digital_levels, want.pedals) == (controls.analog_levels, controls.digital_levels, controls.pedals)
     assert settings.sfx_volume == web_smoke.OPTIONS_SFX_VOLUME == 7 != profile.Settings().sfx_volume
     assert web_smoke.OPTIONS_WANT.as_value() == {**APP_START, "options": {**APP_START["options"], "digital": [4, 4, 4, 3, 3, 3, 3, 3]}} != APP_START
-    # 手は、前の手（押している間を含む）が終わってから、150 ms 以上後。見続ける長さは、最後の手より後まで。
+    # 手は、前の手（押している間を含む）が終わってから、200 ms 以上後（筋書き play で、取りこぼしが無かった間）。見続ける長さは、最後の手より後まで。
     ends = [step["at"] + step["hold"] for step in web_smoke.OPTIONS_STEPS]
-    assert all(step["at"] - end >= 150 for step, end in zip(web_smoke.OPTIONS_STEPS[1:], ends)) and web_smoke.OPTIONS_WATCH_MS >= ends[-1] + 300
+    assert all(step["at"] - end >= 200 for step, end in zip(web_smoke.OPTIONS_STEPS[1:], ends)) and web_smoke.OPTIONS_WATCH_MS >= ends[-1] + 300
     assert all(set(step) == {"at", "key", "hold"} for step in web_smoke.OPTIONS_STEPS)  # 1度目は、更新の数では待てない（何も渡さないので、印が無い）
 
 
@@ -2106,6 +2106,7 @@ def fake_drive_openings(monkeypatch, res, desktop) -> list:
     opened, pages = [], []
 
     def open_with_probe(name, timeout_s, init_script, html_sha256, extra=()):
+        assert extra == ("--window", "640x480")  # 線を見る筋書きは、測り直しも、小さい窓で開く（理由は、道具の TIMED_WINDOW の注）
         opened.append((name, init_script))
         pages.append(name)
         seen = res[len(pages) - 1] if isinstance(res, list) else res
@@ -2254,8 +2255,9 @@ def test_web_smoke_probe_is_measured_again_under_its_own_name(monkeypatch, capsy
     monkeypatch.setattr(web_smoke, "desktop_reference", lambda name, ticks, script_path=None: desktop)
     args = argparse.Namespace(timeout=30, ticks=TICKS)
     checks, facts, reason = decided("probe", lambda: web_smoke.scenario_probe(args, BUDGETS, SHA, {"periods": PERIODS}))
-    # 偽のページの HTML の要約値と、パレットは、合っている形。2回目も、localStorage を読ませる。
-    assert reason == "" and failed(checks) == [] and opened == [("probe", ("--local-storage", storage_web.PREFIX)), ("probe_2", ("--local-storage", storage_web.PREFIX))]
+    # 偽のページの HTML の要約値と、パレットは、合っている形。2回目も、localStorage を読ませ、小さい窓で開く。
+    extra = ("--local-storage", storage_web.PREFIX, "--window", "640x480")
+    assert reason == "" and failed(checks) == [] and opened == [("probe", extra), ("probe_2", extra)]
     assert facts[0] == "probe_attempts=2 gate_mismatch=0/0 env_skips=29/0 app_skips=0/0 rates=60.0:28.7/60.0:30.05"
     capsys.readouterr()
 

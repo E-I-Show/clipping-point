@@ -57,7 +57,7 @@ COPY_ITEMS = (
     "clipping_point", "tools", "tests", "testpacks", ".claude/rules", ".claude/agents", ".claude/settings.json", "docs/canon", "docs/handoff.md",
     "spikes/track/track.py", "spikes/track/akane_short.json", "CLAUDE.md", "pytest.ini",
 )
-CASE_TIMEOUT_S = 300  # 1件の時間切れ（秒）。いちばん長い件（verify --all。ブラウザ版の煙テストの9本を含む）で約180〜220秒
+CASE_TIMEOUT_S = 600  # 1件の時間切れ（秒）。いちばん長い件（verify --all。ブラウザ版の煙テストの全部を含む）で約230〜300秒
 
 RUNTIME_CACHE = ".cache"  # ランタイムの写しの置き場。複製には、ここへのリンクだけを置く（中身は書き換えない）
 
@@ -1099,7 +1099,10 @@ PEDALS_ITEM = "    pedals: str = _item(OneOf(PEDALS))  # ペダルの割り当�
 LOAD_CONTROLS = "load(store, CONTROLS, default_controls)\n"  # 全部の鍵を読む所の、操作設定（渡された既定で読む）
 CONTROLS_DEFAULT_INSIDE = "load(store, CONTROLS, ControlSettings(analog_levels=(3,) * 8, digital_levels=(3,) * 8, pedals=PEDALS_TRIGGER))\n"  # 既定を、モジュールの中の値にする
 SET_ASIDE_ONE_KEY = "        store.quarantine(key.name)\n"  # 壊れた値を、退避する所
-KEEPER_SKIPS = "            if key.name not in self._writable or value == self._known[key.name]:\n"  # 保存の係が、書かない鍵を決める所
+KEEPER_SKIPS = "            if value == self._known[key.name]:\n"  # 保存の係が、比べる元と同じ鍵を、飛ばす所
+KEEPER_REFUSES = "            if key.name not in self._writable:\n"  # 保存の係が、書いてよくない鍵を、書かずに済ませる所
+KEEPER_TELLS = "                notices.append(self._refusal(key))\n"  # 書いてよくない鍵の、替えた値が残らないことを、知らせる所
+KEEPER_WHY = "        return NOTICE_NEWER_VERSION if got is not None and got[0] > key.version else NOTICE_NOT_SAVED\n"  # その文を選ぶ所
 KEEPER_MOVES_ON = "            else:\n                self._known[key.name] = value\n"  # 保存の係が、書けた値を、比べる元にする所
 FLOW_KEEPS = "        notice = self._keep(self._settings, self._controls)\n"  # 画面の状態が、保存の係を呼ぶ所
 FLOW_TOLD = "        if notice:  # 起動時の文より新しいので、替える。書けたときは、前の文を消さない\n"  # 書けなかったときの文を、知らせにする所
@@ -1118,6 +1121,7 @@ GRIPPIER_TRACK = rep(AKANE_JSON, '"asphalt": {"mu": 1.0,', '"asphalt": {"mu": 1.
 VERSION_RAISED = rep(CARS_JSON, CAR_VERSION, CAR_VERSION.replace(": 1,", ": 2,"))  # カザネの、データの版を上げる
 VERSIONS_STALE = "            elif old != new:\n"  # 見張りが、版の違いを見る所
 UPDATE_REFUSES = "    if forgotten:\n"  # 写しの取り直しが、版の上げ忘れを断る所
+UPDATE_NAMES_KEYS = "    kept = keys_with_the_same_version(read_schema_snapshot(root), current_schema())\n"  # 写しの取り直しが、形式バージョンの同じ鍵を探す所
 # --- 操作設定の画面（段1 区切り11の2回目） ---
 FLOW_PRESET = "            self._edited = replace(self._edited, **{group: getattr(self._presets, group)})\n"  # PRESET が、見せている扱いの組を戻す所
 FLOW_SWAP = "                self.session.set_options(replace(self.session.options, **swapped))\n"  # 閉じたときに、いまの世界を差し替える所
@@ -1503,6 +1507,10 @@ CASES = [
     ("test_web_smoke_play_passes_with_a_picture_missing", [rep(WEB_SMOKE_PY, "    whole = names == PLAY_SHOTS\n", "    whole = bool(names)\n")], tool("test", "-k", "web_smoke_play_without"), {1}, "reason=failed"),
     ("web_probe_ticks_short", [rep(APP_PY, "self.ticks >= probe.ticks:", "self.ticks >= probe.ticks - 1:")], WEB_PROBE, {1}, "failed=probe.ticks"),
     ("web_summary_differs_from_desktop", [rep(APP_PY, IN_UPDATE, IN_UPDATE + ONLY_ON_WEB + "            self.flow.step(frame)\n")], WEB_PROBE, {1}, "failed=probe.sim"),
+    # 線を見る筋書きを、大きい窓で開く（GPUの無い環境で、窓へ出す時間が、毎秒の回数に混ざる）。偽のページのテストが拾う。ブラウザの実行役が、窓の大きさを
+    # 見ない形は、回数が揺れるだけなので、件にしない（絵の大きさは、結果の canvas に出る）。
+    ("test_web_smoke_drive_opens_the_big_window", [rep(WEB_SMOKE_PY, "init_script, html_sha256, TIMED_WINDOW)", "init_script, html_sha256)")], tool("test", "-k", "web_smoke_drive_scenario_passes"), {1}, "passed=0 failed=1 "),
+    ("test_web_smoke_probe_opens_the_big_window", [rep(WEB_SMOKE_PY, "storage_web.PREFIX, *TIMED_WINDOW)", "storage_web.PREFIX)")], tool("test", "-k", "web_smoke_probe and again"), {1}, "reason=failed"),
     # 通過条件の線。更新1回の時間、実描画1回の時間、更新の毎秒の回数（実描画の毎秒の回数は web_gate_gets_no_real_time）。
     ("web_update_over_the_time_line", [rep(APP_PY, IN_UPDATE, IN_UPDATE + busy_on_web(6))], WEB_PROBE, {1}, "probe.update_ms_p95"),
     ("web_render_over_the_time_line", [rep(APP_PY, RENDER_HEAD, RENDER_HEAD + busy_on_web(15))], WEB_PROBE, {1}, "probe.render_ms_p95"),
@@ -1631,6 +1639,8 @@ CASES = [
     ("run_realtime_unknown_pyxel_constant", [rep(PYXEL_INPUT_PY, '"shift_up": ("KEY_S", ', '"shift_up": ("KEY_NO_SUCH", ')], RUN_RT, {1}, "reason=app_exit_code"),
     # --- 入力の土台：web-smoke（回り切れない。2。何も開かない） ---
     ("web_pad_stage_has_no_tick_to_judge", [rep(BUDGETS_JSON, '"web_pad_settle_ticks": 10', '"web_pad_settle_ticks": 30')], WEB_PAD, {2}, "reason=pad_stage_too_short"),
+    ("web_stick_stage_has_no_tick_to_judge", [rep(BUDGETS_JSON, '"web_stick_lead_ticks": 15', '"web_stick_lead_ticks": 10')], WEB_STICK, {2}, "reason=stick_stage_too_short"),
+    ("web_options_ticks_shorter_than_the_script", [rep(BUDGETS_JSON, '"web_options_ticks": 40', '"web_options_ticks": 10')], WEB_OPTIONS, {2}, "reason=ticks_shorter_than_script"),
     ("web_script_ticks_shorter_than_the_script", [rep(BUDGETS_JSON, '"web_script_ticks": 120', '"web_script_ticks": 40')], WEB_SCRIPT, {2}, "reason=ticks_shorter_than_script"),
     ("web_script_file_is_not_a_script", [rep(SMOKE_SCRIPT_JSON, '"segments"', '"parts"')], WEB_SCRIPT, {2}, "reason=script_unreadable"),
     # 偽のコントローラーのスクリプトが無い。例外で終わらせず（終了コード1）、回り切れない（2）にする。
@@ -1829,8 +1839,8 @@ CASES = [
     ("test_controls_choice_changed_without_the_snapshot", [rep(PROFILE_PY, PEDALS_ITEM, PEDALS_ITEM.replace("(PEDALS)", '((*PEDALS, "auto"))'))], TEST_SCHEMA_SNAPSHOT, {1}, "reason=failed"),
     # 保存しない項目の一覧に、無い項目の名を足す。
     ("test_not_saved_list_names_an_item_that_does_not_exist", [rep(PROFILE_PY, "NOT_SAVED = {}\n", 'NOT_SAVED = {"Settings.no_such_item": "planted: an item that does not exist"}\n')], tool("test", "-k", "test_profile"), {1}, "reason=failed"),
-    # 新しい形式バージョンの値を、読み込みが退避して、既定値で上書きする。
-    ("test_load_sets_aside_a_newer_format_version", [rep(PROFILE_PY, LOAD_NEWER, "        return _set_aside(store)\n")], tool("test", "-k", "test_profile"), {1}, "reason=failed"),
+    # 新しい形式バージョンの値を、読み込みが退避して、既定値で上書きする。返す結果は、壊していないときと同じにする（退避したことだけで落ちること）。
+    ("test_load_sets_aside_a_newer_format_version", [rep(PROFILE_PY, LOAD_NEWER, "        _set_aside(store, key, default)\n" + LOAD_NEWER)], tool("test", "-k", "profile_load_row_4 and gives_defaults"), {1}, "passed=0 failed=1 "),
     # 新しい形式バージョンの値がある鍵へ、put が上書きする（守りを外す）。
     ("test_put_overwrites_a_newer_format_version", [rep(STORAGE_PY, NEWER_GUARD, "            if False:\n")], tool("test", "-k", "test_storage"), {1}, "reason=failed"),
     # 読み込みが、保存先の例外を外へ出す。
@@ -1847,9 +1857,12 @@ CASES = [
     ("test_load_sets_every_key_aside", [rep(PROFILE_PY, SET_ASIDE_ONE_KEY, "        for each in SAVED_KEYS:\n            store.quarantine(each.name)\n")], tool("test", "-k", "profile and leaves_the_other_one_alone"), {1}, "passed=0 failed=2 "),
     ("test_load_fills_the_controls_with_defaults_of_its_own", [rep(PROFILE_PY, LOAD_CONTROLS, CONTROLS_DEFAULT_INSIDE)], tool("test", "-k", "profile and load_all_reads_both"), {1}, "passed=0 failed=1 "),
     # 保存の係：値が変わっていないのに書く、書けなかった鍵を、次の時に書き直さない、書いてよくない鍵に書こうとする。
-    ("test_keeper_writes_unchanged_values", [rep(PROFILE_PY, KEEPER_SKIPS, "            if key.name not in self._writable:\n")], tool("test", "-k", "profile_keeper and only_once"), {1}, "passed=0 failed=1 "),
+    ("test_keeper_writes_unchanged_values", [rep(PROFILE_PY, KEEPER_SKIPS, "            if False:\n")], tool("test", "-k", "profile_keeper and only_once"), {1}, "passed=0 failed=1 "),
     ("test_keeper_forgets_what_could_not_be_written", [rep(PROFILE_PY, KEEPER_MOVES_ON, "            self._known[key.name] = value\n")], tool("test", "-k", "profile_keeper and writes_again"), {1}, "passed=0 failed=2 "),
-    ("test_keeper_writes_a_key_that_may_not_be_written", [rep(PROFILE_PY, KEEPER_SKIPS, "            if value == self._known[key.name]:\n")], tool("test", "-k", "profile_keeper and may_not_be_written"), {1}, "passed=0 failed=2 "),
+    # （新しい形式バージョンの鍵は、保存の口の守りも断る。壊れていて退避できない鍵は、この係だけが守る）。残らないことを、知らせない。理由を取り違える。
+    ("test_keeper_writes_a_key_that_may_not_be_written", [rep(PROFILE_PY, KEEPER_REFUSES, "            if False:\n")], tool("test", "-k", "profile_keeper and notice_of_the_start"), {1}, "passed=0 failed=1 "),
+    ("test_keeper_does_not_tell_what_is_not_kept", [rep(PROFILE_PY, KEEPER_TELLS, "")], tool("test", "-k", "profile_keeper and (may_not_be_written or notice_of_the_start or cannot_be_read)"), {1}, "passed=0 failed=4 "),
+    ("test_keeper_hides_that_a_newer_version_is_the_reason", [rep(PROFILE_PY, KEEPER_WHY, "        return NOTICE_NOT_SAVED\n")], tool("test", "-k", "profile_keeper and may_not_be_written"), {1}, "passed=0 failed=2 "),
     # 画面の状態：決定しても、保存の係を呼ばない。作られるとき（起動時）に呼ぶ。決定せずに戻った変速を、保存する。書けなかった知らせを、出さない。
     ("test_flow_decision_is_not_kept", [rep(FLOW_PY, FLOW_KEEPS, '        notice = ""\n')], tool("test", "-k", "flow and kept_once"), {1}, "passed=0 failed=1 "),
     ("test_flow_keeps_at_the_start", [rep(FLOW_PY, FLOW_READ_NOTICE, FLOW_READ_NOTICE + "        keep(saved.settings, saved.controls)\n")], tool("test", "-k", "flow and nothing_is_kept"), {1}, "passed=0 failed=1 "),
@@ -1937,7 +1950,7 @@ CASES = [
     # --- ふつうの保存：run（save_main） ---
     # アプリが、起動時に設定を書く。保存の係が、読んだ値と同じでも書く（既定のまま決定する run-default で、分かる）。
     ("run_settings_are_written_at_the_start", [rep(APP_PY, APP_LOADS_SAVED, APP_LOADS_SAVED + "    profile.save(store, profile.SETTINGS, saved.settings)\n")], RUN, {1}, f"checks={CHECKS_RUN} problems=1 failed=save_main not_yet="),
-    ("run_default_keeper_writes_unchanged_values", [rep(PROFILE_PY, KEEPER_SKIPS, "            if key.name not in self._writable:\n")], RUN_DEFAULT, {1}, f"checks={CHECKS_PACK} problems=1 failed=save_main fingerprint=skipped"),
+    ("run_default_keeper_writes_unchanged_values", [rep(PROFILE_PY, KEEPER_SKIPS, "            if False:\n")], RUN_DEFAULT, {1}, f"checks={CHECKS_PACK} problems=1 failed=save_main fingerprint=skipped"),
     # 選択の画面で決定しても、保存しない。重ねた試験用データの回でも、同じ筋書きの保存を見る（名前空間は pack_extreme。main に書けば落ちる）。
     ("run_flow_drive_decision_is_not_saved", [rep(FLOW_PY, FLOW_KEEPS, '        notice = ""\n')], RUN_FLOW_DRIVE, {1}, "problems=1 failed=save_main fingerprint=skipped"),
     ("control_run_pack_flow_drive", [], RUN_PACK_FLOW_DRIVE, {0}, f"pack=extreme namespace=pack_extreme save=file checks={CHECKS_FLOW_DRIVE} problems=0 fingerprint=skipped"),
@@ -2023,6 +2036,9 @@ CASES = [
     ("test_versions_digest_misses_a_track_key", [rep(VERSIONS_PY, '"mesh", "scenery"', '"mesh", "scenery", "line"')], tool("test", "-k", "check_tool_versions and only_the_named_keys"), {1}, "passed=1 failed=1 "),
     ("test_versions_raised_version_alone_passes", [rep(VERSIONS_PY, VERSIONS_STALE, '            elif old["digest"] == "never":\n')], tool("test", "-k", "check_tool_versions and stale_snapshot"), {1}, "passed=0 failed=2 "),
     ("test_versions_update_lets_a_forgotten_version_through", [rep(FINGERPRINT_PY, UPDATE_REFUSES, "    if False:\n")], tool("test", "-k", "fingerprint and data_version_did_not"), {1}, "passed=0 failed=2 "),
+    # 保存する項目が変わったのに、形式バージョンが同じ鍵を、取り直しが、名を挙げて知らせる（実物。音量の範囲）。知らせない。
+    ("control_fingerprint_update_names_a_key_with_the_same_format_version", [rep(PROFILE_PY, VOLUME_RANGE, VOLUME_RANGE.replace("10", "12"))], tool("fingerprint", "--update"), {0}, f"updated={SNAPSHOT_COUNT} changed=profile_schema.json same_format_version=settings"),
+    ("test_fingerprint_update_is_silent_about_the_format_version", [rep(FINGERPRINT_PY, UPDATE_NAMES_KEYS, "    kept = []\n")], tool("test", "-k", "fingerprint and without_a_new_format_version"), {1}, "passed=0 failed=1 "),
     # --- 定義データ：起動時の読み込み検査（run、tour、export） ---
     # 出荷するデータに問題があると、アプリは、起動時に例外で止まる。巡回の口でも、定義データを読む。
     ("run_data_unknown_key", [DATA_UNKNOWN_KEY], RUN, {1}, "reason=app_exit_code"),
@@ -2624,6 +2640,8 @@ CASES = [
     # 誤りは、参照も同じ世界の口で作るので、ここでは見えない（拾うのは test_sim_set_options_keeps_the_old_values）。閉じた時に、保存しない。
     ("run_flow_menu_options_do_not_reach_the_world", [rep(FLOW_PY, FLOW_SWAP, "                pass\n")], RUN_FLOW_MENU, {1}, "problems=2 failed=sim,sim_ids fingerprint=skipped"),
     ("run_flow_menu_options_are_not_saved", [rep(FLOW_PY, FLOW_KEEPS, '        notice = ""\n')], RUN_FLOW_MENU, {1}, "problems=1 failed=save_main fingerprint=skipped"),
+    # 閉じた時に、いまの視点を入れない。ファイルの名は合っていて、中身の値だけが違う（「ファイルがあれば合格」の道具では、この件だけが通ってしまう）。
+    ("run_flow_menu_options_are_saved_without_the_view", [rep(FLOW_PY, FLOW_CLOSES, FLOW_CLOSES.replace(", view=self.viewpoint", ""))], RUN_FLOW_MENU, {1}, "problems=1 failed=save_main fingerprint=skipped"),
     # 筋書きの側：離すまで0の間を、参照へ入れない。戻す所と、差し替える所を、参照から抜く。どれも、画面の状態と照らすテストで拾う。
     ("test_flow_scenarios_reference_ignores_the_change", [rep(FLOW_SCENARIOS_PY, "                sim.set_options(scenario.end_start.options)\n", "                pass\n")], tool("test", "-k", "flow_scenarios_numbers"), {1}, "passed=1 failed=1 "),
     ("test_flow_scenarios_reference_ignores_the_let_go", [rep(FLOW_SCENARIOS_PY, "if tick < free else frame", "if False else frame")], tool("test", "-k", "flow_scenarios_numbers"), {1}, "reason=failed"),

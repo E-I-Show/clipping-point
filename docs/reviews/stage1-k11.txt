@@ -1,0 +1,88 @@
+区切り：段1 区切り11：操作設定（1回目：保存と世界の口、データの版の見張り。2回目：画面、音量、煙テスト2本）
+
+== spec
+■ spec-1 [中/確かめた] 所：tools/selftest_break.py:1833（件 test_load_sets_aside_a_newer_format_version）
+   直し：1833行の置き換えを `return _set_aside(store, key, default)` に直す。絞りを、新しい形式バージョンのテスト（例：`profile and newer_version_gives_defaults`）にし、期待の語を `passed=0 failed=1 ` の形にして、`--only` で1度回す。
+   場合：壊す件の中身が、区切り11で変わった関数の形に合っていない。1833行は、LOAD_NEWER を `return _set_aside(store)` に置き換える。いまの _set_aside は `_set_aside(store, key, default)`（clipping_point/cp_core/profile.py:328）で、既定の引数は無い。そのため、壊した load() は「退避して既定値で上書きする」（1832行の注）のではなく、引数不足の TypeError で止まる。期待は `reason=failed` だけなので、件は期待どおりに見える。test_profile の、退避していないことを見る確かめ（test_profile_load_row_4_… の `backend.items == before`）を外しても、この件は落ち続ける。新しい形式バージョンの値を退避する誤りを、テストが拾えることは、確かめられていない。--plant-only は、置き換える所が当たるかしか見ないので、気づけない。
+   反証：いまの `_set_aside` は引数3つで既定の引数が無く、1833行の置き換えは引数1つなので、壊した `load()` は、退避ではなく TypeError で止まる。期待の語は `reason=failed` だけなので件は合格に見え、「退避して既定で上書きする誤りをテストが拾う」ことは確かめられていない。直し方の案は成り立つ（語 `newer_version_gives_defaults` が当たるテストは1件だけ）。ただし、直した後も、先に落ちるのは知らせの文と `writable` の照合（405行）で、`backend.items == before`（406行）だけの効き目は、この件では見えない。
+■ spec-2 [低/確かめた] 所：docs/plan.md:346-374（規則ファイルの表）、362行
+   直し：plan.md の表に「options | 保存する項目、保存の係、操作設定の画面と差し替え」の行を足し、362行の save から「保存する項目」を外す。
+   場合：CLAUDE.md:171 は「分野の一覧は `docs/plan.md` の「文書とClaude Codeの構成」にある」と書く。その表に、この区切りで足した `options` の行が無い（setup、touch、audio など、前の区切りで足した分野は載っている）。362行の「save | 保存の口、保存する項目、ブラウザの保存先」も古い。保存する項目の決まりは `.claude/rules/options.md` へ移り、save.md:16 が「保存する項目…は `.claude/rules/options.md`」と書いている。表から引く人は、保存する項目の決まりを save.md に探しに行く。
+   反証：`.claude/rules/` の26ファイルのうち、plan.md の表に無いのは `options` だけで、362行の save には、`options.md` へ移した「保存する項目」が残っている。CLAUDE.md が「分野の一覧」の置き場として、この表を指しているので、食い違いは事実。CLAUDE.md の目次と save.md:16 は正しいので、害は小さい（低のまま）。
+■ spec-3 [低/確かめた] 所：docs/glossary.md:262（web-smoke の行）、tools/selftest_break.py:60
+   直し：glossary.md:262 に、options（キーで操作設定を替えて読み直す）と r_stick（右スティックで踏む）を足して11本にする。selftest_break.py:60 は、数を書かないか、11本に直す。
+   場合：glossary.md:262 は「いまの筋書きは、…スマホの形で開いて指で舵を切る swipe の9本」と書く。いまは11本（tools/web_smoke.py:186 の SCENARIOS、.claude/rules/web-smoke.md:46「筋書きは11本」）で、`options` と `r_stick` が、言葉の表に無い。selftest_break.py:60 の注「ブラウザ版の煙テストの9本を含む」も、同じ古い数。
+   反証：glossary.md:262 は「9本」と書き、`options` と `r_stick` が無い。実物の `SCENARIOS` は11本で、同じ区切りで web-smoke.md と CLAUDE.md は直してある。selftest_break.py:60 の「9本」も古い。同じ注の「約180〜220秒」も、いまの全体の検証の実測（298.2秒）と合わず、時間切れの300秒に近いので、直すなら秒数も一緒に見るとよい。
+■ spec-4 [低/確かめた] 所：docs/design/stage1.md:676、685、693、694、703、850
+   直し：676行を「保存の係を呼ぶ関数」に直し、685、693、694、703行に「区切り11で…」の断りを足し、850行の回数を2にする。14章の直しの表にも、区切り11の行を1つ足す。
+   場合：区切り11で変わったのに、段1の設計に残っている古い文。(1) 676行「`keep` は保存の口」。glossary.md:137 は「「保存の口」は `SaveStore`」とし、`keep` は保存の係（Keeper）を呼ぶ関数。言葉が逆に読める。(2) 685行「項目は TIME ATTACK の1つだけ」。いまは TIME ATTACK と OPTIONS（views.py:45）。ポーズの行（687行）にある「区切り11で足す」の断りが、ここには無い。(3) 693行の、知らせを出す画面に、options が無い。(4) 694行「世界が無ければ `start`、`sim`、`scene` は null」。いまは、ポーズから操作設定を開いて終わると、世界があっても scene だけが null（app.py:68）。(5) 703行の flow_menu の筋書きに、操作設定が無い（flow_scenarios.py:8-10）。(6) 850行の、実装役の回数が「1」。頼みの文は「実装は2回に分ける」。
+   反証：(1) 676行の「`keep` は保存の口」は、言葉の表（保存の口は `SaveStore`、`keep` は保存の係）と逆。(6) 850行の回数「1」も、頼みの文と実績の2回と違う。この2つは直す価値がある。(2)(3)(5) は、区切り7の節の当時の記述で、(2)(3) は8.7に新しい決めがあり、(5) は `flow_scenarios.py` に正しい中身がある。(4) の694行「世界が無ければ null」は、いまも正しい文で、3Dの条件が変わることは678行に書いてある。(2)〜(5) は、断りを足すかどうかの程度。
+■ spec-5 [低/確かめた] 所：tools/run.py:57-58、.claude/rules/packs.md:35
+   直し：どちらも「値を替えて決定するか、操作設定を替えて閉じる筋書き（flow_drive、flow_menu）」に直す。
+   場合：run.py:58 は「値を替えて決定する筋書きのほかは、何も書かないので、ファイルでは分からない」、packs.md:35 は「ファイルで分かるのは、値を替えて決定する `run.py --scenario flow_drive --pack 名`」と書く。いまの flow_menu は、選択を既定のまま決定するが、操作設定を閉じた時に settings と controls の2つを書く（tools/flow_scenarios.py:102-106 の saved）。名前空間の渡し忘れが、保存のファイルで分かる筋書きは、2本になった。
+   反証：`flow_menu` の `saved` には `settings` と `controls` の2つがあり、書くのは操作設定を閉じた時。run.py:58 の「値を替えて決定する筋書きのほかは、何も書かない」は事実と違い、同じ注の57行（操作設定を閉じた時の値も書く）とも食い違う。packs.md:35 も、ファイルで分かる回を `flow_drive` だけにしている。`check_kept_saves()` は `--pack` の回でも `saved` を照らすので、案の「2本」で正しい。
+■ spec-6 [低/確かめた] 所：tools/web_smoke.py:482、clipping_point/cp_core/options.py:5
+   直し：web_smoke.py:482 を「期待する開始の指定（options は、渡さずに、保存した値で走るはずの値）」に、options.py:5 を「保存した設定と操作設定から」に直す。
+   場合：注が、いまのコードと合わない所が2つ。(1) web_smoke.py:482 の start_check の注は「want は、渡した開始の指定（渡さない筋書きでは、呼ばない）」。実際は、開始の指定を渡さない筋書き options の judge_options() が、989行で `start_check(result, OPTIONS_WANT)` と呼ぶ。同じファイルの頭の注（95行）は「options は、渡さずに、保存した値で走ることを、同じ確かめで見る」と、正しく書いている。(2) options.py:5 は「アプリは保存した設定から（cp_core/flow.py の default_start()）」。いまは、段階と割り当てを、別の鍵の操作設定から取る（flow.py:94-102）。glossary.md:35 では、「設定」に操作設定は入らない。stage1.md:67 にも、同じ文がある。
+   反証：(1) web_smoke.py:482 は「渡さない筋書きでは、呼ばない」と書くが、開始の指定を渡さない `options` の判定が、989行で `start_check(result, OPTIONS_WANT)` を呼ぶ。(2) options.py:5 は「保存した設定から」だが、`default_start()` は段階と割り当てを操作設定から取り、言葉の表では「設定」に操作設定は入らない。overview.md:272 と glossary の「走らせ方」の行は、この区切りで「設定と操作設定」に直してあり、ここは直し漏れ。stage1.md:67 も同じ文。
+■ spec-7 [低/推測] 所：.claude/rules/save.md:57
+   直し：save.md:57 を「ブラウザのプロセスを終えて開き直しても残ることは、段1 区切り11で、主が1度手で確かめた（道具では見ない）。人の手元のブラウザでは、試走で見る」のように直す。
+   場合：save.md:57 は「ブラウザを閉じて、開き直した形は、確かめていない（人の試走で見る）」と書く。このレビューの注では、主が「ブラウザのプロセスを終えて開き直しても、替えた値が残る」ことを確かめている。このまま残ると、後のセッションが、済んだことを、確かめていないと読む。追い切れていない所：主が確かめた記録（手順と結果）は、作業記録が見ないものに入っているので、読んでいない。
+   反証：推測とされていた所は、作業記録で裏が取れた。worklog.md:1583 に、ブラウザを終わらせ、同じ利用者データの置き場で新しいブラウザを起動しても、替えた段階と音量が残ったとある。save.md:57 の「確かめていない」は、いまは事実と違う。案のとおり、道具では見ていないことと、人の手元のブラウザは試走で見ることを残せば正しい。
+
+== proof
+■ proof-1 [低/確かめた] 所：/home/user/clipping-point/tools/selftest_break.py:1937-1944、2606、2626（道具の側は /home/user/clipping-point/tools/run.py:161-165）
+   直し：操作設定を閉じたときに、いまの視点を入れない（FLOW_CLOSES から view=self.viewpoint を抜く）件を、RUN_FLOW_MENU で足し、期待の語を「problems=1 failed=save_main」にする。stick_stage_too_short と、options の ticks_shorter_than_script も、budgets.json の値を替える件を1つずつ足す（何も開かないので、短い）。
+   場合：道具 run の確かめ save_main に足した「ふつうの保存の中身を、期待と比べる」所（run.py:161-165）を、名指しで見る壊す件が無い。期待の語に save_main が入る7件（1930、1939、1940、1942、1944、2606、2626行）は、どれも、run.py:156-160 の、ファイルが有るか無いかの食い違いで落ちる（書かない、余計に書く、main に書く）。だから、161-165行が無くなって「ファイルの名が合えば合格」の道具になっても、7件とも、同じ語で落ち続ける。中身が違う形になるのは run_flow_menu_view_button_does_nothing（2622行）だが、期待の語は「failed=view,」だけで、save_main を見ていない。往復の側には、同じ穴のための件がある（1933-1936行。「封筒が読めれば合格」の道具では、この件だけが通ってしまう）。決まりは /home/user/clipping-point/.claude/rules/tools.md:42「検査や失敗の条件を足したら、`tools/selftest_break.py` に壊す件を足す」。同じく、壊す件の無い、足した条件：web_smoke.py:1657 の stick_stage_too_short、1669行と1671行の options の script_unreadable と ticks_shorter_than_script、940行の no_reverse（gamepad と script の同じ条件には、1633-1637行に件がある）。どれも、単体テストはあるので、いますぐ見逃すわけではない。
+   反証：save_main の中身の比べ（run.py:161-165）は、この区切りで足した失敗の条件。期待の語に save_main が入る7件は、どれもファイルの有無か main への書き込み（156-160行）で落ちる。中身だけが違う形になる2622行の件も、視点が違うので mirror などが一緒に落ち、期待の語「failed=view,」は save_main が無くても当たる。よって中身の比べを名指しで見る件は無く、tools.md:42 の文と、往復の側で同じ穴を塞いだ先例（1933-1936行）に反する。直し方の案は成り立つ（flow_menu で視点の書き戻しだけを抜けば、落ちるのは save_main だけの見込み。回してはいない）。ただし単体テスト（test_run_tool.py:158-195、test_web_smoke.py:2691-2704）が中身の違いも足した条件も見ているので、重さは低のまま。stick_stage_too_short などの後半は、既存にも件の無い理由（no_reference、no_node、no_sums）があるので、足すなら短い件だけでよい。
+■ proof-4 [低/確かめた] 所：/home/user/clipping-point/tools/web_smoke.py:250-255
+   直し：OPTIONS_KEY_STEP_MS を300以上にして、離してから200 ms以上空ける（14手で、0.7秒延びる）。替えないなら、注を「間は160 ms。play の実測より短い」と直し、この値での実測を書く。
+   場合：250-251行の注は「待つ長さと、押す長さ、間は、筋書き play と同じ考え方（取りこぼしが無かった値）」と書く。play の、取りこぼしが無かった値は「キーを90 ms押して、次の手まで200 ms以上空ける形」（209-211行）。options は、間隔250 ms、押す長さ90 ms なので、離してから次の手までは160 msしかなく、実測の根拠の外にある。テスト（test_web_smoke.py の「150 ms 以上後」）も、160 msに合わせた線になっている。ほかの筋書きと同時に2本ずつ開くので、画面の更新が詰まった回で、続けて押す ArrowDown を1つ取りこぼすと、別の行の値が替わる。そのときは options.stored などで1（問題あり）になり、測り直しの対象でもないので、環境のせいか、退行かを、人が見分けることになる。合格に化けることは無い。
+   反証：注（250-251行）は、間も含めて「play と同じ考え方（取りこぼしが無かった値）」と書く。しかし play の実測は、90 ms押して、次の手まで200 ms以上空ける形（210-211行）で、options は間隔250 ms、押す長さ90 msなので、離してから160 msしか空かない。テストの線も150 msで、この間を実測で確かめた記録は、docs、規則、道具、テストの中に見つからなかった。根拠の無い値を実測済みと読ませる注なので、落ちたときの切り分けを誤らせる。通ったのは、注と値の食い違いだけ。160 msで実際に取りこぼすことは、示されていない。直し方は、間隔を300 ms以上にするか、注を直すかの、どちらでもよい（見続ける長さは式で伸び、テストの線も満たす）。
+
+== data
+■ data-1 [中/確かめた] 所：/home/user/clipping-point/clipping_point/cp_core/profile.py 360行、364〜365行（Keeper.keep）、333行、345行
+   直し：keep() で、書いてよくない鍵の値が比べる元と違うときは、書かずに文だけを返す（新しい形式バージョンなら NOTICE_NEWER_VERSION、ほかは NOTICE_NOT_SAVED）。Saved に、書けない理由か、鍵ごとの知らせを持たせる。あわせて options.md 19行と、test_profile.py 710行の期待も直す。
+   場合：書いてよくない鍵の値を替えても、保存されないことが、画面のどこにも出ない場合が2つある。
+破る行：profile.py 360行「書いてよくない鍵には書かず、知らせも返さない（起動時の知らせが、もう出ている）」。
+決まりの文：stage1.md 797行「書けなければ、知らせを1行出す」、overview.md 868行「設定、記録、ゴーストの書き込みが失敗したら画面に1行出し」。
+(a) controls が壊れた値（公開までは、移行の無い古い形式バージョンも、これに入る）で、容量が足りず退避に失敗する → 333行が、書いてよくない、知らせは「SAVE DATA UNREADABLE. USING DEFAULTS」で返す。この文は、退避できて書ける場合（338行）と同じ。操作設定を替えて閉じても、keep() は空を返す → 次の起動で既定に戻り、毎回くり返す。
+(b) settings が壊れた値（退避できた）で、controls が新しい形式バージョン → 345行が settings の文だけを出し、「NOT SAVING」の文は隠れる（test_profile.py 628行が、この組）。操作設定を替えて閉じると、黙って捨てられる。
+「起動時の文が、もう出ている」という理由（頼みの文の細目6）は、この2つでは成り立たない。
+   反証：引用と動きは実物のとおり。(a) 退避に失敗した鍵（333行、書いてよくない）と、退避できた鍵（338行、書いてよい）は、同じ「SAVE DATA UNREADABLE. USING DEFAULTS」を出し、keep() は空を返すので、(a) では操作設定を替えても保存されないことが、起動のたびに伝わらない。(b) も345行が設定の文だけを出し、操作設定の「NOT SAVING」が隠れる。頼みの文の細目6が「知らせも返さない」と決めているが、理由の「起動時の文が、もう出ている」は、この2つでは成り立たない。ただし (b) は、設定が書き直されて次の起動で NEWER VERSION の文が出るので1回限り。(a) は容量超過などが要る稀な場面で、重さは低〜中。直すなら、options.md 19行と test_profile.py 710行のほか、細目6の決めと、壊す件（selftest_break.py の KEEPER_SKIPS を使う件）も合わせる。
+■ data-2 [中/確かめた] 所：/home/user/clipping-point/.claude/rules/options.md 41行、/home/user/clipping-point/clipping_point/cp_core/profile.py 12行、/home/user/clipping-point/tools/fingerprint.py 370〜382行（update）
+   直し：options.md 41行と profile.py 12行を、「NOT_SAVED で済むのは、1度も保存していない新しい項目だけ。保存していた項目を外すときは、版も上げる」に直す。update() は、鍵の項目が写しと違うのに版が同じなら、書かずに1にする（少なくとも、その文を出す）。
+   場合：形式バージョンの上げ忘れを、決まりの文と、写しの取り直しの口が、どちらも通す。
+(a) 決まりの文は「形式バージョンを上げるか、NOT_SAVED に理由つきで入れるかを決め」と、どちらか1つでよい形。いま保存している項目（たとえば race_serial）を NOT_SAVED へ移し、版を1のままにする → 新しいHTMLの本体から、その項目が消える → 前のHTMLが「足りない項目」として退避し、既定で書き直す → 新しいHTMLへ戻ると、今度は「知らない項目」でまた退避し、.bad も上書きされる。設定が全部失われる。これは profile.py 16〜18行が防ごうとしている形そのもの。
+(b) update() は、データの版の上げ忘れは断る（373〜377行、version_not_raised）が、一覧の項目が変わって版が同じでも、何も言わずに書く。VOLUME_MAX を12にして版を1のまま --update → 終了コード0で、写しは新しくなり、以後の照合は通る。--update は、定義データを変えるたびに回す口（data.md 44行）でもある。
+一覧に範囲と選べる値を入れた目的は「形式バージョンの上げ忘れを拾う」（頼みの文の細目4）。
+   反証：update() は、データの版の上げ忘れは「写しだけを新しくすると、上げ忘れが見えなくなる」として断るのに、保存する項目の一覧は、項目が変わって形式バージョンが同じでも、比べずに書いて0で終わる。options.md 41行と profile.py 12行の「上げるか、NOT_SAVED に入れるか」も、保存していた項目を外す場合には誤りで、overview.md 863行と profile.py 16行の「渡した後は変えるたびに上げる」と食い違う。ただし、正しい決まりが profile.py 16行、overview.md 863行、言葉の表239行にあり、照合は変化そのものを拾い、test_profile.py 223-241行の手書きの一覧も落ちるので、重さは低寄り。直し方で update() を必ず1にすると、「HTMLを渡す前は1のままでよい」（profile.py 15行）鍵の変更まで止まる。文を出すだけにするか、渡す前の例外を残す必要がある。
+
+== 退けた指摘
+□ proof-2 [低] コードの動きは指摘のとおりだが、起きるのは、事故が2つ重なるときだけ。(a) は、gitに入っている写しが消えるか壊れるのと、版の上げ忘れが同時に要る。そのときも check は2で止まり、取り直しの最後の1行に changed=data_versions.json が出て、gitの差分にも版が同じまま要約値だけが変わった形で残る。(b) は、値を変えずに版だけを下げる理由が無い。版が違えば写しを取り直すことは、細目19で決めてある。値も変えて版を下げた形は、書かずに1になり、テストもある。
+□ proof-3 [低] 960.0 と 960 で要約値が変わるのは事実だが、値を変えずに表記だけを書き直す場面が無い。いまのデータでは、数の鍵は全部小数で書いてあり、整数は data_version、shift_ticks、slots、road_strips、shape_digest のように、整数の鍵だけ。起きても、見逃す向きではなく、check が車かコースの名を挙げて落とす。表記を戻せば通るので、害が無い。
+□ data-3 [低] (a) は、前の値へ戻すのも「走りに効く値を変えた」に当たり、data.md 44行と stage1.md 89行（値を変えるたびに、版を1つ上げる）で既に決めてある。コミットの打ち消しでは写しも一緒に戻るので、案の compare() の直しでも拾えない。(b) の、値を変えずに版だけを下げる操作は、する理由の無い場面で、「版が違えば写しを取り直す」は頼みの文の細目19の決めのとおり。版を見る記録とゴーストも段3まで無く、いまの害は無い。
+□ data-4 [低] 段階1の側と5の側の言葉は、設計の表（STEER SPEED は SLOW、FAST。値も遅い順）と言葉の表に決めてあり、test_controls.py も言葉を固定している。段4の値合わせは値を合わせるだけで、向きと言葉を同時に逆にする理由が無く、起きない場面。assists.json を版の見張りに入れないことも、理由つきで決めてある。assist_problems が上がり下がりの両方を通すのは事実だが、それは、値が減る項目（秒数）と増える項目があるため。
+□ data-5 [低] 設定の既定を型の中に置き、定義データへ移さないことは、頼みの文の細目1と overview.md 864行で決めてあり、印のすぐ上の profile.py 56行にも「定義データへは、移さない」と書いてある。印を引いた人は同じ所でそれを読むので、移そうとする手戻りは起きにくい。CLAUDE.md 121行の例外の文と字の上でずれるのは事実だが、印は「段4で合わせる」の一覧に載せる役目を果たしており、害は無い。
+
+== 役が書いた、見られなかった所
+・stuck（レビュー役）: Pyxel 3.0.1 の音源の中のふるまい（resume=True の割り込みと、試し鳴らしが重なったときの戻り方、stop の後の状態）。Pyxelの実装は読まず、audio.py の注とテストの偽の実装で判断した。
+・stuck（レビュー役）: 実機のスマホ、実物のコントローラー、実物のブラウザでの手触りと、OSがタブを破棄する動き。読むだけなので、確かめられない。
+・stuck（レビュー役）: 道具と煙テストのコード（web_smoke.py、webrun.js、run.py、data_versions.py、check.py、selftest_break.py など）と、diff_tools_docs.patch、diff_tests.patch の全体。観点が出荷するコードなので、flow_scenarios.py と、上に挙げたテストの範囲だけを読んだ。
+・stuck（レビュー役）: 規則 web-smoke.md、fingerprint.md、設計 stage1.md の2.3と2.5は読んでいない（この観点では、道具と版の見張りの決まりに当たるため）。
+・stuck（レビュー役）: sim.py、audio_model.py、screens.py の、読まなかった行。差分に出ている所は、全部読んだ。
+・spec（レビュー役）: 道具もテストも回していない（約束のとおり）。テストの合否、はみ出し、煙テストの結果は、主の報告をそのまま前提にした。spec-1 も、コードを読んで追っただけで、件を回してはいない。
+・spec（レビュー役）: tools/selftest_break.py は全部を読んでいない。操作設定、保存、画面の状態、音の件と、件数の定数だけ。ほかの件に、spec-1 と同じ形の古い置き換え（関数の引数が変わった所）が残っていないかは、見切れていない。
+・spec（レビュー役）: tests/test_web_smoke.py、test_audio.py、test_check_tool.py、test_fingerprint.py、test_run_tool.py、test_views.py、test_fixtures.py、test_render.py は、名と一部の行だけを見た。細目に当たるテストがあることは見たが、中身は追っていない。
+・spec（レビュー役）: 差分のファイル3つ（diff_app.patch、diff_tools_docs.patch、diff_tests.patch）は、語で引いただけで、通しては読んでいない。照合は、作業ツリーのいまのファイルで行った。
+・spec（レビュー役）: 操作設定の画面の実物の絵（out/ の巡回の画像）は、見ない決まりなので見ていない。見本の画像と、screens.py の座標と字だけを照らした。
+・spec（レビュー役）: docs/worklog.md、docs/handoff.md、docs/reports/、docs/reviews/ は、見ないものなので読んでいない。事後報告に書かれた細目との突き合わせは、していない。
+・proof（レビュー役）: 壊す件は、文を追っただけで、回していない。期待の語（passed/failed の数、failed= の並び）が、実物の出力と合うかは、主の全件の回で見る。
+・proof（レビュー役）: r_stick で、偽のコントローラーの区間の境目（確かめ pad_plan）が、1回の周期に更新が2回入っても、ちょうどのtickになるか。PyxelとSDLが getGamepads を呼ぶ時は、このリポジトリに無いので、追えていない。
+・proof（レビュー役）: 読んでいない所：cp_core/views.py、cp_ui/screens.py、fixtures.py の中身（見たのは、テストの差分から）。規則ファイルの save、ui、controls、touch。計画 plan.md、実装設計 overview.md、言葉の表の差分。画面の絵と、置き場の良し悪しは、この観点の外として見ていない。
+・data（レビュー役）: 道具とテストを回していないので、画素の重なり、処理時間、ブラウザ版での書き込みの長さは、座標の計算とコードの読みだけで見た。
+・data（レビュー役）: 前にお渡ししたHTMLの実物は開いていない。前の版の読み書きは、差分の消えた行（load_settings など）から読んだ。
+・data（レビュー役）: tools の run.py、web_smoke.py、check.py、selftest_break.py、webrun.js、audio_reference.py、input_reference.py は、保存と操作設定に関わる所だけを読んだ。壊す件が狙いどおりに落ちるかは見ていない。
+・data（レビュー役）: diff_tests.patch と diff_tools_docs.patch は、通しでは読まず、いまのファイルの該当の所を読んだ。test_screens.py、test_fixtures.py、test_data_files.py は読んでいない。
+・data（レビュー役）: 実物のブラウザの、file:// で開いた別々のHTMLが同じ localStorage を読むか、2つのタブで同時に開いた形、実機のスマホの表示は、読むだけでは確かめられない。
+review_summary: OK lenses=4 findings=16 passed=11 rejected=5 unevaluated=0 role_notes=19

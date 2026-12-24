@@ -9,8 +9,10 @@
 鍵ごとの違い（鍵の名、形式バージョン、値の型、移行の表）は、組（SavedKey）で持ち、読み書きは、どの鍵も、同じ関数で行う。
 項目ごとの規則（型、範囲、選べる値）は、型の宣言に1つだけ書く。値の検査も、本体への直し方も、保存する項目の一覧（schema）も、そこから作る。
 読むときは、知らない項目、足りない項目、型や範囲の外を、どれも読めない値として扱う（半分だけ読まない）。
-項目を足す、消す、型、範囲、選べる値を変えるときは、形式バージョンを上げるか、NOT_SAVED に理由つきで入れるかを決める。
-保存する項目の一覧の写し（tests/snapshots/profile_schema.json）が、決めずに変えたことを拾う。
+項目を足す、消す、型、範囲、選べる値を変えるときは、形式バージョンを上げる（下の表）。NOT_SAVED に理由つきで入れるだけで済むのは、まだ1度も保存していない、
+新しい項目だけ。保存していた項目を NOT_SAVED へ移すと、本体の形が変わるので、同じく上げる。
+保存する項目の一覧の写し（tests/snapshots/profile_schema.json）が、決めずに変えたことを拾う。取り直しの口（tools/fingerprint.py --update）は、項目が変わったのに
+形式バージョンが同じ鍵を、名を挙げて知らせる。
 形式バージョンの決まり（鍵ごと）：
   人にHTMLを渡す前                 形式バージョンを1のままにしてよい（古い保存が、まだ人の手元に無い）
   渡した後（段0の仕上げから後）    保存する項目、型、範囲、選べる値を変えるたびに、形式バージョンを上げる。人の手元のブラウザに、
@@ -355,13 +357,17 @@ class Keeper:
         self._known = {SETTINGS.name: saved.settings, CONTROLS.name: saved.controls}
 
     def keep(self, settings: Settings, controls: ControlSettings) -> str:
-        """比べる元と違う鍵だけを、1回ずつ書く。返すのは、書けなかったときの知らせの1行（無ければ空。設定のほうが先）。StorageError を外へ出さない。
+        """比べる元と違う鍵だけを、1回ずつ書く。返すのは、替えた値が残らないときの知らせの1行（無ければ空。設定のほうが先）。StorageError を外へ出さない。
 
-        書けなかった鍵の、比べる元は、進めない（次に呼ばれた時に、また書く）。書いてよくない鍵には書かず、知らせも返さない（起動時の知らせが、もう出ている）。
+        書けなかった鍵の、比べる元は、進めない（次に呼ばれた時に、また書く）。書いてよくない鍵には、書かずに、残らないことだけを知らせる（起動時の知らせ
+        だけでは、退避できて書ける場合と、同じ文なので、見分けられない。もう片方の鍵の知らせに隠れて、出ていないこともある）。
         """
         notices = []
         for key, value in ((SETTINGS, settings), (CONTROLS, controls)):
-            if key.name not in self._writable or value == self._known[key.name]:
+            if value == self._known[key.name]:
+                continue
+            if key.name not in self._writable:
+                notices.append(self._refusal(key))
                 continue
             try:
                 save(self._store, key, value)
@@ -372,6 +378,14 @@ class Keeper:
             else:
                 self._known[key.name] = value
         return notices[0] if notices else ""
+
+    def _refusal(self, key: SavedKey) -> str:
+        """書いてよくない鍵の、替えた値が残らないことの文。新しい形式バージョンの値があれば、その文。保存先は、読むだけ。"""
+        try:
+            got = self._store.get(key.name)
+        except StorageError:
+            return NOTICE_NOT_SAVED
+        return NOTICE_NEWER_VERSION if got is not None and got[0] > key.version else NOTICE_NOT_SAVED
 
 
 # --- 検証の往復 ---

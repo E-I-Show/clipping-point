@@ -2,7 +2,7 @@
 
 走らせ方は、世界（cp_core.sim の Sim）を作るときに、車とコースの id の次に渡す、書き換えられない1つの値。
   アシストのONとOFF、調整項目の段階（アナログ操作の組と、デジタル操作の組）、ペダルの割り当て、変速の方式（ATかMT）、セッティングの段階
-既定の値は、置かない。アプリは保存した設定から（cp_core/flow.py の default_start()）、道具は tools/input_reference.py の1か所から作る。
+既定の値は、置かない。アプリは保存した設定と操作設定から（cp_core/flow.py の default_start()）、道具は tools/input_reference.py の1か所から作る。
 省いて黙って既定で走ると、道具とアプリの食い違いに気づけない。
 開始の指定は、車、コース、走らせ方の組。検証の口から、アプリへJSONで渡す（デスクトップ版は環境変数 CP_SMOKE_START、ブラウザ版は
 window.CP_PROBE の start）。JSONに書いた形は、次のとおり（as_value() が作り、start_from_value() が読む）。

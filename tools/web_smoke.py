@@ -90,7 +90,8 @@
            budgets の web_stick_ の値）。見るもの：直読みを1度も呼んでいない（回数が0。割り当てが trigger のときだけの口）、予定の区間を境目のtickで
            通った、入力の跡で、上の区間はアクセルのアナログ値だけが、下の区間はブレーキのアナログ値だけが 1000、世界の入力の要約値が入力の跡と同じ、
            車の速さが、上で付き（最高速）、下で落ちた（最高速 − 終わりの速さ）、後退に入っていない。
-script、gamepad、storage_blocked、tab、swipe、options、r_stick は、処理時間と回数の線を見ない（見るのは probe と drive）。慣らしは0。
+script、gamepad、storage_blocked、tab、swipe、options、r_stick は、処理時間と回数の線を見ない（見るのは probe と drive。この2本だけ、窓が小さい。理由は
+TIMED_WINDOW の注）。慣らしは0。
 開始の指定（車、コース、走らせ方）：probe、script、gamepad、drive、tab、swipe、r_stick は、window.CP_PROBE の start で渡し、世界が実際に使った値（結果の
 start）が、渡した値と同じことを見る（確かめの名は sim_ids）。options は、渡さずに、保存した値で走ることを、同じ確かめで見る。storage_blocked は、渡さずに
 開くので、世界が無く、見ない（アプリの既定を照らすのは、デスクトップ版の手順 run-default。既定を作るのは、どちらの版でも、同じ cp_core の関数）。
@@ -204,6 +205,11 @@ START = input_reference.tool_start()
 # RETURN TO TRACK を選んで、走行へ戻る。進めなかった更新は、56〜73 の18回）。台本（tools/input_script_smoke.json）を変えたら、数え直す。
 SCRIPT_END = {"screen": "race", "held_ticks": 18, "recoveries": 1, "view": camera.BUMPER}
 CANVAS_SCALE = 3  # ブラウザの実行役が開くページの、画面の拡大（960×720。整数倍）。画素の数は、その2乗になる
+# 処理時間と回数の線を見る筋書き（TIMED）だけは、窓を小さくして、拡大を2倍（640×480）にする。検証環境にはGPUが無く、拡大した絵を窓へ出す所まで、ブラウザが
+# CPUで描く。その時間は窓の広さに比例し、アプリの処理時間には出ないのに、次の画面の更新を抜かす（段1 区切り11の実測。960×720では、実描画1回に約16 msで、
+# 毎秒25.8〜28.5回。640×480では、同じHTML、同じ機械で、29.97回、抜け0回。何も描かない空のページは、960×720でも、抜け0回）。線は、変えない。
+# 3Dの絵は、窓の大きさによらず320×240で描くので、アプリの重さは、同じだけ測りに入る。ふつうの大きさの窓での毎秒の回数は、GPUのある実機で見る（debug の PER SEC）。
+TIMED_WINDOW = ("--window", "640x480")
 # タイトルの画素の数の、デスクトップ版の絵の9倍との、許す差。実測は、0（97,380画素。段1 区切り7）。拡大は整数倍で、色も混ざらないので、0のまま置く。
 TITLE_INK_TOLERANCE = 0
 # 筋書き play の、手の並び（形は tools/web/webrun.js の --steps）。at は、開始のクリックからの時間（ms）。shot は、撮る絵の名（下の PLAY_SHOTS の順）。
@@ -248,11 +254,11 @@ SWIPE_PHONE, PAD_SIZE_SHARE = (844, 390), 0.2
 SWIPE_ELEMENTS, SWIPE_LOOKS = (input_touch.CROSS_ID, input_touch.GUIDE_ID), ("race", "pause")
 SWIPE_GAS, SWIPE_LIFTED_AFTER = 1, 5  # アクセルの指の番号と、舵の指を離した手から、舵が0になっているかを見るまでの更新の数（次の手は、10より後）
 # 筋書き options。1度目（何も渡さずに開く）に、押すキーの並び。タイトルで1つ下の OPTIONS を開き、CONTROL を DIGITAL へ、STEER SPEED を1つ右、SFX VOLUME を
-# 1つ左へ替えて、X（戻る）で閉じる。待つ長さと、押す長さ、間は、筋書き play と同じ考え方（取りこぼしが無かった値）。
+# 1つ左へ替えて、X（戻る）で閉じる。待つ長さと、押す長さ、間は、筋書き play の、取りこぼしが無かった形にそろえる（90 ms 押して、次の手まで 200 ms 以上）。
 OPTIONS_KEYS = (
     "ArrowDown", "Enter", "ArrowDown", "ArrowRight", "ArrowDown", "ArrowDown", "ArrowRight", *("ArrowDown",) * 5, "ArrowLeft", "x",
 )
-OPTIONS_FIRST_AT_MS, OPTIONS_KEY_STEP_MS, OPTIONS_KEY_HOLD_MS = 3500, 250, 90
+OPTIONS_FIRST_AT_MS, OPTIONS_KEY_STEP_MS, OPTIONS_KEY_HOLD_MS = 3500, 300, 90
 OPTIONS_STEPS = tuple(
     {"at": OPTIONS_FIRST_AT_MS + OPTIONS_KEY_STEP_MS * index, "key": key, "hold": OPTIONS_KEY_HOLD_MS} for index, key in enumerate(OPTIONS_KEYS)
 )
@@ -479,7 +485,7 @@ def summary_check(name: str, got, want, tolerance: int, periods: dict, label: st
 
 
 def start_check(result: dict, want) -> tuple:
-    """世界が実際に使った車、コース、走らせ方（結果の start）が、期待する値と同じか。want は、渡した開始の指定（渡さない筋書きでは、呼ばない）。"""
+    """世界が実際に使った車、コース、走らせ方（結果の start）が、期待する値と同じか。want は、渡した開始の指定（options では、渡さずに、保存した値で走るはずの値）。"""
     problem = input_reference.start_problem(result, want)
     return "sim_ids", not problem, problem
 
@@ -1206,7 +1212,7 @@ def open_probe(page_name: str, args, budgets: dict, html_sha256: str, context: d
     warmup_ticks = budgets["web_probe_warmup_ticks"]
     init_script = probe_script({"ticks": args.ticks, "warmup_ticks": warmup_ticks, "start": START.as_value()})
     # 終わった後の localStorage の中身（鍵の頭が合うもの）を、ブラウザの実行役に読ませる。道具が、保存の往復の値を自分で照らす。
-    page, result, checks, reason = open_with_probe(page_name, args.timeout, init_script, html_sha256, ("--local-storage", storage_web.PREFIX))
+    page, result, checks, reason = open_with_probe(page_name, args.timeout, init_script, html_sha256, ("--local-storage", storage_web.PREFIX, *TIMED_WINDOW))
     if result is None:
         return checks, None, [], reason
     note_load(context, page_name, result)
@@ -1540,7 +1546,7 @@ def open_drive(page_name: str, args, budgets: dict, html_sha256: str, context: d
     scenario, script_value, script = context["drive_scenario"], context["drive_script_value"], context["drive_script"]
     warmup_ticks = budgets["web_probe_warmup_ticks"]
     init_script = probe_script({"ticks": scenario.ticks, "warmup_ticks": warmup_ticks, "script": script_value, "start": scenario.start.as_value()})
-    page, result, checks, reason = open_with_probe(page_name, args.timeout, init_script, html_sha256)
+    page, result, checks, reason = open_with_probe(page_name, args.timeout, init_script, html_sha256, TIMED_WINDOW)
     if result is None:
         return checks, None, [], reason
     note_load(context, page_name, result)
