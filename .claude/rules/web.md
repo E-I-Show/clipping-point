@@ -14,6 +14,7 @@ paths:
 - ランタイムへの要求は、ランタイムの写し（`.cache/pyxel_web/mirror/`）へ差し替える。そこに無いファイルへの要求と、その外への要求は、通さずに失敗にする。
 - ランタイムの写しの取得元は、GitHubのPyxelリポジトリ（v3.0.1）とnpmのPyodide 314.0.7だけ。kitao.dev と cdn.jsdelivr.net には触れない。`tools/web/SHA256SUMS` と照合する。
 - 合否を決めるのは `tools/web_smoke.py`。ブラウザの実行役（`tools/web/webrun.js`）は、起きたことを集めてJSONに書くだけ。ページが返らなくても、集めた分を書いてから終わる。
+- 読み直して、2度目の起動を見るときは `webrun.js` の `--reload-init-script`。同じ文脈（localStorage が残る）で、差し込むのは2度目だけ。1度目の値は、結果の `first`。
 - `web_bridge.py` は pyxel を読み込まない。ブラウザの機能（js のモジュール）は引数で受ける。js をimportするのは `browser_js()` の中、`pyodide.ffi` は `HiddenTab.watch()` の中だけ。
 - タブが隠れた合図は、`web_bridge.py` の `HiddenTab` の1か所で受ける。ブラウザへ渡した関数の包み（プロキシ）は、持ち続ける（消えると、呼ばれない）。決まりは `audio.md`。
 - 外から渡す値が無ければ、普通に起動する。形が違えば `ValueError`。

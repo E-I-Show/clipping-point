@@ -7,8 +7,8 @@
 画面の状態（いまの画面、カーソル、選択の値、世界、視点）は、cp_core/flow.py の Flow が持つ。アプリは、更新のたびに Flow.step() へ入力フレームを渡し、
 描くときに、いまの画面と世界を読むだけ（世界を、自分では持たない）。世界（Flow.session）は、走行とポーズの間だけある。
 実描画（render()）の順：背景 → 3D（根の draw を1回。背景を消さない設定）→ 2Dの描画命令 → （draw() が）裏画面を画面へ写す。
-3Dを描くのは、世界があるとき。無ければ、裏画面を黒で消す（どちらも、場面の側の口）。条件は、世界の有無だけにする（検証の口を、条件に入れない。
-ふつうの起動でだけ、3Dが出ない、を作らないため）。
+3Dを描くのは、Flow.view() の並びに、走行の画面があるとき。無ければ、裏画面を黒で消す（どちらも、場面の側の口）。世界の有無では決めない（ポーズから操作設定を開いて
+いる間は、世界があっても、描かない）。条件は、これだけにする（検証の口を、条件に入れない。ふつうの起動でだけ、3Dが出ない、を作らないため）。
 Pyxelの描画関数を呼ぶ所は、3つに分ける。背景と3Dは cp_app/render.py（Scene.draw、Scene.clear）、2Dの描画命令の実行は cp_app/canvas_pyxel.py、
 裏画面を画面へ写すのは、ここ（draw()）。ここでは、ほかの描画関数を直に呼ばない。
 2Dの絵は必ず cp_ui の描画命令（Canvas）を通し、画面の組み立ては cp_ui.screens に置く。Flow.view() の並び（下から順）を、同じ Canvas へ組み立てる。
@@ -20,6 +20,8 @@ Pyxelの描画関数を呼ぶ所は、3つに分ける。背景と3Dは cp_app/r
 音。更新のたびに、画面の状態を進めた後で、世界の値から音の要求を作り（cp_core/audio_model.py の AudioModel）、音源へ反映する（cp_app/audio.py の AudioPlayer）。
 更新1回の時間を測る、内側で行う。デスクトップ版の速い経路でも、同じ道を通す（音は実時間で進むので、速い経路では、聞こえる長さは合わない）。
 世界を進めなかった更新では、音なし（None）を渡す。世界へは、何も戻さない。結果の audio は、鳴らした数（AudioPlayer.report()）。
+音量は、更新のたびに、Flow の値を鳴らす側へ渡す。替わった更新では、変速の音を1つ、試しに鳴らす（follow_volume()）。結果の sfx_volume は、鳴らす側が、
+いま使っている音量（設定や Flow の値を、写さない）。
 ブラウザ版では、タブが隠れた合図（cp_app/web_bridge.py の HiddenTab）の中で音を止め、次の更新の頭で、走行中ならポーズを開く。
 
 3Dの場面（cp_app/render.py の Scene）は、main() が作って、アプリと、巡回の口へ渡す。Pyxelの物は、Pyxelを始めた後に、Scene.build() で組む
@@ -63,7 +65,7 @@ trace_max が1以上のときだけ、入力の跡を取り（cp_app/input_trace
   残っていた裏画面の確かめ（scene_report()）        周期の中の実描画が、直近に描いたもの（Picture）で、もう1度描き、残っていた裏画面との、違う画素の数
                                                     （0のはず）と、それが何回前の更新のものかを、結果の scene の stale と stale_ticks に入れる
 結果の、画面の状態の値（world_report()）：いまの画面の名 screen、世界を進めなかった更新の数 held_ticks、世界の要約 sim、世界が使った開始の指定 start、
-コース中央へ戻した回数 recoveries。世界の無い画面で終わったら、sim、start、recoveries と、scene は null。
+コース中央へ戻した回数 recoveries。世界の無い画面で終わったら、sim、start、recoveries と、scene は null（ポーズから操作設定を開いて終わったら、scene だけ）。
 結果の scene_stats には、場面が見せている車とコースの id（car、track）、場面を組んだときの数（三角形の数、塊の数、組むのにかかった時間）、
 直近に描いた数、直近に作った車の時間（car_ms）、起動にかかった時間、定義データを読んで検査するのにかかった時間（data_ms）を入れる
 （id は、道具が、世界の id と照らす。ほかは、報告のための値。線で見るのは、三角形の最大と、ブラウザ版の data_ms だけ）。
@@ -74,9 +76,9 @@ trace_max が1以上のときだけ、入力の跡を取り（cp_app/input_trace
 起動時に main() が、定義データの後に、設定と操作設定を読み込む（cp_core/profile.py の load_all()。壊れた値の退避と、既定値での書き直しを含む。巡回の口でも
 読む）。操作設定の既定は、定義データから作る（cp_core/flow.py の default_controls()）。3Dの場面と、画面の状態を作るより前（アシストのONとOFF、変速の方式、
 視点、調整項目の段階、ペダルの割り当てが、始まりの値に入るため）。
-書くのは、保存の係（profile.Keeper）。アプリが、読んだのと同じ保存の口で1つ作って、Flow へ渡す。いつ書くかは、Flow が決める（選択の画面で決定したとき）。
-値が変わっていなければ、書かない。起動時には、書かない。
-知らせの1行（保存先を切り替えた、保存が読めない、書けなかった）は、Flow が持つ。出すのは、タイトル、選択、リザルト。一度に出すのは、多くて1つ
+書くのは、保存の係（profile.Keeper）。アプリが、読んだのと同じ保存の口で1つ作って、Flow へ渡す。いつ書くかは、Flow が決める（選択の画面で決定したときと、
+操作設定の画面を閉じたとき）。値が変わっていなければ、書かない。起動時と、走行中には、書かない。
+知らせの1行（保存先を切り替えた、保存が読めない、書けなかった）は、Flow が持つ。出すのは、タイトル、選択、操作設定、リザルト。一度に出すのは、多くて1つ
 （保存先の切り替えが、読み込みの知らせより先）。
 保存の往復（cp_core/profile.py の selfcheck。名前空間 selfcheck）は、検証の口（CP_SMOKE、window.CP_PROBE）のときだけ回し、
 結果の storage に {backend, ok, notice, detail} を入れる。notice は、最後に描いた画面の、知らせを持つ表示用の値から取る（走行の画面で終われば、いつも空）。
@@ -155,7 +157,7 @@ class Picture:
     ticks: int  # 描いた時の、更新の数
     views: tuple  # 描いた画面。下から順の、(画面の名, 表示用の値) の並び
     commands: tuple  # 2Dの描画命令
-    shot: Shot | None  # 3Dの絵の値。世界が無ければ None（裏画面を、黒で消す）
+    shot: Shot | None  # 3Dの絵の値。描いた画面に走行が無ければ None（裏画面を、黒で消す）
 
 
 def read_run_config(env) -> RunConfig | None:
@@ -316,6 +318,16 @@ class App:
             return None
         return audio_model.heard_from(self.flow.session, tuple(event for event in self.flow.events if event.kind in GEAR_EVENTS))
 
+    def follow_volume(self) -> None:
+        """いまの音量を、鳴らす側へ渡す（更新のたびに）。替わった更新では、変速の音を1つ、試しに鳴らす（操作設定の画面では、ほかの音が鳴っていない）。
+
+        試し鳴らしの大きさは、走行中の変速の音と、同じ式と強さで作る。音の要求を作る側の状態は、通さない（音なしの間なので、すぐ切れる）。
+        """
+        before = self.audio.volume
+        self.audio.set_volume(self.flow.sfx_volume)
+        if self.audio.volume != before:
+            self.audio.sample(audio_model.effect_sound(self.audio_model.values, audio_model.SHIFT, audio_model.SHIFT_STRENGTH))
+
     # --- 保存 ---
     def storage_report(self) -> dict:
         """結果に足す、保存先の名、保存の往復の結果、知らせの1行。
@@ -347,6 +359,7 @@ class App:
         held_ticks = self.flow.held_ticks
         self.flow.step(frame)
         self.audio.step(self.audio_model.step(self.heard(held_ticks)))
+        self.follow_volume()
         if self.trace is not None:
             self.trace.on_tick(self.ticks, quantize(frame))
         self.gate.on_tick()
@@ -404,9 +417,9 @@ class App:
         self.drawn = picture
 
     def picture(self) -> Picture:
-        """いま描くもの。画面の状態と世界は、読むだけ（何も戻さない）。3Dの絵があるのは、世界があるとき。"""
+        """いま描くもの。画面の状態と世界は、読むだけ（何も戻さない）。3Dの絵があるのは、並びに走行の画面があるとき。"""
         session, views, shot = self.flow.session, self.flow.view(), None
-        if session is not None:
+        if SCREEN_RACE in dict(views):
             self.scene.set_car(session.car_id)  # 世界の車を見せる（初めての車なら、ここで作る）
             shot = Shot(self.flow.viewpoint, session.car_id, camera.car_pose_of(session), self.car_look(session))
             if self.show_debug:
@@ -439,7 +452,7 @@ class App:
 
     # --- 判定用の実描画。検証の口があるときだけ、結果を書く直前に呼ぶ ---
     def scene_report(self) -> dict | None:
-        """結果に足す、3Dの絵の判定の値（結果の scene。形は tools/scene_reference.py の頭の注）。世界が無ければ None。
+        """結果に足す、3Dの絵の判定の値（結果の scene。形は tools/scene_reference.py の頭の注）。描いた絵に3Dが無ければ None。
 
         結果を書くのは、更新の中。残っている裏画面は、周期の中の実描画（draw()）が、1〜2回前の更新の後に描いた絵。
         先に、その実描画が覚えたもの（drawn）で、もう1度描いて、残っていた絵と照らす（stale。1画素も違わないはず。周期の中で、別の姿勢か視点で描くか、
@@ -452,9 +465,9 @@ class App:
             self.paint(drawn)
             stale, stale_ticks = render.count_diff(left, render.read_pixels(self.back)), self.ticks - drawn.ticks
         self.render()
+        if self.drawn.shot is None:
+            return None  # 3Dの絵を描いていない（世界が無いか、ポーズから操作設定を開いている）。黒い絵を、判定へ渡さない
         session = self.flow.session
-        if session is None:
-            return None
         rects = [command.bounds for command in self.drawn.commands]
         judged = self.scene.judge(render.read_pixels(self.back), rects, self.flow.viewpoint, camera.car_pose_of(session), self.car_look(session))
         return {**judged, "stale": stale, "stale_ticks": stale_ticks}
@@ -483,6 +496,7 @@ class App:
             "perf": self.meter.report(),
             "driver": self.loop,  # 指定された経路ではなく、実際に入ったループ
             "audio": self.audio.report(),
+            "sfx_volume": self.audio.volume,
             **self.input_report(),
             "storage": self.storage_report(),
             "data": self.data_report(),
@@ -513,6 +527,7 @@ class App:
             "warmup_ticks": self.probe.warmup_ticks,
             "perf": self.meter.report(),
             "audio": self.audio.report(),
+            "sfx_volume": self.audio.volume,
             **self.input_report(),
             "storage": self.storage_report(),
             "data": self.data_report(),

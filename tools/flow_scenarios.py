@@ -6,16 +6,20 @@
               → ポーズ → RETURN TO TRACK → 踏み直して、上げる、で終わる。後方追従のまま。
               見るもの：選んだ車、変速、アシストが世界に届く、選んだ車が3Dに出る、離すまで0、MTの上げる、コース中央へ戻る。
   flow_menu   タイトル → 選択（既定のまま）→ 走行 → ポーズ → FINISH → リザルト → AGAIN → 走行 → ポーズ → RESTART → 走行 → ポーズ（ポーズのボタンで開いて、
-              閉じる。アクセルは踏んだまま）→ 視点を替える、で終わる。バンパー。
-              見るもの：画面の移り変わり、RESTART が新しい世界で始まる、ポーズが世界を止める、視点の切り替え。AGAIN の世界は、RESTART で消えるので、
-              世界の要約では見えない（鳴らした音の数には入る。中身は tests/test_flow.py が見る）。
+              閉じる。アクセルは踏んだまま）→ 視点を替える → ポーズ → OPTIONS（THROTTLE CURVE を1つ右、SFX VOLUME を1つ左）→ 閉じる → RESUME → 走行、で終わる。
+              バンパー。
+              見るもの：画面の移り変わり、RESTART が新しい世界で始まる、ポーズが世界を止める、視点の切り替え、替えた操作設定が、いまの世界、保存、音量へ届く。
+              AGAIN の世界は、RESTART で消えるので、世界の要約では見えない（鳴らした音の数には入る。中身は tests/test_flow.py が見る）。
+              操作設定は、最後の RESTART より後で替える（前に替えると、新しい世界が、替えた値で作られるので、差し替え（Sim.set_options()）を、1度も通らない）。
+              替えた後のアクセルは、半端な量で踏む（いっぱいでは、応答カーブの段階が、値に出ない）。
 1本にまとめない。まとめると、最後の RESTART で世界が新しくなり、変速と戻した回数が0に戻って、途中の誤りが見えない。バンパーは、車を描かないので、
 選んだ車が3Dに出ているかも見えない。
 期待する値は、アプリと同じ画面の状態（cp_core/flow.py の Flow）を通さずに作る（同じ誤りを、写さないため）：
   終わりの画面、世界を進めなかった更新の数、世界のtick、戻した回数、変速の回数、視点、開始の指定は、下の表に、数で書く。
-  世界の要約は、世界を直に回して作る（reference()）。どの更新で世界が進み、どこまで離すまで0が掛かり、どこで中央へ戻すかは、表の parts に、更新の番号で書く。
-  音の数え（アプリの結果の audio の参照）は、手放した世界の分も要るので、終わりより前の世界の進み方も、同じ形で、表の earlier に書く。
-  終わりに、ふつうの保存の名前空間にあるはずの鍵と値は、表の saved に、数と字で書く（選択の画面で決定した値が、既定と違うときだけ、書かれる）。
+  世界の要約は、世界を直に回して作る（reference()）。どの更新で世界が進み、どこまで離すまで0が掛かり、どこで中央へ戻し、どこで操作設定を差し替えるかは、
+  表の parts に、更新の番号と印で書く。差し替えた後の走らせ方は、表の end_options（世界が終わりに使っている値。結果の start を、これと照らす）。
+  音の数え（アプリの結果の audio の参照）は、手放した世界の分も要るので、終わりより前の世界の進み方も、同じ形で、表の earlier に書く。試し鳴らしの数は samples。
+  終わりに、ふつうの保存の名前空間にあるはずの鍵と値は、表の saved に、数と字で書く（決定した値か、操作設定を閉じた時の値が、読んだ値と違う鍵だけ、書かれる）。
 番号は、台本を、1つずつ数えて書いた。台本を変えたら、数え直す（テスト tests/test_flow_scenarios.py が、台本の区間と照らす）。
 """
 from dataclasses import dataclass, field, replace
@@ -25,9 +29,11 @@ import input_reference
 from _common import TOOLS
 
 from cp_core import camera  # noqa: E402 - cp_core への道は、input_reference が足す
-from cp_core.options import TRANSMISSION_MT, StartSpec  # noqa: E402
+from cp_core.options import TRANSMISSION_MT, RunOptions, StartSpec  # noqa: E402
 
 RETURN = "return"  # parts の印：コース中央へ戻す
+CHANGE = "change"  # parts の印：操作設定を、end_options に差し替える
+MARKS = (RETURN, CHANGE)
 
 
 @dataclass(frozen=True)
@@ -36,8 +42,9 @@ class FlowScenario:
 
     name: str
     script: Path  # 台本のファイル。回すtick数は、台本の合計
-    start: StartSpec  # 終わりの世界が、使っているはずの、車、コース、走らせ方（アプリへは、渡さない）
-    # 終わりの世界が、どう進むか。(始めの更新, 次の更新（入らない）, 離すまで0が終わる更新) と RETURN の並び。離すまで0の間は、アクセルのデジタル値を0とみなす
+    start: StartSpec  # 終わりの世界を作る、車、コース、走らせ方（アプリへは、渡さない）
+    # 終わりの世界が、どう進むか。(始めの更新, 次の更新（入らない）, 離すまで0が終わる更新) と、印（RETURN、CHANGE）の並び。離すまで0の間は、アクセルの
+    # デジタル値を0とみなす
     parts: tuple
     held_ticks: int  # 世界を進めなかった、更新の数（どの世界でも。タイトルからの全部）
     sim_ticks: int  # 終わりの世界のtick
@@ -52,6 +59,18 @@ class FlowScenario:
     # 終わりに、ふつうの保存の名前空間（main。試験用データを重ねた回は pack_<名>）にあるはずの、全部の鍵。{鍵: (形式バージョン, 本体のJSONを読んだ値)}。
     # 空なら、1つも無いはず
     saved: dict = field(default_factory=dict)
+    end_options: RunOptions | None = None  # 終わりの世界が、使っているはずの走らせ方（CHANGE の後の値）。None なら、start のまま（途中で差し替えない）
+    samples: int = 0  # 音量の、試し鳴らしの数
+
+    @property
+    def end_start(self) -> StartSpec:
+        """終わりの世界が、使っているはずの、車、コース、走らせ方（結果の start の期待）。"""
+        return self.start if self.end_options is None else replace(self.start, options=self.end_options)
+
+    @property
+    def sfx_volume(self) -> int:
+        """終わりに、鳴らす側が使っているはずの音量。保存にあるはずの値（設定が書かれないはずの筋書きは、アプリの既定）。"""
+        return self.saved["settings"][1]["sfx_volume"] if "settings" in self.saved else input_reference.APP_SFX_VOLUME
 
 
 # 選んだ値：3台目の車（シロガネ）、MT、アシストOFF。
@@ -74,12 +93,19 @@ SCENARIOS = (
     ),
     FlowScenario(
         "flow_menu", TOOLS / "input_script_flow_menu.json", input_reference.app_start(),
-        # 138 で RESTART を選んで、新しい世界。181 でポーズ、204 で閉じる（この間も、アクセルは踏んだまま）。217 で視点を替える（世界は進む）。
-        ((139, 181, 139), (205, 270, 205)),
-        held_ticks=79, sim_ticks=107, recoveries=0, shifts=0, view=camera.BUMPER,
-        # 保存は、1つも無い：11 で決めた選択は、既定のまま。視点は、決めた後に替えたので、書かれない。
-        # 11 で選択を決めて、1つ目の世界。64 でポーズ、81 で FINISH。92 で AGAIN を決めて、2つ目の世界。125 でポーズ。
-        earlier=(((12, 64, 12),), ((93, 125, 93),)),
+        # 142 で RESTART を選んで、新しい世界。185 でポーズ、208 で閉じる（この間も、アクセルは踏んだまま）。221 で視点を替える（世界は進む）。274 でポーズ、
+        # 291 で OPTIONS、320 で THROTTLE CURVE を右、340 で SFX VOLUME を左、344 で閉じる（ここで差し替わる）。349 で RESUME。
+        ((143, 185, 143), (209, 274, 209), CHANGE, (350, 412, 350)),
+        held_ticks=159, sim_ticks=169, recoveries=0, shifts=0, view=camera.BUMPER,
+        # 11 で選択を決めて、1つ目の世界。64 でポーズ、85 で FINISH。96 で AGAIN を決めて、2つ目の世界。129 でポーズ。
+        earlier=(((12, 64, 12),), ((97, 129, 97),)),
+        # 11 で決めた選択は、既定のままなので、何も書かれない。書かれるのは、344 で操作設定を閉じた時：音量と、その時の視点と、段階。
+        saved={
+            "settings": (1, {"sfx_volume": 7, "bgm_volume": 8, "transmission": "AT", "assist": True, "view": "bumper", "race_serial": 0}),
+            "controls": (1, {"analog_levels": [3, 3, 3, 3, 3, 2, 3, 3], "digital_levels": [4, 3, 4, 3, 3, 3, 3, 3], "pedals": "trigger"}),
+        },
+        end_options=replace(input_reference.app_start().options, analog_levels=(3, 3, 3, 3, 3, 2, 3, 3)),
+        samples=1,
     ),
 )
 
@@ -100,6 +126,9 @@ def reference(scenario: FlowScenario, script, pack=None, listener=None) -> dict:
         for part in parts:
             if part == RETURN:
                 sim.return_to_center()
+                continue
+            if part == CHANGE:
+                sim.set_options(scenario.end_start.options)
                 continue
             first, end, free = part
             if listener is not None:

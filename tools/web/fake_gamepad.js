@@ -1,8 +1,8 @@
-// 偽のコントローラー。ブラウザ版の煙テスト（tools/web_smoke.py の筋書き gamepad）が、ページを開く前に差し込む。
+// 偽のコントローラー。ブラウザ版の煙テスト（tools/web_smoke.py の筋書き gamepad と r_stick）が、ページを開く前に差し込む。
 // navigator.getGamepads を差し替えて、予定のとおりに、未接続、接続、値の変化、切断、標準でない並びを順に見せる。
 // 元は spikes/web/tools/fake_gamepad.js。
 //
-// 予定は、このスクリプトの前につなぐ1行で置く。予定と、判定に使う値は tools/web_smoke.py の1か所（PAD_STAGES）に持つ。
+// 予定は、このスクリプトの前につなぐ1行で置く。予定と、判定に使う値は tools/web_smoke.py に持つ（PAD_STAGES と、r_stick の STICK_STAGES）。
 // 予定は、区間（同じ値が続くひと続き）を順に並べたもの。下の stage と index は、この予定の区間の番号。
 //   window.CP_FAKE_PAD_PLAN = [{until: 30, pad: null}, {until: 60, pad: {mapping: "standard", axes: [0, 0, 0, 0], buttons: {"7": 0.3}}}, …]
 //     until  この区間が終わるtick（この値は、区間に入らない）。最後の区間は、その後も続く
@@ -10,6 +10,8 @@
 //            mapping は Gamepad API の mapping。axes は4個の軸の値。buttons は、0でないボタンの「番号: 値」
 // 予定は、実時間では進めない。getGamepads が呼ばれるたびに、アプリが置く tick の印（window.CP_PROBE_TICK。無ければ0）を見て、
 // 区間を選ぶ。開始のクリックからアプリが動き始めるまでの時間が、決まらないため。
+// 呼ぶのは、アプリの直読み（ペダルの割り当てが trigger のとき、毎tick）と、ランタイム（始まりに1度と、コントローラーがつながっている間、毎回）。直読みの無い
+// 割り当てでは、未接続の区間から始めると、だれも呼ばないので、予定が進まない（実測）。
 // 区間へ入るたびに、コンソールへ「CP_FAKE_PAD stage=<区間の番号。1始まり> tick=<そのときの tick の印>」を出す。
 // 区間が替わったら、timestamp を進める（ランタイムは、timestamp が変わったときだけ、値を読み直す）。
 // 空から接続へ変わったら gamepadconnected、接続から空へ変わったら gamepaddisconnected を、window へ送る。合図には gamepad を付ける。

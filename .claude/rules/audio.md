@@ -25,6 +25,7 @@ paths:
 - 音の要求の大きさは、`Channel.gain` の単位で、音量の設定を掛ける前の値。鳴らす側で掛けるのは「設定 ÷ 10」だけ。
 - 続く音（エンジン、スキール、走行音）は、1/60秒の音符の繰り返し。毎tick、高さ（整数のセント）と大きさを書き、鳴らし始めは、種類が替わったときだけ。Pyxelは、どちらも、音符の鳴り始めにしか読まない。
 - 縁石と効果音は同じチャンネル。効果音が残っている間は、縁石の真偽を替えず、大きさも書かない（止めると効果音が切れ、書くと2つ目の音符の大きさが変わる）。効果音は `resume=True`。残りは tick で数える（作る側と鳴らす側が、同じ `ticks` を使う）。
+- 試し鳴らし `AudioPlayer.sample(効果音)`：操作設定で音量を替えた更新だけ。音なしの間に鳴らすので、「鳴っている」の控え、効果音の残り、縁石に触れない（触れると、次のtickで切れる）。大きさは、走行中の変速の音と同じ式（`effect_sound()`）× 音量。数は `samples` で、`effects` に足さない。
 - 接触の音は、当たり始め（`Sim.impact`）だけ。残っている間は、変速の音を出さない。
 - 再生の位置（`play_pos`）に頼らない（音の出口が無いと、進まない）。鳴らす側の例外を、捕まえない。
 - MML は、読み込み検査が、字、長さ、`@番号` が音色の表にあることを見る。構文、音符があること（無いと、Pyxelは黙って無音にする）、効果音の `ticks` は、起動時に、Pyxelに解析させて見る（合わなければ例外）。
@@ -35,9 +36,9 @@ paths:
 ## 値を読む口
 
 - 鳴らした数（結果の `audio`）：`AudioPlayer.report()`。種類ごとの tick 数、スキールの鳴り始め、効果音の数、外から止めた回数（合図1つで1回）
-- その参照：`tools/audio_reference.py` の `Listener`。`input_reference.sim_summary()` と `flow_scenarios.reference()` へ渡す
+- その参照：`tools/audio_reference.py` の `Listener`。`input_reference.sim_summary()` と `flow_scenarios.reference()` へ渡す（`samples` は、筋書きが数で持つ）
 - 音の要求1つ分の式（道具も使う）：`engine_sound()`、`skid_sound()`、`effect_sound()`
-- 音量の設定：`cp_core/profile.py` の `sfx_volume`（0〜10。既定8）。起動時に、鳴らす側へ渡す
+- 音量の設定：`cp_core/profile.py` の `sfx_volume`（0〜10。既定8）。アプリが、更新のたびに `Flow.sfx_volume` を鳴らす側へ渡す（`set_volume()`）。使っている値：`AudioPlayer.volume`（掛けている倍率から戻す。結果の `sfx_volume`）
 - 道具の線：`tools/budgets.json` の `audio_` と `web_tab_`
 
 ## Xを足したらYも

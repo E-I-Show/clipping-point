@@ -50,6 +50,9 @@ DEFAULT_SET = "default"  # 表 assists の、使う項目の id（項目は、�
 # 調整項目の名。段階の組（RunOptions の analog_levels、digital_levels）と、操作設定の画面の並びは、この順。
 ITEMS = ("steer_curve", "steer_speed", "speed_lock", "counter", "throttle_curve", "brake_curve", "pedal_speed", "dead_zone")
 ITEM_WORDS = ("label", "low", "high")  # 調整項目の鍵のうち、段階の値の並びでないもの（画面に出す字）
+# 扱いごとの、意味のある調整項目（resolve() が、その扱いの組から、値を引く項目）。操作設定の画面は、いま見せている扱いの、これだけを出す。並びは ITEMS の順。
+ANALOG_ITEMS = tuple(name for name in ITEMS if name != "pedal_speed")
+DIGITAL_ITEMS = tuple(name for name in ITEMS if name not in ("throttle_curve", "brake_curve", "dead_zone"))
 # 固定の値の、対の順。左の値は、右の値より小さいこと（間を、0から1へ伸ばす。同じ値だと、0で割る）。
 RISING_PAIRS = (
     ("counter_slide_from", "counter_slide_to"), ("slip_from", "slip_to"), ("coast_from", "coast_to"), ("drive_side_from_m_s", "drive_side_to_m_s"),

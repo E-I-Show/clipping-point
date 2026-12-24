@@ -1,12 +1,12 @@
 """ブラウザ版の煙テスト。出荷するHTMLそのものを、ヘッドレスのChromiumで開く。
 
-  python3 tools/web_smoke.py [--only shipped|probe|script|gamepad|storage_blocked|drive|play|tab|swipe] [--ticks N] [--timeout 秒]
+  python3 tools/web_smoke.py [--only shipped|probe|script|gamepad|storage_blocked|drive|play|tab|swipe|options|r_stick] [--ticks N] [--timeout 秒]
 
 開くのは、この道具が tools/export.py を回して作らせた dist/clipping_point.html そのもの（同じバイト列）。
 煙テスト用に作り直したHTMLは開かない。ランタイムへの要求は、ランタイムの写し（.cache/pyxel_web/mirror/）へ差し替える。
-筋書きは9本。回す順（run_scenarios()）：
+筋書きは11本。回す順（run_scenarios()）：
   1. 処理時間と回数の線を見る2本（TIMED。probe と drive）を、ほかと重ねずに、1本ずつ
-  2. 線を見ない7本を、同時に2本ずつ（budgets の web_side_by_side）
+  2. 線を見ない9本を、同時に2本ずつ（budgets の web_side_by_side）
   3. 毎秒の回数だけが、環境の抜けで外れた筋書きの、測り直し（ほかの筋書きを全部済ませてから、1本ずつ。環境の抜けは、同じ1分ほどの間に固まるので、
      間を空ける）
 最後の1行の並びは、回した順によらず、SCENARIOS の順。どの筋書きでも、直読みの警告（cp_app/input_web.py の WARN_MARK の付いたコンソールの行）が0件であることを見る。
@@ -79,10 +79,22 @@
            離れない、世界の入力の要約値が入力の跡と同じ、離した後の実舵角が0、右へ寄った、ポーズを開いた後は、なぞっても舵にならない、走行中だけ、
            十字の絵の代わりに、舵のガイドが、同じ所に出る。
            実機の指、端の扱い（前のページへ戻る、など）、手触りは、人の試走で見る。
-script、gamepad、storage_blocked、tab、swipe は、処理時間と回数の線を見ない（見るのは probe と drive）。慣らしは0。
-開始の指定（車、コース、走らせ方）：probe、script、gamepad、drive、tab、swipe は、window.CP_PROBE の start で渡し、世界が実際に使った値（結果の start）が、
-渡した値と同じことを見る（確かめの名は sim_ids）。storage_blocked は、渡さずに開くので、世界が無く、見ない（アプリの既定を照らすのは、デスクトップ版の
-手順 run-default。既定を作るのは、どちらの版でも、同じ cp_core の関数）。shipped と play は、検証の口が無いので、見ない。
+  options  操作設定を替えて、保存が、次の起動に効く。1度目は、何も渡さずに開き、実物のキーで、タイトルから OPTIONS を開いて、扱いを DIGITAL へ切り替え、STEER SPEED と
+           SFX VOLUME を1つずつ替えて閉じる（手の並びは OPTIONS_STEPS）。同じ文脈（localStorage が残る）で読み直し、2度目にだけ、window.CP_PROBE に、回す
+           tick数と、決定を2度押す台本（tools/input_script_menu.json）を置いて、走行まで進める。開始の指定は、渡さない（渡すと、保存した操作設定を使わない）。
+           見るもの：2度目の世界が使った走らせ方（結果の start）と、鳴らす側が使っている音量（結果の sfx_volume）が、替えた値（OPTIONS_WANT、
+           OPTIONS_SFX_VOLUME。道具の側に書いた数）と同じ、2度目が走行で終わっている、保存先の名が localstorage で、保存の往復が通っている。
+           1度目の終わりの localStorage の中身も、道具が自分で開けて見る（確かめの名は stored。書けていないのか、読んで使っていないのかを分けるため。
+           それだけでは、合格にしない）。
+  r_stick  開始の指定で、ペダルの割り当てを R-STICK にして開き、偽のコントローラーの右スティックを、上へ1、下へ1倒す（予定は STICK_STAGES。長さは
+           budgets の web_stick_ の値）。見るもの：直読みを1度も呼んでいない（回数が0。割り当てが trigger のときだけの口）、予定の区間を境目のtickで
+           通った、入力の跡で、上の区間はアクセルのアナログ値だけが、下の区間はブレーキのアナログ値だけが 1000、世界の入力の要約値が入力の跡と同じ、
+           車の速さが、上で付き（最高速）、下で落ちた（最高速 − 終わりの速さ）、後退に入っていない。
+script、gamepad、storage_blocked、tab、swipe、options、r_stick は、処理時間と回数の線を見ない（見るのは probe と drive）。慣らしは0。
+開始の指定（車、コース、走らせ方）：probe、script、gamepad、drive、tab、swipe、r_stick は、window.CP_PROBE の start で渡し、世界が実際に使った値（結果の
+start）が、渡した値と同じことを見る（確かめの名は sim_ids）。options は、渡さずに、保存した値で走ることを、同じ確かめで見る。storage_blocked は、渡さずに
+開くので、世界が無く、見ない（アプリの既定を照らすのは、デスクトップ版の手順 run-default。既定を作るのは、どちらの版でも、同じ cp_core の関数）。
+shipped と play は、検証の口が無いので、見ない。
 毎秒の回数の判定（probe と drive。中身は tools/frame_rate.py）：
   コンテナのブラウザは、画面の更新を抜かすことがあり（環境の抜け）、その分だけ、実描画の回数が減る。アプリが draw() の呼び出しごとに残した
   値（結果の perf の cycles）から、アプリの間引きの判断が決まりと1回も違わないこと（gate_mismatch）、間引きへ渡した時刻が正しいこと
@@ -125,6 +137,7 @@ drive_picture= は、判定用の3枚目の画素の要約値が、デスクト�
 見えるはずの値が、予定の区間の境目から何tick遅れて見えたかの最大（判定しないtick数の余裕を見るための値）。
 tab_tick= は、隠れた時の更新の数、tab_sound= は、隠れる前の出音の大きさの平均、tab_hidden_peak= は、隠れている間の出音の山（どちらも、16ビットの値の単位）。
 swipe_ticks= は、スワイプの舵の値を使った更新の数、swipe_last_step= は、最後の手を行った更新の数と、回す更新の数（余裕を見るための値）。
+options_volume= は、読み直した後の音量、stick_top= と stick_slowed= は、右スティックで踏んだときの、最高速と、そこから落ちた速さ（mm/s）。
 結果は out/web_smoke/ に書く。前回の結果は、回す前に消す。
 言葉：偽のコントローラーの予定の、同じ値が続くひと続きは「予定の区間」と呼ぶ（番号を付けるときは「区間3」。1始まり）。
 英語の名前（PAD_STAGES、PadStage、stage_ticks、判定の名 pad_stage_N、コンソールの行の stage=）は、この予定の区間のこと。
@@ -134,6 +147,7 @@ import base64
 import dataclasses
 import hashlib
 import json
+import math
 import re
 import shutil
 import sys
@@ -160,6 +174,7 @@ from cp_app import input_touch, input_trace, input_web, storage_select, storage_
 from cp_app.input_pyxel import CROSS_BUTTONS  # noqa: E402
 from cp_core import camera, controls, profile, storage  # noqa: E402
 from cp_core.input_frame import BUTTONS, QUANTIZED_FIELDS, button_bits  # noqa: E402
+from cp_core.options import PEDALS_R_STICK, PEDALS_TRIGGER  # noqa: E402
 
 WORK = OUT / "web_smoke"
 HTML = DIST / f"{APP.name}.html"
@@ -168,7 +183,7 @@ FAKE_PAD_JS = TOOLS / "web" / "fake_gamepad.js"
 BLOCK_STORAGE_JS = TOOLS / "web" / "block_storage.js"  # localStorage に触れると例外になるようにする、差し込むスクリプト
 CAPTURE_AUDIO_JS = TOOLS / "web" / "capture_audio.js"  # 出音の大きさを控える、差し込むスクリプト
 HIDE_TAB_JS = TOOLS / "web" / "hide_tab.js"  # タブが隠れた形を作る、差し込むスクリプト
-SCENARIOS = ("shipped", "probe", "script", "gamepad", "storage_blocked", "drive", "play", "tab", "swipe")
+SCENARIOS = ("shipped", "probe", "script", "gamepad", "storage_blocked", "drive", "play", "tab", "swipe", "options", "r_stick")
 TIMED = ("probe", "drive")  # 処理時間と回数の線を見る筋書き。先に、ほかと重ねずに、1本ずつ回す
 # 走行の場面の筋書き（drive）。アプリが走るコースの、指紋の筋書き（tools/fingerprint.py）の台本を、頭の DRIVE_TICKS で切って回す（全部を回すと
 # 35秒かかる）。切った長さ用の、走行の下限を、別に持つ。走る距離が違うので、指紋の筋書きの下限は、そのままでは掛からない。
@@ -182,7 +197,8 @@ DRIVE_SCRIPT_FILE = "drive_script.json"  # その筋書きの台本を、デス�
 # 保存の往復が残す値の、localStorage での鍵の頭（clippingpoint/selfcheck.。後ろは settings と controls）と、ふつうの保存の鍵の頭（clippingpoint/main.）。
 SELFCHECK_STORAGE_PREFIX = f"{storage_web.PREFIX}{profile.SELFCHECK_NAMESPACE}{storage.NAMESPACE_SEPARATOR}"
 MAIN_STORAGE_PREFIX = f"{storage_web.PREFIX}{storage.DEFAULT_NAMESPACE}{storage.NAMESPACE_SEPARATOR}"
-# 開始の指定（車、コース、走らせ方）。検証の口を通す筋書きは、これを渡して開く（drive だけは、指紋の筋書きの値）。渡さないのは、shipped、play、storage_blocked。
+# 開始の指定（車、コース、走らせ方）。検証の口を通す筋書きは、これを渡して開く（drive は、指紋の筋書きの値、r_stick は、割り当てだけを替えた値）。渡さないのは、
+# shipped、play、storage_blocked、options。
 START = input_reference.tool_start()
 # 筋書き script の終わりの値。参照も同じ Flow で作るので、数でも持つ（1つずつ動かして確かめた：tick 48 で視点がバンパーになり、56 でポーズが開き、73 で
 # RETURN TO TRACK を選んで、走行へ戻る。進めなかった更新は、56〜73 の18回）。台本（tools/input_script_smoke.json）を変えたら、数え直す。
@@ -214,7 +230,7 @@ PLAY_PICKED = ("play_select_2", "play_select_3")  # 右のキーを1度押すた
 PLAY_RACE, PLAY_DEBUG = "play_race", "play_debug"  # アクセルを踏んだ後の絵と、F2 を押した後の絵
 # play の、1つ前の絵と比べる範囲。[x, y, 幅, 高さ]（画面の画素。ブラウザの実行役へは、拡大の分を掛けて渡す）。
 # car は、選択の画面の、車の行の、車名（14字まで）と、何台目かの字（「2/4」など）が入る所。左の印（2台目から出る）と、ほかの行は、入らない。
-# side と sky は、踏む前と後の絵で見る。どちらも、HUDの4つの囲みが無い所。ポーズの囲みは x が96〜224、y が52〜156。逆向きの知らせ（WRONG WAY）は、
+# side と sky は、踏む前と後の絵で見る。どちらも、HUDの4つの囲みが無い所。ポーズの囲みは x が96〜224、y が52〜169。逆向きの知らせ（WRONG WAY）は、
 # sky に掛かる（前へ走る筋書きなので、出ないはず。出れば、違う画素が上限を超えて落ちる）。
 # panel は、F2 の前と後の絵で見る。HUDのタイムの囲みの中（黒地に、時刻の大きい字）で、debug では、題の帯の中（紺の1色）。3Dの絵は、F2 が効かなくても
 # 動く（車は、アクセルを離しても進み続ける）ので、暗い矩形を敷く所で見る。
@@ -231,6 +247,26 @@ TAB_QUIET_MIN = 3  # その後に、控えが、これだけは要る（1回が�
 SWIPE_PHONE, PAD_SIZE_SHARE = (844, 390), 0.2
 SWIPE_ELEMENTS, SWIPE_LOOKS = (input_touch.CROSS_ID, input_touch.GUIDE_ID), ("race", "pause")
 SWIPE_GAS, SWIPE_LIFTED_AFTER = 1, 5  # アクセルの指の番号と、舵の指を離した手から、舵が0になっているかを見るまでの更新の数（次の手は、10より後）
+# 筋書き options。1度目（何も渡さずに開く）に、押すキーの並び。タイトルで1つ下の OPTIONS を開き、CONTROL を DIGITAL へ、STEER SPEED を1つ右、SFX VOLUME を
+# 1つ左へ替えて、X（戻る）で閉じる。待つ長さと、押す長さ、間は、筋書き play と同じ考え方（取りこぼしが無かった値）。
+OPTIONS_KEYS = (
+    "ArrowDown", "Enter", "ArrowDown", "ArrowRight", "ArrowDown", "ArrowDown", "ArrowRight", *("ArrowDown",) * 5, "ArrowLeft", "x",
+)
+OPTIONS_FIRST_AT_MS, OPTIONS_KEY_STEP_MS, OPTIONS_KEY_HOLD_MS = 3500, 250, 90
+OPTIONS_STEPS = tuple(
+    {"at": OPTIONS_FIRST_AT_MS + OPTIONS_KEY_STEP_MS * index, "key": key, "hold": OPTIONS_KEY_HOLD_MS} for index, key in enumerate(OPTIONS_KEYS)
+)
+OPTIONS_WATCH_MS = OPTIONS_FIRST_AT_MS + OPTIONS_KEY_STEP_MS * len(OPTIONS_KEYS) + 300  # 1度目に見続ける長さ（最後のキーの後、閉じて、書き終わるまで）
+# 2度目の世界が、使っているはずの値と、鳴らす側が使っているはずの音量。替えた分は、数で書く（デジタルの組の STEER SPEED が、既定の3から4、音量が8から7）。
+OPTIONS_WANT = dataclasses.replace(
+    input_reference.app_start(), options=dataclasses.replace(input_reference.app_start().options, digital_levels=(4, 4, 4, 3, 3, 3, 3, 3)),
+)
+OPTIONS_SFX_VOLUME = 7
+# 1度目の終わりに、localStorage にあるはずの、このアプリの鍵の全部と、(形式バージョン, 本体のJSONを読んだ値)。
+OPTIONS_STORED = {
+    "settings": (1, {"sfx_volume": 7, "bgm_volume": 8, "transmission": "AT", "assist": True, "view": "chase", "race_serial": 0}),
+    "controls": (1, {"analog_levels": [3, 3, 3, 3, 2, 2, 3, 3], "digital_levels": [4, 4, 4, 3, 3, 3, 3, 3], "pedals": "trigger"}),
+}
 LOAD_TICKS = 10  # 読み込みの時間だけを測り足すページで、回すtick数（読み込みは、起動のときに済んでいる）
 MIN_MEASURED_TICKS = 60  # 慣らしの後に測るtick数の下限。これより短いと、毎秒の回数が1回の揺れで線を外れる
 PAD_PLAN_NAME = "CP_FAKE_PAD_PLAN"  # 偽のコントローラーの予定を置く、window の値の名前（fake_gamepad.js と同じ）
@@ -277,10 +313,22 @@ PAD_STAGES = (
     PadStage("not_standard_triggers", fake_pad(NOT_STANDARD, buttons={6: 0.6, 7: 1.0}), {"throttle_digital": 1, "brake_digital": 1}),
     PadStage("unplugged_again", None, {}),
 )
+# 筋書き r_stick の、偽のコントローラーの予定。(区間, 長さの、budgets の鍵)。上の PAD_STAGES とは別に持つ（速さが付くまで踏むので、区間の長さが違う）。右スティックの
+# 上下は、軸3（下が正）。先に、わずかに動かしておく（最初の変化は、Pyxelへ届かない。AXIS_NUDGE の注）。
+# 未接続の区間からは、始めない。この割り当てでは、アプリが直読みを呼ばないので、コントローラーがつながるまで、だれも getGamepads を呼ばず、予定が進まない（実測）。
+STICK_LEAD, STICK_UP, STICK_DOWN = "web_stick_lead_ticks", "web_stick_up_ticks", "web_stick_down_ticks"
+STICK_STAGES = (
+    (PadStage("standard", fake_pad(STANDARD), {}), STICK_LEAD),
+    (PadStage("nudged", fake_pad(STANDARD, (0, 0, 0, AXIS_NUDGE)), {}), STICK_LEAD),
+    (PadStage("stick_up", fake_pad(STANDARD, (0, 0, 0, -1.0)), {"throttle_analog": 1000}), STICK_UP),
+    (PadStage("stick_down", fake_pad(STANDARD, (0, 0, 0, 1.0)), {"brake_analog": 1000}), STICK_DOWN),
+)
+STICK_START = dataclasses.replace(START, options=dataclasses.replace(START.options, pedals=PEDALS_R_STICK))  # 割り当てだけを、R-STICK にした、道具の走らせ方
 PAD_QUIET_STAGES = (1, 2, 3)  # 区間2〜4（ここは0始まりの番号）。どのtickでも、押した瞬間は空
 PAD_PRESS_STAGE = 4  # 区間5（ここは0始まりの番号）。頭の、判定しないtickの中の1 tickだけ、押した瞬間に PAD_PRESS_BUTTON が立つ
 PAD_PRESS_BUTTON = "confirm"
 PRESSED_AT = QUANTIZED_FIELDS.index("pressed")
+NO_TRACE = "入力の跡が使えないので、見られない"
 # tools/web/webrun.js が集める失敗の種類と、その読み方。並びは、最後の1行の failed= に出す順。
 FAILURE_KINDS = {
     "no_start_prompt": "開始の表示が出ない（ランタイムが読み込めていない）",
@@ -654,26 +702,28 @@ def judge_storage_blocked(page: dict, html_sha256: str, result: dict, ticks: int
     ]
 
 
-def source_checks(result: dict, ticks: int, source: str) -> list:
+def source_checks(result: dict, ticks: int, source: str, pedals: str = PEDALS_TRIGGER) -> list:
     """入力の出どころと、読んだ回数の確かめ。source は "script" か "adapter"。回したtickの確かめ（ticks）の後ろに置く。
 
-    入力アダプタと直読みは、台本なら呼ばない（0回）。入力アダプタから読むなら、どちらも1 tickに1度（回したtickと同じ）。
+    入力アダプタと直読みは、台本なら呼ばない（0回）。入力アダプタから読むなら、1 tickに1度（回したtickと同じ）。ただし、直読みは、ペダルの割り当て
+    （pedals）が trigger のときだけで、ほかの割り当てでは呼ばない（0回）。
     """
     adapter_reads, direct_reads = result.get("adapter_reads"), result.get("direct_reads")
     want_reads = ticks if source == "adapter" else 0
+    want_direct = want_reads if pedals == PEDALS_TRIGGER else 0
     return [
         ("input_source", result.get("input_source") == source, f"入力の出どころが {result.get('input_source')!r}（{source!r} のはず）"),
         ("adapter_reads", adapter_reads == want_reads, f"入力アダプタを呼んだ回数が {adapter_reads}（{want_reads} のはず）"),
-        ("direct_reads", direct_reads == want_reads, f"直読みを呼んだ回数が {direct_reads}（{want_reads} のはず）"),
+        ("direct_reads", direct_reads == want_direct, f"直読みを呼んだ回数が {direct_reads}（{want_direct} のはず）"),
     ]
 
 
-def input_checks(result: dict, ticks: int, source: str) -> list:
-    """入力に関わる筋書き（script、gamepad）で、どちらでも見ること。source は "script" か "adapter"。"""
+def input_checks(result: dict, ticks: int, source: str, pedals: str = PEDALS_TRIGGER) -> list:
+    """入力に関わる筋書き（script、gamepad など）で、どれでも見ること。source は "script" か "adapter"。pedals は、世界のペダルの割り当て。"""
     return [
         ("platform", result.get("platform") == web_bridge.WEB_PLATFORM, f"ブラウザ版でない（sys.platform が {result.get('platform')!r}）"),
         ("ticks", result.get("ticks") == ticks, f"回したtickが {result.get('ticks')}（{ticks} のはず）"),
-        *source_checks(result, ticks, source),
+        *source_checks(result, ticks, source, pedals),
     ]
 
 
@@ -743,9 +793,32 @@ def judge_script(page: dict, html_sha256: str, result: dict, desktop_sim, script
     ]
 
 
-def pad_plan(stage_ticks: int) -> list:
+def pad_spans(lengths: list) -> list:
+    """予定の区間の、並び。lengths は (区間, 長さ（tick）) の並び。返すのは [(区間, 始めのtick, 終わりのtick（入らない）), …]。"""
+    spans, start = [], 0
+    for stage, ticks in lengths:
+        spans.append((stage, start, start + ticks))
+        start += ticks
+    return spans
+
+
+def plan_of(spans: list) -> list:
     """偽のコントローラーへ渡す予定。形は tools/web/fake_gamepad.js の頭の注。"""
-    return [{"until": (index + 1) * stage_ticks, "pad": stage.pad} for index, stage in enumerate(PAD_STAGES)]
+    return [{"until": end, "pad": stage.pad} for stage, _, end in spans]
+
+
+def pad_plan(stage_ticks: int) -> list:
+    """筋書き gamepad の予定。どの区間も、同じ長さ。"""
+    return plan_of(gamepad_spans(stage_ticks))
+
+
+def gamepad_spans(stage_ticks: int) -> list:
+    return pad_spans([(stage, stage_ticks) for stage in PAD_STAGES])
+
+
+def stick_spans(budgets: dict) -> list:
+    """筋書き r_stick の予定。区間の長さは、budgets の値。"""
+    return pad_spans([(stage, budgets[key]) for stage, key in STICK_STAGES])
 
 
 def pad_ticks(stage_ticks: int) -> int:
@@ -781,20 +854,23 @@ def pad_lag(rows: list, stage_ticks: int):
     return worst
 
 
-def judge_gamepad(page: dict, html_sha256: str, result: dict, stage_ticks: int, settle_ticks: int) -> list:
-    """偽のコントローラーを差し込んで開く筋書きの確かめ。settle_ticks は、予定の区間の頭で判定しないtick数。"""
-    ticks = pad_ticks(stage_ticks)
+def judge_pad(page: dict, html_sha256: str, result: dict, spans: list, settle_ticks: int, start) -> tuple:
+    """偽のコントローラーを差し込んで開く筋書き（gamepad と r_stick）で、どちらでも見ること。返すのは (確かめ, 入力の跡（使えなければ None）)。
+
+    spans は、予定の区間（pad_spans()）。settle_ticks は、予定の区間の頭で判定しないtick数。start は、渡した開始の指定。
+    """
+    ticks = spans[-1][2]
     rows, why = read_trace(result, ticks)
-    no_trace = "入力の跡が使えないので、見られない"
-    want_log = [(index + 1, index * stage_ticks) for index in range(len(PAD_STAGES))]
+    no_trace = NO_TRACE
+    want_log = [(index + 1, first) for index, (_, first, _) in enumerate(spans)]
     log = read_pad_log(page)
     # 世界の要約からは、tick と入力の要約値の2項目だけを比べる。要約の形を、ここで手で組まない
     # （Sim.summary() に項目が足されても、この確かめが落ちないように）。
     sim = result.get("sim")
     sim_tick, sim_digest = (sim.get("tick"), sim.get("input_digest")) if isinstance(sim, dict) else (None, None)
     want_digest = None if rows is None else input_reference.digest_of(rows)
-    checks = page_checks(page, html_sha256) + input_checks(result, ticks, "adapter") + [
-        start_check(result, START),
+    checks = page_checks(page, html_sha256) + input_checks(result, ticks, "adapter", start.options.pedals) + [
+        start_check(result, start),
         ("pad_plan", log == want_log, f"偽のコントローラーが、予定の区間を境目のtickで通っていない（通った跡 {log}。tick の印が置かれていない、など）"),
         ("trace_complete", rows is not None, f"入力の跡が使えない（{why}）"),
         (
@@ -806,20 +882,26 @@ def judge_gamepad(page: dict, html_sha256: str, result: dict, stage_ticks: int, 
             ) if rows is not None else no_trace,
         ),
     ]
-    for index, stage in enumerate(PAD_STAGES):
-        name, start = f"pad_stage_{index + 1}", index * stage_ticks
+    for index, (stage, first, end) in enumerate(spans):
+        name = f"pad_stage_{index + 1}"
         if rows is None:
             checks.append((name, False, no_trace))
             continue
         want = pad_expected_row(stage)
-        bad = [tick for tick in range(start + settle_ticks, start + stage_ticks) if rows[tick] != want]
+        bad = [tick for tick in range(first + settle_ticks, end) if rows[tick] != want]
         seen = rows[bad[0]] if bad else want
         checks.append((
             name, not bad,
             f"区間{index + 1}（{stage.name}）の tick {bad[0] if bad else '-'} が {seen}（{want} のはず。並びは {QUANTIZED_FIELDS}。違うtickが {len(bad)} 個）",
         ))
+    return checks, rows
+
+
+def judge_gamepad(page: dict, html_sha256: str, result: dict, stage_ticks: int, settle_ticks: int) -> list:
+    """偽のコントローラーを差し込んで開く筋書きの確かめ。settle_ticks は、予定の区間の頭で判定しないtick数。"""
+    checks, rows = judge_pad(page, html_sha256, result, gamepad_spans(stage_ticks), settle_ticks, START)
     if rows is None:
-        return checks + [("pad_pressed_quiet", False, no_trace), ("pad_pressed_once", False, no_trace)]
+        return checks + [("pad_pressed_quiet", False, NO_TRACE), ("pad_pressed_once", False, NO_TRACE)]
     quiet = [tick for index in PAD_QUIET_STAGES for tick in range(index * stage_ticks, (index + 1) * stage_ticks) if rows[tick][PRESSED_AT] != 0]
     press_start, bit = PAD_PRESS_STAGE * stage_ticks, 1 << BUTTONS.index(PAD_PRESS_BUTTON)
     presses = [tick for tick in range(press_start, press_start + stage_ticks) if rows[tick][PRESSED_AT] & bit]
@@ -833,15 +915,105 @@ def judge_gamepad(page: dict, html_sha256: str, result: dict, stage_ticks: int, 
     ]
 
 
+def stick_speeds(result: dict) -> tuple:
+    """筋書き r_stick の、最高速と、そこから終わりまでに落ちた速さ（どちらも mm/s の整数）。要約から読めなければ (None, None)。"""
+    sim = result.get("sim") if isinstance(result.get("sim"), dict) else {}
+    values = [sim.get(name) for name in ("top_speed_mm_s", "vx_mm_s", "vz_mm_s")]
+    if not all(type(value) is int for value in values):
+        return None, None
+    return values[0], values[0] - round(math.hypot(*values[1:]))
+
+
+def judge_stick(page: dict, html_sha256: str, result: dict, budgets: dict) -> list:
+    """割り当てを R-STICK にして、偽のコントローラーの右スティックを、上へ、下へ倒す筋書きの確かめ。
+
+    入力の跡（上でアクセル、下でブレーキのアナログ値だけ）と、直読みを1度も呼んでいないこと（judge_pad）に、車の速さを足す：上へ倒す間に付き（最高速）、
+    下へ倒す間に落ち（最高速 − 終わりの速さ）、止まって後退へ入っていない。
+    """
+    checks, _ = judge_pad(page, html_sha256, result, stick_spans(budgets), budgets["web_pad_settle_ticks"], STICK_START)
+    top, slowed = stick_speeds(result)
+    top_min, slowed_min = budgets["web_stick_top_speed_min_mm_s"], budgets["web_stick_slowed_min_mm_s"]
+    reversed_count = (result.get("sim") or {}).get("reverse_count") if isinstance(result.get("sim"), dict) else None
+    return checks + [
+        ("speeds_up", top is not None and top >= top_min, f"右スティックを上へ倒したのに、最高速が {top} mm/s（{top_min} 以上のはず）"),
+        ("slows_down", slowed is not None and slowed >= slowed_min, f"右スティックを下へ倒したのに、最高速から落ちた速さが {slowed} mm/s（{slowed_min} 以上のはず）"),
+        ("no_reverse", type(reversed_count) is int and reversed_count == 0, f"後退に入った回数が {reversed_count!r}（0 のはず。止まる前に、終わる長さにする）"),
+    ]
+
+
+def options_words(menu_script: dict, ticks: int) -> list:
+    """ブラウザの実行役へ渡す、筋書き options の引数。1度目は、キーの並びだけで、何も渡さない。2度目にだけ、検証の口を渡す。
+
+    開始の指定は、渡さない（渡すと、その値で走り、保存した操作設定を使わない）。走行へは、決定を2度押す台本で進む。
+    """
+    return [
+        "--steps", json.dumps(OPTIONS_STEPS), "--watch-ms", OPTIONS_WATCH_MS, "--local-storage", storage_web.PREFIX,
+        "--reload-init-script", probe_script({"ticks": ticks, "script": menu_script}),
+    ]
+
+
+def read_app_storage(seen) -> tuple:
+    """ブラウザの実行役が読んだ localStorage（{prefix, entries, error}）の、このアプリの鍵の全部を、道具が自分で開ける。返すのは ({鍵: (形式バージョン, 値)}, 理由)。
+
+    鍵は、ふつうの保存の頭（clippingpoint/main.）を外した名（ほかの鍵は、そのまま）。読めなければ None。
+    """
+    entries = seen.get("entries") if isinstance(seen, dict) else None
+    if not isinstance(entries, dict):
+        return None, f"ブラウザの実行役が、localStorage を読めていない（{seen.get('error') if isinstance(seen, dict) else seen!r}）"
+    opened = {}
+    for key, value in entries.items():
+        try:
+            version, payload = storage.unwrap(base64.b64decode(value, validate=True))
+            opened[str(key).removeprefix(MAIN_STORAGE_PREFIX)] = (version, json.loads(payload))
+        except (ValueError, TypeError, storage.CorruptError) as exc:
+            return None, f"localStorage の値（{key}）が読めない（{type(exc).__name__}: {exc}）"
+    return opened, ""
+
+
+def judge_options(page: dict, html_sha256: str, result: dict, ticks: int) -> list:
+    """キーで操作設定を替えて閉じ、同じ文脈で読み直して、走行まで進める筋書きの確かめ。result は、2度目のアプリの結果。
+
+    合格は、2度目の世界が使った値と、鳴らす側が使っている音量が、替えた値（道具の側に書いた数）と同じこと。localStorage の中身（1度目の終わり）は、書けていない
+    のか、読んで使っていないのかを分けるために、別の確かめで見る（それだけでは、合格にしない）。
+    """
+    first = page.get("first") if isinstance(page.get("first"), dict) else {}
+    stored, why = read_app_storage(first.get("localStorage"))
+    held, sim = result.get("held_ticks"), result.get("sim") if isinstance(result.get("sim"), dict) else {}
+    want_tick = ticks - input_reference.MENU_TICKS
+    return page_checks(page, html_sha256) + input_checks(result, ticks, "script") + [
+        (
+            "first_started", first.get("clickedAt") is not None and (first.get("state") or {}).get("initialized") is True,
+            "1度目（読み直す前）のアプリが始まっていない",
+        ),
+        ("stored", stored == OPTIONS_STORED, why or f"1度目の終わりの localStorage が {stored}（{OPTIONS_STORED} のはず。書けていないか、キーを取りこぼした）"),
+        start_check(result, OPTIONS_WANT),
+        (
+            "sfx_volume", type(result.get("sfx_volume")) is int and result["sfx_volume"] == OPTIONS_SFX_VOLUME,
+            f"読み直した後の、鳴らす側が使っている音量が {result.get('sfx_volume')!r}（{OPTIONS_SFX_VOLUME} のはず。保存した設定を、使っていない）",
+        ),
+        *storage_checks(result, storage_select.BACKEND_WEB),
+        (
+            "screen", result.get("screen") == "race" and held == input_reference.MENU_TICKS and sim.get("tick") == want_tick,
+            f"2度目の終わりの画面が {result.get('screen')!r}、進めなかった更新が {held!r}、世界のtickが {sim.get('tick')!r}"
+            f"（'race'、{input_reference.MENU_TICKS}、{want_tick} のはず）",
+        ),
+    ]
+
+
 def probe_script(value: dict) -> str:
     """外から渡す値（window.CP_PROBE）を置く、差し込むスクリプトの1行。"""
     return f"window.{web_bridge.PROBE_NAME} = {json.dumps(value)};"
 
 
 def pad_init_script(stage_ticks: int, trace_max: int) -> str:
+    """筋書き gamepad で差し込むスクリプト。"""
+    return fake_pad_script(gamepad_spans(stage_ticks), trace_max, START)
+
+
+def fake_pad_script(spans: list, trace_max: int, start) -> str:
     """偽のコントローラーの筋書きで差し込むスクリプト。予定を置く1行、fake_gamepad.js の中身、外から渡す値を置く1行。"""
-    plan_line = f"window.{PAD_PLAN_NAME} = {json.dumps(pad_plan(stage_ticks))};"
-    probe_line = probe_script({"ticks": pad_ticks(stage_ticks), "trace_max": trace_max, "start": START.as_value()})
+    plan_line = f"window.{PAD_PLAN_NAME} = {json.dumps(plan_of(spans))};"
+    probe_line = probe_script({"ticks": spans[-1][2], "trace_max": trace_max, "start": start.as_value()})
     return "\n".join([plan_line, FAKE_PAD_JS.read_text(encoding="utf-8"), probe_line])
 
 
@@ -1309,6 +1481,28 @@ def scenario_swipe(args, budgets: dict, html_sha256: str, context: dict) -> tupl
     return judge_swipe(page, html_sha256, result, ticks), [fact], ""
 
 
+def scenario_options(args, budgets: dict, html_sha256: str, context: dict) -> tuple:
+    """何も渡さずに開き、キーで操作設定を替えて閉じ、同じ文脈で読み直して、走行まで進める。決定を2度押す台本は、main() が先に読んだもの。"""
+    ticks = budgets["web_options_ticks"]
+    # 1度目に何も差し込まないので、open_with_probe() の「差し込むスクリプト」は空。
+    page, result, checks, reason = open_with_probe("options", args.timeout, "", html_sha256, options_words(context["menu_script_value"], ticks))
+    if result is None:
+        return checks, [], reason
+    note_load(context, "options", result)
+    fact = f"options_volume={result.get('sfx_volume')}"
+    return judge_options(page, html_sha256, result, ticks), [fact], ""
+
+
+def scenario_stick(args, budgets: dict, html_sha256: str, context: dict) -> tuple:
+    """割り当てを R-STICK にして開き、偽のコントローラーの右スティックで、踏んで、止める。差し込むスクリプトは、main() が先に組んだもの。"""
+    page, result, checks, reason = open_with_probe("r_stick", args.timeout, context["stick_init_script"], html_sha256)
+    if result is None:
+        return checks, [], reason
+    note_load(context, "r_stick", result)
+    top, slowed = stick_speeds(result)
+    return judge_stick(page, html_sha256, result, budgets), [f"stick_top={top} stick_slowed={slowed}"], ""
+
+
 def picture_word(result: dict, desktop: dict) -> str:
     """判定用の3枚目の画素の要約値が、デスクトップ版の参照と同じか（same か differs。読めなければ unknown）。合否には、使わない。"""
     seen = (result.get("scene") or {}).get("digest") if isinstance(result.get("scene"), dict) else None
@@ -1377,6 +1571,7 @@ def open_drive(page_name: str, args, budgets: dict, html_sha256: str, context: d
 RUNNERS = {
     "shipped": scenario_shipped, "probe": scenario_probe, "script": scenario_script, "gamepad": scenario_gamepad,
     "storage_blocked": scenario_storage_blocked, "drive": scenario_drive, "play": scenario_play, "tab": scenario_tab, "swipe": scenario_swipe,
+    "options": scenario_options, "r_stick": scenario_stick,
 }
 
 
@@ -1454,6 +1649,26 @@ def main() -> int:
         except (OSError, ValueError) as exc:  # 無い、読めない、UTF-8でない
             print(f"  web_smoke: 偽のコントローラーのスクリプト（{FAKE_PAD_JS.name}）が読めない：{type(exc).__name__}: {exc}")
             return finish("web_smoke", INCOMPLETE, "scenarios=0 reason=no_fake_gamepad")
+    if "r_stick" in names:
+        # 上と同じ。区間の長さは、判定しないtick数より長いこと（読めないときと、短いときは、回り切れない）。
+        settle_ticks, spans = budgets["web_pad_settle_ticks"], stick_spans(budgets)
+        shortest = min(end - first for _, first, end in spans)
+        if not 0 <= settle_ticks < shortest:
+            return finish("web_smoke", INCOMPLETE, f"scenarios=0 reason=stick_stage_too_short stage_ticks={shortest} settle_ticks={settle_ticks}")
+        try:
+            context["stick_init_script"] = fake_pad_script(spans, budgets["web_input_trace_max"], STICK_START)
+        except (OSError, ValueError) as exc:  # 無い、読めない、UTF-8でない
+            print(f"  web_smoke: 偽のコントローラーのスクリプト（{FAKE_PAD_JS.name}）が読めない：{type(exc).__name__}: {exc}")
+            return finish("web_smoke", INCOMPLETE, "scenarios=0 reason=no_fake_gamepad")
+    if "options" in names:
+        # 2度目に渡す、決定を2度押す台本。読めなければ、回り切れない。台本の終わりまで回さないと、走行まで進まない。
+        try:
+            context["menu_script_value"], menu_script = input_reference.load_script(input_reference.MENU_SCRIPT)
+        except ValueError as exc:
+            print(f"  web_smoke: 台本が読めない：{exc}")
+            return finish("web_smoke", INCOMPLETE, "scenarios=0 reason=script_unreadable")
+        if budgets["web_options_ticks"] < menu_script.total_ticks:
+            return finish("web_smoke", INCOMPLETE, f"scenarios=0 reason=ticks_shorter_than_script ticks={budgets['web_options_ticks']} script_ticks={menu_script.total_ticks}")
     if "storage_blocked" in names:
         # 差し込むスクリプトを、先に組む。読めなければ、回り切れない（保存先を止めずに開いて、別の理由で落とさない）。
         try:

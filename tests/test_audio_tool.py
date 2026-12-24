@@ -168,7 +168,7 @@ def test_audio_tool_reference_counts_what_a_run_should_play():
     report = listener.report()
     # 後退へ入る変速が1回。後退の空転で、スキールも鳴る（続けて鳴っている間は、鳴り始めは1回）。
     assert sim.car.gear == REVERSE and 0 < report["skid"] < 200 and report == {
-        "engine": 200, "skid": report["skid"], "rough": 0, "kerb": 0, "skid_starts": 1, "effects": {"shift": 1, "contact": 0}, "stops": 0,
+        "engine": 200, "skid": report["skid"], "rough": 0, "kerb": 0, "skid_starts": 1, "effects": {"shift": 1, "contact": 0}, "stops": 0, "samples": 0,
     }
     report["effects"]["shift"] = 9
     assert listener.report()["effects"]["shift"] == 1
@@ -177,7 +177,7 @@ def test_audio_tool_reference_counts_what_a_run_should_play():
 def test_audio_tool_reference_and_the_player_report_the_same_items():
     from test_audio import NO_COUNT
 
-    assert audio_reference.Listener().report() == NO_COUNT
+    assert audio_reference.Listener().report() == NO_COUNT and audio_reference.Listener(None, 2).report() == {**NO_COUNT, "samples": 2}
 
 
 def test_audio_tool_run_shows_the_counts_and_does_not_stop_on_a_strange_result():

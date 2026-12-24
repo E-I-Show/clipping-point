@@ -1,7 +1,8 @@
 """画面の状態（cp_core.flow）のテスト。Pyxelは使わない。
 
-Flow：タイトルから、選択、走行、ポーズ、リザルトまで、入力フレームだけで回す。画面の移り変わりの全部、1押しで2つ起きないこと、離すまで0、
-端で止まるカーソル、世界を進めるtickと進めないtick、出来事、視点、保存の係を呼ぶ時、開始の指定。HUDのために Flow が持つ物（終えた周のタイム、逆向きの数え、略図）。
+Flow：タイトルから、選択、走行、ポーズ、操作設定、リザルトまで、入力フレームだけで回す。画面の移り変わりの全部、1押しで2つ起きないこと、離すまで0、
+端で止まるカーソル、世界を進めるtickと進めないtick、出来事、視点、保存の係を呼ぶ時、開始の指定。操作設定（行と値、PRESET、替えた値が効く時、開いたときの扱い）。
+HUDのために Flow が持つ物（終えた周のタイム、逆向きの数え、略図）。
 開発用の表示 debug の値（cp_core.views）：表示用の値の型、世界から車の値を作る所、測った値を、表示の桁に収める所。ほかの画面の、表示用の値は
 tests/test_views.py。
 既定の開始の指定（default_start）は tests/test_options.py。
@@ -15,14 +16,15 @@ import pytest
 import input_reference
 import scripted
 from cp_app.input_pyxel import BRAKE_KEYS, BUTTON_KEYS, THROTTLE_KEYS
-from cp_core import camera, flow, race, views
+from cp_core import camera, controls, flow, race, views
 from cp_core.flow import SCREEN_NAMES, Flow, GearEvent
 from cp_core.input_frame import BUTTONS, NEUTRAL, InputFrame
+from cp_core.options import PEDALS
 from cp_core.profile import VIEWS, ControlSettings, Settings
 from cp_core.storage import NOTICE_NOT_SAVED, NOTICES
 from cp_core.vehicle import REVERSE
 from cp_core.views import (
-    PERF_FIELDS, PERF_NOT_MEASURED, CarView, DebugView, PauseView, PerfView, RaceView, ResultView, SelectView, TitleView, car_view,
+    PERF_FIELDS, PERF_NOT_MEASURED, CarView, DebugView, OptionsView, PauseView, PerfView, RaceView, ResultView, SelectView, TitleView, car_view,
 )
 
 CAR = CarView(speed_kmh=87, gear=3, rpm=5200, x_dm=1234, z_dm=-56, surface="asphalt", abs_active=False, tcs_active=True, counter=False)
@@ -32,6 +34,8 @@ GAS, BRAKE = InputFrame(throttle_digital=1), InputFrame(brake_digital=1)
 # キー Z（コントローラーの A）と X（B）を、押し続けているとき。ペダルのデジタル値と、メニューのボタンの、両方が立つ。
 Z_KEY, X_KEY = InputFrame(throttle_digital=1, held=frozenset({"confirm"})), InputFrame(brake_digital=1, held=frozenset({"back"}))
 DATA = input_reference.load_data()
+# 走行から、ポーズを開いて、OPTIONS、FINISH、TITLE を選ぶまでの操作。
+TO_OPTIONS, FINISH, TO_TITLE = (("pause", *["down"] * downs, "confirm") for downs in (3, 4, 5))
 
 
 # --- Flow を動かす道具 ---
@@ -65,11 +69,11 @@ def key_frame(key: str) -> InputFrame:
 
 
 def at(screen: str) -> Flow:
-    """その画面まで進めた Flow。走行は、選択から始めて、10 tick進めた所。"""
+    """その画面まで進めた Flow。走行は、選択から始めて、10 tick進めた所。操作設定は、ポーズから開いた所（タイトルから開く道は、操作設定のテスト）。"""
     made = make()
     route = {"title": (), "select": ("confirm",), "race": ("confirm", "confirm"), "pause": ("confirm", "confirm", "pause")}
-    if screen == "result":
-        return tap(at("pause"), "down", "down", "down", "confirm")
+    if screen in ("result", "options"):
+        return tap(at("race"), *{"result": FINISH, "options": TO_OPTIONS}[screen])
     tap(made, *route[screen][:2])
     if screen in ("race", "pause"):
         hold(made, NEUTRAL, 10)
@@ -90,7 +94,7 @@ def test_flow_starts_on_the_title_with_no_world():
     made = make()
     assert (made.screen, made.session, made.events, made.held_ticks, made.pedals) == ("title", None, (), 0, "trigger")
     assert made.view() == (("title", TitleView(cursor="time_attack", notice="")),)
-    assert flow.FLOW_SCREENS == ("title", "select", "race", "pause", "result")
+    assert flow.FLOW_SCREENS == ("title", "select", "options", "race", "pause", "result")
     assert SCREEN_NAMES == (*flow.FLOW_SCREENS, "debug")  # debug は、アプリが差し替える。Flow の画面ではない
 
 
@@ -108,15 +112,15 @@ def test_flow_needs_what_was_read_and_the_way_to_keep_it():
         make().step({"pressed": ["confirm"]})
 
 
-def test_flow_the_notice_goes_to_the_title_the_selection_and_the_result():
+def test_flow_the_notice_goes_to_every_menu_but_the_pause():
     made = make(notice=NOTICES[0])
     seen = {}
-    for name in ("confirm", "confirm", "pause", "down", "down", "down", "confirm"):
+    for name in ("confirm", "confirm", *TO_OPTIONS, "back", "back", *FINISH):
         seen.update(made.view())
         tap(made, name)
     seen.update(made.view())
     assert set(seen) == set(flow.FLOW_SCREENS)
-    assert {name for name, view in seen.items() if getattr(view, "notice", "") == NOTICES[0]} == {"title", "select", "result"}
+    assert {name for name, view in seen.items() if getattr(view, "notice", "") == NOTICES[0]} == {"title", "select", "options", "result"}
 
 
 def test_flow_two_flows_do_not_share_their_state():
@@ -129,7 +133,7 @@ def test_flow_goes_from_the_title_to_the_result_and_back():
     # 1周ぶんの道：タイトル → 選択 → 走行 → ポーズ → リザルト → もう一度 → ポーズ → タイトル。
     made = make()
     names = [made.screen]
-    for name in ("confirm", "confirm", "pause", "down", "down", "down", "confirm", "confirm", "pause", "down", "down", "down", "down", "confirm"):
+    for name in ("confirm", "confirm", *FINISH, "confirm", *TO_TITLE):
         tap(made, name)
         if made.screen != names[-1]:
             names.append(made.screen)
@@ -140,6 +144,7 @@ def test_flow_goes_from_the_title_to_the_result_and_back():
 MOVES = {
     ("title", "confirm"): "select",
     ("select", "confirm"): "race", ("select", "back"): "title",
+    ("options", "confirm"): "pause", ("options", "back"): "pause",  # 開いた画面へ戻る。始めの項目は、閉じる BACK
     ("race", "pause"): "pause",
     ("pause", "confirm"): "race", ("pause", "back"): "race", ("pause", "pause"): "race",
     ("result", "confirm"): "race", ("result", "back"): "select",
@@ -152,7 +157,7 @@ def test_flow_each_button_on_each_screen_goes_where_the_table_says(screen, butto
     made = at(screen)
     made.step(pressing(button))
     assert made.screen == MOVES.get((screen, button), screen)
-    assert (made.session is not None) is (made.screen in ("race", "pause"))
+    assert (made.session is not None) is (made.screen in ("race", "pause", "options"))
     # 押し続けている間は、何も起きない（見るのは、押した瞬間だけ）。
     after = made.view() if made.screen != "race" else made.screen
     hold(made, InputFrame(held=frozenset({button})), 30)
@@ -160,9 +165,9 @@ def test_flow_each_button_on_each_screen_goes_where_the_table_says(screen, butto
 
 
 @pytest.mark.parametrize("downs, item, screen, same_world", [
-    (0, "resume", "race", True), (1, "return_to_track", "race", True), (2, "restart", "race", False), (3, "finish", "result", None), (4, "title", "title", None),
+    (0, "resume", "race", True), (1, "return_to_track", "race", True), (2, "restart", "race", False), (4, "finish", "result", None), (5, "title", "title", None),
 ])
-def test_flow_each_item_of_the_pause_goes_where_it_says(downs, item, screen, same_world):
+def test_flow_each_item_of_the_pause_goes_where_it_says(downs, item, screen, same_world):  # 3 の OPTIONS は、操作設定のテスト
     made = at("race")
     hold(made, GAS, 200)
     session, summary = made.session, made.session.summary()
@@ -202,9 +207,9 @@ def test_flow_the_result_offers_again_and_the_title():
 
 def test_flow_the_first_item_of_every_screen_leads_to_the_race():
     # 十字キーが届かないコントローラーでも、決定だけで、走行へ進める（詰みの確かめ）。
-    for screen in ("title", "select", "pause", "result"):
-        made = at(screen)
-        for _ in range(2):
+    for made in (at("title"), at("select"), at("pause"), at("result"), at("options"), tap(make(), "down", "confirm")):  # 最後は、タイトルから開いた操作設定
+        screen = made.view()
+        for _ in range(3):
             if made.screen != "race":
                 tap(made, "confirm")
         assert made.screen == "race" and made.session is not None, screen
@@ -232,7 +237,7 @@ def test_flow_one_press_of_a_shared_key_does_one_thing(key, route):
     assert seen == route
 
 
-@pytest.mark.parametrize("screen, after", [("title", "title"), ("select", "title"), ("race", "pause"), ("pause", "race"), ("result", "select")])
+@pytest.mark.parametrize("screen, after", [("title", "title"), ("select", "title"), ("race", "pause"), ("pause", "race"), ("options", "pause"), ("result", "select")])
 def test_flow_escape_goes_back_or_opens_the_pause_but_never_both(screen, after):
     frame = key_frame("KEY_ESCAPE")
     assert frame.pressed == {"pause", "back"}
@@ -269,7 +274,11 @@ def test_flow_opposite_directions_in_one_tick_move_nothing():
 
 # --- カーソル ---
 @pytest.mark.parametrize("screen, items", [
-    ("title", ["time_attack"]), ("select", ["car", "transmission", "assist"]), ("pause", ["resume", "return_to_track", "restart", "finish", "title"]), ("result", ["again", "title"]),
+    ("title", ["time_attack", "options"]), ("select", ["car", "transmission", "assist"]),
+    ("pause", ["resume", "return_to_track", "restart", "options", "finish", "title"]), ("result", ["again", "title"]),
+    ("options", [
+        "back", "control", "steer_curve", "steer_speed", "speed_lock", "counter", "throttle_curve", "brake_curve", "dead_zone", "pedals", "sfx_volume", "bgm_volume", "preset",
+    ]),
 ])
 def test_flow_the_cursor_stops_at_both_ends(screen, items):
     made = at(screen)
@@ -283,7 +292,9 @@ def test_flow_the_cursor_stops_at_both_ends(screen, items):
     assert cursor(made) == items[0]
 
 
-@pytest.mark.parametrize("screen, leave", [("pause", ("back", "pause")), ("select", ("back", "confirm")), ("result", ("back", "confirm", "pause", "down", "down", "down", "confirm"))])
+@pytest.mark.parametrize("screen, leave", [
+    ("pause", ("back", "pause")), ("select", ("back", "confirm")), ("result", ("back", "confirm", *FINISH)), ("options", ("back", *TO_OPTIONS[1:])),
+])
 def test_flow_a_screen_opened_again_starts_from_its_first_item(screen, leave):
     # 残すと、前に TITLE で止めた人が、次のポーズで、うっかり走行を消す。
     made = at(screen)
@@ -354,7 +365,7 @@ def test_flow_the_selection_keeps_its_values_when_it_is_opened_again():
     made = tap(at("select"), "right", "right", "down", "right", "down", "right")
     chosen = selected(made)
     assert chosen == ("SHIROGANE", 3, "MT", False)
-    for route in (("back", "confirm"), ("confirm", "pause", "down", "down", "down", "down", "confirm", "confirm"), ("confirm", "pause", "down", "down", "down", "confirm", "back")):
+    for route in (("back", "confirm"), ("confirm", *TO_TITLE, "confirm"), ("confirm", *FINISH, "back"), ("back", "down", "confirm", "back", "confirm")):
         tap(made, *route)
         assert made.screen == "select" and selected(made) == chosen
 
@@ -381,30 +392,35 @@ def test_flow_the_decision_on_the_selection_is_kept_once_with_the_viewpoint():
     made = make(read, keep=kept)
     tap(made, "confirm", "confirm", "view")  # 1度目は、既定のまま決定。走行中に、視点を替える
     assert kept.calls == [(read, input_reference.nothing_saved().controls)]
-    tap(made, "pause", "down", "down", "down", "confirm", "back", "down", "right", "down", "right")  # リザルトから、選択へ。MT とアシストOFF
+    tap(made, *FINISH, "back", "down", "right", "down", "right")  # リザルトから、選択へ。MT とアシストOFF
     assert made.screen == "select" and len(kept.calls) == 1  # 替えただけでは、呼ばない
     tap(made, "confirm")
     assert made.screen == "race" and len(kept.calls) == 2
     assert kept.calls[1][0] == dataclasses.replace(read, transmission="MT", assist=False, view="bumper")
 
 
-def test_flow_nothing_is_kept_except_on_the_decision():
-    # 起動時（開始の指定で始めた回も）、走行中の視点、ポーズの全部の項目、もう一度、戻る、では呼ばない（走行中に書くと、引っ掛かる）。
+def test_flow_nothing_is_kept_except_on_the_decision_and_when_the_options_close():
+    # 起動時（開始の指定で始めた回も）、走行中の視点、ポーズの、操作設定のほかの全部の項目、もう一度、戻る、では呼ばない（走行中に書くと、引っ掛かる）。
     kept = Kept()
     make(keep=kept)
     given = make(start=input_reference.tool_start(), keep=kept)
-    tap(given, "view", "pause", "confirm", "pause", "down", "confirm", "pause", "down", "down", "confirm", "view", "pause", "down", "down", "down", "confirm")
-    tap(given, "confirm", "pause", "down", "down", "down", "down", "confirm")
+    tap(given, "view", "pause", "confirm", "pause", "down", "confirm", "pause", "down", "down", "confirm", "view", *FINISH)
+    tap(given, "confirm", *TO_TITLE)
     assert given.screen == "title" and kept.calls == []
     tap(given, "confirm", "down", "right", "down", "right", "back")  # 選択で替えて、決定せずに、戻る
     assert given.screen == "title" and kept.calls == []
+    # 操作設定は、開いて、値を替えている間も、呼ばない。閉じた時に、1回。
+    tap(given, "down", "confirm", "down", "right", "down", "down", "right", *["down"] * 6, "left")
+    assert given.screen == "options" and kept.calls == []
+    tap(given, "back")
+    assert given.screen == "title" and len(kept.calls) == 1
 
 
 def test_flow_the_race_uses_the_saved_control_settings():
     # 保存した操作設定が、世界の走らせ方と、入力アダプタへ渡す割り当てに届く。やり直しと、もう一度でも、同じ。
     saved = dataclasses.replace(input_reference.nothing_saved(), controls=CONTROLS)
     made = tap(Flow(DATA, saved, Kept(), None), "confirm", "confirm")
-    for route in ((), ("pause", "down", "down", "confirm"), ("pause", "down", "down", "down", "confirm", "confirm")):
+    for route in ((), ("pause", "down", "down", "confirm"), (*FINISH, "confirm")):
         tap(made, *route)
         used = made.session.options
         assert (made.screen, used.analog_levels, used.digital_levels, used.pedals) == ("race", CONTROLS.analog_levels, CONTROLS.digital_levels, "r_stick")
@@ -417,14 +433,292 @@ def test_flow_a_failed_save_replaces_the_notice_and_the_race_goes_on():
     assert made.view()[0][1].notice == NOTICES[1]
     tap(made, "confirm", "down", "right", "confirm")
     assert made.screen == "race" and made.session.options.transmission == "MT"  # 書けなくても、選んだ値で走る
-    tap(made, "pause", "down", "down", "down", "confirm")
+    tap(made, *FINISH)
     assert made.view()[0][1].notice == NOTICE_NOT_SAVED  # リザルト
     tap(made, "back")
     assert made.view()[0][1].notice == NOTICE_NOT_SAVED  # 選択
     # 書けても、前の文は消さない。
     kept.notice = ""
-    tap(made, "confirm", "pause", "down", "down", "down", "down", "confirm")
+    tap(made, "confirm", *TO_TITLE)
     assert len(kept.calls) == 2 and made.view() == (("title", TitleView(cursor="time_attack", notice=NOTICE_NOT_SAVED)),)
+
+
+# --- 操作設定 ---
+ANALOG_ROWS = ("steer_curve", "steer_speed", "speed_lock", "counter", "throttle_curve", "brake_curve", "dead_zone")
+DIGITAL_ROWS = ("steer_curve", "steer_speed", "speed_lock", "counter", "pedal_speed")
+PRESETS = input_reference.nothing_saved().controls  # 定義データの既定の段階と、TRIGGER
+KEYS_LEFT, STICK_LEFT = InputFrame(steer_digital=1), InputFrame(steer_analog=0.6)
+
+
+def options_of(made: Flow) -> OptionsView:
+    """開いている操作設定の、表示用の値。"""
+    ((name, view),) = made.view()
+    assert name == "options"
+    return view
+
+
+def levels_of(made: Flow) -> dict:
+    return {row.name: row.level for row in options_of(made).levels}
+
+
+def pick(made: Flow, row: str, *names: str) -> Flow:
+    """開いている操作設定の、行 row へ動かして、ボタンを順に押す。"""
+    rows = views.option_rows(options_of(made).digital)
+    return tap(made, *["up"] * len(rows), *["down"] * rows.index(row), *names)
+
+
+def opened(controls: ControlSettings = CONTROLS, settings: Settings = Settings(), keep=lambda settings, controls: "", route=("down", "confirm")) -> Flow:
+    """保存した値から始めて、route（既定は、タイトルから）で、操作設定を開いた Flow。"""
+    made = tap(Flow(DATA, dataclasses.replace(input_reference.nothing_saved(None, settings), controls=controls), keep), *route)
+    assert made.screen == "options"
+    return made
+
+
+@pytest.mark.parametrize("route, below", [(("down", "confirm"), "title"), (("confirm", "confirm", *TO_OPTIONS), "pause")])
+@pytest.mark.parametrize("leave", ["back", "confirm"])
+def test_flow_options_open_over_the_title_and_the_pause_and_close_to_them(route, below, leave):
+    made = make(notice=NOTICES[1])
+    tap(made, *route)
+    held, world = made.held_ticks, made.session
+    # 描くのは、この画面だけ。始めの項目は、閉じる BACK。知らせも、ここで見える。
+    view = options_of(made)
+    assert (view.cursor, view.digital, view.pedals, view.sfx_volume, view.bgm_volume, view.notice) == ("back", False, "trigger", 8, 8, NOTICES[1])
+    assert (view.levels[0].label, view.levels[0].low, view.levels[0].high) == ("STEER CURVE", "LINEAR", "SOFT")  # 字は、定義データのもの
+    made.step(pressing(leave))
+    assert made.screen == below and cursor(made) in ("time_attack", "resume")  # どちらの画面でも、そのまま決定で、走行へ進める
+    assert made.held_ticks == held + 1 and made.session is world
+
+
+def test_flow_options_show_the_items_that_matter_for_the_handling_and_the_cursor_stays_on_the_switch():
+    made = opened()
+    assert levels_of(made) == dict(zip(ANALOG_ROWS, (1, 2, 3, 4, 5, 1, 3))) and views.option_rows(False)[2:-4] == ANALOG_ROWS
+    pick(made, "control", "right")
+    assert options_of(made).digital is True and cursor(made) == "control"
+    assert levels_of(made) == dict(zip(DIGITAL_ROWS, (5, 4, 3, 2, 4))) and views.option_rows(True)[2:-4] == DIGITAL_ROWS
+    tap(made, "right")
+    assert options_of(made).digital is True  # 端で止まる（折り返さない）
+    tap(made, "left", "left")
+    assert options_of(made).digital is False and cursor(made) == "control"
+    # カーソルは、短いほうの並びでも、端で止まる。
+    pick(made, "control", "right", *["down"] * 20)
+    assert cursor(made) == "preset"
+
+
+@pytest.mark.parametrize("digital, group, rows", [(False, "analog_levels", ANALOG_ROWS), (True, "digital_levels", DIGITAL_ROWS)])
+def test_flow_options_every_level_moves_by_one_and_stays_in_range(digital, group, rows):
+    for row in rows:
+        kept = Kept()
+        made = pick(opened(keep=kept), "control", *["right"] * digital)
+        start = levels_of(made)[row]
+        seen = []
+        for _ in range(6):
+            pick(made, row, "right")
+            seen.append(levels_of(made)[row])
+        assert seen == [min(5, start + step) for step in range(1, 7)], row
+        for _ in range(6):
+            tap(made, "left")
+        assert levels_of(made)[row] == 1
+        # 動いたのは、見せている扱いの組の、その項目だけ。
+        tap(made, "back")
+        want = tuple(1 if name == row else level for name, level in zip(controls.ITEMS, getattr(CONTROLS, group)))
+        assert kept.calls == [(Settings(), dataclasses.replace(CONTROLS, **{group: want}))], row
+
+
+def test_flow_options_the_pedals_and_the_volumes_move_and_stay_in_range():
+    made = opened(PRESETS)
+    seen = [options_of(made).pedals]
+    for name in ("left", "right", "right", "right", "left"):
+        pick(made, "pedals", name)
+        seen.append(options_of(made).pedals)
+    assert seen == ["trigger", "trigger", "button", "r_stick", "r_stick", "button"]
+    for row, other in (("sfx_volume", "bgm_volume"), ("bgm_volume", "sfx_volume")):
+        before, seen = getattr(options_of(made), other), []
+        for name in (*["right"] * 3, *["left"] * 12):
+            pick(made, row, name)
+            seen.append(getattr(options_of(made), row))
+        assert seen == [9, 10, 10, *range(9, -1, -1), 0, 0] and getattr(options_of(made), other) == before
+
+
+def test_flow_options_the_decision_does_nothing_except_on_back_and_preset():
+    made = opened()
+    for digital in (False, True):
+        pick(made, "control", "right" if digital else "left")
+        for row in views.option_rows(digital)[1:-1]:
+            pick(made, row)
+            before = made.view()
+            for name in ("confirm", "pause", "view", "shift_up", "shift_down"):
+                tap(made, name)
+                assert made.view() == before, (row, name)
+
+
+@pytest.mark.parametrize("digital, group", [(False, "analog_levels"), (True, "digital_levels")])
+def test_flow_options_preset_brings_back_the_levels_of_the_shown_handling_only(digital, group):
+    # 戻すのは、見せている扱いの8項目だけ（画面に出ない項目も、保存の中では戻る）。もう片方の扱い、ペダルの割り当て、音量は、戻さない。
+    kept, settings = Kept(), Settings(sfx_volume=2, bgm_volume=3)
+    made = pick(opened(settings=settings, keep=kept), "control", *["right"] * digital)
+    pick(made, "preset", "confirm")
+    preset = dict(zip(controls.ITEMS, getattr(PRESETS, group)))
+    assert made.screen == "options" and cursor(made) == "preset" and levels_of(made) == {name: preset[name] for name in (DIGITAL_ROWS if digital else ANALOG_ROWS)}
+    assert (options_of(made).pedals, options_of(made).sfx_volume, options_of(made).bgm_volume) == ("r_stick", 2, 3) and kept.calls == []
+    tap(made, "back")
+    assert kept.calls == [(settings, dataclasses.replace(CONTROLS, **{group: getattr(PRESETS, group)}))]
+
+
+def test_flow_options_are_kept_when_they_close_without_what_was_not_decided():
+    # 閉じた時に、音量2つと、いまの視点と、操作設定を渡す。選択の画面で替えただけで、決定していない変速とアシストは、渡さない。
+    kept, read = Kept(), Settings(race_serial=7)
+    made = tap(make(read, keep=kept), "confirm", "confirm", "view", *FINISH, "back", "down", "right", "down", "right", "back")  # バンパー。MT とアシストOFF は、決定せずに戻る
+    assert made.screen == "title" and len(kept.calls) == 1
+    tap(made, "down", "confirm")
+    pick(made, "sfx_volume", "left")
+    pick(made, "bgm_volume", "right", "right")
+    pick(made, "pedals", "right")
+    assert len(kept.calls) == 1
+    tap(made, "back")
+    assert kept.calls[1:] == [(dataclasses.replace(read, sfx_volume=7, bgm_volume=10, view="bumper"), dataclasses.replace(PRESETS, pedals="button"))]
+    # 決定していない値は、選択の画面には、残っている。決定すれば、音量と一緒に渡る。
+    tap(made, "confirm")
+    assert selected(made)[2:] == ("MT", False)
+    tap(made, "confirm")
+    assert kept.calls[2][0] == dataclasses.replace(read, sfx_volume=7, bgm_volume=10, view="bumper", transmission="MT", assist=False)
+    # 開いて閉じただけでも、呼ぶ（書くかは、保存の係が決める）。渡すのは、同じ値。
+    tap(made, *TO_OPTIONS, "back")
+    assert kept.calls[3] == kept.calls[2]
+
+
+def test_flow_options_show_the_notice_of_a_save_that_failed_and_the_values_are_used():
+    made = opened(PRESETS, keep=Kept(NOTICE_NOT_SAVED), route=("confirm", "confirm", *TO_OPTIONS))
+    pick(made, "steer_speed", "right")
+    tap(made, "back", *["down"] * 3, "confirm")  # ポーズは、知らせを持たない。もう1度開くと、見える
+    assert options_of(made).notice == NOTICE_NOT_SAVED and levels_of(made)["steer_speed"] == 4
+    assert made.session.options.analog_levels[1] == 4
+
+
+# 走っている途中で操作設定を替える。(行, 押すもの, 走らせ方の、替わる所)
+CHANGES = [
+    ("throttle_curve", ("right",), {"analog_levels": (3, 3, 3, 3, 3, 2, 3, 3)}), ("dead_zone", ("left", "left"), {"analog_levels": (3, 3, 3, 3, 2, 2, 3, 1)}),
+    ("pedals", ("right", "right"), {"pedals": "r_stick"}),
+]
+
+
+@pytest.mark.parametrize("row, names, change", CHANGES, ids=[row for row, _, _ in CHANGES])
+def test_flow_options_changed_in_the_pause_work_from_the_first_tick_back_in_the_race(row, names, change):
+    frame = InputFrame(steer_analog=0.3, throttle_analog=0.5)
+    made = hold(tap(make(), "confirm", "confirm"), frame, 150)
+    world = input_reference.make_sim(0, None, input_reference.app_start())  # 比べる相手：同じ入力で、直に回した世界
+    for tick in range(151):  # 決定を離したtickが、1 tick目
+        world.step(NEUTRAL if tick == 0 else frame)
+    session = made.session
+    assert session.summary() == world.summary()
+    tap(made, *TO_OPTIONS)
+    pick(made, row, *names)
+    assert session.options == input_reference.app_start().options and session.control_params == world.control_params  # 開いている間は、まだ
+    tap(made, "back")
+    want = dataclasses.replace(input_reference.app_start().options, **change)
+    assert made.screen == "pause" and made.session is session and session.options == want
+    assert session.control_params == controls.resolve(DATA.entry("assists", controls.DEFAULT_SET), want) != world.control_params
+    assert session.summary() == world.summary()  # 世界は、進まず、跳ねない
+    world.set_options(want)
+    made.step(pressing("back"))
+    for _ in range(60):
+        made.step(frame)
+        world.step(frame)
+        assert session.summary() == world.summary()
+    assert made.pedals == want.pedals  # 入力アダプタへ渡す割り当ても
+    # やり直しと、もう一度でも、替えた値のまま。次に選択から始める走行も。
+    for route in (("pause", "down", "down", "confirm"), (*FINISH, "confirm"), (*TO_TITLE, "confirm", "confirm")):
+        tap(made, *route)
+        assert made.screen == "race" and made.session is not session and made.session.options == want and made.pedals == want.pedals, route
+
+
+def test_flow_options_opened_and_closed_do_not_touch_the_world():
+    # 開始の指定で始めた回は、世界の値と、保存の値が違う。開いて閉じただけ、替えて戻しただけ、音量だけでは、渡した値を、上書きしない。
+    start = input_reference.tool_start()
+    made = tap(make(start=start), *TO_OPTIONS)
+    session, calls = made.session, []
+    session.set_options = calls.append
+    tap(made, "back", "down", "down", "down", "confirm")
+    pick(made, "steer_speed", "right", "left")
+    pick(made, "sfx_volume", "left")
+    tap(made, "back")
+    assert calls == [] and session.options == start.options
+    # 替えたら、1回だけ、段階の2組と割り当てを、まとめて差し替える（元は、画面に出ていた、保存の値）。ほかの走らせ方は、世界のまま。
+    tap(made, "down", "down", "down", "confirm")
+    pick(made, "steer_speed", "right")
+    tap(made, "back")
+    analog = (3, 4, 3, 3, 2, 2, 3, 3)
+    assert calls == [dataclasses.replace(start.options, analog_levels=analog, digital_levels=PRESETS.digital_levels, pedals="trigger")]
+
+
+@pytest.mark.parametrize("frame, digital", [(KEYS_LEFT, True), (STICK_LEFT, False)], ids=["keys", "stick"])
+@pytest.mark.parametrize("route", [(), ("pause", "down", "confirm"), ("pause", "down", "down", "confirm"), (*FINISH, "confirm"), (*TO_TITLE, "confirm", "confirm")],
+                         ids=["same_race", "return_to_track", "restart", "again", "next_race"])
+def test_flow_options_open_with_the_handling_of_the_last_race(frame, digital, route):
+    # 直近の走行の、舵の扱い。やり直しと、中央へ戻した直後（舵を切る前）は、世界の操作補正の状態が、アナログに戻っている。そこからは、読まない。
+    made = tap(make(), "confirm", "confirm")
+    hold(made, KEYS_LEFT if not digital else STICK_LEFT, 5)  # 先に、もう片方で切る（控えは、後のほうに替わる）
+    hold(made, frame, 5)
+    tap(made, *route)
+    assert made.screen == "race"
+    tap(made, *TO_OPTIONS)
+    assert options_of(made).digital is digital
+    # タイトルから開いても、同じ。
+    tap(made, "back", *["down"] * 5, "confirm", "down", "confirm")
+    assert options_of(made).digital is digital
+
+
+def test_flow_options_keep_the_handling_that_was_chosen_until_the_wheel_turns_again():
+    made = opened(PRESETS)  # 1度も走っていない：ANALOG
+    assert options_of(made).digital is False
+    pick(made, "control", "right")
+    tap(made, "back", "confirm", "confirm")
+    hold(made, GAS, 30)  # ペダルだけでは、替わらない（舵だけで決める）
+    tap(made, *TO_OPTIONS)
+    assert options_of(made).digital is True
+    tap(made, "back", "back")
+    hold(made, STICK_LEFT, 3)
+    hold(made, NEUTRAL, 60)  # 離した後も、前の控えのまま
+    tap(made, *TO_OPTIONS)
+    assert options_of(made).digital is False
+
+
+def test_flow_options_the_sound_volume_is_read_as_it_changes():
+    made = make(Settings(sfx_volume=9))
+    assert made.sfx_volume == 9
+    tap(made, "down", "confirm")
+    pick(made, "sfx_volume")
+    made.step(pressing("right"))
+    assert made.sfx_volume == 10  # 替えた更新から
+    made.step(pressing("right"))
+    assert made.sfx_volume == 10
+    tap(made, "left", "left", "back")
+    assert made.sfx_volume == 8
+    tap(made, "confirm", "confirm")
+    assert made.sfx_volume == 8
+
+
+@pytest.mark.parametrize("pedals", PEDALS)
+@pytest.mark.parametrize("keys", [
+    {"down": "KEY_DOWN", "left": "KEY_LEFT", "ok": "KEY_Z", "back": "KEY_X", "pause": "KEY_RETURN", "gas": "KEY_Z"},
+    {"down": "GAMEPAD1_BUTTON_DPAD_DOWN", "left": "GAMEPAD1_BUTTON_DPAD_LEFT", "ok": "GAMEPAD1_BUTTON_A", "back": "GAMEPAD1_BUTTON_B",
+     "pause": "GAMEPAD1_BUTTON_START", "gas": "GAMEPAD1_BUTTON_A"},
+], ids=["keyboard", "controller"])
+def test_flow_options_no_assignment_locks_anyone_out(pedals, keys):
+    # 詰みの確かめ。どの割り当てを保存していても、キーだけ、コントローラーのボタンだけで、操作設定を開き、TRIGGER へ戻して、閉じて、走れる。
+    made = Flow(DATA, dataclasses.replace(input_reference.nothing_saved(), controls=dataclasses.replace(PRESETS, pedals=pedals)), Kept())
+
+    def press(*names: str) -> None:
+        for name in names:
+            made.step(key_frame(keys[name]))
+            made.step(NEUTRAL)
+
+    press("ok", "ok", "pause", "down", "down", "down", "ok")
+    assert made.screen == "options"
+    press(*["down"] * 9, "left", "left", "back")
+    assert made.screen == "pause" and made.pedals == "trigger"
+    press("back")
+    hold(made, dataclasses.replace(key_frame(keys["gas"]), pressed=frozenset()), 90)
+    assert made.screen == "race" and made.session.car.speed > 1.0
 
 
 # --- 離すまで0 ---
@@ -555,7 +849,7 @@ def test_flow_the_world_stands_still_while_the_pause_is_open():
 
 def test_flow_counts_every_update_as_a_world_tick_or_a_held_one():
     made, updates, ticks, worlds = make(), 0, 0, []
-    for name in ("confirm", "confirm", "view", "pause", "confirm", "pause", "down", "down", "confirm", "pause", "down", "down", "down", "confirm", "confirm", "shift_up"):
+    for name in ("confirm", "confirm", "view", "pause", "confirm", "pause", "down", "down", "confirm", *TO_OPTIONS, "back", "back", *FINISH, "confirm", "shift_up"):
         for frame in (pressing(name), NEUTRAL, GAS):
             session, tick = made.session, None if made.session is None else made.session.tick
             made.step(frame)
@@ -583,7 +877,7 @@ def test_flow_the_view_button_changes_the_viewpoint_and_the_world_goes_on():
     # メニューでは、替わらない。走行を始め直しても、選び直しても、戻さない。
     tap(made, "view", "pause", "view")
     assert made.viewpoint == "bumper"
-    for route in (("down", "down", "confirm"), ("pause", "down", "down", "down", "confirm", "confirm"), ("pause", "down", "down", "down", "down", "confirm", "confirm", "confirm")):
+    for route in (("down", "down", "confirm"), (*FINISH, "confirm"), (*TO_OPTIONS, "back", "back"), (*TO_TITLE, "confirm", "confirm")):
         tap(made, *route)
         assert made.screen == "race" and made.viewpoint == "bumper", route
 
@@ -646,7 +940,7 @@ def test_flow_events_are_empty_on_every_tick_that_does_not_move_the_world():
 def test_flow_again_and_restart_use_the_same_start_in_a_new_world():
     made = tap(at("select"), "right", "right", "down", "right", "down", "right", "confirm")
     want = made.session
-    for route in (("pause", "down", "down", "confirm"), ("pause", "down", "down", "down", "confirm", "confirm")):
+    for route in (("pause", "down", "down", "confirm"), (*FINISH, "confirm")):
         hold(made, GAS, 150)
         old = made.session
         assert old.tick > 100
@@ -658,7 +952,7 @@ def test_flow_again_and_restart_use_the_same_start_in_a_new_world():
 
 def test_flow_again_after_a_given_start_keeps_the_given_start():
     start = input_reference.tool_start("arashi", transmission="MT")
-    made = tap(make(start=start), "pause", "down", "down", "down", "confirm")
+    made = tap(make(start=start), *FINISH)
     assert made.screen == "result"
     tap(made, "confirm")
     assert flow.StartSpec(made.session.car_id, made.session.track_id, made.session.options) == start
@@ -858,7 +1152,7 @@ def test_flow_the_result_shows_the_laps_of_the_race_that_was_finished():
     assert name == "race" and (view.lap, view.best_ms) == (2, laps.best_ms)
     tap(made, "pause", "down", "confirm")  # コース中央へ戻す
     assert made.view()[0][1].time_state == "void"
-    tap(made, "pause", "down", "down", "down", "confirm")
+    tap(made, *FINISH)
     ((name, view),) = made.view()
     assert name == "result" and type(view) is ResultView
     assert [(row.number, row.time_ms, row.valid) for row in view.laps] == [(1, laps.last_ms, True)]
@@ -874,7 +1168,8 @@ def test_flow_the_result_of_a_race_without_a_lap_is_empty():
 
 # --- 表示用の値の並び ---
 def test_flow_view_lists_the_screens_from_the_bottom_up():
-    kinds = {"title": [TitleView], "select": [SelectView], "race": [RaceView], "pause": [RaceView, PauseView], "result": [ResultView]}
+    # 操作設定は、ポーズの上に開いても、それだけを返す（下の画面も描くと、HUDとポーズの字の上に、13行が載って読めない）。
+    kinds = {"title": [TitleView], "select": [SelectView], "options": [OptionsView], "race": [RaceView], "pause": [RaceView, PauseView], "result": [ResultView]}
     for screen, types in kinds.items():
         views = at(screen).view()
         assert [type(view) for _, view in views] == types and views[-1][0] == screen
@@ -904,7 +1199,7 @@ def test_flow_the_pedals_of_the_adapter_follow_the_world():
     assert made.pedals == "r_stick"
     tap(made, "pause")
     assert made.pedals == "r_stick"
-    tap(made, "down", "down", "down", "confirm")
+    tap(made, *FINISH[1:])
     assert made.session is None and made.pedals == "trigger"
 
 
@@ -922,7 +1217,7 @@ def test_flow_debug_view_holds_tick_renders_the_input_frame_the_car_and_the_meas
     frame = InputFrame(steer_analog=0.5, held=frozenset({"up"}))
     view = DebugView(120, 60, frame, CAR, PERF)
     assert (view.tick, view.renders, view.frame, view.car, view.perf) == (120, 60, frame, CAR, PERF)
-    # 知らせの1行は、持たない（タイトル、選択、リザルトが出す）。
+    # 知らせの1行は、持たない（タイトル、選択、操作設定、リザルトが出す）。
     assert [field.name for field in dataclasses.fields(DebugView)] == ["tick", "renders", "frame", "car", "perf"]
 
 

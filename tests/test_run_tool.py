@@ -142,14 +142,31 @@ def test_run_tool_a_run_that_decides_nothing_leaves_no_ordinary_save(tmp_path):
     assert run_tool.check_kept_saves(saves_with(tmp_path / "pack", {"pack_extreme.settings.sav": b"x"}), "extreme", {})[0] is False
 
 
-DRIVE_SAVED = flow_scenarios.scenario_named("flow_drive").saved
+DRIVE_SAVED, MENU_SAVED = (flow_scenarios.scenario_named(name).saved for name in ("flow_drive", "flow_menu"))
 CHOSEN = profile.Settings(transmission="MT", assist=False)  # flow_drive の終わりに、書かれているはずの設定
 
 
 def test_run_tool_the_scenarios_hold_what_they_leave_in_the_ordinary_save():
-    # 数と字で持つ。書くのは、選択の画面で、既定と違う値を決定した、flow_drive だけ。
+    # 数と字で持つ。flow_drive は、選択の画面で、既定と違う値を決定した設定だけ。flow_menu は、操作設定を閉じた時の、音量と視点（設定）と、段階（操作設定）。
     assert DRIVE_SAVED == {"settings": (1, {"sfx_volume": 8, "bgm_volume": 8, "transmission": "MT", "assist": False, "view": "chase", "race_serial": 0})}
-    assert flow_scenarios.scenario_named("flow_menu").saved == {}
+    assert MENU_SAVED == {
+        "settings": (1, {"sfx_volume": 7, "bgm_volume": 8, "transmission": "AT", "assist": True, "view": "bumper", "race_serial": 0}),
+        "controls": (1, {"analog_levels": [3, 3, 3, 3, 3, 2, 3, 3], "digital_levels": [4, 3, 4, 3, 3, 3, 3, 3], "pedals": "trigger"}),
+    }
+
+
+def test_run_tool_the_kept_saves_of_two_keys_are_both_compared(tmp_path):
+    settings = profile.Settings(sfx_volume=7, view="bumper")
+    controls = profile.ControlSettings(analog_levels=(3, 3, 3, 3, 3, 2, 3, 3), digital_levels=(4, 3, 4, 3, 3, 3, 3, 3), pedals="trigger")
+    right = {"main.settings.sav": blob_of(settings), "main.controls.sav": blob_of(controls)}
+    cases = {
+        "right": (right, True), "no_controls": ({"main.settings.sav": blob_of(settings)}, False), "no_settings": ({"main.controls.sav": blob_of(controls)}, False),
+        "other_level": ({**right, "main.controls.sav": blob_of(dataclasses.replace(controls, analog_levels=controls.digital_levels))}, False),
+        "other_volume": ({**right, "main.settings.sav": blob_of(profile.Settings(view="bumper"))}, False),
+    }
+    for case, (files, want) in cases.items():
+        ok, message = run_tool.check_kept_saves(saves_with(tmp_path / case, {**ROUND_TRIP, **files}), None, MENU_SAVED)
+        assert ok is want and bool(message) is not want, (case, message)
 
 
 @pytest.mark.parametrize("pack, namespace", [(None, "main"), ("extreme", "pack_extreme")])

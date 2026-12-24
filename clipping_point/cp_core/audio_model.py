@@ -30,6 +30,7 @@ DEFAULT_SET = "default"  # 使う項目の id
 ENGINE_NA, ENGINE_TURBO = ENGINE_TONES = ("na", "turbo")  # エンジンの音色の名（過給の無い車と、ある車）
 SKID, ROUGH = "skid", "rough"  # タイヤの音の種類。スキールと、芝とグラベルの走行音
 SHIFT, CONTACT = EFFECTS = ("shift", "contact")  # 効果音の名
+SHIFT_STRENGTH = 1.0  # 変速の音の強さ（いつも同じ。操作設定の、音量の試し鳴らしも、これで作る）
 ON_ROAD = (SURFACE_ASPHALT, SURFACE_KERB)  # 道の内とみなす路面
 CENTS_PER_OCTAVE = 1200.0
 TONE_COUNT = 8  # 音色（Pyxel の Tone）の数。番号は0〜7
@@ -272,7 +273,7 @@ class AudioModel:
             self._contact_wait = values.contact_gap_ticks
             return self._start(CONTACT, min(heard.impact / values.contact_full_speed, 1.0))
         if heard.shifts and not (self._effect == CONTACT and self._effect_left > 0):
-            return self._start(SHIFT, 1.0)
+            return self._start(SHIFT, SHIFT_STRENGTH)
         return None
 
     def _start(self, name: str, strength: float) -> Effect:

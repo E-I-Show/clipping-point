@@ -269,7 +269,7 @@ def calls_of(function, owner: str, name: str) -> list:
 
 
 def test_data_files_app_loads_the_data_at_start_and_gives_its_namespace_to_the_settings_store():
-    # 守りのテスト。起動時には、設定を書かない（書くのは、選択の画面で、値を替えて決定したとき）。アプリが、保存の口へ名前空間を渡し忘れても、多くの回では、
+    # 守りのテスト。起動時には、設定を書かない（書くのは、選択の画面で、値を替えて決定したときと、操作設定で、値を替えて閉じたとき）。アプリが、保存の口へ名前空間を渡し忘れても、多くの回では、
     # 保存のファイルでは分からない。ここでは、ソースの上のつながりを見る。実物のアプリでは、道具 run が、結果の data の namespace で見る。
     tree = ast.parse(APP_PY.read_text(encoding="utf-8"))
     main = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "main")

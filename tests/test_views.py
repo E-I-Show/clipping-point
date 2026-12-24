@@ -16,13 +16,16 @@ from cp_core.input_frame import NEUTRAL
 from cp_core.storage import NOTICES
 from cp_core.track import build_track
 from cp_core.vehicle import REVERSE
-from cp_core.views import CourseMap, FinishedLap, LapRow, MapView, PauseView, RaceView, ResultView, SelectView, TitleView, result_view
+from cp_core.views import CourseMap, FinishedLap, LapRow, LevelRow, MapView, OptionsView, PauseView, RaceView, ResultView, SelectView, TitleView, option_rows, result_view
 
 ROW = LapRow(number=3, time_ms=75_234, valid=True)
+LEVELS = tuple(LevelRow(name=name, label="STEER CURVE", low="SLOW", high="FAST", level=3) for name in ("steer_curve", "steer_speed", "speed_lock", "counter", "pedal_speed"))
 SQUARE = MapView(points=((0, 0), (10, 0), (10, 10), (0, 10)), line=(0, -2, 0, 2), height=11)
 SAMPLES = {  # 型ごとの、正しい値
     TitleView: TitleView(cursor="time_attack", notice=""),
     SelectView: SelectView(cursor="car", car_name="KAZANE", car_number=1, car_count=4, transmission="AT", assist=True, notice=NOTICES[0]),
+    OptionsView: OptionsView(cursor="pedal_speed", digital=True, levels=LEVELS, pedals="button", sfx_volume=0, bgm_volume=10, notice=""),
+    LevelRow: LEVELS[0],
     RaceView: RaceView(
         lap=2, time_state="run", time_ms=34_567, best_ms=75_234, diff_ms=-312, speed_kmh=148, gear=4, rev=805, rev_cue=904, shift_cue=False,
         abs_active=False, tcs_active=True, counter=False, course=SQUARE, car_at=(5, 0), wrong_way=False,
@@ -65,6 +68,9 @@ def test_views_hold_integers_texts_and_truths_only(view):
     (TitleView, {"cursor": 0}), (TitleView, {"cursor": None}), (TitleView, {"notice": None}), (TitleView, {"notice": b"SAVE"}),
     (SelectView, {"cursor": 1}), (SelectView, {"car_name": None}), (SelectView, {"car_number": 1.0}), (SelectView, {"car_number": True}), (SelectView, {"car_count": "4"}),
     (SelectView, {"transmission": None}), (SelectView, {"assist": 1}), (SelectView, {"assist": "ON"}), (SelectView, {"notice": None}),
+    (OptionsView, {"cursor": 1}), (OptionsView, {"digital": 1}), (OptionsView, {"digital": "DIGITAL"}), (OptionsView, {"levels": list(LEVELS)}), (OptionsView, {"levels": (4, 3, 4, 3, 3)}),
+    (OptionsView, {"levels": None}), (OptionsView, {"pedals": None}), (OptionsView, {"sfx_volume": 8.0}), (OptionsView, {"bgm_volume": True}), (OptionsView, {"notice": None}),
+    (LevelRow, {"name": 0}), (LevelRow, {"label": None}), (LevelRow, {"low": 1}), (LevelRow, {"high": b"FAST"}), (LevelRow, {"level": 3.0}), (LevelRow, {"level": True}),
     (RaceView, {"lap": 2.0}), (RaceView, {"lap": None}), (RaceView, {"time_ms": 34_567.0}), (RaceView, {"time_ms": "0:34.567"}), (RaceView, {"best_ms": False}),
     (RaceView, {"time_state": None}), (RaceView, {"diff_ms": 0.5}), (RaceView, {"diff_ms": "-"}), (RaceView, {"speed_kmh": 148.2}), (RaceView, {"gear": None}), (RaceView, {"gear": "R"}),
     (RaceView, {"rev": 0.8}), (RaceView, {"rev_cue": None}), (RaceView, {"shift_cue": 1}), (RaceView, {"abs_active": 0}), (RaceView, {"tcs_active": None}), (RaceView, {"counter": 1}),
@@ -84,6 +90,10 @@ def test_views_reject_values_of_another_type(kind, change):
 
 @pytest.mark.parametrize("kind, change", [
     (TitleView, {"cursor": "single_race"}), (TitleView, {"cursor": ""}),
+    (OptionsView, {"cursor": "resume"}), (OptionsView, {"cursor": "throttle_curve"}), (OptionsView, {"digital": False}),  # 見せている扱いに、無い行と、合わない項目の並び
+    (OptionsView, {"levels": LEVELS[:-1]}), (OptionsView, {"levels": LEVELS[::-1]}), (OptionsView, {"levels": ()}), (OptionsView, {"pedals": "R-STICK"}),
+    (OptionsView, {"sfx_volume": 11}), (OptionsView, {"sfx_volume": -1}), (OptionsView, {"bgm_volume": 11}), (OptionsView, {"bgm_volume": -1}),
+    (LevelRow, {"name": ""}), (LevelRow, {"label": ""}), (LevelRow, {"low": ""}), (LevelRow, {"high": ""}), (LevelRow, {"level": 0}), (LevelRow, {"level": 6}),
     (SelectView, {"cursor": "time_attack"}), (SelectView, {"car_name": ""}), (SelectView, {"car_number": 0}), (SelectView, {"car_number": 5}), (SelectView, {"car_count": 0}),
     (SelectView, {"transmission": "mt"}),
     (RaceView, {"lap": 0}), (RaceView, {"time_ms": -1}), (RaceView, {"best_ms": -1}),
@@ -107,8 +117,13 @@ def test_views_let_a_time_be_missing_and_do_not_raise_on_big_numbers():
 
 
 def test_views_item_lists_start_with_the_item_that_leads_to_the_race():
-    assert views.TITLE_ITEMS == ("time_attack",) and views.SELECT_ROWS == ("car", "transmission", "assist")
-    assert views.PAUSE_ITEMS == ("resume", "return_to_track", "restart", "finish", "title") and views.RESULT_ITEMS == ("again", "title")
+    assert views.TITLE_ITEMS == ("time_attack", "options") and views.SELECT_ROWS == ("car", "transmission", "assist")
+    assert views.PAUSE_ITEMS == ("resume", "return_to_track", "restart", "options", "finish", "title") and views.RESULT_ITEMS == ("again", "title")
+    # 操作設定は、閉じる BACK から。調整項目は、見せている扱いで意味のあるものだけ。どちらでも、扱いの切り替えは2番目（切り替えても、カーソルが動かない）。
+    assert option_rows(True) == ("back", "control", *(row.name for row in LEVELS), "pedals", "sfx_volume", "bgm_volume", "preset")
+    assert option_rows(False) == (
+        "back", "control", "steer_curve", "steer_speed", "speed_lock", "counter", "throttle_curve", "brake_curve", "dead_zone", "pedals", "sfx_volume", "bgm_volume", "preset",
+    )
 
 
 # --- 世界から作る ---

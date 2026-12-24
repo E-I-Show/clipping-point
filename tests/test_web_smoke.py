@@ -28,7 +28,7 @@ from conftest import ROOT
 from cp_app import input_pyxel, input_web, storage_select, storage_web, web_bridge
 from cp_app.input_trace import InputTrace
 from cp_core import profile, storage
-from cp_core.input_frame import BUTTONS, QUANTIZED_FIELDS, button_bits
+from cp_core.input_frame import BUTTONS, NEUTRAL, QUANTIZED_FIELDS, InputFrame, button_bits
 from cp_ui import fixtures, screens
 from cp_ui.canvas import SCREEN_H, SCREEN_W, Canvas
 from cp_ui.screens import SCREENS
@@ -70,7 +70,7 @@ DRIVE_SCENE = {**SCENE, "car": 5006, "paints": {"red": 0, "yellow": 0, "silver":
 # 開始の指定。検証の口を通す筋書きが渡す値と、アプリの既定（渡していないときの値）。
 GIVEN_START, APP_START = input_reference.tool_start().as_value(), input_reference.app_start().as_value()
 SCENE_CHECKS = ["view", "backdrop", "scene3d", "mirror", "palette", "scene_same", "back_ink", "back_live", "car_paint"]
-TITLE_INK = 10820  # デスクトップ版の巡回の口で描いた、タイトルの絵の、背景と違う画素の数（実物の値）
+TITLE_INK = 10877  # デスクトップ版の巡回の口で描いた、タイトルの絵の、背景と違う画素の数（実物の値）
 
 
 @pytest.fixture(autouse=True)
@@ -95,7 +95,7 @@ def page(**changes) -> dict:
         "clickedAt": 3500,
         "untilAt": None,
         "state": {"overlayText": None, "hasFatalError": False, "initialized": True},
-        "canvas": {"ink": 97380, "pixels": 691200, "colors": 5},  # 実物の、タイトルの絵（画面の3倍のスクリーンショット）
+        "canvas": {"ink": 97893, "pixels": 691200, "colors": 5},  # 実物の、タイトルの絵（画面の3倍のスクリーンショット）
         "localStorage": None,
     }
     return {**base, **changes}
@@ -228,14 +228,14 @@ def test_web_smoke_clean_shipped_page_passes():
 
 def test_web_smoke_shipped_page_that_does_not_show_the_title_fails():
     # タイトルの画素の数は、デスクトップ版の巡回の絵の、9倍（画面は3倍）。背景と違う画素が1つ以上あること、だけでは、別の画面が出ていても通る。
-    assert web_smoke.CANVAS_SCALE == 3 and web_smoke.TITLE_INK_TOLERANCE == 0 and 9 * TITLE_INK == 97380
-    for ink in (0, 97379, 97381, 9 * 12103, 9 * 13664, 510750):  # 何も写っていない、選択の画面、知らせの出たタイトル、3Dの絵
+    assert web_smoke.CANVAS_SCALE == 3 and web_smoke.TITLE_INK_TOLERANCE == 0 and 9 * TITLE_INK == 97893
+    for ink in (0, 97892, 97894, 9 * 12103, 9 * 13664, 510750):  # 何も写っていない、選択の画面、知らせの出たタイトル、3Dの絵
         assert failed(judge_shipped(shipped_page(canvas={"ink": ink, "colors": 5}), SHA)) == ["title_ink"], ink
-    for ink in (None, True, 97380.0, "97380"):  # 数えていない結果、数でない値
+    for ink in (None, True, 97893.0, "97893"):  # 数えていない結果、数でない値
         assert failed(judge_shipped(shipped_page(canvas={"ink": ink}), SHA)) == ["title_ink"], ink
     assert failed(judge_shipped(shipped_page(canvas=None), SHA)) == ["title_ink"]
     message = next(text for name, _, text in judge_shipped(shipped_page(canvas={"ink": 123, "colors": 5}), SHA) if name == "title_ink")
-    assert "123" in message and "97380" in message and "10820" in message
+    assert "123" in message and "97893" in message and "10877" in message
     # 比べる相手が0なら、何も写っていない画面を、通さない。
     assert "title_ink" in failed(web_smoke.judge_shipped(shipped_page(canvas={"ink": 0, "colors": 1}), SHA, 0))
 
@@ -327,7 +327,7 @@ def test_web_smoke_shipped_scenario_asks_the_browser_runner_for_the_local_storag
     monkeypatch.setattr(web_smoke, "desktop_title_ink", lambda: TITLE_INK)
     args = argparse.Namespace(timeout=7.0)
     checks, facts, reason = web_smoke.scenario_shipped(args, BUDGETS, SHA, {})
-    assert failed(checks) == [] and reason == "" and facts == ["canvas_ink=97380", "title_ink=10820", "canvas_colors=5"]
+    assert failed(checks) == [] and reason == "" and facts == ["canvas_ink=97893", "title_ink=10877", "canvas_colors=5"]
     (name, timeout_s, extra), = asked
     assert (name, timeout_s) == ("shipped", 7.0)
     at = extra.index("--local-storage")
@@ -343,9 +343,9 @@ def test_web_smoke_shipped_scenario_asks_the_browser_runner_for_the_local_storag
 
 
 @pytest.mark.parametrize("code, shots, want", [
-    (0, [{"screen": "title", "variant": "typical", "screen_ink": 10820}, {"screen": "title", "variant": "extreme", "screen_ink": 13664}], 10820),
+    (0, [{"screen": "title", "variant": "typical", "screen_ink": 10877}, {"screen": "title", "variant": "extreme", "screen_ink": 13664}], 10877),
     (0, [{"screen": "title", "variant": "extreme", "screen_ink": 13664}], None), (0, [{"screen": "title", "variant": "typical", "screen_ink": 0}], None),
-    (0, [{"screen": "title", "variant": "typical"}], None), (0, None, None), (1, [{"screen": "title", "variant": "typical", "screen_ink": 10820}], None),
+    (0, [{"screen": "title", "variant": "typical"}], None), (0, None, None), (1, [{"screen": "title", "variant": "typical", "screen_ink": 10877}], None),
 ])
 def test_web_smoke_desktop_title_ink_is_counted_by_the_tour_port_on_the_typical_title(monkeypatch, tmp_path, code, shots, want):
     def fake_run(cmd, timeout=None, env=None, cwd=None):
@@ -768,23 +768,37 @@ def test_web_smoke_block_storage_script_makes_touching_local_storage_throw():
 def test_web_smoke_browser_runner_reads_local_storage_only_when_asked_and_through_the_guarded_call():
     source = web_smoke.WEBRUN.read_text(encoding="utf-8")
     assert '"--local-storage": "localStorage"' in source
-    assert "if (opt.localStorage) {" in source
+    assert source.count("if (opt.localStorage) result.localStorage = await readStorage(ask, opt.localStorage);") == 1  # 頼まれたときだけ
     # ページへの問い合わせは、時間切れつきの口（ask）を通す。
-    block = source[source.index("if (opt.localStorage) {"):source.index("async function main()")]
-    assert "result.localStorage = await ask(" in block and "page.evaluate(" not in block
-    assert "window.localStorage.getItem(key)" in block and "key.startsWith(prefix)" in block
+    block = source[source.index("function readStorage("):source.index("async function drive(")]
+    assert "return ask(" in block and "page.evaluate(" not in block
+    assert "window.localStorage.getItem(key)" in block and "key.startsWith(head)" in block
+
+
+def test_web_smoke_browser_runner_reloads_in_the_same_context_and_gives_the_probe_to_the_second_start_only():
+    # 差し込むのは、1度目を見終わった後（先に差し込むと、1度目も検証の口つきで始まる）。読み直しは、同じページ、同じ文脈（localStorage が残る）。
+    source = web_smoke.WEBRUN.read_text(encoding="utf-8")
+    assert '"--reload-init-script": "reloadInitScript"' in source
+    block = source[source.index("async function drive("):source.index("async function main()")]
+    opened, looked, first, probe, again, second = (block.index(text) for text in (
+        "page.goto(pageUrl", "await startAndWatch(browser, page, opt, result, { ...env, ask }, again ?", "result.first = {",
+        "await page.context().addInitScript(opt.reloadInitScript)", "await page.reload(", "{ steps: false, watchMs: 0,",
+    ))
+    assert opened < looked < first < probe < again < second
+    assert source.count("addInitScript(") == 2 and "newContext(" not in block  # ほかに差し込むのは、開く前の --init-script だけ
 
 
 # --- 開始の指定（車、コース、走らせ方）が、ブラウザ版の世界に届いていること。世界のある、どの筋書きでも見る ---
 def test_web_smoke_every_scenario_with_a_world_checks_what_the_world_used():
     judged = {
         "probe": (probe_failed, result), "script": (script_failed, script_result), "gamepad": (pad_failed, pad_result), "drive": (drive_failed, drive_result),
-        "tab": (tab_failed, tab_result), "swipe": (swipe_failed, swipe_result),
+        "tab": (tab_failed, tab_result), "swipe": (swipe_failed, swipe_result), "options": (options_failed, options_result), "r_stick": (stick_failed, stick_result),
     }
+    wants = {"drive": DRIVE.start, "options": web_smoke.OPTIONS_WANT, "r_stick": web_smoke.STICK_START}  # 走行の場面は、筋書きの車とコース。操作設定は、替えた値
     # shipped と storage_blocked は、開始の指定を渡さず、タイトルのまま終わる。play は、検証の口が無いので、世界の値を読めない（絵で見る）。
     assert set(judged) == set(web_smoke.SCENARIOS) - {"shipped", "storage_blocked", "play"}
     for name, (failed_of, result_of) in judged.items():
-        want = DRIVE.start.as_value() if name == "drive" else GIVEN_START  # 走行の場面だけは、筋書きの車とコース
+        want = wants[name].as_value() if name in wants else GIVEN_START
         # 3Dの絵を見る筋書きでは、場面の id とも食い違う。
         names = ["sim_ids", "scene_ids"] if name in ("probe", "drive") else ["sim_ids"]
         assert want != APP_START and failed_of(result_of(start=want)) == [], name
@@ -812,7 +826,7 @@ def test_web_smoke_desktop_reference_starts_from_the_same_start(monkeypatch, tmp
 
 # --- 筋書きの並びと、直読みの警告（どの筋書きでも見る） ---
 def test_web_smoke_scenarios_come_in_the_fixed_order():
-    assert web_smoke.SCENARIOS == ("shipped", "probe", "script", "gamepad", "storage_blocked", "drive", "play", "tab", "swipe")
+    assert web_smoke.SCENARIOS == ("shipped", "probe", "script", "gamepad", "storage_blocked", "drive", "play", "tab", "swipe", "options", "r_stick")
     assert tuple(web_smoke.RUNNERS) == web_smoke.SCENARIOS
     assert set(web_smoke.TIMED) == {"probe", "drive"} < set(web_smoke.SCENARIOS) and BUDGETS["web_side_by_side"] == 2
 
@@ -1466,6 +1480,209 @@ def test_web_smoke_probe_script_line_sets_the_window_value():
     head = f"window.{web_bridge.PROBE_NAME} = "
     assert line.startswith(head) and line.endswith(";")
     assert json.loads(line[len(head):-1]) == {"ticks": SCRIPT_TICKS, "script": SCRIPT_VALUE, "trace_max": 400}
+
+
+# --- キーで操作設定を替えて閉じ、読み直して、走行まで進める筋書き ---
+OPTIONS_TICKS = BUDGETS["web_options_ticks"]
+MENU_VALUE, MENU_SCRIPT = input_reference.load_script(input_reference.MENU_SCRIPT)
+
+
+def options_result(**changes) -> dict:
+    """問題の無い、2度目の結果。保存した値で、走行している。"""
+    base = {
+        "ticks": OPTIONS_TICKS, "screen": "race", "held_ticks": input_reference.MENU_TICKS, "sim": {"tick": OPTIONS_TICKS - input_reference.MENU_TICKS},
+        "platform": "emscripten", "python": "3.14.2", "pyxel": "3.0.1", "input_source": "script", "adapter_reads": 0, "direct_reads": 0,
+        "start": web_smoke.OPTIONS_WANT.as_value(), "sfx_volume": 7, "storage": {"backend": "localstorage", "ok": True, "notice": "", "detail": ""},
+    }
+    return {**base, **changes}
+
+
+def options_entries(**changes) -> dict:
+    """1度目の終わりの、localStorage の中身。changes は {鍵: 保存する値}（None なら、その鍵が無い）。"""
+    values = {
+        "settings": profile.Settings(sfx_volume=7),
+        "controls": profile.ControlSettings(analog_levels=(3, 3, 3, 3, 2, 2, 3, 3), digital_levels=(4, 4, 4, 3, 3, 3, 3, 3), pedals="trigger"), **changes,
+    }
+    return {f"clippingpoint/main.{key}": stored(blob_of(value)) for key, value in values.items() if value is not None}
+
+
+def options_page(entries=None, started: bool = True, **changes) -> dict:
+    first = {
+        "promptAt": 900, "clickedAt": 1000 if started else None, "state": {"overlayText": None, "hasFatalError": False, "initialized": started},
+        "localStorage": {"prefix": storage_web.PREFIX, "entries": options_entries() if entries is None else entries, "error": None},
+    }
+    return page(**{"untilAt": 16000, "first": first, **changes})
+
+
+def options_failed(res, a_page=None) -> list:
+    return failed(web_smoke.judge_options(a_page or options_page(), SHA, res, OPTIONS_TICKS))
+
+
+def test_web_smoke_clean_options_scenario_passes():
+    assert options_failed(options_result()) == []
+
+
+@pytest.mark.parametrize("res, a_page, names", [
+    # 読むが、使わない（既定で走り、既定の音量で鳴らす）。中身が残っているだけでは、合格にしない。
+    (options_result(start=APP_START, sfx_volume=8), None, ["sim_ids", "sfx_volume"]),
+    (options_result(start=APP_START), None, ["sim_ids"]), (options_result(sfx_volume=8), None, ["sfx_volume"]),
+    (options_result(sfx_volume=7.0), None, ["sfx_volume"]), (options_result(sfx_volume=None), None, ["sfx_volume"]),
+    ({key: value for key, value in options_result().items() if key != "sfx_volume"}, None, ["sfx_volume"]),
+    # 1度目に、書けていない、違う値、余計な鍵（試し書き、保存の往復）、読めない。
+    (options_result(), options_page({}), ["stored"]), (options_result(), options_page(options_entries(controls=None)), ["stored"]),
+    (options_result(), options_page(options_entries(settings=profile.Settings(sfx_volume=6))), ["stored"]),
+    (options_result(), options_page({**options_entries(), **ROUND_TRIP}), ["stored"]), (options_result(), options_page({"clippingpoint/main.settings": "x"}), ["stored"]),
+    (options_result(), options_page(first=None), ["first_started", "stored"]), (options_result(), options_page(started=False), ["first_started"]),
+    (options_result(screen="title", held_ticks=OPTIONS_TICKS, sim=None, start=None), None, ["sim_ids", "screen"]),  # 走行まで進んでいない
+    (options_result(held_ticks=13), None, ["screen"]), (options_result(storage={"backend": "memory", "ok": True}), None, ["storage_backend"]),
+    (options_result(platform="linux"), None, ["platform"]), (options_result(input_source="adapter", adapter_reads=OPTIONS_TICKS), None, ["input_source", "adapter_reads"]),
+])
+def test_web_smoke_options_each_deviation_fails_under_its_own_name(res, a_page, names):
+    assert options_failed(res, a_page) == names
+
+
+def test_web_smoke_options_python_error_in_the_first_start_is_reported():
+    bad = options_page(failures=[{"t": 9, "kind": "error_overlay", "detail": "Traceback\nValueError: x"}])
+    assert options_failed(options_result(), bad) == ["error_overlay"]
+
+
+def test_web_smoke_options_keys_change_what_the_tool_expects():
+    # 手の並びを、画面の状態に流す（キーの割り当ては、入力アダプタの表から）。道具の側に数で書いた期待と、同じ値になる。
+    kept = []
+    flow = input_reference.make_flow(keep=lambda settings, controls: kept.append((settings, controls)) or "")
+    names = {"ArrowDown": "KEY_DOWN", "ArrowRight": "KEY_RIGHT", "ArrowLeft": "KEY_LEFT", "Enter": "KEY_RETURN", "x": "KEY_X"}
+    for step in web_smoke.OPTIONS_STEPS:
+        buttons = frozenset(button for button, keys in input_pyxel.BUTTON_KEYS.items() if names[step["key"]] in keys)
+        flow.step(InputFrame(held=buttons, pressed=buttons))
+        flow.step(NEUTRAL)
+    assert flow.screen == "title" and len(kept) == 1
+    settings, controls = kept[0]
+    assert {"settings": (1, profile.to_plain(settings)), "controls": (1, profile.to_plain(controls))} == web_smoke.OPTIONS_STORED
+    want = web_smoke.OPTIONS_WANT.options
+    assert (want.analog_levels, want.digital_levels, want.pedals) == (controls.analog_levels, controls.digital_levels, controls.pedals)
+    assert settings.sfx_volume == web_smoke.OPTIONS_SFX_VOLUME == 7 != profile.Settings().sfx_volume
+    assert web_smoke.OPTIONS_WANT.as_value() == {**APP_START, "options": {**APP_START["options"], "digital": [4, 4, 4, 3, 3, 3, 3, 3]}} != APP_START
+    # 手は、前の手（押している間を含む）が終わってから、150 ms 以上後。見続ける長さは、最後の手より後まで。
+    ends = [step["at"] + step["hold"] for step in web_smoke.OPTIONS_STEPS]
+    assert all(step["at"] - end >= 150 for step, end in zip(web_smoke.OPTIONS_STEPS[1:], ends)) and web_smoke.OPTIONS_WATCH_MS >= ends[-1] + 300
+    assert all(set(step) == {"at", "key", "hold"} for step in web_smoke.OPTIONS_STEPS)  # 1度目は、更新の数では待てない（何も渡さないので、印が無い）
+
+
+def test_web_smoke_options_scenario_gives_nothing_to_the_first_start_and_no_start_to_the_second(monkeypatch):
+    seen = {}
+
+    def opened(name, timeout, script, sha, extra=()):
+        seen.update(name=name, script=script, extra=dict(zip(extra[::2], extra[1::2])))
+        return options_page(), options_result(), None, ""
+
+    monkeypatch.setattr(web_smoke, "open_with_probe", opened)
+    context = {"menu_script_value": MENU_VALUE}
+    checks, facts, reason = web_smoke.scenario_options(argparse.Namespace(timeout=9), BUDGETS, SHA, context)
+    assert failed(checks) == [] and reason == "" and facts == ["options_volume=7"] and set(context["loads"]) == {"options"}
+    assert seen["name"] == "options" and seen["script"] == ""  # 1度目は、何も差し込まない（ふつうの起動）
+    assert set(seen["extra"]) == {"--steps", "--watch-ms", "--local-storage", "--reload-init-script"}
+    assert json.loads(seen["extra"]["--steps"]) == list(web_smoke.OPTIONS_STEPS)
+    # 2度目に渡すのは、回すtick数と、決定を2度押す台本だけ。開始の指定を渡すと、その値で走るので、保存した値を使っているかが、分からない。
+    head, value = seen["extra"]["--reload-init-script"].split(" = ", 1)
+    assert head == f"window.{web_bridge.PROBE_NAME}" and json.loads(value.rstrip(";")) == {"ticks": OPTIONS_TICKS, "script": MENU_VALUE}
+    assert OPTIONS_TICKS > MENU_SCRIPT.total_ticks > input_reference.MENU_TICKS
+
+
+def test_web_smoke_options_judge_does_not_look_at_the_timing_lines():
+    names = [name for name, _, _ in web_smoke.judge_options(options_page(), SHA, options_result(), OPTIONS_TICKS)]
+    assert not set(names) & set(web_smoke.TIMING_CHECKS) and "options" not in web_smoke.TIMED
+
+
+# --- 割り当てを R-STICK にして、右スティックで踏む筋書き ---
+STICK_SPANS = web_smoke.stick_spans(BUDGETS)
+STICK_TICKS = STICK_SPANS[-1][2]
+
+
+def stick_rows(lag: int = 0) -> list:
+    """予定どおりに見えたときの、tickごとの値（pad_rows() と同じ形。実測では、境目のtickちょうどに見える）。"""
+    rows, previous = [], (0,) * len(QUANTIZED_FIELDS)
+    for stage, first, end in STICK_SPANS:
+        want = web_smoke.pad_expected_row(stage)
+        rows += [previous] * lag + [want] * (end - first - lag)
+        previous = want
+    return rows
+
+
+def stick_sim(rows: list) -> dict:
+    """世界の要約の見本。入力の跡のとおりに、世界（Sim）を回して作る。"""
+    sim = input_reference.make_sim(start=web_smoke.STICK_START)
+    for row in rows:
+        sim.step(InputFrame(throttle_analog=row[FIELD["throttle_analog"]] / 1000, brake_analog=row[FIELD["brake_analog"]] / 1000))
+    return sim.summary()
+
+
+STICK_SIM = stick_sim(stick_rows())
+
+
+def stick_result(rows=None, sim=None, **changes) -> dict:
+    rows = stick_rows() if rows is None else rows
+    base = {
+        "ticks": STICK_TICKS, "sim": {**STICK_SIM, "input_digest": input_reference.digest_of(rows), **(sim or {})}, "platform": "emscripten", "python": "3.14.2",
+        "pyxel": "3.0.1", "input_source": "adapter", "adapter_reads": STICK_TICKS, "direct_reads": 0, "start": web_smoke.STICK_START.as_value(), "inputs": trace_report(rows),
+    }
+    return {**base, **changes}
+
+
+def stick_page(entries=None) -> dict:
+    return page(untilAt=9000, console=pad_log([(index + 1, first) for index, (_, first, _) in enumerate(STICK_SPANS)] if entries is None else entries))
+
+
+def stick_failed(res, a_page=None) -> list:
+    return failed(web_smoke.judge_stick(a_page or stick_page(), SHA, res, BUDGETS))
+
+
+def test_web_smoke_clean_stick_scenario_passes_and_stops_before_the_reverse():
+    assert stick_failed(stick_result()) == []
+    # 下限は、実測（世界を直に回した値と同じ）の、およそ9割。下へ倒す区間は、止まる前に終わる（止まって0.5秒で、後退に入る）。
+    top, slowed = web_smoke.stick_speeds(stick_result())
+    assert 0.88 <= BUDGETS["web_stick_top_speed_min_mm_s"] / top <= 0.92 and 0.88 <= BUDGETS["web_stick_slowed_min_mm_s"] / slowed <= 0.92
+    assert top - slowed > 2000 and STICK_SIM["reverse_count"] == 0
+    # 値が、境目から4 tick遅れて見えても、下限を割らない（1回の周期に更新が2回入ると、遅れる）。
+    assert stick_failed(stick_result(stick_rows(4), stick_sim(stick_rows(4)))) == []
+
+
+@pytest.mark.parametrize("res, entries, names", [  # entries は、偽のコントローラーが通った跡（None なら、予定どおり）
+    (stick_result(direct_reads=STICK_TICKS), None, ["direct_reads"]),  # この割り当てでは、直読みを呼ばない（gamepad は、同じtick数のはず）
+    (stick_result(adapter_reads=0), None, ["adapter_reads"]), (stick_result(input_source="script"), None, ["input_source"]),
+    (stick_result(start=GIVEN_START), None, ["sim_ids"]),  # 割り当てが、世界に届いていない
+    (stick_result([(0,) * 8] * STICK_TICKS), None, ["pad_stage_3", "pad_stage_4"]),  # 右スティックを、読んでいない
+    # 上下を取り違えた。
+    (stick_result([(*row[:2], row[4], row[3], row[2], *row[5:]) for row in stick_rows()]), None, ["pad_stage_3", "pad_stage_4"]),
+    (stick_result(sim={"input_digest": 1}), None, ["sim_from_trace"]),
+    (stick_result(sim={"top_speed_mm_s": 7000, "vx_mm_s": 1000, "vz_mm_s": 0}), None, ["speeds_up"]),
+    (stick_result(sim={"vx_mm_s": 8600, "vz_mm_s": 0}), None, ["slows_down"]),  # ブレーキが効いていない
+    (stick_result(sim={"vx_mm_s": 0, "vz_mm_s": -8600}), None, ["slows_down"]),  # 向きによらない（速さで見る）
+    (stick_result(sim={"reverse_count": 1}), None, ["no_reverse"]), (stick_result(sim={"reverse_count": False}), None, ["no_reverse"]),
+    (stick_result(sim={"top_speed_mm_s": None}), None, ["speeds_up", "slows_down"]),
+    (stick_result(), [(1, 0)], ["pad_plan"]), (stick_result(platform="linux"), None, ["platform"]),
+])
+def test_web_smoke_stick_each_deviation_fails_under_its_own_name(res, entries, names):
+    assert stick_failed(res, stick_page(entries)) == names
+
+
+def test_web_smoke_stick_result_without_a_summary_or_a_trace_fails_without_an_error():
+    names = stick_failed({**stick_result(), "sim": None, "inputs": None})
+    assert {"trace_complete", "sim_from_trace", "speeds_up", "slows_down", "no_reverse"} <= set(names)
+
+
+def test_web_smoke_stick_plan_moves_the_right_stick_up_then_down_after_a_nudge():
+    stages = [stage for stage, _ in web_smoke.STICK_STAGES]
+    assert [stage.pad["axes"] for stage in stages] == [[0, 0, 0, 0], [0, 0, 0, web_smoke.AXIS_NUDGE], [0, 0, 0, -1.0], [0, 0, 0, 1.0]]  # 軸3が、右スティックの上下。下が正
+    assert all(stage.pad["mapping"] == "standard" and stage.pad["buttons"] == {} for stage in stages)  # 未接続の区間は、置かない（予定が進まない）
+    assert [stage.expect for stage in stages] == [{}, {}, {"throttle_analog": 1000}, {"brake_analog": 1000}]
+    lead, up, down = (BUDGETS[f"web_stick_{name}_ticks"] for name in ("lead", "up", "down"))
+    assert [(first, end) for _, first, end in STICK_SPANS] == [(0, lead), (lead, 2 * lead), (2 * lead, 2 * lead + up), (2 * lead + up, 2 * lead + up + down)]
+    assert up > STAGE and min(lead, up, down) > SETTLE  # gamepad の区間（30 tick）では、速さが付かない
+    script = web_smoke.fake_pad_script(STICK_SPANS, 400, web_smoke.STICK_START).splitlines()
+    assert json.loads(script[0].split(" = ", 1)[1].rstrip(";")) == [{"until": end, "pad": stage.pad} for stage, _, end in STICK_SPANS]
+    assert json.loads(script[-1].split(" = ", 1)[1].rstrip(";")) == {"ticks": STICK_TICKS, "trace_max": 400, "start": web_smoke.STICK_START.as_value()}
+    options = web_smoke.STICK_START.options
+    assert options.pedals == "r_stick" and dataclasses.replace(web_smoke.STICK_START, options=dataclasses.replace(options, pedals="trigger")) == web_smoke.START
 
 
 # --- 偽のコントローラーを差し込んで開く筋書き ---
@@ -2405,7 +2622,7 @@ def test_web_smoke_a_load_over_the_line_on_every_page_is_measured_again_alone(mo
 def test_web_smoke_every_page_with_a_result_notes_its_load_time():
     # 結果が読めたページの全部で控える。控え忘れた筋書きがあっても、ほかのページの値で通ってしまうため、呼ぶ所の数を、ソースで見る。
     source = (ROOT / "tools" / "web_smoke.py").read_text(encoding="utf-8")
-    assert source.count(" = open_with_probe(") == source.count("    note_load(context, ") == 8
+    assert source.count(" = open_with_probe(") == source.count("    note_load(context, ") == 10
 
 
 def test_web_smoke_desktop_reference_is_the_summary_of_the_desktop_result(monkeypatch):
@@ -2471,10 +2688,26 @@ def test_web_smoke_pad_stage_without_a_tick_to_judge_is_2_before_anything_is_ope
         assert code == 2 and "reason=pad_stage_too_short" in line and "scenarios=0" in line
 
 
+@pytest.mark.parametrize("name", ["web_stick_lead_ticks", "web_stick_up_ticks", "web_stick_down_ticks"])
+def test_web_smoke_stick_stage_without_a_tick_to_judge_is_2_before_anything_is_opened(monkeypatch, capsys, name):
+    for argv in (["--only", "r_stick"], []):
+        code, line = guarded_main(monkeypatch, capsys, argv, **{name: SETTLE})
+        assert code == 2 and "reason=stick_stage_too_short" in line and "scenarios=0" in line
+
+
+def test_web_smoke_options_without_the_menu_script_or_the_ticks_for_it_is_2_before_anything_is_opened(monkeypatch, capsys, tmp_path):
+    for argv in (["--only", "options"], []):
+        code, line = guarded_main(monkeypatch, capsys, argv, web_options_ticks=MENU_SCRIPT.total_ticks - 1)
+        assert code == 2 and "reason=ticks_shorter_than_script" in line and "scenarios=0" in line
+    monkeypatch.setattr(input_reference, "MENU_SCRIPT", tmp_path / "no_such_script.json")
+    code, line = guarded_main(monkeypatch, capsys, ["--only", "options"])
+    assert code == 2 and "reason=script_unreadable" in line
+
+
 def test_web_smoke_missing_fake_gamepad_script_is_2_before_anything_is_opened(monkeypatch, capsys, tmp_path):
     # 偽のコントローラーのスクリプトが無い、読めない。例外で終わらせず（終了コード1）、回り切れない（2）にする。
     monkeypatch.setattr(web_smoke, "FAKE_PAD_JS", tmp_path / "no_such_fake_gamepad.js")
-    for argv in (["--only", "gamepad"], []):
+    for argv in (["--only", "gamepad"], ["--only", "r_stick"], []):
         code, line = guarded_main(monkeypatch, capsys, argv)
         assert code == 2 and "reason=no_fake_gamepad" in line and "scenarios=0" in line
     not_text = tmp_path / "fake_gamepad.js"

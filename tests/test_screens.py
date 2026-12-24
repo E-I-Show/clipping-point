@@ -11,7 +11,7 @@ from cp_core import palette, storage, views
 from cp_core.flow import SCREEN_NAMES
 from cp_core.input_frame import BUTTONS, NEUTRAL, InputFrame
 from cp_core.vehicle import REVERSE
-from cp_core.views import PERF_NOT_MEASURED, CarView, DebugView, LapRow, PauseView, PerfView, RaceView, ResultView, SelectView, TitleView, car_view
+from cp_core.views import PERF_NOT_MEASURED, CarView, DebugView, LapRow, OptionsView, PauseView, PerfView, RaceView, ResultView, SelectView, TitleView, car_view
 from cp_ui import fixtures, screens
 from cp_ui.canvas import FONT_H, SCREEN_BOX, SCREEN_H, SCREEN_W, Canvas
 from cp_ui.check import find_violations
@@ -572,12 +572,15 @@ def test_screens_race_texts_are_ascii_and_the_labels_are_the_agreed_ones():
 MENUS = {
     "title": TitleView(cursor="time_attack", notice=""),
     "select": SelectView(cursor="car", car_name="TSUBAME", car_number=2, car_count=4, transmission="AT", assist=True, notice=""),
+    "options": fixtures.build("options", "typical"),  # デジタル操作の側。アナログ操作の側は、下の「操作設定」
     "pause": PauseView(cursor="resume"),
     "result": ResultView(
         cursor="again", best_ms=75_234, laps=(LapRow(number=6, time_ms=80_000, valid=True), LapRow(number=7, time_ms=70_000, valid=False)), recoveries=1, notice="",
     ),
 }
-MENU_ITEMS = {"title": views.TITLE_ITEMS, "select": views.SELECT_ROWS, "pause": views.PAUSE_ITEMS, "result": views.RESULT_ITEMS}
+MENU_ITEMS = {
+    "title": views.TITLE_ITEMS, "select": views.SELECT_ROWS, "options": views.option_rows(True), "pause": views.PAUSE_ITEMS, "result": views.RESULT_ITEMS,
+}
 
 
 @pytest.mark.parametrize("screen, cursor", [(screen, cursor) for screen, items in MENU_ITEMS.items() for cursor in items])
@@ -589,7 +592,7 @@ def test_screens_menu_marks_the_picked_row_with_a_band_and_a_sign(screen, cursor
     assert all(earlier.y + earlier.h <= later.y for earlier, later in zip(rows, rows[1:]))
     for box in rows:
         inside = [command for command in canvas.commands if command.box != SCREEN_BOX and canvas.boxes[command.box] is box]
-        bands = [command for command in inside if command.kind == "rect"]
+        bands = [command for command in inside if command.kind == "rect" and command.w == box.w]  # 操作設定の目盛りは、数えない
         signs = [command for command in inside if command.kind == "text" and command.x == box.x + 4]
         if box.name == f"row_{cursor}":
             assert [(band.bounds, band.col) for band in bands] == [(box.bounds, screens.COL_PICK)] and inside[0] is bands[0]  # 帯は、文字より先
@@ -600,7 +603,11 @@ def test_screens_menu_marks_the_picked_row_with_a_band_and_a_sign(screen, cursor
 
 
 @pytest.mark.parametrize("screen, words", [
-    ("title", ["TIME ATTACK"]), ("select", ["CAR", "TRANSMISSION", "ASSIST"]), ("pause", ["RESUME", "RETURN TO TRACK", "RESTART", "FINISH", "TITLE"]), ("result", ["AGAIN", "TITLE"]),
+    ("title", ["TIME ATTACK", "OPTIONS"]), ("select", ["CAR", "TRANSMISSION", "ASSIST"]),
+    ("options", [
+        "BACK", "CONTROL", "STEER CURVE", "STEER SPEED", "SPEED LOCK", "COUNTER", "PEDAL SPEED", "PEDALS", "SFX VOLUME", "BGM VOLUME", "PRESET (DIGITAL)",
+    ]),
+    ("pause", ["RESUME", "RETURN TO TRACK", "RESTART", "OPTIONS", "FINISH", "TITLE"]), ("result", ["AGAIN", "TITLE"]),
 ])
 def test_screens_menu_items_have_their_words(screen, words):
     canvas = screen_canvas(screen, MENUS[screen])
@@ -611,10 +618,11 @@ def test_screens_menu_items_have_their_words(screen, words):
 def test_screens_menu_headings_and_guides():
     # 上に題の帯。下に、使うボタンの案内（キーとコントローラーのボタンの、両方）。
     assert {screen: texts_in(screen_canvas(screen, view), "title") for screen, view in MENUS.items() if screen != "pause"} == {
-        "title": ["CLIPPING POINT"], "select": ["SELECT"], "result": ["RESULT"],
+        "title": ["CLIPPING POINT"], "select": ["SELECT"], "options": ["OPTIONS"], "result": ["RESULT"],
     }
     assert {screen: texts_in(screen_canvas(screen, view), "guide") for screen, view in MENUS.items() if screen != "pause"} == {
-        "title": ["Z/A OK"], "select": ["UP/DOWN ROW  LEFT/RIGHT CHANGE  Z/A START  X/B BACK"], "result": ["UP/DOWN ROW  Z/A OK  X/B BACK"],
+        "title": ["UP/DOWN ROW  Z/A OK"], "select": ["UP/DOWN ROW  LEFT/RIGHT CHANGE  Z/A START  X/B BACK"],
+        "options": ["UP/DOWN ROW  LEFT/RIGHT CHANGE  Z/A OK  X/B BACK"], "result": ["UP/DOWN ROW  Z/A OK  X/B BACK"],
     }
     assert texts_in(screen_canvas("pause", MENUS["pause"]), "pause") == ["PAUSE", "Z/A OK  X/B RESUME"]
 
@@ -660,6 +668,81 @@ def test_screens_result_lists_the_laps_and_marks_the_void_ones():
     assert texts_in(empty, "laps") == ["NO LAP"] and texts_in(empty, "best") == ["BEST  -:--.---"]
 
 
+# --- 操作設定 ---
+def options_view(digital: bool, notice: str = "", **change) -> OptionsView:
+    """実物の定義データから、画面の状態が作った値（タイトルから開いた所）に、change を当てたもの。"""
+    flow = input_reference.make_flow(saved=input_reference.nothing_saved(notice=notice))
+    for names in ({"down"}, {"confirm"}, *([{"down"}, {"right"}] if digital else [])):
+        flow.step(InputFrame(held=frozenset(names), pressed=frozenset(names)))
+    ((screen, view),) = flow.view()
+    assert screen == "options" and view.digital is digital
+    return dataclasses.replace(view, **change)
+
+
+@pytest.mark.parametrize("notice", ["", fixtures.longest_notice()], ids=["quiet", "notice"])
+@pytest.mark.parametrize("digital", [False, True], ids=["analog", "digital"])
+def test_screens_options_fit_in_both_handlings_with_and_without_a_notice(digital, notice):
+    # 見本データの変種は2つだけ（デジタルで知らせなし、アナログで知らせあり）なので、逆の組も、実物の字で組み立てて見る。どの行を選んでも、どの値でも。
+    rows = views.option_rows(digital)
+    for cursor in rows:
+        for level, volume, pedals in ((1, 0, "trigger"), (3, 5, "button"), (5, 10, "r_stick")):
+            view = options_view(digital, notice)
+            view = dataclasses.replace(
+                view, cursor=cursor, levels=tuple(dataclasses.replace(row, level=level) for row in view.levels), pedals=pedals, sfx_volume=volume, bgm_volume=volume,
+            )
+            canvas = screen_canvas("options", view)
+            assert find_violations(canvas) == [] and overlapping_texts(canvas.commands) == [], (cursor, level)
+            assert [box.name for box in canvas.boxes if box.name.startswith("row_")] == [f"row_{name}" for name in rows]
+            for index, box in enumerate(canvas.boxes):  # 題の帯、行、知らせ、案内が、1画素も重ならない
+                assert not [other.name for other in canvas.boxes[index + 1:] if touching(box.bounds, other.bounds)], box.name
+    assert ("notice" in [box.name for box in canvas.boxes]) is bool(notice) and len(canvas.commands) <= 110
+
+
+def gauge_of(canvas: Canvas, name: str) -> list:
+    """行 name の、目盛りの色の並び（左から）。"""
+    cells = [command for command in commands_in(canvas, f"row_{name}") if command.kind == "rect" and (command.w, command.h) == (8, 7)]
+    assert [cell.x - cells[0].x for cell in cells] == [10 * index for index in range(len(cells))]
+    return [cell.col for cell in cells]
+
+
+def test_screens_options_show_each_level_as_cells_a_number_and_the_words_of_the_data():
+    view = options_view(False)
+    levels = dict(zip([row.name for row in view.levels], (1, 2, 3, 4, 5, 2, 3)))
+    view = dataclasses.replace(view, levels=tuple(dataclasses.replace(row, level=levels[row.name]) for row in view.levels), sfx_volume=10, bgm_volume=0, cursor="counter")
+    canvas = screen_canvas("options", view)
+    for row in view.levels:
+        on = palette.YELLOW if row.name == "counter" else palette.WHITE  # 選んでいる行の目盛りは、黄色
+        assert gauge_of(canvas, row.name) == [on] * row.level + [palette.ASPHALT_DARK] * (5 - row.level), row.name
+        assert [text for text in texts_in(canvas, f"row_{row.name}") if text != ">"] == [row.label, row.low, str(row.level), row.high]
+    assert gauge_of(canvas, "sfx_volume") == [palette.WHITE] * 10 and gauge_of(canvas, "bgm_volume") == [palette.ASPHALT_DARK] * 10
+    assert texts_in(canvas, "row_sfx_volume") == ["SFX VOLUME", "10"] and texts_in(canvas, "row_bgm_volume") == ["BGM VOLUME", "0"]
+    # 数は、段階も音量も、右端がそろう。
+    numbers = [command for command in canvas.commands if command.kind == "text" and command.text.isdigit()]
+    assert len(numbers) == 9 and {command.x + 4 * len(command.text) for command in numbers} == {286}
+
+
+@pytest.mark.parametrize("change, row, texts, picked", [
+    ({}, "control", ["ANALOG", "DIGITAL"], "ANALOG"), ({"pedals": "trigger"}, "pedals", ["TRIGGER", "BUTTON", "R-STICK"], "TRIGGER"),
+    ({"pedals": "button"}, "pedals", ["TRIGGER", "BUTTON", "R-STICK"], "BUTTON"), ({"pedals": "r_stick"}, "pedals", ["TRIGGER", "BUTTON", "R-STICK"], "R-STICK"),
+])
+def test_screens_options_mark_the_chosen_value_with_its_color_and_a_line_under_it(change, row, texts, picked):
+    # 選べる値は、並べて出す。選んでいる値は、黄色の字と、その下の線（色だけに頼らない）。
+    commands = commands_in(screen_canvas("options", options_view(False, **change)), f"row_{row}")
+    words, lines = [command for command in commands[1:] if command.kind == "text"], [command for command in commands if command.kind == "line"]
+    assert [word.text for word in words] == texts and {word.text: word.col == palette.YELLOW for word in words} == {text: text == picked for text in texts}
+    word = next(word for word in words if word.text == picked)
+    x, y, width, height = word.bounds
+    assert [(line.bounds, line.col) for line in lines] == [((x, y + height + 1, width, 1), palette.YELLOW)]
+
+
+def test_screens_options_say_which_handling_the_preset_brings_back():
+    for digital, text in ((False, "PRESET (ANALOG)"), (True, "PRESET (DIGITAL)")):
+        canvas = screen_canvas("options", options_view(digital))
+        assert texts_in(canvas, "row_preset") == [text]
+        picked = [command.text for command in commands_in(canvas, "row_control") if getattr(command, "col", None) == palette.YELLOW and command.kind == "text"]
+        assert picked == ["DIGITAL" if digital else "ANALOG"]
+
+
 @pytest.mark.parametrize("cursor", views.PAUSE_ITEMS)
 def test_screens_pause_sits_in_the_middle_over_the_race(cursor):
     # アプリと同じ順（走行 → ポーズ）で重ねる。左右の真ん中。HUDの囲みとの重なりは、上の「1画素も重ならない」のテスト。
@@ -670,10 +753,14 @@ def test_screens_pause_sits_in_the_middle_over_the_race(cursor):
     assert 2 * box.x + box.w == SCREEN_W
     inside = [command for command in canvas.commands if command.box != SCREEN_BOX and canvas.boxes[command.box] is box]
     assert inside[0].kind == "rect" and inside[0].bounds == box.bounds and inside[0].col == screens.COL_PANEL  # 暗い囲みを、先に敷く
+    # 行の帯が、題と案内の字に、1画素もかからない（はみ出しの検査は、文字どうしの重なりしか見ない）。
+    title, guide = [command for command in inside if command.kind == "text"]
+    rows = [row for row in canvas.boxes if row.name.startswith("row_")]
+    assert len(rows) == 6 and not [row.name for row in rows for text in (title, guide) if touching(row.bounds, text.bounds)]
 
 
 # --- 知らせの1行 ---
-@pytest.mark.parametrize("screen", ["title", "select", "result"])
+@pytest.mark.parametrize("screen", ["title", "select", "options", "result"])
 def test_screens_menus_show_the_notice_as_one_more_line_in_its_own_box(screen):
     notice = "SAVE DATA UNREADABLE. USING DEFAULTS"
     without, canvas = screen_canvas(screen, MENUS[screen]), screen_canvas(screen, dataclasses.replace(MENUS[screen], notice=notice))
@@ -684,7 +771,7 @@ def test_screens_menus_show_the_notice_as_one_more_line_in_its_own_box(screen):
 
 
 @pytest.mark.parametrize("notice", storage.NOTICES)
-@pytest.mark.parametrize("screen", ["title", "select", "result"])
+@pytest.mark.parametrize("screen", ["title", "select", "options", "result"])
 def test_screens_menus_with_every_notice_stay_inside_the_screen_and_the_box(screen, notice):
     canvas = screen_canvas(screen, dataclasses.replace(fixtures.build(screen, "extreme"), notice=notice))
     assert find_violations(canvas) == []
@@ -701,8 +788,8 @@ def test_screens_notice_box_has_room_for_78_characters_and_no_more():
 # --- 画面の登録 ---
 def test_screens_registry_holds_the_builders():
     assert SCREENS == {
-        "title": screens.build_title, "select": screens.build_select, "race": screens.build_race, "pause": screens.build_pause, "result": screens.build_result,
-        "debug": build_debug,
+        "title": screens.build_title, "select": screens.build_select, "options": screens.build_options, "race": screens.build_race, "pause": screens.build_pause,
+        "result": screens.build_result, "debug": build_debug,
     }
 
 
@@ -781,14 +868,15 @@ def test_screens_app_shows_the_input_frame_it_gave_to_the_screens():
 
 def test_screens_app_draws_every_view_of_the_flow_in_order_and_puts_the_debug_in_place_of_the_race():
     # 守りのテスト。いま描くものを作る picture()：画面の状態の view() の並びの順に、名で画面の登録を引いて、同じ Canvas へ組み立てる。
-    # debug は、世界があり、出す設定のときだけ、並びの中の走行の画面（HUD）と、同じ所で差し替える（ポーズは、その上のまま。HUDと、両方は出さない）。
+    # debug は、並びに走行の画面があり、出す設定のときだけ、走行の画面（HUD）と、同じ所で差し替える（ポーズは、その上のまま。HUDと、両方は出さない）。
     # 既定で debug を出す形、順を逆にする形（ポーズが、HUDに隠れる）は、道具では見えない（巡回は、見本データで描く）。
     picture = app_method("picture")
     first = picture.body[1]  # 説明の文の次
     assert ast.unparse(first) == "session, views, shot = (self.flow.session, self.flow.view(), None)"
-    # 条件は3つだけ：世界の有無と、その中の、debug を出すかと、差し替えるのは走行の画面か。
+    # 条件は3つだけ：並びに走行の画面があるか（世界の有無では見ない。ポーズから操作設定を開いている間も、世界はある）と、その中の、debug を出すかと、
+    # 差し替えるのは走行の画面か。
     conditions = [node for node in ast.walk(picture) if isinstance(node, (ast.If, ast.IfExp, ast.While, ast.BoolOp))]
-    assert [ast.unparse(node.test) for node in conditions] == ["session is not None", "self.show_debug", "name == SCREEN_RACE"]
+    assert [ast.unparse(node.test) for node in conditions] == ["SCREEN_RACE in dict(views)", "self.show_debug", "name == SCREEN_RACE"]
     world, shown, _ = conditions
     assert world in picture.body and shown in world.body and not world.orelse and not shown.orelse
     assert [ast.unparse(node) for node in shown.body] == [
@@ -831,6 +919,15 @@ def test_screens_app_asks_for_the_sound_after_every_step_and_listens_to_the_tab(
     assert values_given_to(init, "self.tab.watch") == {0: "js"}
     for name in ("finish_run", "finish_probe"):
         assert ast.unparse(app_method(name)).count("'audio': self.audio.report()") == 1, name
+        # 音量は、鳴らす側が、いま使っている値（設定や、画面の状態の値を写すと、鳴らす側へ届いていなくても、合う）。
+        assert ast.unparse(app_method(name)).count("'sfx_volume': self.audio.volume") == 1, name
+    # 音量は、更新のたびに、画面の状態の値を渡す。音の要求を反映した後（同じ更新の音なしで、試し鳴らしが切れないように）。替わった更新だけ、変速の音を1つ、
+    # 走行中と同じ式と強さで鳴らす。
+    assert order[at + 2] == "self.follow_volume()"
+    assert [ast.unparse(node) for node in app_method("follow_volume").body[1:]] == [
+        "before = self.audio.volume", "self.audio.set_volume(self.flow.sfx_volume)",
+        "if self.audio.volume != before:\n    self.audio.sample(audio_model.effect_sound(self.audio_model.values, audio_model.SHIFT, audio_model.SHIFT_STRENGTH))",
+    ]
 
 
 def is_attribute_of(node, owner: str, name: str) -> bool:
@@ -842,7 +939,7 @@ def test_screens_app_passes_the_notice_to_the_view_and_reports_it_from_the_view(
     # ふつうの起動では知らせが無いので、渡し忘れても、run も、web-smoke のほかの筋書きも通る。落ちるのは、
     # 保存先に触れると例外になる筋書き（storage_blocked）だけ。ここでは、ソースの上のつながりを見る。
     # (1) __init__() が、画面の状態を1度だけ作り、知らせを渡す。保存先の切り替えの知らせが先で、無ければ、読み込みの知らせ（一度に出すのは、多くて1つ）。
-    # どの画面が知らせを持つかは、tests/test_flow.py（タイトル、選択、リザルト）。
+    # どの画面が知らせを持つかは、tests/test_flow.py（タイトル、選択、操作設定、リザルト）。
     init = app_method("__init__")
     assert [ast.unparse(value) for value in self_attribute_values(init, "flow")] == [
         "Flow(data, replace(saved, notice=selected.notice or saved.notice), profile.Keeper(store, saved).keep, start)"

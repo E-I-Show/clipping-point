@@ -59,7 +59,7 @@ Pyxel 3.0の3D機能（Pyxel Cube）で作る、初代PS時代風ローポリゴ
 
 | すること | コマンド |
 | --- | --- |
-| 全体の検証（約3分。check → test → selftest-break --plant-only → fingerprint → screen-check → run → run --app-default → run --realtime → run --pack extreme → run --scenario（drive_900 → akane_2400 → wall_780 → flow_drive → flow_menu）→ drive → audio → tour → export → web-smoke。`--selftest` を付けると約1時間） | `python3 tools/verify.py --all [--selftest]` |
+| 全体の検証（約4分。check → test → selftest-break --plant-only → fingerprint → screen-check → run → run --app-default → run --realtime → run --pack extreme → run --scenario（drive_900 → akane_2400 → wall_780 → flow_drive → flow_menu）→ drive → audio → tour → export → web-smoke。`--selftest` を付けると約1時間） | `python3 tools/verify.py --all [--selftest]` |
 | 変更したファイルから触れた分野を引いて回す（基点の既定は、直近の区切りのコミット） | `python3 tools/verify.py --touched [--base REV]` |
 | 名を挙げた手順だけを回す（途中の確かめ用。区切りの検証には使わない） | `python3 tools/verify.py --steps 名,名` |
 | 分野ごとの組の表を出す | `python3 tools/verify.py --list` |
@@ -74,7 +74,7 @@ Pyxel 3.0の3D機能（Pyxel Cube）で作る、初代PS時代風ローポリゴ
 | 運転役に周回させて、事故とラップを数える（短い回は約6秒。`--long` は段1の通過条件で、約35秒。引数で絞った回は、測れても2） | `python3 tools/drive.py [--long] [--car ID] [--input analog\|digital] [--seed N] [--laps N] [--grip X] [--set 鍵=値]` |
 | 配布物のHTMLを作って検査する | `python3 tools/export.py` |
 | 音の回帰（約15秒。決めた音の要求を、実時間で鳴らして録り、高さ、大きさ、ポーズ中の無音、頭打ちを見る。録れていなければ2。音の良し悪しは見ない） | `python3 tools/audio_check.py` |
-| ブラウザ版の煙テスト（約90秒。`drive` は、走行の場面。`play` は、キーで、タイトルから走行まで。`tab` は、走行中にタブが隠れて戻る形。`swipe` は、スマホの形で、指で舵を切る。画面の絵は `out/web_smoke/` の `drive.png` と `play_….png`） | `python3 tools/web_smoke.py [--only shipped\|probe\|script\|gamepad\|storage_blocked\|drive\|play\|tab\|swipe]` |
+| ブラウザ版の煙テスト（約110秒。`drive` は、走行の場面。`play` は、キーで、タイトルから走行まで。`tab` は、走行中にタブが隠れて戻る形。`swipe` は、スマホの形で、指で舵を切る。`options` は、操作設定を替えて読み直す。`r_stick` は、右スティックで踏む。画面の絵は `out/web_smoke/` の `drive.png` と `play_….png`） | `python3 tools/web_smoke.py [--only shipped\|probe\|script\|gamepad\|storage_blocked\|drive\|play\|tab\|swipe\|options\|r_stick]` |
 | 道具をわざと壊して確かめる（約1時間。時間に頼らない件は、同時に4件ずつ回す） | `python3 tools/selftest_break.py [--only 名前の頭] [--jobs N]` |
 | 壊す件の、壊す所が当たるかだけを見る（数秒。全体の検証の selftest-plants） | `python3 tools/selftest_break.py --plant-only [--only 名前の頭]` |
 | 環境のセットアップ（新しいコンテナで1度。環境に登録してある） | `bash tools/setup_env.sh` |
@@ -185,7 +185,7 @@ Pyxel 3.0の3D機能（Pyxel Cube）で作る、初代PS時代風ローポリゴ
 | `.claude/rules/touch.md` | スワイプの舵（`cp_app/input_touch.py`。スマホで、走行中に、画面の左半分をなぞって舵を切る）、舵のガイド、そのテスト |
 | `.claude/rules/controls.md` | 操作補正とアシスト（`cp_core/controls.py`、`assist.py`、`data/assists.json`）、走らせ方と開始の指定（`cp_core/options.py`）、挙動の場面を回す部品（`tests/control_rig.py`）、そのテスト |
 | `.claude/rules/save.md` | 保存の口（`cp_core/storage.py`）、保存先と、保存先を選ぶ所（`cp_app/storage_file.py`、`storage_web.py`、`storage_select.py`）、保存先に触れると例外にするスクリプト（`tools/web/block_storage.js`）、そのテスト |
-| `.claude/rules/options.md` | 保存する項目（設定と操作設定）と、読み込み、保存の係（`cp_core/profile.py`）、いつ保存するか、操作設定の差し替え（`Sim.set_options()`）、そのテスト |
+| `.claude/rules/options.md` | 保存する項目（設定と操作設定）と、読み込み、保存の係（`cp_core/profile.py`）、いつ保存するか、操作設定の画面と差し替え（`Flow` の `options`、`Sim.set_options()`）、そのテスト |
 | `.claude/rules/data.md` | 定義データの読み込み検査（`cp_core/datadefs.py`）、ファイルを読む所（`cp_app/data_files.py`）、実物の定義データ（`clipping_point/data/`）、そのテスト |
 | `.claude/rules/packs.md` | 試験用データ（`testpacks/`）と、重ね方（`cp_core/datadefs.py`、`cp_app/data_files.py`） |
 | `.claude/rules/vehicle.md` | 車両モデル（`cp_core/vehicle.py`）、車の定義データ（`data/cars.json`）、そのテスト |

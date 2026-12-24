@@ -4,9 +4,9 @@ paths:
   - "tests/test_profile.py"
 ---
 
-# 保存する項目（設定と操作設定）、保存の係、操作設定の差し替え
+# 保存する項目（設定と操作設定）、保存の係、操作設定の画面と差し替え
 
-封筒、保存先、知らせの文は `.claude/rules/save.md`。段階の値と、値への引き直しは `controls.md`。操作設定の画面は、まだ無い（段1 区切り11の2回目で、決まりを、ここへ足す）。
+封筒、保存先、知らせの文は `.claude/rules/save.md`。段階の値と、値への引き直しは `controls.md`。画面の状態の共通の決まりは `flow.md`、画面の組み立ては `ui.md`。
 
 ## 約束
 
@@ -17,15 +17,24 @@ paths:
 - 読み込みは `load_all(保存の口, 既定の操作設定)` → `Saved(settings, controls, notice, writable)`。`StorageError` を外へ出さない。場合ごとの扱いは、`profile.py` の頭の表。片方の鍵が壊れていても、もう片方は、ふつうに読む。知らせは1行で、設定が先。
 - 壊れた値（知らない項目、足りない項目、型や範囲の外も）は、バイト列のまま `<鍵>.bad` へ退避してから、既定で書き直す。半分だけ読まない。bool と整数は `type(...) is` で見分ける。
 - 書くのは、保存の係 `Keeper` の `keep(設定, 操作設定)` だけ。最後に読めたか書けた値と違う鍵だけを、1回ずつ書く。書けなかった鍵は、次に呼ばれた時に、また書く。`writable` に無い鍵には書かず、知らせも返さない。
-- いつ書くかは、`Flow` が決める：選択の画面で決定したときだけ（変速、アシスト、いまの視点）。起動時と走行中には書かない。決定していない値を混ぜない。書けなかった文は、いまの知らせに替わる。書けても、前の文は消さない。
+- いつ書くかは、`Flow` が決める：選択の画面で決定したとき（変速、アシスト）と、操作設定を閉じたとき（音量2つ、操作設定）。いまの視点は、どちらにも入れる。起動時と走行中には書かない。決定していない変速とアシストを混ぜない。書けなかった文は、いまの知らせに替わる。書けても、前の文は消さない。
 - 保存の往復（`selfcheck`）は、検証の口のときだけ、名前空間 `selfcheck` で、2つの鍵とも回す。`main` に触れない。
 - 走っている世界の操作設定は `Sim.set_options(走らせ方)` で差し替える。替えてよいのは `SWAPPABLE_OPTIONS` だけで、ほかが違えば `ValueError`。値を引き直し、アシストの5つの欄（`ControlState.restart_assist()`）だけを始まりに戻す。舵角も、踏んでいる量も、保つ（車が跳ねない）。
 
+## 操作設定の画面（`Flow` の `options`）
+
+- 開くのは、タイトルとポーズ。閉じると、開いた画面へ戻る。積み重ねに下の画面を残し、`view()` は `options` だけを返す。3Dの絵は、並びに `race` があるときだけ描く（ポーズから開いても、黒い背景）。
+- 行は `views.option_rows(扱い)`。調整項目は、その扱いで値が変わるものだけ（`controls.ANALOG_ITEMS`、`DIGITAL_ITEMS`）。決定は BACK と PRESET だけ。左右は端で止まり、押しっぱなしで繰り返さない。
+- 始めに見せる扱いは、直近の走行の、舵の扱い。世界を進めた更新のたびに控える（ペダルは見ない）。開いた時に `Sim.control` を読まない（やり直しと、中央へ戻した直後は、アナログに戻っている）。
+- 段階と割り当ては、閉じたときに効く。比べる相手は、開いた時の操作設定（世界の値と比べると、開始の指定で渡した値を、開いて閉じただけで上書きする）。違えば、世界を1回差し替え、いまの走行の開始の指定（AGAIN と RESTART）にも入れる。
+- PRESET が戻すのは、見せている扱いの8項目だけ。
+- 音量は、替えた更新から。アプリが、更新のたびに `AudioPlayer.set_volume(Flow.sfx_volume)` を呼び、替わった更新だけ、変速の音を1つ試しに鳴らす（`sample()`。音の要求は通さない。`audio.md`）。
 ## 値を読む口
 
 - 鍵、保存しない項目、往復の見本：`profile.py` の `SETTINGS`、`CONTROLS`（全部は `SAVED_KEYS`）、`NOT_SAVED`、`SELFCHECK_SAMPLES`
 - 一覧の写し：`tests/snapshots/profile_schema.json`（照らすのは、道具 fingerprint と守りのテスト）
-- 筋書きの終わりに、ふつうの保存にあるはずの値：`tools/flow_scenarios.py` の `saved`
+- 筋書きの終わりに、ふつうの保存、世界、音量にあるはずの値：`tools/flow_scenarios.py` の `saved`、`end_options`、`samples`、`sfx_volume`
+- 鳴らす側が使っている音量：結果の `sfx_volume`
 
 ## Xを足したらYも
 
@@ -37,9 +46,10 @@ paths:
 
 ## テストと道具
 
-- テスト：`test_profile.py`、`test_flow.py`（保存の係を呼ぶ時）、`test_sim.py` の `set_options`、`test_data_files.py`（アプリの配線）。
-- 道具 run：往復の値（確かめ `save_file`）と、ふつうの保存（`save_main`。残るのは `flow_drive` の `settings` だけ。`--pack` の回は、`main` が0件であることも）を、自分で読んで照らす。
-- 壊す件：`test_load_`、`test_keeper_`、`test_flow_keeps_`、`test_settings_`、`test_sim_set_options_`、`run_settings_`、`run_flow_drive_decision_`。
+- テスト：`test_profile.py`、`test_flow.py`（保存の係を呼ぶ時、`test_flow_options_`）、`test_sim.py` の `set_options`、`test_screens.py`、`test_audio.py`、`test_data_files.py`（アプリの配線）。
+- 道具 run：往復の値（確かめ `save_file`）と、ふつうの保存（`save_main`。残るのは、画面を進める筋書きだけ。`--pack` の回は、`main` が0件であることも）を、自分で読んで照らす。`flow_menu` が、替えた値を、世界、保存、音量へ通す。
+- web-smoke の `options`：キーで替えて閉じ、同じ文脈で読み直し、2度目の世界と音量が、替えた値であること（保存の中身だけでは、合格にしない）。2度目に、開始の指定を渡さない（保存した値を使わなくなる）。`r_stick` は `input.md`。
+- 壊す件：`test_load_`、`test_keeper_`、`test_flow_keeps_`、`test_flow_options_`、`test_settings_`、`test_sim_set_options_`、`run_settings_`、`run_flow_drive_decision_`、`run_flow_menu_options_`、`web_options_`、`web_stick_`。
 
 ## 落とし穴
 

@@ -290,7 +290,7 @@ def test_tour_run_writes_one_entry_per_screen_and_variant(tmp_path):
     _, result = run_tour(tmp_path)
     assert json.loads((tmp_path / "result.json").read_text(encoding="utf-8")) == result
     assert not (tmp_path / "result.json.tmp").exists()
-    assert [(shot["screen"], shot["variant"]) for shot in result["shots"]] == PLANNED and SHOTS == 14
+    assert [(shot["screen"], shot["variant"]) for shot in result["shots"]] == PLANNED and SHOTS == 16
     # debug の命令の数は、ふつうの値で34（文字9、下地の矩形6、縁だけの矩形1、線1、大きい速度とギア「87」「3」の矩形17）。極端な値は47
     # （作動の印の分、文字が3つと下地の矩形が1つ多い。大きい速度とギア「999」「R」の矩形が26）。
     assert {shot["variant"]: shot["commands"] for shot in result["shots"] if shot["screen"] == "debug"} == {"typical": 34, "extreme": 47}

@@ -9,7 +9,11 @@
   縁石                        0.2秒のループ。大きさを書くのは、鳴らし始めと、効果音が終わったtickだけ（毎tick書くと、効果音の2つ目の音符が、縁石の大きさで鳴る）
   効果音                      resume=True で割り込む。終わると、縁石のループへ、ひとりでに戻る
   大きさは、要求の大きさ × 音量の設定 ÷ 10 だけ（要求の大きさに、チャンネルごとの大きさは、もう入っている。重ねて掛けない）
-音なし（SILENT）を受けたら、鳴っている全部を止める（効果音の途中でも）。
+音なし（SILENT）を受けたら、鳴っている全部を止める（効果音の途中でも）。例外は、試し鳴らし（下）。続けて受けた音なしでは、止め直さない。
+音量の設定は、途中で替えられる（set_volume()。アプリが、更新のたびに、いまの値を渡す）。効くのは、次に大きさを書く所から（替わるのは、何も鳴っていない、
+操作設定の画面だけ）。
+試し鳴らし（sample()）は、メニューの間（音なしが続いている間）に、効果音を1つだけ鳴らす口。「鳴っている」の控え、効果音の残り、縁石には、触れない。だから、次の
+音なしでは切れず、鳴り終わるまで聞こえる。走行の音（step()）とは、別に数える。
 外からの合図（タブが隠れた。stop_all()）でも、その場で全部を止め、「鳴っている」の控えを消す。消さないと、次の要求で、鳴らし直さない。
 音の出口が無い環境でも、Pyxelの口は全部呼べる（音は出ず、再生の位置も進まない）。再生の位置（play_pos）には、頼らない。例外は、捕まえない。
 鳴らした数（report()。結果の audio）：実際に呼んだ所で数える。道具 run が、世界を直に回した参照と照らす。ふつうの起動でも数える（足し算だけ）。
@@ -32,7 +36,7 @@ class AudioPlayer:
     def __init__(self, pyxel, entry: dict, volume: int) -> None:
         """pyxel は、Pyxelのモジュール（pyxel.init の後）。entry は、定義データの表 audio の項目。volume は、音量の設定（0〜10）。"""
         self._pyxel = pyxel
-        self._scale = volume / VOLUME_MAX
+        self.set_volume(volume)
         while len(pyxel.channels) < CHANNEL_COUNT:
             pyxel.channels.append(pyxel.Channel())
         while len(pyxel.tones) < TONE_COUNT:
@@ -57,6 +61,24 @@ class AudioPlayer:
         self._skid_starts = 0  # スキールの、鳴り始めの数
         self._started = dict.fromkeys(EFFECTS, 0)  # 効果音の、名ごとの数
         self._stops = 0  # 外からの合図で、全部を止めた回数
+        self._samples = 0  # 試し鳴らしの数
+
+    # --- 音量 ---
+    @property
+    def volume(self) -> int:
+        """いま使っている音量の設定（0〜10）。実際に掛けている倍率から戻す（渡された値を、別に覚えない。覚えると、使っていなくても、同じ値が出る）。"""
+        return round(self._scale * VOLUME_MAX)
+
+    def set_volume(self, volume: int) -> None:
+        """音量の設定（0〜10）を替える。同じ値を、何度渡してもよい。"""
+        self._scale = volume / VOLUME_MAX
+
+    def sample(self, effect: Effect) -> None:
+        """試し鳴らし。いまの音量で、効果音を1つ鳴らす（走行の外で呼ぶ。効果音のチャンネルは、空いている）。"""
+        channel = self._pyxel.channels[CH_EFFECT]
+        channel.gain = effect.gain * self._scale
+        channel.play(self._effects[effect.name])
+        self._samples += 1
 
     def _parsed(self, mml: str):
         """MML を解析した音。構文の誤りは、Pyxelの例外（位置つき）のまま、外へ出す。音符の無い MML は、例外にならず、黙って無音になるので、ここで止める。"""
@@ -136,5 +158,5 @@ class AudioPlayer:
         self._stops += 1
 
     def report(self) -> dict:
-        """鳴らした数。{engine、skid、rough、kerb（鳴らしたtickの数）、skid_starts、effects（名ごとの数）、stops}。"""
-        return {**self._ticks, "skid_starts": self._skid_starts, "effects": dict(self._started), "stops": self._stops}
+        """鳴らした数。{engine、skid、rough、kerb（鳴らしたtickの数）、skid_starts、effects（名ごとの数）、stops、samples（試し鳴らし。effects には入れない）}。"""
+        return {**self._ticks, "skid_starts": self._skid_starts, "effects": dict(self._started), "stops": self._stops, "samples": self._samples}

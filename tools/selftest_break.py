@@ -371,7 +371,7 @@ RENDER_TEXT = 'f"RENDER {view.renders}"'  # debug の、実描画の回数の文
 TITLE_TEXT = "canvas.text(4, 3, text, COL_TEXT)"  # 題の帯の文字
 UNDER_BAR = "canvas.line(0, 12, SCREEN_W - 1, 12, COL_EDGE)"  # 帯の下の線
 SCREEN_HEAD = "    # --- 上の帯 ---\n    _heading(canvas, TITLE)\n"  # debug の組み立ての頭
-HEADED = ("title", "select", "result", "debug")  # 題の帯のある画面
+HEADED = ("title", "select", "options", "result", "debug")  # 題の帯のある画面（画面の登録の順）
 HEADED_WORDS = ",".join(f"{screen}/{variant}" for screen in HEADED for variant in ("typical", "extreme"))  # 題の帯を壊したときに、落ちる件の名の並び
 # 文字を、囲み（status。x=2〜63）より長くする。ふつうの値でも、極端な値でも、16字（x=4〜66）で、右へ3ピクセルはみ出す。
 # 右隣の囲み（perf）の文字は x=72 から。16字なら、隣の文字とは重ならない（出るのは、囲みの外、の1種類だけ）。
@@ -996,7 +996,7 @@ TOUR_PLAN_VIEW = "{sample[0]: sample[1] for sample in "  # 道具 tour が、見
 VIEW_CHECK = "    return view in VIEW_WANTS and seen == view, "  # 判定が、結果の視点と、道具の側の視点を比べる所
 SCENE_BUMPER_NO_CAR = "(car >= car_low if want.car else car == 0)"  # 判定が、車の写らない視点で、車の画素が0かを見る所
 NOT_SEEN_PROBE = "            if type(pixels) is not int or pixels != 0:\n"  # 判定が、写らないはずの印の、画素が0かを見る所
-APP_REDRAW = "        self.render()\n        session = self.flow.session\n"  # 判定の前に、裏画面を、いまの世界で描き直す所
+APP_REDRAW = "        self.render()\n        if self.drawn.shot is None:\n"  # 判定の前に、裏画面を、いまの世界で描き直す所
 APP_BUILD_SCENE = "        self.scene.build(probes=self.checked, clock=time.perf_counter)\n"  # アプリが、場面を組む所
 APP_UPDATE_RING = "        self.update_ring.add(started_s, ended_s)\n"  # アプリが、更新1回の時間を、処理時間の輪へ足す所
 PERF_TEXTS = "        canvas.text(72, 17, times, COL_TEXT)\n        canvas.text(72, 25, rates, COL_TEXT)\n"  # debug の、処理時間の2行
@@ -1118,6 +1118,30 @@ GRIPPIER_TRACK = rep(AKANE_JSON, '"asphalt": {"mu": 1.0,', '"asphalt": {"mu": 1.
 VERSION_RAISED = rep(CARS_JSON, CAR_VERSION, CAR_VERSION.replace(": 1,", ": 2,"))  # カザネの、データの版を上げる
 VERSIONS_STALE = "            elif old != new:\n"  # 見張りが、版の違いを見る所
 UPDATE_REFUSES = "    if forgotten:\n"  # 写しの取り直しが、版の上げ忘れを断る所
+# --- 操作設定の画面（段1 区切り11の2回目） ---
+FLOW_PRESET = "            self._edited = replace(self._edited, **{group: getattr(self._presets, group)})\n"  # PRESET が、見せている扱いの組を戻す所
+FLOW_SWAP = "                self.session.set_options(replace(self.session.options, **swapped))\n"  # 閉じたときに、いまの世界を差し替える所
+FLOW_SWAP_START = "                self._start = replace(self._start, options=replace(self._start.options, **swapped))\n"  # 同じく、いまの走行の開始の指定へ入れる所
+FLOW_CHANGED = "        changed, self._controls = self._edited != self._controls, self._edited\n"  # 開いた時と違うかを見る所
+FLOW_CLOSES = "        self._save(replace(self._settings, **self._volumes, view=self.viewpoint))\n"  # 閉じたときに、保存の係を呼ぶ所
+FLOW_SHOWN = "        shown = (SCREEN_OPTIONS,) if self.screen == SCREEN_OPTIONS else self._stack\n"  # 操作設定を開いている間、それだけを返す所
+FLOW_STEERS_DIGITAL = "        if session.control.steer_is_digital:\n            self._digital = True\n"  # 直近の走行の、舵の扱いを控える所
+FLOW_OPENS_OPTIONS = "        self._open(*self._stack, SCREEN_OPTIONS)\n"  # 操作設定を開く所
+FLOW_VOLUMES = "        self._volumes = {row: getattr(saved.settings, row) for row in VOLUME_ROWS}"  # 読み込んだ設定から、音量を受ける所
+FLOW_PEDALS = "        return PEDALS_TRIGGER if self.session is None else self.session.options.pedals\n"  # 入力アダプタへ渡す割り当て
+FLOW_READ_SAVED = "        self._settings, self._controls = saved.settings, saved.controls  # いまの設定（決定した値）と、操作設定\n"  # 読み込んだ保存を受ける所
+APP_RACE_IS_SHOWN = "        if SCREEN_RACE in dict(views):\n"  # アプリが、3Dの絵の値を作る条件
+APP_VOLUME = "        self.audio.set_volume(self.flow.sfx_volume)\n"  # アプリが、更新のたびに、音量を渡す所
+APP_DIRECT = "        direct = self.triggers.read() if pedals == PEDALS_TRIGGER else None  # 直読みは、トリガーで踏む割り当てのときだけ\n"  # アプリが、直読みを呼ぶ所
+PLAYER_SAMPLE = "        channel.play(self._effects[effect.name])\n        self._samples += 1\n"  # 試し鳴らし
+PLAYER_SAMPLE_GAIN = "        channel = self._pyxel.channels[CH_EFFECT]\n        channel.gain = effect.gain * self._scale\n"  # 試し鳴らしの、大きさを書く所
+VOLUME_STAYS = rep(AUDIO_PY, PLAYER_SCALE, "        self._scale = getattr(self, \"_scale\", volume / VOLUME_MAX)\n")  # 音量を、始まりの値から替えない
+UNDERLINE = "            canvas.line(x, y + FONT_H, x + width - 1, y + FONT_H, COL_LIT)\n"  # 選んでいる値の、下線
+ANALOG_ITEMS_LINE = 'ANALOG_ITEMS = tuple(name for name in ITEMS if name != "pedal_speed")\n'  # アナログ操作で、画面に出す項目
+SAVED_IS_READ_BUT_NOT_USED = rep(FLOW_PY, FLOW_READ_SAVED, "        self._settings, self._controls = saved.settings, default_controls(data)\n")
+WEB_OPTIONS = tool("web_smoke", "--only", "options")  # 操作設定を替えて、読み直す筋書きだけを回す
+WEB_STICK = tool("web_smoke", "--only", "r_stick")  # 右スティックで踏む筋書きだけを回す
+WEBRUN_RELOAD = "    await page.reload({ waitUntil: \"load\", timeout: opt.timeoutMs });\n"  # ブラウザの実行役が、読み直す所
 
 
 # --- 件数 ---
@@ -1145,7 +1169,7 @@ BUMPER_COUNT = list(SCENE_SHOT_VIEWS.values()).count("bumper")  # そのうち�
 # 道具 run の確かめの数。道具の側に、数の定数は無い（確かめは、回しながら組み立てる）。確かめを足したら、ここだけを直す。
 # どの回にもある確かめが、CHECKS_PACK。指紋の写しと照らす回は、1つ多い。走行の下限のある筋書きの回も、1つ多い。画面を進める筋書きの回も、1つ多い
 # （変速の回数）。
-CHECKS_PACK = 34  # 試験用データを重ねた回（指紋は照らさない）
+CHECKS_PACK = 35  # 試験用データを重ねた回（指紋は照らさない）
 CHECKS_RUN = CHECKS_PACK + 1  # 既定の回
 CHECKS_DRIVE = CHECKS_PACK + 2  # 車が走る筋書きの回、壁の筋書きの回
 CHECKS_PACK_DRIVE = CHECKS_PACK + 1  # 試験用データを重ねて、走る筋書きを回す回
@@ -1657,7 +1681,7 @@ CASES = [
     ("screen_module_cannot_be_loaded", [SCREENS_SYNTAX_ERROR], SCREEN, {2}, "screens=0/0 violations=0 not_checked=0 reason=cannot_load"),
     # --- 画面の登録と配線：test（突き合わせのテストと、アプリから画面への配線の守りのテスト） ---
     ("test_screen_registered_without_fixtures", [SCREEN_WITHOUT_FIXTURES], tool("test", "-k", "test_fixtures"), {1}, "reason=failed"),
-    ("test_logic_screen_without_registration", [rep(FLOW_PY, "SCREEN_NAMES = (*FLOW_SCREENS, SCREEN_DEBUG)", 'SCREEN_NAMES = (*FLOW_SCREENS, SCREEN_DEBUG, "options")')], tool("test", "-k", "test_fixtures"), {1}, "reason=failed"),
+    ("test_logic_screen_without_registration", [rep(FLOW_PY, "SCREEN_NAMES = (*FLOW_SCREENS, SCREEN_DEBUG)", 'SCREEN_NAMES = (*FLOW_SCREENS, SCREEN_DEBUG, "theater")')], tool("test", "-k", "test_fixtures"), {1}, "reason=failed"),
     # アプリが、いちばん上の画面だけを描く（ポーズの下の、HUDが消える）。debug を、既定で出す。HUDと差し替えずに、いちばん上へ重ねる。どれも、run は通る
     # （2Dの絵は、描画命令の画素があることまでしか見ない）。守りのテストで拾う。
     (
@@ -1674,7 +1698,7 @@ CASES = [
         tool("test", "-k", "screens and every_view_of_the_flow"), {1}, "reason=failed",
     ),
     # 画面の組み立て：選んでいる行の印を出さない（色だけになる）。無効の周のタイムの色を変えない。VOID の代わりに、時刻を出す。秒の頭の0を落とす。
-    ("test_screens_picked_row_has_no_sign", [rep(SCREENS_PY, "                canvas.text(left + 4, y + 3, PICK_MARK, COL_TEXT)\n", "")], tool("test", "-k", "screens and picked_row"), {1}, "passed=0 failed=11 "),
+    ("test_screens_picked_row_has_no_sign", [rep(SCREENS_PY, "                canvas.text(left + 4, y + 3, PICK_MARK, COL_TEXT)\n", "")], tool("test", "-k", "screens and picked_row"), {1}, "passed=0 failed=24 "),
     ("test_screens_voided_lap_keeps_its_colour", [rep(SCREENS_PY, "TIME_VOID: COL_VOID", "TIME_VOID: COL_TEXT")], tool("test", "-k", "screens and colour_of_its_kind"), {1}, "passed=4 failed=1 "),
     ("test_screens_result_shows_the_time_of_a_void_lap", [rep(SCREENS_PY, "time_text(row.time_ms) if row.valid else VOID", "time_text(row.time_ms)")], tool("test", "-k", "screens and marks_the_void"), {1}, "reason=failed"),
     ("test_screens_time_text_drops_the_leading_zero", [rep(SCREENS_PY, "{value // 1000 % 60:02d}", "{value // 1000 % 60}")], tool("test", "-k", "screens and time_text"), {1}, "reason=failed"),
@@ -1682,7 +1706,7 @@ CASES = [
     ("test_screens_select_is_narrower_than_the_longest_name", [rep(SCREENS_PY, "VALUE_AT, VALUE_CHARS = 84, 14", "VALUE_AT, VALUE_CHARS = 84, 12")], tool("test", "-k", "screens and every_car_of_the_test_pack"), {1}, "passed=0 failed=1 "),
     # 囲みどうしの重なり。はみ出しの検査は、文字どうしの重なりしか数えないので、テストで拾う：ポーズの囲みを、debug の下の帯に重なる所へ下げる。HUDの
     # タイムの囲みを、ポーズの囲みにだけ重なる所まで広げる（HUDの中の、逆向きの知らせの囲みには、触れない）。周の番号（大きい字）を、LAP の字に重ねる。
-    ("test_screens_pause_box_lies_on_the_debug_band", [rep(SCREENS_PY, "PAUSE_BOX = (96, 52, 128, 104)", "PAUSE_BOX = (96, 92, 128, 104)")], tool("test", "-k", "screens and do_not_touch"), {1}, "passed=0 failed=1 "),
+    ("test_screens_pause_box_lies_on_the_debug_band", [rep(SCREENS_PY, "PAUSE_BOX = (96, 52, 128, 117)", "PAUSE_BOX = (96, 92, 128, 117)")], tool("test", "-k", "screens and do_not_touch"), {1}, "passed=0 failed=1 "),
     ("test_screens_hud_times_lie_on_the_pause_box", [HUD_TIMES_ON_THE_PAUSE], tool("test", "-k", "screens and do_not_touch"), {1}, "passed=0 failed=1 "),
     ("test_screens_hud_lap_number_lies_on_its_label", [rep(SCREENS_PY, HUD_LAP_PLACE, HUD_LAP_PLACE.replace("20", "12"))], tool("test", "-k", "screens and do_not_touch"), {1}, "passed=0 failed=1 "),
     ("control_screen_check_passes_when_the_hud_lies_on_the_pause_box", [HUD_TIMES_ON_THE_PAUSE], SCREEN, {0}, SCREENS_OK),
@@ -1836,6 +1860,33 @@ CASES = [
     ),
     ("test_flow_failed_save_is_not_told", [rep(FLOW_PY, FLOW_TOLD, "        if False:\n")], tool("test", "-k", "flow and failed_save"), {1}, "passed=0 failed=1 "),
     ("test_flow_successful_save_clears_the_notice", [rep(FLOW_PY, FLOW_TOLD, "        if True:\n")], tool("test", "-k", "flow and failed_save"), {1}, "passed=0 failed=1 "),
+    # 操作設定の画面：PRESET が、両方の扱いを戻す。替えた値が、いまの世界へ届かない。やり直しと、もう一度で、古い値に戻る。
+    ("test_flow_options_preset_brings_back_both_handlings", [rep(FLOW_PY, FLOW_PRESET, "            self._edited = replace(self._presets, pedals=self._edited.pedals)\n")], tool("test", "-k", "flow_options and preset_brings_back"), {1}, "passed=0 failed=2 "),
+    ("test_flow_options_do_not_reach_the_world", [rep(FLOW_PY, FLOW_SWAP, "                pass\n")], tool("test", "-k", "flow_options and from_the_first_tick"), {1}, "passed=0 failed=3 "),
+    ("test_flow_options_are_lost_with_a_new_race", [rep(FLOW_PY, FLOW_SWAP_START, "                pass\n")], tool("test", "-k", "flow_options and from_the_first_tick"), {1}, "passed=0 failed=3 "),
+    # 開いて閉じただけで、開始の指定で渡した値を、保存の値で上書きする。閉じた時に、保存しない。決定していない変速まで、保存する。
+    ("test_flow_options_overwrite_the_given_start", [rep(FLOW_PY, FLOW_CHANGED, "        changed, self._controls = True, self._edited\n")], tool("test", "-k", "flow_options and do_not_touch_the_world"), {1}, "passed=0 failed=1 "),
+    ("test_flow_options_are_not_kept", [rep(FLOW_PY, FLOW_CLOSES, "")], tool("test", "-k", "flow_options and without_what_was_not_decided"), {1}, "passed=0 failed=1 "),
+    (
+        "test_flow_options_keep_a_choice_that_was_not_decided",
+        [rep(FLOW_PY, FLOW_CLOSES, FLOW_CLOSES.replace("**self._volumes", "**self._volumes, transmission=self._transmission, assist=self._assist"))],
+        tool("test", "-k", "flow_options and without_what_was_not_decided"), {1}, "passed=0 failed=1 ",
+    ),
+    # view() が、下の画面も返す。割り当てが、入力アダプタへ届かない。いつも ANALOG で開く。開いた時に、世界の操作補正の状態から読む（やり直しの直後は、アナログ）。
+    ("test_flow_options_show_the_screen_below_too", [rep(FLOW_PY, FLOW_SHOWN, "        shown = self._stack\n")], tool("test", "-k", "flow and from_the_bottom_up"), {1}, "passed=0 failed=1 "),
+    ("test_flow_pedals_do_not_reach_the_adapter", [rep(FLOW_PY, FLOW_PEDALS, "        return PEDALS_TRIGGER\n")], tool("test", "-k", "flow and pedals_of_the_adapter"), {1}, "passed=0 failed=1 "),
+    ("test_flow_options_always_open_with_analog", [rep(FLOW_PY, FLOW_STEERS_DIGITAL, FLOW_STEERS_DIGITAL.replace("session.control.steer_is_digital", "False"))], tool("test", "-k", "flow_options and handling_of_the_last_race"), {1}, "passed=5 failed=5 "),
+    (
+        "test_flow_options_read_the_handling_when_they_open",
+        [rep(FLOW_PY, FLOW_OPENS_OPTIONS, FLOW_OPENS_OPTIONS + "        self._digital = self.session is not None and self.session.control.steer_is_digital\n")],
+        tool("test", "-k", "flow_options and handling_of_the_last_race"), {1}, "passed=5 failed=5 ",
+    ),
+    # 画面に出す項目に、替えても何も変わらない項目を入れる。選んでいる値を、色だけで示す。ポーズの囲みが低く、いちばん下の行の帯が、案内の字にかかる。
+    ("test_controls_an_item_that_changes_nothing_is_shown", [rep(CONTROLS_PY, ANALOG_ITEMS_LINE, "ANALOG_ITEMS = ITEMS\n")], tool("test", "-k", "controls and items_of_each_handling"), {1}, "passed=0 failed=1 "),
+    ("test_screens_options_mark_the_choice_by_its_color_only", [rep(SCREENS_PY, UNDERLINE, "            pass\n")], tool("test", "-k", "screens_options and mark_the_chosen"), {1}, "passed=0 failed=4 "),
+    ("test_screens_pause_box_is_too_low_for_six_items", [rep(SCREENS_PY, "PAUSE_BOX = (96, 52, 128, 117)", "PAUSE_BOX = (96, 52, 128, 104)")], tool("test", "-k", "screens and sits_in_the_middle"), {1}, "passed=0 failed=6 "),
+    # 段階の行の、右の言葉を、数にかかる所まで寄せる（字数の上限いっぱいの、極端な値でだけ、重なる）。
+    ("screen_options_words_run_into_the_number", [rep(SCREENS_PY, "LEVEL_HIGH_AT = 158, 164, 218", "LEVEL_HIGH_AT = 158, 164, 232")], SCREEN, {1}, "text_overlap"),
     # 世界の差し替え口：走らせ方だけを替えて、値を引き直さない。アシストの違いを受ける。舵角を0へ戻す。アシストの上限を戻さない。
     ("test_sim_set_options_keeps_the_old_values", [rep(SIM_PY, SIM_SWAP, SIM_SWAP.split("\n", 1)[1])], tool("test", "-k", "sim_set_options and from_the_same_entry"), {1}, "passed=0 failed=3 "),
     ("test_sim_set_options_accepts_another_assist", [rep(SIM_PY, SIM_SWAPPABLE, SIM_SWAPPABLE.replace(")", ', "assist")'))], tool("test", "-k", "sim_set_options and refuses"), {1}, "reason=failed"),
@@ -1910,7 +1961,7 @@ CASES = [
     # 試し書きが、試しの鍵（clippingpoint/storage-probe）を消さない。保存先は使えると判定されるので、ほかの筋書きは通る。
     ("web_shipped_probe_key_is_not_removed", [PROBE_KEY_NOT_REMOVED], WEB_SHIPPED, {1}, "problems=1 failed=shipped.storage_empty"),
     # ブラウザの実行役が、localStorage を読まない。鍵が0件で通す確かめなので、読めていないことを、鍵が無いことと取り違えて通さない。
-    ("web_shipped_local_storage_is_not_read", [rep(WEBRUN_JS, "  if (opt.localStorage) {\n", "  if (false) {\n")], WEB_SHIPPED, {1}, "problems=1 failed=shipped.storage_empty"),
+    ("web_shipped_local_storage_is_not_read", [rep(WEBRUN_JS, "  if (opt.localStorage) result.localStorage", "  if (false) result.localStorage")], WEB_SHIPPED, {1}, "problems=1 failed=shipped.storage_empty"),
     # --- 保存：web-smoke の筋書き storage_blocked（localStorage に触れると例外） ---
     # 試し書きをせずに、localStorage を使う。保存先が切り替わらない。
     ("web_blocked_storage_is_used_without_a_probe", [NO_PROBE], WEB_BLOCKED, {1}, "failed=storage_blocked.storage_backend,storage_blocked.storage_ok,storage_blocked.storage_notice"),
@@ -2527,7 +2578,7 @@ CASES = [
     ("test_flow_restart_keeps_the_old_world", [rep(FLOW_PY, FLOW_RESTART, "                pass\n")], tool("test", "-k", "flow and same_start_in_a_new_world"), {1}, "reason=failed"),
     ("test_flow_again_uses_the_default_start", [rep(FLOW_PY, FLOW_AGAIN, FLOW_AGAIN.replace("self._start", "default_start(self._settings, self._controls)"))], tool("test", "-k", "flow and same_start_in_a_new_world"), {1}, "reason=failed"),
     ("test_flow_cursor_is_kept_when_a_screen_opens", [rep(FLOW_PY, FLOW_OPEN, "        self._stack = stack\n        self._cursor = min(self._cursor, len(MENU_ITEMS.get(stack[-1], SELECT_ROWS)) - 1)\n")], tool("test", "-k", "flow and opened_again_starts"), {1}, "reason=failed"),
-    ("test_flow_cursor_wraps_around", [rep(FLOW_PY, FLOW_MOVED, "    return (index + step) % count\n")], tool("test", "-k", "flow and stops_at_both_ends"), {1}, "passed=1 failed=3 "),
+    ("test_flow_cursor_wraps_around", [rep(FLOW_PY, FLOW_MOVED, "    return (index + step) % count\n")], tool("test", "-k", "flow and stops_at_both_ends"), {1}, "passed=0 failed=5 "),
     # ポーズ中に、直前の出来事を渡し続ける（同じ音が、鳴り続ける）。視点を、走行を始めるたびに、設定の値へ戻す。
     ("test_flow_events_are_repeated_while_paused", [rep(FLOW_PY, FLOW_NO_EVENTS, FLOW_NO_EVENTS.split("\n")[1])], tool("test", "-k", "flow and events_are_empty"), {1}, "reason=failed"),
     ("test_flow_view_goes_back_with_a_new_race", [rep(FLOW_PY, FLOW_WAIT, FLOW_WAIT + "        self.viewpoint = VIEWS[0]\n")], tool("test", "-k", "flow and changes_the_viewpoint"), {1}, "reason=failed"),
@@ -2565,11 +2616,16 @@ CASES = [
     # ポーズが、世界を止めない。ブラウザ版の筋書き script でも落ちる（デスクトップ版も、参照も、同じ誤りなので、道具の側に書いた数で拾う）。
     ("run_flow_menu_world_moves_while_paused", [WORLD_MOVES_WHILE_PAUSED], RUN_FLOW_MENU, {1}, "problems=3 failed=sim_tick,sim,audio fingerprint=skipped"),
     ("web_script_world_moves_while_paused", [WORLD_MOVES_WHILE_PAUSED], WEB_SCRIPT, {1}, "problems=1 failed=script.end_sim_tick"),
-    # 終わりの画面が違う：RESTART が、走行へ戻らない（ポーズのまま）。視点のボタンが、効かない。AGAIN が、前の走行の世界を使う誤りは、後の RESTART が
-    # 新しい世界を作るので、この筋書きでは見えない（拾うのは、tests/test_flow.py）。
-    ("run_flow_menu_restart_stays_in_the_pause", [rep(FLOW_PY, FLOW_RESTART, FLOW_RESTART + "                return\n")], RUN_FLOW_MENU, {1}, "failed=screen,held_ticks,"),
+    # 画面の進み方が違う：RESTART が、走行へ戻らない（ポーズのまま。後の操作が、別の画面で効く。終わりの画面は、走行に戻るので、止まった更新の数で拾う）。
+    # 視点のボタンが、効かない。AGAIN が、前の走行の世界を使う誤りは、後の RESTART が新しい世界を作るので、この筋書きでは見えない（拾うのは、tests/test_flow.py）。
+    ("run_flow_menu_restart_stays_in_the_pause", [rep(FLOW_PY, FLOW_RESTART, FLOW_RESTART + "                return\n")], RUN_FLOW_MENU, {1}, "failed=held_ticks,sim_tick,view,"),
     ("run_flow_menu_view_button_does_nothing", [rep(FLOW_PY, FLOW_VIEW_BUTTON, "            if False:\n")], RUN_FLOW_MENU, {1}, "failed=view,"),
-    # 筋書きの側：離すまで0の間を、参照へ入れない。戻す所を、参照から抜く。どちらも、画面の状態と照らすテストで拾う。
+    # ポーズから替えた操作設定が、いまの世界へ届かない（走りと、結果の start。画面と保存は、替わっている）。世界の側が、走らせ方だけを替えて、値を引き直さない
+    # 誤りは、参照も同じ世界の口で作るので、ここでは見えない（拾うのは test_sim_set_options_keeps_the_old_values）。閉じた時に、保存しない。
+    ("run_flow_menu_options_do_not_reach_the_world", [rep(FLOW_PY, FLOW_SWAP, "                pass\n")], RUN_FLOW_MENU, {1}, "problems=2 failed=sim,sim_ids fingerprint=skipped"),
+    ("run_flow_menu_options_are_not_saved", [rep(FLOW_PY, FLOW_KEEPS, '        notice = ""\n')], RUN_FLOW_MENU, {1}, "problems=1 failed=save_main fingerprint=skipped"),
+    # 筋書きの側：離すまで0の間を、参照へ入れない。戻す所と、差し替える所を、参照から抜く。どれも、画面の状態と照らすテストで拾う。
+    ("test_flow_scenarios_reference_ignores_the_change", [rep(FLOW_SCENARIOS_PY, "                sim.set_options(scenario.end_start.options)\n", "                pass\n")], tool("test", "-k", "flow_scenarios_numbers"), {1}, "passed=1 failed=1 "),
     ("test_flow_scenarios_reference_ignores_the_let_go", [rep(FLOW_SCENARIOS_PY, "if tick < free else frame", "if False else frame")], tool("test", "-k", "flow_scenarios_numbers"), {1}, "reason=failed"),
     ("test_flow_scenarios_reference_ignores_the_return", [rep(FLOW_SCENARIOS_PY, "            sim.return_to_center()\n", "            pass\n")], tool("test", "-k", "flow_scenarios_numbers"), {1}, "reason=failed"),
     # 道具の側：変速の回数を見ない。操作補正が、上げる指示を出さない誤り（run_flow_drive_shift_up_gives_no_order）が、通ってしまう（参照も同じ誤りを写す）。
@@ -3024,20 +3080,24 @@ CASES = [
     ("control_run_passes_when_the_cycle_render_needs_a_verification_switch", [RENDERS_ONLY_WHEN_CHECKED], RUN, {0}, "run: OK driver=flip input=script"),
     # ふつうの起動（検証の口が無い）でだけ、3Dを描かない。道具（run）は、通る。守りのテストで拾う（ブラウザ版の、何も渡さずに開く筋書き shipped は、
     # タイトルで終わるので、ここは見えない）。
-    ("test_render_app_3d_needs_a_verification_switch", [NO_3D_ON_A_PLAIN_START], tool("test", "-k", "render and whenever_there_is_a_world"), {1}, "reason=failed"),
+    ("test_render_app_3d_needs_a_verification_switch", [NO_3D_ON_A_PLAIN_START], tool("test", "-k", "render and whenever_the_race_is_shown"), {1}, "reason=failed"),
     ("control_run_passes_when_the_3d_needs_a_verification_switch", [NO_3D_ON_A_PLAIN_START], RUN, {0}, "run: OK driver=flip input=script"),
     # 背景をずらす量に、度を渡す。向き0のスタート位置では、ずらす量が同じ（既定の run は、通る）。写す x を、数で固定したテストで拾う。
     # 曲がっている回でも、同じ場面が、同じ値で描くので、道具では落ちない。符号を逆にした誤りも、同じ。
     ("test_render_backdrop_shift_takes_degrees", [BACKDROP_SHIFT_IN_DEGREES], tool("test", "-k", "render and shifts_the_backdrop"), {1}, "reason=failed"),
     ("control_run_passes_when_the_backdrop_shift_takes_degrees", [BACKDROP_SHIFT_IN_DEGREES], RUN, {0}, "run: OK driver=flip input=script"),
     # 判定の前に、裏画面を、いまの世界で描き直さない（1〜2 tick前の世界の絵と比べる）。車が走っている回で、落ちる。
-    ("run_drive_judges_a_stale_back_buffer", [rep(APP_PY, APP_REDRAW, "        session = self.flow.session\n")], RUN_DRIVE, {1}, "problems=1 failed=scene_same not_yet="),
+    ("run_drive_judges_a_stale_back_buffer", [rep(APP_PY, APP_REDRAW, "        if self.drawn.shot is None:\n")], RUN_DRIVE, {1}, "problems=1 failed=scene_same not_yet="),
     # 世界が無いのに、3Dを描く（メニューの下に、スタート位置の絵が出る）。世界のある画面で終わる回は、通る。守りのテストで拾う
     # （ブラウザ版の件は web_shipped_draws_the_3d_without_a_world）。
-    ("test_render_app_draws_the_3d_without_a_world", [SCENE_WITHOUT_A_WORLD], tool("test", "-k", "render and whenever_there_is_a_world"), {1}, "reason=failed"),
+    ("test_render_app_draws_the_3d_without_a_world", [SCENE_WITHOUT_A_WORLD], tool("test", "-k", "render and whenever_the_race_is_shown"), {1}, "reason=failed"),
+    # 3Dを描く条件を、世界の有無にする（ポーズから操作設定を開くと、メニューの後ろに、走行の絵が出る）。操作設定の画面で終わる回は、無いので、守りのテストで拾う。
+    # 描かなかった絵を、判定へ渡さない所も、同じ（世界の有無で見ると、黒い絵を渡す）。
+    ("test_render_app_draws_the_3d_behind_the_options", [rep(APP_PY, APP_RACE_IS_SHOWN, "        if session is not None:\n")], tool("test", "-k", "render and whenever_the_race_is_shown"), {1}, "reason=failed"),
+    ("test_render_app_judges_a_picture_without_the_3d", [rep(APP_PY, APP_REDRAW, "        self.render()\n        if self.flow.session is None:\n")], tool("test", "-k", "render and every_due_cycle"), {1}, "reason=failed"),
     ("control_run_default_passes_when_the_3d_is_drawn_without_a_world", [SCENE_WITHOUT_A_WORLD], RUN_DEFAULT, {0}, "run: OK driver=flip input=script"),
     # 車の切り替え（set_car）。アプリが、いまの世界の車を、場面に見せさせない（最初の車のまま）。選択の画面で車を替えない回は、通る。守りのテストで拾う。
-    ("test_render_app_never_sets_the_car_of_the_world", list(APP_NEVER_SETS_THE_CAR), tool("test", "-k", "render and whenever_there_is_a_world"), {1}, "reason=failed"),
+    ("test_render_app_never_sets_the_car_of_the_world", list(APP_NEVER_SETS_THE_CAR), tool("test", "-k", "render and whenever_the_race_is_shown"), {1}, "reason=failed"),
     # 選択の画面で車を替える回は、落ちる（run_flow_drive_app_never_sets_the_car）。
     ("control_run_default_passes_when_the_app_never_sets_the_car", list(APP_NEVER_SETS_THE_CAR), RUN_DEFAULT, {0}, "run: OK driver=flip input=script"),
     # 前の車を、見せたままにする（2台とも見えている）。替えた車を、見せない（前の車のまま）。
@@ -3339,6 +3399,14 @@ CASES = [
     ("test_audio_effect_does_not_resume_the_kerb", [rep(AUDIO_PY, PLAYER_EFFECT, PLAYER_EFFECT.replace(", resume=True", ""))], tool("test", "-k", "test_audio and kerb_gets_its_gain_back"), {1}, "reason=failed"),
     # 音量の設定を、掛けない。
     ("test_audio_volume_is_ignored", [rep(AUDIO_PY, PLAYER_SCALE, "        self._scale = volume ** 0\n")], tool("test", "-k", "test_audio and volume_is_multiplied"), {1}, "reason=failed"),
+    # 音量を、途中で替えられない（始まりの値のまま）。アプリが、替えた値を渡さない。どちらも、試し鳴らしも出ない。
+    ("test_audio_volume_cannot_be_changed", [VOLUME_STAYS], tool("test", "-k", "test_audio and volume_can_be_changed"), {1}, "passed=0 failed=1 "),
+    ("run_flow_menu_volume_cannot_be_changed", [VOLUME_STAYS], RUN_FLOW_MENU, {1}, "problems=2 failed=audio,sfx_volume fingerprint=skipped"),
+    ("run_flow_menu_volume_is_not_passed", [rep(APP_PY, APP_VOLUME, "")], RUN_FLOW_MENU, {1}, "problems=2 failed=audio,sfx_volume fingerprint=skipped"),
+    # 試し鳴らしが、次のtickの音なしで切れる（「鳴っている」の控えに触れる）。音量を掛けない。走行の効果音の数に足す。
+    ("test_audio_sample_is_cut_by_the_next_silence", [rep(AUDIO_PY, PLAYER_SAMPLE, PLAYER_SAMPLE + "        self._quiet = False\n")], tool("test", "-k", "test_audio and sample_plays_one"), {1}, "passed=0 failed=1 "),
+    ("test_audio_sample_ignores_the_volume", [rep(AUDIO_PY, PLAYER_SAMPLE_GAIN, PLAYER_SAMPLE_GAIN.replace(" * self._scale", ""))], tool("test", "-k", "test_audio and sample_plays_one"), {1}, "passed=0 failed=1 "),
+    ("run_flow_menu_sample_counts_as_an_effect_of_the_race", [rep(AUDIO_PY, PLAYER_SAMPLE, PLAYER_SAMPLE.replace("self._samples", "self._started[effect.name]"))], RUN_FLOW_MENU, {1}, "problems=1 failed=audio fingerprint=skipped"),
     # 大きさを、二重に掛ける（エンジンが、約5分の1になる）。録った音の山で拾う。
     ("audio_gain_is_multiplied_twice", [rep(AUDIO_PY, PLAYER_WRITES, PLAYER_WRITES.replace("sound.gain *", "0.22 * sound.gain *"))], AUDIO_CHECK, {1}, "failed=engine_peak_na,engine_peak_turbo"),
     # 鳴らし始めを、毎tick呼ぶ。
@@ -3472,6 +3540,27 @@ CASES = [
     ("web_swipe_cross_stays", [rep(TOUCH_PY, SWIPE_HIDES_CROSS, "")], WEB_SWIPE, {1}, "failed=swipe.guide"),
     # スマホの形で開けていない（指で触れられず、画面上パッドも出ない）。合格にせず、回り切れない（2）にする。
     ("web_swipe_is_not_a_phone", [rep(WEBRUN_JS, "{ viewport: opt.phone, isMobile: true, hasTouch: true }", "{ viewport: opt.phone }")], WEB_SWIPE, {2}, "incomplete=swipe.no_runner_result"),
+    # --- 操作設定：web-smoke の筋書き options（キーで替えて、読み直す）と、r_stick（右スティックで踏む） ---
+    # 読み直すと戻る：保存は残っていて、読んでもいるが、使わない（操作設定と、音量を、1つずつ）。localStorage の中身だけを見る形では、通ってしまう。
+    ("web_options_saved_controls_are_read_but_not_used", [SAVED_IS_READ_BUT_NOT_USED], WEB_OPTIONS, {1}, "problems=1 failed=options.sim_ids"),
+    ("web_options_saved_volume_is_read_but_not_used", [rep(FLOW_PY, FLOW_VOLUMES, FLOW_VOLUMES.replace("saved.settings", "Settings()"))], WEB_OPTIONS, {1}, "problems=1 failed=options.sfx_volume"),
+    # 閉じた時に、保存しない。読み直す前に、保存が消える（同じ文脈で開き直していない形）。
+    ("web_options_are_not_saved", [rep(FLOW_PY, FLOW_KEEPS, '        notice = ""\n')], WEB_OPTIONS, {1}, "problems=3 failed=options.stored,options.sim_ids,options.sfx_volume"),
+    ("web_options_storage_is_lost_before_the_reload", [rep(WEBRUN_JS, WEBRUN_RELOAD, "    await ask(() => window.localStorage.clear(), null);\n" + WEBRUN_RELOAD)], WEB_OPTIONS, {1}, "problems=2 failed=options.sim_ids,options.sfx_volume"),
+    # 道具が、2度目に、開始の指定を渡す（保存した値を使わなくても、通る形）。道具が、直読みの回数の期待を、割り当てによらず、同じにする。
+    (
+        "test_web_smoke_options_are_opened_with_a_start",
+        [rep(WEB_SMOKE_PY, '{"ticks": ticks, "script": menu_script}', '{"ticks": ticks, "script": menu_script, "start": OPTIONS_WANT.as_value()}')],
+        tool("test", "-k", "web_smoke_options and no_start_to_the_second"), {1}, "passed=0 failed=1 ",
+    ),
+    ("test_web_smoke_stick_expects_direct_reads", [rep(WEB_SMOKE_PY, "want_direct = want_reads if pedals == PEDALS_TRIGGER else 0", "want_direct = want_reads")], tool("test", "-k", "web_smoke_clean_stick"), {1}, "passed=0 failed=1 "),
+    # 割り当てが、入力アダプタへ届かない（トリガーのまま読む）。直読みを、使わない割り当てでも呼ぶ。右スティックの上下を、取り違える。
+    ("web_stick_pedals_do_not_reach_the_adapter", [rep(FLOW_PY, FLOW_PEDALS, "        return PEDALS_TRIGGER\n")], WEB_STICK, {1}, "failed=r_stick.direct_reads,r_stick.pad_stage_3,r_stick.pad_stage_4,r_stick.speeds_up,r_stick.slows_down"),
+    (
+        "web_stick_direct_read_is_called_for_nothing", [rep(APP_PY, APP_DIRECT, "        direct = self.triggers.read()\n        direct = direct if pedals == PEDALS_TRIGGER else None\n")],
+        WEB_STICK, {1}, "problems=1 failed=r_stick.direct_reads",
+    ),
+    ("web_stick_up_and_down_are_swapped", [rep(PYXEL_INPUT_PY, "            stick = btnv(self._pedal_stick_axis)", "            stick = -btnv(self._pedal_stick_axis)")], WEB_STICK, {1}, "failed=r_stick.pad_stage_3,r_stick.pad_stage_4,"),
 ]
 
 

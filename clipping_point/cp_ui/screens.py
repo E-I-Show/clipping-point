@@ -6,8 +6,9 @@
 囲みは `with canvas.box(...):` の形で書く。`with` を付けないと開かれず、はみ出しの検査が、開かれなかった囲みとして数える。
 色の番号は、役割の名（cp_core.palette）で引く。番号を、直に書かない。
 
-画面は6つ。どれも、背景は塗らない（消すのは、描く側。3Dの絵があれば、その上に重なる）。
-  title、select、result  メニュー。黒1色の背景の上。上に題の帯、項目は縦に並べる。下の帯に、使うボタンの案内と、その上に、保存の知らせの1行
+画面は7つ。どれも、背景は塗らない（消すのは、描く側。3Dの絵があれば、その上に重なる）。
+  title、select、options、result  メニュー。黒1色の背景の上。上に題の帯、項目は縦に並べる。下の帯に、使うボタンの案内と、その上に、保存の知らせの1行。
+          options（操作設定）は、値を、目盛りと数（段階、音量）か、選べる値の並び（扱い、割り当て。選んでいる値は、色と下線で示す）で出す
   race    走行（HUD）。3Dの絵の上に、画面の四隅の囲み4つ：lap（周）、times（タイム、ベスト、前周との差）、map（コース略図）、speed（速度、ギア、
           タコメーター、作動の印）。逆向きに走っている間だけ、中央の上に、囲み wrong_way
   pause   ポーズ。走行の絵の中央に、暗い囲みで重ねる
@@ -22,15 +23,16 @@
 from cp_core import palette
 from cp_core.flow import ASSIST_VALUES
 from cp_core.input_frame import BUTTONS, quantize
-from cp_core.options import TRANSMISSIONS
+from cp_core.options import LEVEL_MAX, PEDALS, PEDALS_BUTTON, PEDALS_R_STICK, PEDALS_TRIGGER, TRANSMISSIONS
+from cp_core.profile import VOLUME_MAX
 from cp_core.race import HISTORY_MAX
 from cp_core.vehicle import REVERSE
 from cp_core.views import (
-    ITEM_AGAIN, ITEM_FINISH, ITEM_RESTART, ITEM_RESUME, ITEM_RETURN, ITEM_TIME_ATTACK, ITEM_TITLE, MAP_W, PAUSE_ITEMS, RESULT_ITEMS, REV_FULL, ROW_ASSIST,
-    ROW_CAR, ROW_TRANSMISSION, SELECT_ROWS, TIME_DONE, TIME_RUN, TIME_VOID, TIME_WAIT, TITLE_ITEMS, CarView, DebugView, PauseView, PerfView, RaceView,
-    ResultView, SelectView, TitleView,
+    ITEM_AGAIN, ITEM_FINISH, ITEM_OPTIONS, ITEM_RESTART, ITEM_RESUME, ITEM_RETURN, ITEM_TIME_ATTACK, ITEM_TITLE, MAP_W, PAUSE_ITEMS, RESULT_ITEMS, REV_FULL,
+    ROW_ASSIST, ROW_BACK, ROW_BGM, ROW_CAR, ROW_CONTROL, ROW_PEDALS, ROW_PRESET, ROW_SFX, ROW_TRANSMISSION, SELECT_ROWS, TIME_DONE, TIME_RUN, TIME_VOID,
+    TIME_WAIT, TITLE_ITEMS, VOLUME_ROWS, CarView, DebugView, OptionsView, PauseView, PerfView, RaceView, ResultView, SelectView, TitleView, option_rows,
 )
-from cp_ui.canvas import FONT_W, SCREEN_W, Canvas, text_size
+from cp_ui.canvas import FONT_H, FONT_W, SCREEN_W, Canvas, text_size
 from cp_ui.digits import GLYPH_H, big_text, big_text_width
 
 TITLE = "CLIPPING POINT"
@@ -38,18 +40,24 @@ TITLE = "CLIPPING POINT"
 # COL_PANEL は、3Dの絵の上に重ねる文字の後ろに敷く、暗い色の矩形。COL_PICK は、選んでいる行の帯。COL_VOID は、無効の周のタイムと、VOID の字。
 COL_BACK, COL_BAR, COL_PANEL, COL_TEXT, COL_EDGE = palette.BLACK, palette.NAVY, palette.BLACK, palette.WHITE, palette.BLUE
 COL_PICK, COL_VOID = palette.BLUE_DARK, palette.PINK
-# HUDの色。COL_LABEL は、値の隣の、小さい字（BEST、DIFF、KM/H）と、略図の線。COL_LIT は、目に留めてほしいもの（終えた周のタイム、上げ時のギア、
-# 点いた作動の印、自車の点）。COL_DIM は、消えた作動の印。COL_FASTER と COL_SLOWER は、前周との差。COL_REV_… は、タコメーターの、地、上げ時の印、
-# 合図の回転数を超えた分。COL_WARN は、逆向きの知らせの地。
+# HUDの色。COL_LABEL は、値の隣の、小さい字（BEST、DIFF、KM/H。操作設定の、両端の言葉）と、略図の線。COL_LIT は、目に留めてほしいもの（終えた周のタイム、
+# 上げ時のギア、点いた作動の印、自車の点。操作設定の、選んでいる値と、選んでいる行の目盛り）。COL_DIM は、消えた作動の印と、操作設定の、選んでいない値。
+# COL_FASTER と COL_SLOWER は、前周との差。COL_REV_… は、タコメーターの、地、上げ時の印、合図の回転数を超えた分。COL_WARN は、逆向きの知らせの地。
+# COL_CELL は、操作設定の、塗っていない目盛り。
 COL_LABEL, COL_LIT, COL_DIM, COL_FASTER, COL_SLOWER = palette.SILVER, palette.YELLOW, palette.ASPHALT_LIGHT, palette.GRASS_LIGHT, palette.ORANGE
 COL_REV_BACK, COL_REV_CUE, COL_REV_OVER, COL_WARN = palette.ASPHALT_DARK, palette.ORANGE, palette.RED, palette.RED_DARK
+COL_CELL = palette.ASPHALT_DARK
 
 # --- メニューの字と、置き場所 ---
 ITEM_TEXTS = {  # 項目の名（cp_core.views）→ 画面の字
-    ITEM_TIME_ATTACK: "TIME ATTACK", ITEM_RESUME: "RESUME", ITEM_RETURN: "RETURN TO TRACK", ITEM_RESTART: "RESTART", ITEM_FINISH: "FINISH",
-    ITEM_TITLE: "TITLE", ITEM_AGAIN: "AGAIN",
+    ITEM_TIME_ATTACK: "TIME ATTACK", ITEM_RESUME: "RESUME", ITEM_RETURN: "RETURN TO TRACK", ITEM_RESTART: "RESTART", ITEM_OPTIONS: "OPTIONS",
+    ITEM_FINISH: "FINISH", ITEM_TITLE: "TITLE", ITEM_AGAIN: "AGAIN",
 }
 ROW_TEXTS = {ROW_CAR: "CAR", ROW_TRANSMISSION: "TRANSMISSION", ROW_ASSIST: "ASSIST"}  # 仮の選択の、行の名 → 画面の字
+# 操作設定の、調整項目でない行の名 → 画面の字（調整項目の名は、定義データの字。PRESET の行は、どちらを戻すかを、後ろに付ける）。
+OPTION_TEXTS = {ROW_BACK: "BACK", ROW_CONTROL: "CONTROL", ROW_PEDALS: "PEDALS", ROW_SFX: "SFX VOLUME", ROW_BGM: "BGM VOLUME", ROW_PRESET: "PRESET"}
+CONTROL_TEXTS = {False: "ANALOG", True: "DIGITAL"}  # 扱い（OptionsView の digital）→ 画面の字。並びは、左から
+PEDAL_TEXTS = {PEDALS_TRIGGER: "TRIGGER", PEDALS_BUTTON: "BUTTON", PEDALS_R_STICK: "R-STICK"}
 ASSIST_TEXTS = {True: "ON", False: "OFF"}
 PICK_MARK, LEFT_MARK, RIGHT_MARK = ">", "<", ">"  # 選んでいる行の印と、値を左右へ替えられる印（端では、出さない）
 ROW_H, ROW_STEP = 11, 13  # メニューの1行の、帯の高さと、行の間隔
@@ -57,7 +65,13 @@ MENU_LEFT, MENU_W = 90, 140  # タイトルとリザルトの、項目の並び�
 SELECT_LEFT, SELECT_W = 40, 240  # 仮の選択の、行の並びの左端と幅
 VALUE_AT, VALUE_CHARS = 84, 14  # 仮の選択の、値の字の位置（行の左端から）と、いちばん長い字数（車名の上限。cp_core.datadefs の NAME_MAX）
 NOTICE_TOP, GUIDE_TOP = 211, 224  # 下の、知らせの1行と、案内の帯の、上端
-PAUSE_BOX = (96, 52, 128, 104)  # ポーズの囲み（x, y, 幅, 高さ）
+PAUSE_BOX = (96, 52, 128, 117)  # ポーズの囲み（x, y, 幅, 高さ）
+# 操作設定。行の並びの左端、上端、幅と、まとまりの間を空ける画素。どちらの扱いでも、行は同じ所から始める。
+OPTIONS_LEFT, OPTIONS_TOP, OPTIONS_W, OPTIONS_GAP = 20, 18, 280, 3
+CELL_W, CELL_H, CELL_STEP = 8, 7, 10  # 目盛り1つの幅と高さ、目盛りの間隔
+LEVEL_LOW_RIGHT, LEVEL_CELLS_AT, LEVEL_HIGH_AT = 158, 164, 218  # 段階の行の、左の言葉の右端（その画素を含まない）、目盛りの左端、右の言葉の左端
+VOLUME_CELLS_AT, AMOUNT_RIGHT = 136, 286  # 音量の行の、目盛りの左端。段階と音量の数の、右端（その画素を含まない）
+CHOICES_AT, CHOICE_GAP = 128, 16  # 並べて出す値の、左端と、値の間
 NO_TIME = "-:--.---"  # まだ無い時刻の字
 NO_LAP, VOID = "NO LAP", "VOID"  # 1周も終えていないリザルトと、無効の周の字
 REVERSE_TEXT = "R"  # 後退のギアの字
@@ -156,14 +170,15 @@ def _heading(canvas: Canvas, text: str) -> None:
     canvas.line(0, 12, SCREEN_W - 1, 12, COL_EDGE)  # 帯の下の線
 
 
-def _rows(canvas: Canvas, left: int, top: int, width: int, names: tuple, picked: str, texts: dict):
+def _rows(canvas: Canvas, left: int, top: int, width: int, names: tuple, picked: str, texts: dict, heads: tuple = ()):
     """縦に並べたメニューの行。names は、項目の名の並び（上から）、picked は、選んでいる項目。texts は、項目の名 → 画面の字。
 
     行ごとに、囲み（row_<項目の名>）を開いて、(項目の名, 行の左端, 文字の y) を渡す（行の中へ、値を足せるように）。選んでいる行は、帯を敷いて、
-    頭に「>」の印を付ける。
+    頭に「>」の印を付ける。heads は、まとまりの頭の項目（その行の上を、少し空ける）。
     """
-    for index, name in enumerate(names):
-        y = top + ROW_STEP * index
+    y = top - ROW_STEP
+    for name in names:
+        y += ROW_STEP + (OPTIONS_GAP if name in heads else 0)
         with canvas.box(f"row_{name}", left, y, width, ROW_H):
             if name == picked:
                 canvas.rect(left, y, width, ROW_H, COL_PICK)
@@ -194,7 +209,7 @@ def build_title(canvas: Canvas, view: TitleView) -> None:
     """タイトル。"""
     _heading(canvas, TITLE)
     _menu(canvas, MENU_LEFT, 108, MENU_W, TITLE_ITEMS, view.cursor)
-    _bottom(canvas, "Z/A OK", view.notice)
+    _bottom(canvas, "UP/DOWN ROW  Z/A OK", view.notice)
 
 
 def build_select(canvas: Canvas, view: SelectView) -> None:
@@ -216,6 +231,47 @@ def build_select(canvas: Canvas, view: SelectView) -> None:
         if name == ROW_CAR:
             canvas.text(x + (VALUE_CHARS + 5) * FONT_W, y, f"{view.car_number}/{view.car_count}", COL_TEXT)
     _bottom(canvas, "UP/DOWN ROW  LEFT/RIGHT CHANGE  Z/A START  X/B BACK", view.notice)
+
+
+def build_options(canvas: Canvas, view: OptionsView) -> None:
+    """操作設定。行ごとに、字と値。段階は、両端の言葉の間に5つの目盛り（いまの段階まで塗る）と数。音量は、10の目盛りと数。扱いと割り当ては、選べる値を並べる。"""
+    control = CONTROL_TEXTS[view.digital]
+    levels = {row.name: row for row in view.levels}
+    texts = OPTION_TEXTS | {name: row.label for name, row in levels.items()} | {ROW_PRESET: f"{OPTION_TEXTS[ROW_PRESET]} ({control})"}
+    heads = (ROW_CONTROL, next(iter(levels)), ROW_PEDALS, ROW_SFX, ROW_PRESET)
+    _heading(canvas, "OPTIONS")
+    for name, _, y in _rows(canvas, OPTIONS_LEFT, OPTIONS_TOP, OPTIONS_W, option_rows(view.digital), view.cursor, texts, heads):
+        col = COL_LIT if name == view.cursor else COL_TEXT  # 塗った目盛りの色
+        if name in levels:
+            row = levels[name]
+            canvas.text(LEVEL_LOW_RIGHT - FONT_W * len(row.low), y, row.low, COL_LABEL)
+            _amount(canvas, LEVEL_CELLS_AT, y, row.level, LEVEL_MAX, col)
+            canvas.text(LEVEL_HIGH_AT, y, row.high, COL_LABEL)
+        elif name in VOLUME_ROWS:
+            _amount(canvas, VOLUME_CELLS_AT, y, getattr(view, name), VOLUME_MAX, col)
+        elif name == ROW_CONTROL:
+            _choices(canvas, y, tuple(CONTROL_TEXTS.values()), control)
+        elif name == ROW_PEDALS:
+            _choices(canvas, y, tuple(PEDAL_TEXTS[pedals] for pedals in PEDALS), PEDAL_TEXTS[view.pedals])
+    _bottom(canvas, "UP/DOWN ROW  LEFT/RIGHT CHANGE  Z/A OK  X/B BACK", view.notice)  # 決定は、BACK と PRESET の行だけ
+
+
+def _amount(canvas: Canvas, left: int, y: int, value: int, count: int, col: int) -> None:
+    """目盛り（count 個のうち、左から value 個を col で塗る）と、右端にそろえた数。y は、行の文字の y。"""
+    for index in range(count):
+        canvas.rect(left + CELL_STEP * index, y - 1, CELL_W, CELL_H, col if index < value else COL_CELL)
+    canvas.text(AMOUNT_RIGHT - FONT_W * len(str(value)), y, str(value), COL_TEXT)
+
+
+def _choices(canvas: Canvas, y: int, texts: tuple, picked: str) -> None:
+    """選べる値を、横に並べて出す。選んでいる値は、黄色にして、下線も引く（色だけに頼らない）。"""
+    x = CHOICES_AT
+    for text in texts:
+        width = text_size(text)[0]
+        canvas.text(x, y, text, COL_LIT if text == picked else COL_DIM)
+        if text == picked:
+            canvas.line(x, y + FONT_H, x + width - 1, y + FONT_H, COL_LIT)
+        x += FONT_W * len(text) + CHOICE_GAP
 
 
 def build_race(canvas: Canvas, view: RaceView) -> None:
@@ -380,4 +436,6 @@ def build_debug(canvas: Canvas, view: DebugView) -> None:
 
 
 # 画面の登録。鍵は cp_core.flow の SCREEN_NAMES と同じ集まり（tests/test_fixtures.py の突き合わせのテストが見る）。
-SCREENS = {"title": build_title, "select": build_select, "race": build_race, "pause": build_pause, "result": build_result, "debug": build_debug}
+SCREENS = {
+    "title": build_title, "select": build_select, "options": build_options, "race": build_race, "pause": build_pause, "result": build_result, "debug": build_debug,
+}

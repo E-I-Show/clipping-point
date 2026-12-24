@@ -1,7 +1,7 @@
 """音の要求を、Pyxelの音源へ反映する所（cp_app.audio）のテスト。偽の Pyxel を渡す。Pyxelは使わない。
 
 見るのは、呼び方：続く音の鳴らし始めは1度だけ、毎tick高さと大きさを書く、効果音は割り込む、縁石の大きさを書く時、音なしと、外からの合図で止まり、また鳴り始める、
-音量の設定を1度だけ掛ける、例外を隠さない、鳴らした数。実物の Pyxel の音は、道具 audio（tools/audio_check.py）が録って見る。
+音量の設定を1度だけ掛ける、途中で替えられる、試し鳴らし、例外を隠さない、鳴らした数。実物の Pyxel の音は、道具 audio（tools/audio_check.py）が録って見る。
 """
 import copy
 
@@ -21,7 +21,7 @@ SECONDS = {SHIFT: 0.1875, CONTACT: 0.375}  # 実物の Pyxel が解析した長�
 ENGINE = Engine("na", -100, 0.10)
 QUIET_FRAME = AudioFrame(ENGINE, None, None, False)
 ON_KERB = QUIET_FRAME._replace(kerb=True)
-NO_COUNT = {"engine": 0, "skid": 0, "rough": 0, "kerb": 0, "skid_starts": 0, "effects": {"shift": 0, "contact": 0}, "stops": 0}
+NO_COUNT = {"engine": 0, "skid": 0, "rough": 0, "kerb": 0, "skid_starts": 0, "effects": {"shift": 0, "contact": 0}, "stops": 0, "samples": 0}
 
 
 class FakeSound:
@@ -237,6 +237,44 @@ def test_audio_volume_is_multiplied_once_into_every_gain(volume, share):
     for _ in range(22):
         player.step(ON_KERB)
     assert player.step(ON_KERB)[2] == [("gain", pytest.approx(0.2 * share))]  # 効果音が終わった後の、縁石の大きさにも
+
+
+def test_audio_volume_can_be_changed_and_is_read_back_from_what_is_used():
+    player = Player(8)
+    assert player.audio.volume == 8
+    for volume in (*range(11), 3, 3):
+        player.audio.set_volume(volume)
+        assert player.audio.volume == volume and type(player.audio.volume) is int
+        assert player.step(QUIET_FRAME)[0][:2] == [("detune", -100), ("gain", round(0.1 * volume / 10, 6))]  # 次に書く大きさから、その音量
+    assert not any(channel.calls for channel in player.pyxel.channels)  # 替えただけでは、何も鳴らさない
+
+
+# --- 試し鳴らし ---
+def test_audio_sample_plays_one_effect_with_the_new_volume_and_is_not_cut_by_the_silence():
+    # 操作設定の画面で、音量を替えた更新の形：走行の音が止まった後に、音なし → 音量 → 試し鳴らし。大きさは、数で照らす：走行中の変速の音と同じ要求の大きさ
+    # （定義データの 0.20）に、替えた後の音量を掛けたもの。
+    values = audio_model.values_from_entry(ENTRY)
+    shift = audio_model.effect_sound(values, SHIFT, audio_model.SHIFT_STRENGTH)
+    assert shift == Effect(SHIFT, pytest.approx(0.20)) == audio_model.AudioModel(values)._start(SHIFT, 1.0)
+    player = Player(8)
+    player.step(ON_KERB._replace(tyre=Tyre(SKID, 0, 0.1)))
+    player.step(SILENT)
+    player.audio.set_volume(7)
+    player.audio.sample(shift)
+    assert player.step(SILENT) == ([], [], [("gain", 0.14), ("play", "shift")])  # 割り込みにしない（戻る先のループが無い）。次の音なしでは、止めない
+    assert [player.step(SILENT) for _ in range(30)] == [([], [], [])] * 30
+    # 数えるのは、別の名。走行の効果音の数には、足さない。
+    assert player.audio.report() == {**NO_COUNT, "engine": 1, "skid": 1, "skid_starts": 1, "kerb": 1, "samples": 1}
+
+
+def test_audio_sample_leaves_nothing_behind_for_the_race(player):
+    # 「鳴っている」の控え、効果音の残り、縁石には、触れない：走行へ戻った後の呼び方は、試し鳴らしをしなかったときと同じ。
+    plain = Player()
+    player.audio.sample(Effect(SHIFT, 0.15))
+    player.pyxel.channels[audio.CH_EFFECT].calls.clear()
+    frames = [ON_KERB, ON_KERB._replace(effect=Effect(CONTACT, 0.1)), *[ON_KERB] * 24, QUIET_FRAME, SILENT, QUIET_FRAME]
+    assert [player.step(frame) for frame in frames] == [plain.step(frame) for frame in frames]
+    assert player.audio.report() == {**plain.audio.report(), "samples": 1}
 
 
 # --- 例外 ---

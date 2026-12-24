@@ -61,6 +61,7 @@ APP_TRACK_ID = "akane_short"
 # アナログとデジタルの組を取り違えたことを、同じ間違いを写さずに拾うため）。presets を変えたら、ここも変える（tests/test_options.py が照らす）。
 PRESET_ANALOG = (3, 3, 3, 3, 2, 2, 3, 3)
 PRESET_DIGITAL = (4, 3, 4, 3, 3, 3, 3, 3)
+APP_SFX_VOLUME = 8  # アプリの既定の、効果音の音量（cp_core/profile.py の Settings の既定値と同じはずの値）
 APP_SETUP = (3, 3, 3, 3, 3, 2)  # アプリの既定のセッティングの段階（標準の組。cp_core/setup.py の STANDARD と同じはずの値）。並びは setup.ITEMS
 # 道具の走らせ方で、アナログ操作の組の、段階1にする調整項目（応答カーブが直線、遊びが、いちばん小さい）。
 STRAIGHT_ITEMS = ("steer_curve", "throttle_curve", "brake_curve", "dead_zone")

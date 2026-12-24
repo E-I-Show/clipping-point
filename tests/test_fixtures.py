@@ -7,18 +7,21 @@ import dataclasses
 
 import pytest
 
+import input_reference
 from cp_core import datadefs, race, storage, track, views
 from cp_core.flow import SCREEN_NAMES
-from cp_core.input_frame import BUTTONS, quantize
+from cp_core.input_frame import BUTTONS, InputFrame, quantize
 from cp_core.vehicle import REVERSE
-from cp_core.views import CarView, DebugView, MapView, PauseView, PerfView, RaceView, ResultView, SelectView, TitleView
+from cp_core.views import CarView, DebugView, MapView, OptionsView, PauseView, PerfView, RaceView, ResultView, SelectView, TitleView
 from cp_ui import fixtures, screens
 from cp_ui.canvas import Canvas
 from cp_ui.check import find_violations
 from cp_ui.screens import SCREENS
 
-VIEW_TYPES = {"title": TitleView, "select": SelectView, "race": RaceView, "pause": PauseView, "result": ResultView, "debug": DebugView}
-NOTICE_SCREENS = ("title", "select", "result")  # 知らせの1行を持つ画面
+VIEW_TYPES = {
+    "title": TitleView, "select": SelectView, "options": OptionsView, "race": RaceView, "pause": PauseView, "result": ResultView, "debug": DebugView,
+}
+NOTICE_SCREENS = ("title", "select", "options", "result")  # 知らせの1行を持つ画面
 
 
 def test_fixtures_has_a_typical_and_an_extreme_variant():
@@ -63,6 +66,22 @@ def test_fixtures_select_extreme_carries_the_longest_car_name_and_both_marks():
     assert len(view.car_name) == datadefs.NAME_MAX == 14 and view.car_name == "W" * 14
     assert 1 < view.car_number < view.car_count  # 左右へ替えられる印が、両方出る
     assert len(str(view.car_count)) == 2 and view.transmission == "MT" and view.assist is False
+
+
+def test_fixtures_options_typical_is_what_the_app_shows_with_the_shipped_data():
+    # ふつうの値は、実物の定義データの字と既定の段階で、デジタル操作の側、知らせなし。cp_ui からは定義データを読めないので、手で書いた値を、ここで照らす。
+    flow = input_reference.make_flow()
+    for name in ("down", "confirm", "down", "right", "down", "down"):  # タイトルから開いて、CONTROL を DIGITAL へ、STEER SPEED の行へ
+        flow.step(InputFrame(held=frozenset({name}), pressed=frozenset({name})))
+    assert flow.view() == (("options", fixtures.build("options", "typical")),)
+
+
+def test_fixtures_options_extreme_is_the_tightest_form():
+    # 行がいちばん多いアナログ操作の側。字は字数の上限いっぱい、段階と音量は上限、いちばん下の行を選び、いちばん長い知らせも出す。
+    view = fixtures.build("options", "extreme")
+    assert view.digital is False and len(view.levels) == 7 > len(fixtures.build("options", "typical").levels) and view.cursor == views.option_rows(False)[-1]
+    assert {word for row in view.levels for word in (row.label, row.low, row.high)} == {"W" * datadefs.ITEM_WORD_MAX} and datadefs.ITEM_WORD_MAX == 14
+    assert {row.level for row in view.levels} == {5} and (view.sfx_volume, view.bgm_volume, view.pedals) == (10, 10, "r_stick")
 
 
 def test_fixtures_times_and_counts_of_the_extreme_are_the_widest_the_views_can_hold():
@@ -206,7 +225,7 @@ def test_fixtures_logic_screens_registry_and_fixtures_name_the_same_screens():
     logic, registered, with_fixtures = set(SCREEN_NAMES), set(SCREENS), set(fixtures.screen_names())
     assert logic == registered, f"ロジックだけ：{sorted(logic - registered)}、登録だけ：{sorted(registered - logic)}"
     assert registered == with_fixtures, f"登録だけ：{sorted(registered - with_fixtures)}、見本データだけ：{sorted(with_fixtures - registered)}"
-    assert logic == {"title", "select", "race", "pause", "result", "debug"}  # 重ねる画面（pause、debug）も、入れる
+    assert logic == {"title", "select", "options", "race", "pause", "result", "debug"}  # 重ねる画面（pause、debug）も、入れる
     # 同じ名が2度並んでいない。
     assert len(SCREEN_NAMES) == len(logic) and len(fixtures.screen_names()) == len(with_fixtures)
 

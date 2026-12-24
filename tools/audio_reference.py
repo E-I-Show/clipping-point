@@ -18,9 +18,12 @@ def audio_values(pack=None):
 class Listener:
     """世界を直に回す所へ渡す、聞き役。1つの AudioModel に、更新の順に流して、音の要求を数える。"""
 
-    def __init__(self, pack=None) -> None:
+    def __init__(self, pack=None, samples: int = 0) -> None:
+        """samples は、試し鳴らしの数。音の要求には無いので、数えられない。画面を進める筋書きが、数で持つ（tools/flow_scenarios.py の samples）。"""
         self._model = AudioModel(audio_values(pack))
-        self._counts = {"engine": 0, SKID: 0, ROUGH: 0, "kerb": 0, "skid_starts": 0, "effects": dict.fromkeys(EFFECTS, 0), "stops": 0}
+        self._counts = {
+            "engine": 0, SKID: 0, ROUGH: 0, "kerb": 0, "skid_starts": 0, "effects": dict.fromkeys(EFFECTS, 0), "stops": 0, "samples": samples,
+        }
         self._skidding = False  # 直前の要求が、スキールだったか
 
     def skip(self, updates: int) -> None:
@@ -44,5 +47,5 @@ class Listener:
         self._skidding = skidding
 
     def report(self) -> dict:
-        """数えた値。形は、結果の audio と同じ。stops（外からの合図で止めた回数）は、いつも0。"""
+        """数えた値。形は、結果の audio と同じ。stops（外からの合図で止めた回数）は、いつも0。samples は、作るときに渡された数。"""
         return {**self._counts, "effects": dict(self._counts["effects"])}

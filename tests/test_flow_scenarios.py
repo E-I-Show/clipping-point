@@ -53,7 +53,8 @@ def test_flow_scenarios_numbers_and_the_reference_agree_with_the_flow(scenario):
     world = flow.session
     assert (flow.screen, flow.held_ticks, flow.viewpoint) == (scenario.screen, scenario.held_ticks, scenario.view)
     assert (world.tick, world.recoveries, world.shifts) == (scenario.sim_ticks, scenario.recoveries, scenario.shifts)
-    assert (world.car_id, world.track_id, world.options) == (scenario.start.car, scenario.start.track, scenario.start.options)
+    assert (world.car_id, world.track_id, world.options) == (scenario.end_start.car, scenario.end_start.track, scenario.end_start.options)
+    assert (scenario.end_start.car, scenario.end_start.track) == (scenario.start.car, scenario.start.track) and flow.sfx_volume == scenario.sfx_volume
     summary = flow_scenarios.reference(scenario, script_of(scenario))
     assert summary == world.summary() and summary["tick"] == scenario.sim_ticks and summary["shifts"] == scenario.shifts
     assert fingerprint.floor_problems(scenario, summary) == []
@@ -76,9 +77,9 @@ def test_flow_scenarios_parts_are_cut_where_the_script_presses_the_buttons(scena
     # 世界が進む所の境目は、台本のボタンの、押した瞬間のtick。始めは、決定か、ポーズを閉じるボタンの次。終わりは、ポーズを開くボタンか、台本の終わり。
     # 終わりより前の世界（earlier）も、同じ。残りの更新は、どの世界も進めていない（held_ticks）。
     script = script_of(scenario)
-    runs = [part for part in scenario.parts if part != flow_scenarios.RETURN]
+    runs = [part for part in scenario.parts if part not in flow_scenarios.MARKS]
     assert sum(end - first for first, end, _ in runs) == scenario.sim_ticks and runs[-1][1] == script.total_ticks
-    runs = [part for parts in scenario.earlier for part in parts if part != flow_scenarios.RETURN] + runs
+    runs = [part for parts in scenario.earlier for part in parts if part not in flow_scenarios.MARKS] + runs
     assert script.total_ticks - sum(end - first for first, end, _ in runs) == scenario.held_ticks
     assert all(earlier[1] < later[0] for earlier, later in zip(runs, runs[1:]))  # 更新の順で、間に、進めない更新がある
     for first, end, free in runs:
@@ -94,14 +95,17 @@ def test_flow_scenarios_parts_are_cut_where_the_script_presses_the_buttons(scena
 def test_flow_scenarios_the_sounds_are_counted_over_every_world(scenario):
     # 鳴らす音の数の参照（道具 run の確かめ audio）。画面の状態を通した、アプリと同じ流し方（世界を進めなかった更新は None）と、同じ数になる。
     flow, script, model, want = input_reference.make_flow(), script_of(scenario), AudioModel(audio_reference.audio_values()), []
+    samples = 0
     for tick in range(script.total_ticks):
-        held = flow.held_ticks
+        held, volume = flow.held_ticks, flow.sfx_volume
         flow.step(script.frame_at(tick))
+        samples += flow.sfx_volume != volume  # アプリが、試しに1つ鳴らす更新
         shifts = tuple(event for event in flow.events if event.kind in GEAR_EVENTS)
         want.append(model.step(None if flow.held_ticks != held else heard_from(flow.session, shifts)))
-    listener = audio_reference.Listener()
+    listener = audio_reference.Listener(None, scenario.samples)
     flow_scenarios.reference(scenario, script, None, listener)
     report = listener.report()
+    assert report["samples"] == samples == (1 if scenario is MENU else 0)
     assert report["engine"] == sum(frame.engine is not None for frame in want) == script.total_ticks - scenario.held_ticks
     assert report["effects"] == {name: sum(frame.effect is not None and frame.effect.name == name for frame in want) for name in ("shift", "contact")}
     assert report["skid"] == sum(frame.tyre is not None and frame.tyre.kind == "skid" for frame in want) and report["stops"] == 0
@@ -121,7 +125,22 @@ def test_flow_scenarios_drive_chooses_the_car_the_transmission_and_the_assist():
 def test_flow_scenarios_menu_goes_through_every_screen():
     _, screens = play(MENU)
     order = [name for index, name in enumerate(screens) if index == 0 or name != screens[index - 1]]
-    assert order == ["title", "select", "race", "pause", "result", "race", "pause", "race", "pause", "race"] and set(order) == set(FLOW_SCREENS)
+    assert order == ["title", "select", "race", "pause", "result", "race", "pause", "race", "pause", "race", "pause", "options", "pause", "race"]
+    assert set(order) == set(FLOW_SCREENS)
+
+
+def test_flow_scenarios_menu_changes_the_control_settings_of_the_running_world():
+    # 替えた段階が、同じ世界の走りに出る。差し替えなければ（値を引き直さなければ）、参照の要約が違う。いっぱいに踏むと、応答カーブの段階は、値に出ない
+    # （台本が、替えた後に、半端な量で踏む訳）。
+    script, change = script_of(MENU), flow_scenarios.CHANGE
+    default = input_reference.app_start()
+    assert MENU.start == default and MENU.end_start.options == replace(default.options, analog_levels=(3, 3, 3, 3, 3, 2, 3, 3)) and MENU.sfx_volume == 7
+    assert DRIVE.end_start == DRIVE.start and DRIVE.sfx_volume == 8 == input_reference.APP_SFX_VOLUME == profile.Settings().sfx_volume
+    want = flow_scenarios.reference(MENU, script)
+    never = flow_scenarios.reference(replace(MENU, parts=tuple(part for part in MENU.parts if part != change)), script)
+    assert want["input_digest"] == never["input_digest"] and want["odometer_mm"] < never["odometer_mm"]  # 段階3は、半端な踏み方で、弱い
+    after = MENU.parts[MENU.parts.index(change) + 1]
+    assert {script.frame_at(tick).throttle_analog for tick in range(*after[:2])} == {0.0, 0.6}
 
 
 def test_flow_scenarios_the_return_moves_the_car_back_to_the_centre():

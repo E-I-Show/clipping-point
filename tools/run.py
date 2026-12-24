@@ -38,13 +38,14 @@ tool_options()）。参照の世界も、同じ車、コース、走らせ方で
 世界の要約が参照（tools/input_reference.py。台本なしなら、何も押していない入力。世界は、アプリと同じ読み方で読んだ定義データから作る。
 --pack の回は、同じ試験用データを重ねて作る）と違う、
 世界が実際に使った車、コース、走らせ方（結果の start）が、渡した開始の指定（--app-default の回は、道具の側に書いたアプリの既定。画面を進める筋書きは、
-選んだはずの値）と違う
+選んだはずの値。途中で操作設定を差し替える筋書きは、差し替えた後の値）と違う
 （確かめの名は sim_ids）、
 世界の要約が、指紋の写し（tests/snapshots/fingerprint.json）の、同じ筋書き（台本の有無と中身、回したtick数、開始の指定が同じもの）の要約と違う、
 同じ筋書き（--scenario の回は、名指しした筋書き）に、走行の下限（tools/fingerprint.py の Scenario.floors）があって、アプリの世界の要約が、それを
 満たさない（確かめの名は floor。指紋を照らさない --pack の回でも、見る）、
 鳴らした音の数（結果の audio。種類ごとの、鳴らしたtickの数、スキールの鳴り始め、効果音の数、外からの合図で止めた回数）が、世界を直に回して数えた参照
-（tools/audio_reference.py）と1つでも違う（確かめの名は audio。音そのものは、道具 audio が見る）、
+（tools/audio_reference.py）と1つでも違う（確かめの名は audio。音そのものは、道具 audio が見る。音量の試し鳴らしの数だけは、画面を進める筋書きが、数で持つ）、
+鳴らす側が使っている音量（結果の sfx_volume）が、アプリの既定（画面で音量を替える筋書きは、替えた値）でない（確かめの名は sfx_volume）、
 保存の往復が通っていない・保存先の名が file でない、道具が自分で読んだ保存のファイル（設定と操作設定の2つ）が往復の見本と違う、
 ふつうの保存の名前空間（main。--pack の回は pack_<名>）に、あるはずの鍵と値のほかのものがある・あるはずのものが無い（確かめの名は save_main。あるはずの
 ものを持つのは、画面を進める筋書きだけ（tools/flow_scenarios.py の saved）。ほかの回は、0件。--pack の回は、main のファイルが0件であることも見る）、
@@ -53,7 +54,7 @@ tool_options()）。参照の世界も、同じ車、コース、走らせ方で
 （渡していれば pack_<名>）でない）。数え方と確かめは tools/data_reference.py。
 保存は、置き場（out/run/saves）を、環境変数 CP_SAVE_DIR でアプリへ渡す。アプリは、検証の口のときだけ、名前空間 selfcheck で
 保存の往復を回して、書いた鍵を残す。道具は、そのファイルを自分で読み、封筒を開けて、往復の見本と比べる（アプリの申告だけに頼らない）。
-ふつうの保存の確かめは、保存の往復が main に触れないこと、起動時に書かないこと、選択の画面で決定した値だけが書かれることの確かめ。試験用データを重ねたときの、
+ふつうの保存の確かめは、保存の往復が main に触れないこと、起動時に書かないこと、選択の画面で決定した値と、操作設定を閉じた時の値だけが書かれることの確かめ。試験用データを重ねたときの、
 名前空間の切り替えは、結果の data の namespace でも見る（値を替えて決定する筋書きのほかは、何も書かないので、ファイルでは分からない）。
 指紋の筋書きに無い回し方（--ticks N、--script FILE、--car ID、--app-default、--pack 名 など）では、指紋の確かめを外して、最後の1行に
 fingerprint=skipped と出す。運転役の台本と、壁とMTの手順の台本（tools/scripted.py）は、道具が作って out/run/script.json に書き、アプリへ渡す。
@@ -156,7 +157,7 @@ def check_kept_saves(save_dir: Path, pack, want: dict) -> tuple:
         return False, f"試験用データを重ねた回なのに、ふだんの保存（名前空間 {storage.DEFAULT_NAMESPACE}）のファイルができている：{in_main}"
     seen, names = namespace_files(save_dir, namespace), {save_file_name(namespace, key): value for key, value in want.items()}
     if seen != sorted(names):
-        return False, f"ふつうの保存（名前空間 {namespace}）のファイルが {seen}（{sorted(names)} のはず。書くのは、選択の画面で決定した値が、読んだ値と違うときだけ）"
+        return False, f"ふつうの保存（名前空間 {namespace}）のファイルが {seen}（{sorted(names)} のはず。書くのは、選択の画面で決定した値か、操作設定を閉じた時の値が、読んだ値と違うときだけ）"
     for name, (version, value) in names.items():
         got_version, payload, unread = open_save_file(save_dir, name)
         # 本体は、JSONの文にして比べる（true と 1、3 と 3.0 を、同じに見ない）。
@@ -353,7 +354,7 @@ def main() -> int:
         # 参照。台本なしなら、何も押していない入力。世界は、アプリと同じ読み方で読んだ定義データ（--pack の回は、同じ試験用データを
         # 重ねたもの）と、同じ車、コース、走らせ方から作る。走行の前の更新の分は、流さない。画面を進める筋書きは、筋書きが持つ進み方のとおりに。
         # 音の要求も、同じ世界から数える（listener）。
-        listener = audio_reference.Listener(args.pack)
+        listener = audio_reference.Listener(args.pack, 0 if flow is None else flow.samples)
         want_sim = (
             input_reference.sim_summary(script, args.ticks, 0, args.pack, start, held_ticks, listener) if flow is None
             else flow_scenarios.reference(flow, script, args.pack, listener)
@@ -361,7 +362,9 @@ def main() -> int:
     except ValueError as exc:
         print(f"  run: 参照の世界を作れない（定義データが読めない）：{exc}")
         return finish("run", INCOMPLETE, f"{head} reason=no_reference")
-    start_problem = input_reference.start_problem(data, start)
+    # 終わりの世界が使っているはずの値。画面を進める筋書きは、途中で操作設定を差し替えることがある（保存にも、音量にも、替えた値が残る）。
+    start_problem = input_reference.start_problem(data, start if flow is None else flow.end_start)
+    sfx_volume = input_reference.APP_SFX_VOLUME if flow is None else flow.sfx_volume
     seen_sim = data.get("sim") if isinstance(data.get("sim"), dict) else {}
     checks = {  # 名前: (合っているか, 合わないときの文)
         "app_exit": (True, ""),  # ここまで来たら、終了コードは0で、結果ファイルは読めている
@@ -415,6 +418,10 @@ def main() -> int:
         "audio": (
             data.get("audio") == listener.report(),
             f"鳴らした音の数が {data.get('audio')}（参照は {listener.report()}。音の要求が、鳴らす側へ届いていないか、世界を進めない更新でも鳴らしている）",
+        ),
+        "sfx_volume": (
+            type(data.get("sfx_volume")) is int and data["sfx_volume"] == sfx_volume,
+            f"鳴らす側が使っている音量が {data.get('sfx_volume')!r}（{sfx_volume} のはず。設定か、画面で替えた値が、鳴らす側へ届いていない）",
         ),
     }
     if compare_fingerprint:

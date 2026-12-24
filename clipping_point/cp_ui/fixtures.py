@@ -5,23 +5,26 @@
 build(画面の名, 変種) が、その画面の表示用の値（cp_core.views の型）を返す。知らない画面と変種は KeyError。
 画面を足したら、BUILDERS に足す（画面の登録 cp_ui.screens.SCREENS と同じ集まりであることを、突き合わせのテストが見る）。
 極端な値は、桁の上限（cp_core.views の TIME_MAX_MS、COUNT_MAX、DIFF_MAX_MS、KMH_MAX、REV_FULL、略図の大きさ、cp_ui.screens の桁）、字数の上限
-（cp_core.datadefs の NAME_MAX）、知らせの文の組（cp_core.storage の NOTICES）から導く。
+（cp_core.datadefs の NAME_MAX、ITEM_WORD_MAX）、知らせの文の組（cp_core.storage の NOTICES）から導く。
 
 道具（はみ出しの検査、巡回）と、巡回の口は、compose(名, 変種) が返す Canvas を使う。名は canvas_names()：画面の全部と、重ねた組（OVERLAYS）。
 重ねた組は、アプリが重ねる画面を、1枚の Canvas に、下から順に組み立てたもの。画面を1つずつ組み立てるだけでは、画面どうしの重なりが見えない。
 """
 from dataclasses import replace
 
-from cp_core.datadefs import NAME_MAX
+from cp_core.controls import ANALOG_ITEMS
+from cp_core.datadefs import ITEM_WORD_MAX, NAME_MAX
 from cp_core.input_frame import BUTTONS, InputFrame
-from cp_core.options import TRANSMISSION_AT, TRANSMISSION_MT
+from cp_core.options import LEVEL_MAX, PEDALS_R_STICK, PEDALS_TRIGGER, TRANSMISSION_AT, TRANSMISSION_MT
+from cp_core.profile import VOLUME_MAX
 from cp_core.race import HISTORY_MAX
 from cp_core.storage import NOTICES
 from cp_core.track import MAX_LENGTH_M, SURFACE_ASPHALT, SURFACES
 from cp_core.vehicle import REVERSE
 from cp_core.views import (
     COUNT_MAX, DIFF_MAX_MS, DM_PER_M, ITEM_AGAIN, ITEM_RESUME, ITEM_RETURN, ITEM_TIME_ATTACK, ITEM_TITLE, KMH_MAX, MAP_H, MAP_POINTS, MAP_W, REV_FULL, ROW_CAR,
-    ROW_TRANSMISSION, TIME_MAX_MS, TIME_RUN, TIME_VOID, CarView, DebugView, LapRow, MapView, PauseView, PerfView, RaceView, ResultView, SelectView, TitleView,
+    ROW_PRESET, ROW_TRANSMISSION, TIME_MAX_MS, TIME_RUN, TIME_VOID, CarView, DebugView, LapRow, LevelRow, MapView, OptionsView, PauseView, PerfView, RaceView,
+    ResultView, SelectView, TitleView,
 )
 from cp_ui.canvas import Canvas
 from cp_ui.screens import MS_DIGITS, RATE_DIGITS, RPM_DIGITS, SCREENS, SECONDS_DIGITS, SPEED_DIGITS
@@ -70,6 +73,26 @@ def _select(variant: str) -> SelectView:
             cursor=ROW_CAR, car_name="W" * NAME_MAX, car_number=98, car_count=99, transmission=TRANSMISSION_MT, assist=False, notice=longest_notice(),
         )
     return SelectView(cursor=ROW_TRANSMISSION, car_name="KAZANE", car_number=1, car_count=4, transmission=TRANSMISSION_AT, assist=True, notice="")
+
+
+# ふつうの値の、調整項目（デジタル操作の5つ）。(項目, 名, 段階1の側の言葉, 段階5の側の言葉, 段階)。字と段階は、実物の定義データの既定と同じ
+# （cp_ui からは、定義データを読めないので、手で書く。tests/test_fixtures.py が照らす）。
+TYPICAL_LEVELS = (
+    ("steer_curve", "STEER CURVE", "LINEAR", "SOFT", 4), ("steer_speed", "STEER SPEED", "SLOW", "FAST", 3), ("speed_lock", "SPEED LOCK", "WIDE", "TIGHT", 4),
+    ("counter", "COUNTER", "OFF", "STRONG", 3), ("pedal_speed", "PEDAL SPEED", "SLOW", "FAST", 3),
+)
+
+
+def _options(variant: str) -> OptionsView:
+    if variant == "extreme":
+        # 行がいちばん多い扱い（アナログ操作）。字は、どれも字数の上限いっぱい。段階と音量も、いちばん大きい値。選んでいるのは、いちばん下の行（知らせに近い）。
+        word = "W" * ITEM_WORD_MAX
+        rows = tuple(LevelRow(name=name, label=word, low=word, high=word, level=LEVEL_MAX) for name in ANALOG_ITEMS)
+        return OptionsView(
+            cursor=ROW_PRESET, digital=False, levels=rows, pedals=PEDALS_R_STICK, sfx_volume=VOLUME_MAX, bgm_volume=VOLUME_MAX, notice=longest_notice(),
+        )
+    rows = tuple(LevelRow(name=name, label=label, low=low, high=high, level=level) for name, label, low, high, level in TYPICAL_LEVELS)
+    return OptionsView(cursor="steer_speed", digital=True, levels=rows, pedals=PEDALS_TRIGGER, sfx_volume=8, bgm_volume=8, notice="")
 
 
 def _pause(variant: str) -> PauseView:
@@ -155,7 +178,7 @@ def _debug(variant: str) -> DebugView:
 
 
 # 画面の名ごとの、見本データの作り方。(変種) を受けて、表示用の値を返す。
-BUILDERS = {"title": _title, "select": _select, "race": _race, "pause": _pause, "result": _result, "debug": _debug}
+BUILDERS = {"title": _title, "select": _select, "options": _options, "race": _race, "pause": _pause, "result": _result, "debug": _debug}
 
 
 def screen_names() -> tuple:

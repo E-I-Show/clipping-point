@@ -46,7 +46,7 @@ paths:
 - 直読みの警告の印：`cp_app/input_web.py` の `WARN_MARK`
 - 入力の跡の形と戻し方：`cp_app/input_trace.py` の頭の注と `expand()`
 - 台本からの参照（世界の要約、tickごとの値）と、道具が使う開始の指定（`tool_options()`、`tool_start()`、`app_start()`、`start_problem()`。決まりは `controls.md`）：`tools/input_reference.py`
-- 偽のコントローラーの予定と、判定に使う値：`tools/web_smoke.py` の `PAD_STAGES`。予定の区間の長さと、判定しないtick数は `tools/budgets.json`
+- 偽のコントローラーの予定と、判定に使う値：`tools/web_smoke.py` の `PAD_STAGES`、`STICK_STAGES`。予定の区間の長さと、判定しないtick数は `tools/budgets.json`
 - 結果に出す入力の値（`input_source`、`adapter_reads`、`direct_reads`、`swipe_ticks`）：`cp_app/app.py` の `input_report()`。読んだ回数は、台本なら0、入力アダプタなら回したtickと同じ（直読みは、`trigger` のとき）
 
 ## Xを足したらYも
@@ -61,7 +61,7 @@ paths:
 
 - テスト `tests/test_input_frame.py`、`test_input_script.py`、`test_input_pyxel.py`、`test_input_web.py`、`test_input_trace.py`：型と範囲、押した瞬間の導き方、キーとペダルの割り当て、トリガーの3通り、空のコントローラーの枠、打ち切り。
 - 道具 `python3 tools/run.py`：台本を渡して回し、世界の要約を参照と照らす。`--realtime` は、入力アダプタを実物のPyxelで毎tick呼ぶ。
-- 道具 web-smoke の筋書き `script` と `gamepad`：ブラウザ版で、台本と偽のコントローラーの値が、入力フレームになって世界へ届くこと。
+- 道具 web-smoke の筋書き `script`、`gamepad`、`r_stick`（右スティックで踏んで、止める）：ブラウザ版で、台本と偽のコントローラーの値が、世界へ届くこと。
 
 ## 落とし穴
 
@@ -69,7 +69,7 @@ paths:
 - 空のコントローラーの枠は、ブラウザ版のPythonでは `None` でなく `jsnull`（型の名が `JsNull`）。属性を読むと `AttributeError`。`undefined` は `None`。
 - JavaScriptを通った `1.0` は、Pythonでは整数の `1` で届く。
 - ブラウザ版のトリガーは、Pyxel経由では0か最大かの2値。標準でない並びのコントローラーでも同じ。
-- 右スティックの上下（`r_stick`）を、ブラウザ版の実物で通す筋書きは、まだ無い（選ぶ画面を作る「操作設定」の区切りで足す）。
+- 直読みをしない割り当てでは、つながるまで、だれも `getGamepads` を呼ばない。偽のコントローラーは、接続の区間から始める。
 - ブラウザ版のランタイムは、接続の後の最初の軸の変化を、Pyxelへ届けない。偽のコントローラーは、先に軸をわずかに動かす。
 - 偽のコントローラーには、Gamepad APIの形を全部持たせる。欠けると、ランタイムが落ちる。
 - 切断すると、Pyxel経由の値は、次のtickで0へ戻る。

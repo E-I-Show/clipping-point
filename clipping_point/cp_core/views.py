@@ -4,7 +4,8 @@
 中身は、整数、文字列、真偽と、その組だけ（小数を、描く側で丸めない）。時刻は、ミリ秒の整数。まだ無い時刻は None。
 作るのは、画面の状態（cp_core.flow の Flow.view()）。世界の値から作る所（race_view()、result_view()、car_view()）は、ここに置く。世界は、読むだけ。
 選んでいる項目（cursor）は、番号ではなく、項目の名で渡す（画面の側が、並びを、別に持たないように）。並びは、画面ごとの組（TITLE_ITEMS など）。
-画面に出す字（TIME ATTACK など）は、画面の組み立ての側が、項目の名から引く。車名だけは、定義データの字を、そのまま渡す。
+操作設定だけは、見せている扱いで、行が替わる（option_rows()）。
+画面に出す字（TIME ATTACK など）は、画面の組み立ての側が、項目の名から引く。車名と、調整項目の名と両端の言葉は、定義データの字を、そのまま渡す。
 表示の桁に収まる値：時刻は TIME_MAX_MS、前周との差は DIFF_MAX_MS、周の数と戻した回数は COUNT_MAX、速度は KMH_MAX で、作る所が頭打ちにする。型は、
 上限では例外にしない（ふつうの起動の、実描画の中で作る。例外になると、ブラウザ版は、エラー表示で止まる）。
 
@@ -19,9 +20,11 @@ from dataclasses import dataclass
 from math import cos, sin
 from typing import NamedTuple
 
+from cp_core.controls import ANALOG_ITEMS, DIGITAL_ITEMS
 from cp_core.fixed_loop import TICK_HZ
 from cp_core.input_frame import InputFrame
-from cp_core.options import TRANSMISSIONS
+from cp_core.options import LEVEL_MAX, LEVEL_MIN, PEDALS, TRANSMISSIONS
+from cp_core.profile import VOLUME_MAX, VOLUME_MIN
 from cp_core.track import SURFACES
 
 TIME_MAX_MS = 5_999_999  # 表示する時刻の頭打ち（99:59.999）
@@ -39,10 +42,20 @@ MAP_POINTS = 48
 MAP_W, MAP_H = 66, 42
 MAP_LINE_HALF = 2  # スタートラインの印の、中心線から片側への長さ（画素）
 # 画面ごとの、項目の名の並び（上から）。始めのカーソルは、いつも頭の項目。頭の項目で決定すれば、走行へ進める並びにする。
-TITLE_ITEMS = (ITEM_TIME_ATTACK,) = ("time_attack",)
+TITLE_ITEMS = (ITEM_TIME_ATTACK, ITEM_OPTIONS) = ("time_attack", "options")
 SELECT_ROWS = (ROW_CAR, ROW_TRANSMISSION, ROW_ASSIST) = ("car", "transmission", "assist")
-PAUSE_ITEMS = (ITEM_RESUME, ITEM_RETURN, ITEM_RESTART, ITEM_FINISH, ITEM_TITLE) = ("resume", "return_to_track", "restart", "finish", "title")
+PAUSE_ITEMS = (ITEM_RESUME, ITEM_RETURN, ITEM_RESTART, ITEM_OPTIONS, ITEM_FINISH, ITEM_TITLE) = (
+    "resume", "return_to_track", "restart", "options", "finish", "title",
+)
 RESULT_ITEMS = (ITEM_AGAIN, ITEM_TITLE) = ("again", "title")
+# 操作設定の行のうち、調整項目でないもの。音量の2つは、設定（cp_core.profile の Settings）の項目と、同じ名。並びは option_rows()。
+ROW_BACK, ROW_CONTROL, ROW_PEDALS, ROW_SFX, ROW_BGM, ROW_PRESET = "back", "control", "pedals", "sfx_volume", "bgm_volume", "preset"
+VOLUME_ROWS = (ROW_SFX, ROW_BGM)
+
+
+def option_rows(digital: bool) -> tuple:
+    """操作設定の行の並び（上から）。調整項目は、いま見せている扱い（digital が真なら、デジタル操作）で意味のあるものだけ。"""
+    return (ROW_BACK, ROW_CONTROL, *(DIGITAL_ITEMS if digital else ANALOG_ITEMS), ROW_PEDALS, *VOLUME_ROWS, ROW_PRESET)
 
 
 # --- 検査 ---
@@ -87,6 +100,12 @@ def _text(name: str, value) -> str:
 def _one_of(name: str, value, allowed: tuple) -> None:
     if _text(name, value) not in allowed:
         raise ValueError(f"{name}={value!r} must be one of {allowed}")
+
+
+def _between(name: str, value, low: int, high: int) -> None:
+    """low 以上 high 以下の整数。"""
+    if not low <= _whole(name, value) <= high:
+        raise ValueError(f"{name}={value!r} must be in {low}..{high}")
 
 
 def _gear(value) -> None:
@@ -136,6 +155,49 @@ class SelectView:
             raise ValueError(f"car_number={self.car_number!r} is beyond car_count={self.car_count!r}")
         _one_of("transmission", self.transmission, TRANSMISSIONS)
         _truth("assist", self.assist)
+        _text("notice", self.notice)
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class LevelRow:
+    """操作設定の、調整項目1つ。字は、定義データ（表 assists）のもの。"""
+
+    name: str  # 項目の名。cp_core.controls の ITEMS のどれか
+    label: str  # 画面に出す名
+    low: str  # 段階1の側の言葉
+    high: str  # 段階5の側の言葉
+    level: int  # 段階（1〜5）
+
+    def __post_init__(self) -> None:
+        for name in ("name", "label", "low", "high"):
+            if not _text(name, getattr(self, name)):
+                raise ValueError(f"{name} must not be empty")
+        _between("level", self.level, LEVEL_MIN, LEVEL_MAX)
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class OptionsView:
+    """操作設定。行は option_rows(digital)。"""
+
+    cursor: str  # 選んでいる行。option_rows(digital) のどれか
+    digital: bool  # 見せている扱い。DIGITAL が真、ANALOG が偽
+    levels: tuple  # その扱いで意味のある調整項目（LevelRow）の組。並びは、行の並びと同じ
+    pedals: str  # ペダルの割り当て。cp_core.options の PEDALS のどれか
+    sfx_volume: int  # 効果音の音量（0〜10）
+    bgm_volume: int  # BGMの音量（0〜10）
+    notice: str  # 知らせの1行。無ければ空
+
+    def __post_init__(self) -> None:
+        _truth("digital", self.digital)
+        _one_of("cursor", self.cursor, option_rows(self.digital))
+        if type(self.levels) is not tuple or any(type(row) is not LevelRow for row in self.levels):
+            raise TypeError(f"levels={self.levels!r} must be a tuple of LevelRow")
+        names = tuple(row.name for row in self.levels)
+        if names != (DIGITAL_ITEMS if self.digital else ANALOG_ITEMS):
+            raise ValueError(f"levels has the items {names}, which are not the ones of digital={self.digital!r}")
+        _one_of("pedals", self.pedals, PEDALS)
+        for name in VOLUME_ROWS:
+            _between(name, getattr(self, name), VOLUME_MIN, VOLUME_MAX)
         _text("notice", self.notice)
 
 

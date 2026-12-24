@@ -1505,19 +1505,21 @@ def test_render_app_draws_the_3d_scene_under_the_2d_commands_through_the_one_dra
     executes = [call for call in ast.walk(paint) if isinstance(call, ast.Call) and isinstance(call.func, ast.Name) and call.func.id == "execute"]
     assert [[ast.unparse(arg) for arg in call.args] for call in executes] == [["picture.commands", "self.back"]]
     assert draws[0].lineno < executes[0].lineno and not [node for node in ast.walk(paint) if is_self_attribute(node, "flow")]
-    # app.py は、裏画面を、自分で消さない（世界が無いときに黒で消すのも、場面の側の口）。画面へ写すのは、draw() の1か所。
+    # app.py は、裏画面を、自分で消さない（走行が出ていないときに黒で消すのも、場面の側の口）。画面へ写すのは、draw() の1か所。
     assert method_calls_in_app("cls") == []
     blits = [(name, call) for name, call in method_calls_in_app("blt")]
     assert [name for name, _ in blits] == ["draw"] and is_attribute_of(blits[0][1].func, "pyxel", "blt")
 
 
-def test_render_app_draws_the_3d_scene_whenever_there_is_a_world_and_for_no_other_reason():
-    # 守りのテスト。3Dを描く条件は、世界の有無だけ。検証の口があるときにだけ描く形にすると、道具（run、tour、web-smoke の検証の口つきの筋書き）は、どれも通り、
-    # ふつうの起動でだけ、3Dが出ない。世界が無ければ、場面の側の口で、黒く消す（前の走行の絵が、メニューの下に残らない）。
+def test_render_app_draws_the_3d_scene_whenever_the_race_is_shown_and_for_no_other_reason():
+    # 守りのテスト。3Dを描く条件は、描く画面の並びに、走行があるかだけ。検証の口があるときにだけ描く形にすると、道具（run、tour、web-smoke の検証の口つきの
+    # 筋書き）は、どれも通り、ふつうの起動でだけ、3Dが出ない。無ければ、場面の側の口で、黒く消す（前の走行の絵が、メニューの下に残らない。ポーズから
+    # 操作設定を開いている間は、世界があっても、描かない）。
     picture, paint = app_method("picture"), app_method("paint")
-    # (1) 3Dの絵の値は、世界があるときの、条件の直下の文で作る。無ければ、None のまま。
+    # (1) 3Dの絵の値は、走行の画面があるときの、条件の直下の文で作る。無ければ、None のまま。
     world = next(node for node in picture.body if isinstance(node, ast.If))
-    assert ast.unparse(world.test) == "session is not None" and not world.orelse
+    assert ast.unparse(world.test) == "SCREEN_RACE in dict(views)" and not world.orelse
+    assert "session, views, shot = (self.flow.session, self.flow.view(), None)" in ast.unparse(picture)
     made = [ast.unparse(node) for node in world.body[:2]]
     assert made == ["self.scene.set_car(session.car_id)", "shot = Shot(self.flow.viewpoint, session.car_id, camera.car_pose_of(session), self.car_look(session))"]
     # (2) 描くか、消すかは、その値の有無だけ。
@@ -1555,6 +1557,9 @@ def test_render_app_renders_in_every_due_cycle_and_checks_the_back_buffer_that_w
         "    stale, stale_ticks = (render.count_diff(left, render.read_pixels(self.back)), self.ticks - drawn.ticks)"
     )
     assert ast.unparse(now) == "self.render()"
+    # 描き直した絵に3Dが無ければ、判定へ渡さず、scene は null（世界の有無で見ると、ポーズから操作設定を開いた時の、黒い絵を渡す）。
+    leave, *_ = report.body[4:]
+    assert ast.unparse(leave) == "if self.drawn.shot is None:\n    return None"
     # 判定へ渡すのは、描き直した絵と、その2Dの描画命令の矩形と、画面の状態と世界からあらためて引いた、視点、姿勢、見た目（描いた値の写しを渡すと、
     # まとめる所の誤りが、見えない）。
     (judge,) = calls_to(report, "scene", "judge")

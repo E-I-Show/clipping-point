@@ -37,19 +37,19 @@ paths:
 
 - 走らせ方 `RunOptions`：アシスト、段階の組2つ、ペダルの割り当て、変速の方式、セッティングの段階。既定の値は置かない。
 - 開始の指定 `StartSpec`：車、コース、走らせ方。検証の口からJSONで渡す（`CP_SMOKE_START`、`window.CP_PROBE` の `start`）。
-- 省いたら、タイトルから始まる（世界は無い）。世界は `Flow` が作り、場面は、その車とコースを見せる。結果の `start` は、世界から取る。渡された値を写さない。
+- 省いたら、タイトルから始まる。世界は `Flow` が作る。結果の `start` は、世界から取る（渡された値を写さない）。
 - 道具の走らせ方は、`tools/input_reference.py` の `tool_options()` の1か所（応答カーブは直線）。アプリの既定の、道具の側の期待する値は `app_start()`。
 
 ## 値を読む口
 
-- 調整項目の名と順：`controls.ITEMS`。既定の段階：`preset_levels(項目)` → (アナログの組, デジタルの組)
+- 調整項目の名と順：`controls.ITEMS`（画面は `options.md`）。既定の段階：`preset_levels(項目)` → (アナログの組, デジタルの組)
 - 割り当ての名、段階の範囲：`options.py` の `PEDALS`、`LEVEL_MIN`、`LEVEL_MAX`
 - 直近の指令：`Sim.command`。いまの舵の上限（緩和で広がった分も）：`Sim.control.limit`。走らせ方：`Sim.options`。値：`Sim.control_params`
 
 ## Xを足したらYも
 
 - `fixed` に鍵を足したら、`ASSIST_FIELDS`、`ControlParams`（同じ名）、`assists.json`、`tests/test_datadefs.py` の鍵の道の一覧。対になる値は、`RISING_PAIRS` か `TARGET_PAIRS` にも。
-- 調整項目に鍵を足したら、上に加えて `resolve()` と、`tests/test_controls.py` の `DESIGN_ITEMS`、`LEVEL_FIELDS`。
+- 調整項目に鍵を足したら、上に加えて `resolve()`、`ANALOG_ITEMS`、`DIGITAL_ITEMS` と、`tests/test_controls.py` の `DESIGN_ITEMS`、`LEVEL_FIELDS`。
 - `presets` を変えたら、`tools/input_reference.py` の `PRESET_ANALOG`、`PRESET_DIGITAL` も。
 - 走らせ方に項目を足したら、`OPTION_KEYS`、`as_value()`、`start_from_value()`、`default_start()`、`tools/input_reference.py`。
 - 式か、走りに効く値を変えたら、`python3 tests/control_rig.py` で表を見て、無作為の操作も数を増やして回し（`--random 1500 --first 番号`。スピン0）、指紋の写しを取り直す。走る筋書きは、デジタル操作だけなので、アナログ操作の値と式（切る速さ、カーブ、スティックの緩和）を変えても、写しは動かない。見るのは `test_controls`、`test_control_scenes`、道具 drive。

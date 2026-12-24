@@ -140,6 +140,20 @@ LEVEL_FIELDS = {
 }
 
 
+def test_controls_the_items_of_each_handling_are_the_ones_whose_level_changes_a_value():
+    # 操作設定の画面が、扱いごとに出す項目。段階を替えると、値が変わる項目の全部で、ほかは無い（出して、替えても、何も変わらない行を作らない。
+    # 逆に、効くのに、替えられない項目も作らない）。ペダルの割り当てを r_stick にしても、同じ（遊びは、アナログの組の DEAD ZONE）。
+    for group, shown in (("analog_levels", controls.ANALOG_ITEMS), ("digital_levels", controls.DIGITAL_ITEMS)):
+        for pedals in PEDALS:
+            base = dataclasses.replace(OPTIONS, pedals=pedals)
+            levels = getattr(base, group)
+            moved = {
+                name: dataclasses.replace(base, **{group: (*levels[:at], 1 if levels[at] == 5 else 5, *levels[at + 1:])}) for at, name in enumerate(ITEMS)
+            }
+            assert tuple(name for name, options in moved.items() if controls.resolve(entry(), options) != controls.resolve(entry(), base)) == shown, (group, pedals)
+    assert (len(controls.ANALOG_ITEMS), len(controls.DIGITAL_ITEMS)) == (7, 5)
+
+
 @pytest.mark.parametrize("analog, digital", [
     ((1, 2, 3, 4, 5, 1, 2, 3), (5, 4, 3, 2, 1, 5, 4, 3)),  # 項目ごと、組ごとに、違う段階（項目と組の取り違えが、値に出る）
     ((5, 5, 5, 5, 5, 5, 5, 5), (1, 1, 1, 1, 1, 1, 1, 1)),

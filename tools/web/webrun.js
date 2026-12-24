@@ -5,6 +5,7 @@
 //   node tools/web/webrun.js --html FILE --mirror DIR --json FILE
 //                            [--init-script JS] [--until REGEX] [--watch-ms N] [--timeout-ms N] [--shot FILE]
 //                            [--local-storage PREFIX] [--steps JSON --shot-dir DIR --regions JSON] [--phone 幅x高さ] [--look JSON]
+//                            [--reload-init-script JS]
 //
 //   --html FILE      開くHTML。書き換えずに、そのまま file:// で開く
 //   --mirror DIR     ランタイムの写し（tools/web/fetch_runtime.py が組み立てた mirror/）
@@ -34,6 +35,10 @@
 //   --regions JSON   --steps の絵の違いを数える範囲。{名: [x, y, 幅, 高さ]}（ページの画素。画面の拡大の分を掛けた値）
 //   --phone 幅x高さ  スマホの形で開く（この大きさの画面、指で触れる端末。Pyxelが、画面上パッドを出す）。開始も、指で触れる
 //   --look JSON      look の手で控える、要素の id の並び
+//   --reload-init-script JS  1度目（--steps と --watch-ms まで）を終えたら、同じ文脈（localStorage が残る）で読み直し、2度目の開始のクリックまで行う。この JavaScript は、
+//                    2度目にだけ、ページのどのスクリプトよりも前に実行する（空の文字列なら、何も差し込まない）。--steps と --watch-ms は1度目に、--until と
+//                    --shot は2度目に効く。結果の promptAt、clickedAt、state、canvas、localStorage は、2度目のもの。1度目のものは、結果の first に入れる
+//                    （{promptAt, clickedAt, state, localStorage}。読み直さなければ null）。1度目のエラー表示も、失敗に数え、そのときは読み直さない
 //
 // ランタイムへの要求（https://kitao.dev/…）は、ランタイムの写し（--mirror）のファイルで応える。
 // そこに無いファイルへの要求と、その外へ出る要求（ほかのホスト、ほかのファイル）は、通さずに失敗として記す。
@@ -101,7 +106,7 @@ function parseArgs(argv) {
     "--html": "html", "--mirror": "mirror", "--json": "json", "--init-script": "initScript",
     "--until": "until", "--watch-ms": "watchMs", "--timeout-ms": "timeoutMs", "--shot": "shot",
     "--local-storage": "localStorage", "--steps": "steps", "--shot-dir": "shotDir", "--regions": "regions",
-    "--phone": "phone", "--look": "look",
+    "--phone": "phone", "--look": "look", "--reload-init-script": "reloadInitScript",
   };
   for (let i = 0; i < argv.length; i += 2) {
     const name = names[argv[i]];
@@ -299,18 +304,10 @@ async function takeSteps(browser, page, opt, result, env) {
   }
 }
 
-// ページを開いて、開始のクリックから最後の画面までを進める。ページが返らなければ Unresponsive を投げる。
-async function drive(browser, page, opt, result, env) {
-  const { now, deadline, untilRe, fail, pageUrl } = env;
-  // ページの中で fn を実行する（arg は、fn へ渡す値）。返らなければ Unresponsive。ほかの失敗（ページの切り替わりなど）は fallback を返す。
-  const ask = (fn, fallback, arg) =>
-    within(page.evaluate(fn, arg), ASK_TIMEOUT_MS, "page.evaluate").catch((e) => {
-      if (e instanceof Unresponsive) throw e;
-      return fallback;
-    });
-
-  await page.goto(pageUrl, { waitUntil: "load", timeout: opt.timeoutMs });
-  // 開始の表示を待って、クリックする。音のために、クリックの前はアプリが動かない。
+// 開いた（か、読み直した）ページの、開始の表示を待って、クリックする。続けて、頼まれた手（steps が真なら）を行い、見続ける長さ（watchMs）が過ぎ、until の
+// 行が出るまで待つ。終わりに、エラー表示と、ランタイムの状態を控える。音のために、クリックの前はアプリが動かない。
+async function startAndWatch(browser, page, opt, result, env, { steps, watchMs, until }) {
+  const { now, ask, deadline, fail } = env;
   let firstFailureAt = null;
   while (Date.now() < deadline) {
     if (await ask(() => !!document.querySelector("img#pyxel-prompt"), false)) {
@@ -328,10 +325,10 @@ async function drive(browser, page, opt, result, env) {
     if (opt.phone) await within(page.touchscreen.tap(width / 2, height / 2), ASK_TIMEOUT_MS, "page.touchscreen.tap");
     else await within(page.mouse.click(width / 2, height / 2), ASK_TIMEOUT_MS, "page.mouse.click");
     result.clickedAt = now();
-    if (opt.steps) await takeSteps(browser, page, opt, result, { now, ask, deadline });
+    if (steps) await takeSteps(browser, page, opt, result, { now, ask, deadline });
     while (Date.now() < deadline) {
-      const watched = now() - result.clickedAt >= opt.watchMs;
-      if (watched && (untilRe === null || result.untilAt !== null)) break;
+      const watched = now() - result.clickedAt >= watchMs;
+      if (watched && (!until || result.untilAt !== null)) break;
       // Pythonの例外が出たら、この先は何も起きない。
       if (await ask(() => !!document.getElementById("pyxel-error-overlay"), false)) break;
       await page.waitForTimeout(POLL_MS);
@@ -353,6 +350,50 @@ async function drive(browser, page, opt, result, env) {
   );
   if (result.state.overlayText) fail("error_overlay", result.state.overlayText);
   if (result.state.hasFatalError) fail("fatal_error", "window.pyxelContext.hasFatalError is true");
+}
+
+// localStorage の中身（鍵が prefix で始まるもの）。合否は決めない（値を照らすのは tools/web_smoke.py）。
+function readStorage(ask, prefix) {
+  return ask(
+    (head) => {
+      try {
+        const entries = {};
+        for (let i = 0; i < window.localStorage.length; i += 1) {
+          const key = window.localStorage.key(i);
+          if (key !== null && key.startsWith(head)) entries[key] = window.localStorage.getItem(key);
+        }
+        return { prefix: head, entries, error: null };
+      } catch (e) {
+        return { prefix: head, entries: null, error: String(e) }; // localStorage に触れると例外になる文書
+      }
+    },
+    { prefix, entries: null, error: "page.evaluate failed" },
+    prefix,
+  );
+}
+
+// ページを開いて、開始のクリックから最後の画面までを進める。頼まれていれば、途中で1度、読み直す。ページが返らなければ Unresponsive を投げる。
+async function drive(browser, page, opt, result, env) {
+  const { untilRe, pageUrl } = env;
+  // ページの中で fn を実行する（arg は、fn へ渡す値）。返らなければ Unresponsive。ほかの失敗（ページの切り替わりなど）は fallback を返す。
+  const ask = (fn, fallback, arg) =>
+    within(page.evaluate(fn, arg), ASK_TIMEOUT_MS, "page.evaluate").catch((e) => {
+      if (e instanceof Unresponsive) throw e;
+      return fallback;
+    });
+  const again = opt.reloadInitScript !== undefined;
+  const whole = { steps: !!opt.steps, watchMs: opt.watchMs, until: untilRe !== null };
+
+  await page.goto(pageUrl, { waitUntil: "load", timeout: opt.timeoutMs });
+  await startAndWatch(browser, page, opt, result, { ...env, ask }, again ? { ...whole, until: false } : whole);
+  if (again && result.clickedAt !== null && !result.state.overlayText) {
+    const { promptAt, clickedAt, state } = result;
+    result.first = { promptAt, clickedAt, state, localStorage: opt.localStorage ? await readStorage(ask, opt.localStorage) : null };
+    Object.assign(result, { promptAt: null, clickedAt: null, state: null });
+    if (opt.reloadInitScript) await page.context().addInitScript(opt.reloadInitScript);
+    await page.reload({ waitUntil: "load", timeout: opt.timeoutMs });
+    await startAndWatch(browser, page, opt, result, { ...env, ask }, { steps: false, watchMs: 0, until: untilRe !== null });
+  }
 
   // 画面（canvas）の画素。ページの中からは読めない（WebGLの絵は残らない）ので、スクリーンショットを数える。
   const box = await ask(() => {
@@ -373,26 +414,8 @@ async function drive(browser, page, opt, result, env) {
     result.canvas = { ...box, ...(await countPixels(browser, png)), changed: !first.equals(png), changeGapMs: CHANGE_GAP_MS };
   }
 
-  // localStorage の中身。頼まれたときだけ読む。合否は決めない（筋書き probe で保存の往復の値を照らすのも、
-  // 筋書き shipped で鍵が1つも無いことを見るのも tools/web_smoke.py）。
-  if (opt.localStorage) {
-    result.localStorage = await ask(
-      (prefix) => {
-        try {
-          const entries = {};
-          for (let i = 0; i < window.localStorage.length; i += 1) {
-            const key = window.localStorage.key(i);
-            if (key !== null && key.startsWith(prefix)) entries[key] = window.localStorage.getItem(key);
-          }
-          return { prefix, entries, error: null };
-        } catch (e) {
-          return { prefix, entries: null, error: String(e) }; // localStorage に触れると例外になる文書
-        }
-      },
-      { prefix: opt.localStorage, entries: null, error: "page.evaluate failed" },
-      opt.localStorage,
-    );
-  }
+  // localStorage の中身。頼まれたときだけ読む。
+  if (opt.localStorage) result.localStorage = await readStorage(ask, opt.localStorage);
 }
 
 async function main() {
@@ -415,6 +438,7 @@ async function main() {
     console: [],
     failures: [],
     requests: [],
+    first: null,
     promptAt: null,
     clickedAt: null,
     untilAt: null,
