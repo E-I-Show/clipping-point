@@ -43,7 +43,7 @@ paths:
 ## 値を読む口
 
 - 役割の名と番号：`palette.ROLES`、定数（`palette.WHITE` など）、`number()`、`SKY`、`MOUNTAINS`、`FAR_GROUND`。使うパレットの id：`EVENING`
-- 車の姿勢を作る口：`camera.car_pose_of(世界)`（写すだけ）、`car_pose_at(コースの表, x, z, 向き)`（世界の無い、巡回とテスト）
+- 車の姿勢を作る口：`camera.car_pose_of(世界, 回す角)`（角は `options.md`）、`car_pose_at(コースの表, x, z, 向き)`（巡回とテスト）
 - カメラ：`CameraSpec`、`spec_from_entry()`、`view_pose()` → `CameraPose`（`eye`、`target`、`heading`、`pitch`）
 - 塊が見えるか：`chunk_visible()`（画面の縦横比を渡す）。近い版で描くか：`chunk_near()`。背景：`focal_px()`、`backdrop_period_px()`、`backdrop_shift_px()`、`horizon_row()`
 - 形：`mesh.box()`、`board()`、`quad()`
