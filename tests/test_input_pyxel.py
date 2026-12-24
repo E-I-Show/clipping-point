@@ -33,9 +33,9 @@ PAD_BUTTON_NAMES = tuple(
 AXIS_NAMES = tuple(PAD + "AXIS_" + name for name in ("LEFTX", "LEFTY", "RIGHTX", "RIGHTY", "TRIGGERLEFT", "TRIGGERRIGHT"))
 STEER, TRIGGER_L, TRIGGER_R = PAD + "AXIS_LEFTX", PAD + "AXIS_TRIGGERLEFT", PAD + "AXIS_TRIGGERRIGHT"
 STICK_R = PAD + "AXIS_RIGHTY"  # 右スティックの上下。下が正
-# 正本の操作の表（操作: (キーボード, ゲームパッド・画面上パッド)）。
+# 正本の操作の表（操作: (キーボード, ゲームパッド・画面上パッド)）。スワイプの分は、下の swipe のテストと test_input_touch.py が見る。
 CANON_ROWS = {
-    "ステアリング": ("← →", "左スティック（十字キー左右も可）"),
+    "ステアリング": ("← →", "左スティック（十字キー左右も可）。スマホは、画面の左半分をスワイプ"),
     "アクセル": ("Z", "右トリガー（Aボタンも可）"),
     "ブレーキ・バック": ("X", "左トリガー（Bボタンも可）"),
     "シフトアップ（MT）": ("S", "X"),
