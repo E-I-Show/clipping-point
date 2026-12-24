@@ -13,7 +13,7 @@ z の反転と、頂点の順の入れ替えを書くのは、to_cube() の1か�
 の CarLook）で受ける。車体の変換（揺れ。body_transform）と、車輪の変換（位置、舵、回転。wheel_transform）は、どちらも、車の根の変換の下。
 
 場面（Scene）のノード：
-  根 ─ 地面 / 塊ごとに2つのノード（近い版、遠い版） / 景観物ごとに1つのノード / 柱（検証の口があるときだけ） /
+  根 ─ 塊ごとに2つのノード（近い版、遠い版） / 景観物ごとに1つのノード / 地面 / 柱（検証の口があるときだけ） /
        車ごとに、車の根（車の姿勢）─ 影、車体、車輪4つ、印（検証の口があるときだけ）
 ノードは、足した順に描かれる。影は、もう描いてある面の色を塗り替える（貼る絵。decal）ので、コースの後、車体と車輪の前に置く。
 車は、いつも1台だけを見せる。見せる車を替えるのは Scene.set_car(車の id)。車1台ぶんの物（SceneCar。車の根、形、半幅、車の色見本の絵、影、車体、車輪、印）は、
@@ -518,13 +518,15 @@ class Scene:
         ground = ground_part(chunks, max(view.spec.far for view in self.views.values()), ground_y, self.track.mesh_ground_tile)
         items = scenery.place(course["scenery"], self.track, ground_y)
         mesh_s = clock() - mesh_started_s if clock is not None else 0.0
-        self.ground = self._add(self.root, logic_primitive(cube, [ground]), GROUND_NAME)
         # 塊ごとに、近い版と遠い版の、2つのノード。描くたびに、多くて、どちらか1つを見せる（show）。
         self.chunks = [
             (chunk, self._add(self.root, logic_primitive(cube, chunk.parts), NEAR_NAME), self._add(self.root, logic_primitive(cube, chunk.far_parts), FAR_NAME))
             for chunk in chunks
         ]
         self.scenery = [(item, self._add_scenery(item)) for item in items]
+        # 地面は、コースと景観物の後。地面の板は、画面の下半分いっぱいに広がり、その大部分は、コースに隠れる。先に描くと、塗ってから塗りつぶされる。後に描けば、
+        # 隠れる画素は、深度の判定で飛ばされる（段1の仕上げの実測。実描画の3Dの時間が、約11%減った。絵の違いは、1周5,160の見え方のうち55で、多くて2画素）。
+        self.ground = self._add(self.root, logic_primitive(cube, [ground]), GROUND_NAME)
         self.stats = {
             "chunks": len(chunks), "track_triangles": sum(chunk.triangle_count for chunk in chunks),
             "far_triangles": sum(chunk.far_triangle_count for chunk in chunks),

@@ -19,16 +19,23 @@ draw() の呼び出しごとに1件：
   抜け           画面の更新（16.7 msに1回）のうち、draw() が呼ばれなかった数。直前の周期の長さが 16.7 ms 以上の所の遅れは「アプリの抜け」、
                  残りは、アプリは軽いので「環境の抜け」。長さが分からない周期の後は、アプリの抜けに数える（甘く見ない）。
                  どちらも、間を1つずつ丸めず、遅れを足し合わせてから数える（少しずつ延びた遅れも数える）
-測り直してよいのは、次の全部がそろうときだけ（may_measure_again()）：外れた確かめが、毎秒の回数の2本（RATE_CHECKS）だけ。2本とも数として
-測れている。判断の食い違いが0。アプリの抜けが、上限以下。環境の抜けが、1回以上。
-測り直して合格にしてよい理由：アプリに原因があれば、アプリの抜けか、判断の食い違いに出る（環境の抜けは、アプリの良し悪しと関係なく起き、
-毎秒の回数を、まとめて増やすことはない）。
+測り直してよいのは、次の全部がそろうときだけ（may_measure_again()）：外れた確かめが、毎秒の回数の2本（RATE_CHECKS）と、処理時間の2本（TIME_CHECKS）だけ。
+外れた確かめと、毎秒の回数の2本が、数として測れている。判断の食い違いが0。アプリの抜けが、上限以下。毎秒の回数が外れたなら、環境の抜けが、1回以上。
+測り直して合格にしてよい理由：
+  毎秒の回数  アプリに原因があれば、アプリの抜けか、判断の食い違いに出る（環境の抜けは、アプリの良し悪しと関係なく起き、毎秒の回数を、まとめて
+              増やすことはない）
+  処理時間    環境の揺れは、遅くなる向きにしか効かない（検証環境には、同じコードが約1.8倍の時間になる状態がある。段1の仕上げの実測で、デスクトップ版の
+              実描画の95%点が、4.3 ms前後と8 ms前後を、数十秒から数分ごとに行き来した）。だから、1回でも線の内なら、アプリは線の内。本当に重く
+              なっていれば、何回測っても外れる
+上限まで測っても、全部が合う回が無かったとき：処理時間の線の、どちらか1本でも、どの回でも外れていれば、失敗（1。times_always_missed()）。環境のせいとは、
+言い切れないため。ほか（毎秒の回数だけが外れた。回ごとに、違う線が外れた）は「環境が遅くて測れない」（2）。
 値（測り直しの回数、アプリの抜けの上限、時計の差の上限）は tools/budgets.json（BUDGET_KEYS）。
 """
 from dataclasses import dataclass
 
 GATE_MISMATCH, GATE_CLOCK = "gate_mismatch", "gate_clock"  # 確かめの名（最後の1行の failed= に出る）
-RATE_CHECKS = ("updates_per_s", "renders_per_s")  # 毎秒の回数の線の、確かめの名。測り直してよいのは、外れたのが、これだけのとき
+RATE_CHECKS = ("updates_per_s", "renders_per_s")  # 毎秒の回数の線の、確かめの名
+TIME_CHECKS = ("update_ms_p95", "render_ms_p95")  # 処理時間の線の、確かめの名。測り直してよいのは、外れたのが、この2組の中だけのとき
 FRAME_MS = 1000.0 / 60.0  # 画面の更新1回ぶん（60 Hz）。1 tickの長さと同じ
 # 間引きの決まり（設計の「メインループ」）。アプリの定数は読み込まず、ここに自分で書く。
 RENDER_AFTER_TICKS = 2  # 前回の実描画から、このtick数たてば、描く
@@ -197,24 +204,38 @@ def gate_checks(reading: Reading, budgets: dict) -> list:
 
 def why_not_again(failed: list, result, reading: Reading, budgets: dict) -> str:
     """測り直してはいけない理由の文。測り直してよければ、空の文字列。failed は、外れた確かめの名の並び。"""
-    others = [name for name in failed if name not in RATE_CHECKS]
+    others = [name for name in failed if name not in RATE_CHECKS + TIME_CHECKS]
     if not failed:
         return "外れた確かめが無い"
     if others:
-        return f"毎秒の回数のほかの確かめも外れた：{others}"
+        return f"毎秒の回数と処理時間のほかの確かめも外れた：{others}"
     perf = result.get("perf") if isinstance(result, dict) and isinstance(result.get("perf"), dict) else {}
-    if not all(is_number(perf.get(name)) for name in RATE_CHECKS):
-        return "毎秒の回数が、測れていない"
+    if not all(is_number(perf.get(name)) for name in (*RATE_CHECKS, *failed)):
+        return "毎秒の回数か、処理時間が、測れていない"
     if reading.mismatches != 0:
         return f"間引きの判断の食い違いが {reading.mismatches} 件"
     if reading.app_skips is None or reading.app_skips > budgets[BUDGET_APP_SKIPS]:
         return f"アプリの抜けが {reading.app_skips} 回（{budgets[BUDGET_APP_SKIPS]} 回まで）"
-    return "" if reading.env_skips else "環境の抜けが無い"
+    return "環境の抜けが無い" if set(failed) & set(RATE_CHECKS) and not reading.env_skips else ""
 
 
 def may_measure_again(failed: list, result, reading: Reading, budgets: dict) -> bool:
     """測り直してよいか。条件は、頭の注のとおり。"""
     return not why_not_again(failed, result, reading, budgets)
+
+
+def times_always_missed(missed: list) -> list:
+    """どの回でも外れた、処理時間の線の名の並び。missed は、回ごとの、外れた確かめの名の並び。線ごとに見る（1回でも線の内なら、その線は、線の内）。"""
+    return [check for check in TIME_CHECKS if missed and all(check in failed for failed in missed)]
+
+
+def time_words(tries: list, prefix: str = "", at_least: int = 2) -> str:
+    """最後の1行に出す、測った回の、処理時間の全部（更新1回:実描画1回の、95%点。ms）。at_least 回より少なければ、空の文字列（1回で決まったら、
+    値は、別に出ている。次の回の結果が読めずに終わるときは、別には出ないので、呼ぶ側が 1 を渡す）。"""
+    if len(tries) < at_least:
+        return ""
+    perfs = [result.get("perf") if isinstance(result, dict) and isinstance(result.get("perf"), dict) else {} for result, _ in tries]
+    return f"{prefix}times=" + "/".join(":".join(str(perf.get(check)) for check in TIME_CHECKS) for perf in perfs)
 
 
 def attempt_words(name: str, tries: list, prefix: str = "") -> str:

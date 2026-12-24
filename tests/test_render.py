@@ -533,9 +533,10 @@ def test_render_scene_has_the_ground_the_chunks_and_the_car_under_one_root():
     assert root.shading is scene.shading and root.camera is scene.camera and scene.camera.clear_color is None
     chunks = scene.track.mesh_chunks()
     # 塊ごとに、近い版と遠い版の、2つのノード。
-    assert [node.name for node in root.children] == ["ground"] + ["chunk", "chunk_far"] * len(chunks) + [""]
-    assert root.children[0] is scene.ground and root.children[-1] is scene.car.root
-    assert [node for _, *nodes in scene.chunks for node in nodes] == root.children[1:-1] and [chunk for chunk, _, _ in scene.chunks] == list(chunks)
+    # 地面は、コースの後（先に描くと、コースに隠れる分まで塗るので、遅い）。車の根（影も）は、地面の後（影は、もう描いてある面を塗り替える）。
+    assert [node.name for node in root.children] == ["chunk", "chunk_far"] * len(chunks) + ["ground", ""]
+    assert root.children[-2] is scene.ground and root.children[-1] is scene.car.root
+    assert [node for _, *nodes in scene.chunks for node in nodes] == root.children[:-2] and [chunk for chunk, _, _ in scene.chunks] == list(chunks)
     # 車の根の下に、影、車体、車輪4つ。影は、最初の子（車体と車輪の前に描く。後に描くと、車輪と裾に、影の網目が付く）。
     # 車輪は、車体の子にしない。1つの形を、4輪で共有する。
     assert [node.name for node in scene.car.root.children] == ["shadow", "body", "wheel", "wheel", "wheel", "wheel"] and list(scene.car.nodes) == scene.car.root.children
@@ -544,10 +545,10 @@ def test_render_scene_has_the_ground_the_chunks_and_the_car_under_one_root():
     assert shadow.children == body.children == [] and len({id(wheel.mesh.primitives[0]) for wheel in wheels}) == 1
     assert scene.car.shape == car_shape.build_car_shape(DATA.entry("cars", CAR_ID))
     # Mesh へ渡す変換は、どれも、動かない変換（動かすのは、from_mesh() が返したノードだけ。両方に書くと、二重に掛かる）。
-    meshed = [scene.ground, *root.children[1:-1], body, *wheels]
+    meshed = [*root.children[:-1], body, *wheels]
     assert all(node.mesh.transforms == [FakeMat4.IDENTITY] for node in meshed)
     # コースと地面は、共用の色見本の絵。車は、車の色見本の絵。
-    assert {id(node.mesh.col_img) for node in [scene.ground, *root.children[1:-1]]} == {id(scene.swatches)}
+    assert {id(node.mesh.col_img) for node in root.children[:-1]} == {id(scene.swatches)}
     assert {id(node.mesh.col_img) for node in [body, *wheels]} == {id(scene.car.skin)} and scene.car.skin is not scene.swatches
     assert scene.stats == {
         "chunks": 12, "track_triangles": LOOP_TRIANGLES, "far_triangles": LOOP_FAR_TRIANGLES, "scenery": 0, "scenery_triangles": 0,
@@ -820,7 +821,7 @@ def test_render_scenery_nodes_sit_under_the_root_and_go_through_the_flip():
     scene, _ = built(track_id=input_reference.APP_TRACK_ID)
     items = scenery.place(DATA.entry("tracks", input_reference.APP_TRACK_ID)["scenery"], scene.track, scene.track.mesh_ground_y())
     assert [item for item, _ in scene.scenery] == list(items) and scene.stats["scenery"] == len(items) == 21
-    assert [node for _, node in scene.scenery] == scene.root.children[-1 - len(items):-1] and scene.root.children[-1] is scene.car.root
+    assert [node for _, node in scene.scenery] == scene.root.children[-2 - len(items):-2] and scene.root.children[-2:] == [scene.ground, scene.car.root]  # 地面は、その後
     assert [node.name for _, node in scene.scenery] == [item.kind for item in items]
     for item, node in scene.scenery:
         node.on_draw()

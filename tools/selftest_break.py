@@ -906,6 +906,7 @@ KAZANE_PAINT = '"paint": "red"'  # 同じく、カザネの車体の色
 
 # --- 縦切りの描画（段0 区切り10の後半。3Dの場面、座標の変換、アプリの実描画、判定用の実描画、巡回の3Dの絵、走行の場面の筋書き） ---
 RENDER_PY = "clipping_point/cp_app/render.py"
+GROUND_NODE = "        self.ground = self._add(self.root, logic_primitive(cube, [ground]), GROUND_NAME)\n"  # 場面が、地面のノードを足す所
 WEB_SMOKE_PY = "tools/web_smoke.py"
 TOUR_SCENES = tool("tour", "--only", "scene")  # 3Dの絵だけを回す
 WEB_DRIVE = tool("web_smoke", "--only", "drive")  # 走行の場面の筋書きだけを回す
@@ -1536,7 +1537,13 @@ CASES = [
     ("test_frame_rate_blames_the_environment_for_a_heavy_app", [rep(FRAME_RATE_PY, "if length_ms is None or length_ms >= FRAME_MS:", "if length_ms is None:")], TEST_FRAME_RATE, {1}, "reason=failed"),
     ("test_frame_rate_measures_again_after_a_wrong_decision", [rep(FRAME_RATE_PY, "    if reading.mismatches != 0:\n", "    if False:\n")], TEST_FRAME_RATE, {1}, "reason=failed"),
     ("test_frame_rate_rule_without_the_30ms_part", [rep(FRAME_RATE_PY, "(ticks >= 1 and waited_ms >= RENDER_AFTER_MS)", "False")], TEST_FRAME_RATE, {1}, "reason=failed"),
-    ("test_web_smoke_slow_environment_passes", [rep(WEB_SMOKE_PY, "            return None, facts, SLOW_ENVIRONMENT\n", '            return [], facts, ""\n')], tool("test", "-k", "web_smoke_rates"), {1}, "reason=failed"),
+    ("test_web_smoke_slow_environment_passes", [rep(WEB_SMOKE_PY, "        return None, facts, SLOW_ENVIRONMENT\n", '        return [], facts, ""\n')], tool("test", "-k", "web_smoke_rates"), {1}, "reason=failed"),
+    # 処理時間の線だけが外れたときに、測り直さない（機械が遅い時に、合格するアプリを落とす）。何回測っても外れるのに、環境のせいにして終わる。
+    ("test_frame_rate_does_not_measure_the_time_again", [rep(FRAME_RATE_PY, "if name not in RATE_CHECKS + TIME_CHECKS]", "if name not in RATE_CHECKS]")], tool("test", "-k", "frame_rate and every_condition or web_smoke and missed_by_a_slow_machine"), {1}, "passed=0 failed=3 "),
+    ("test_web_smoke_heavy_app_is_blamed_on_the_environment", [rep(WEB_SMOKE_PY, "        if always:\n", "        if False:\n")], tool("test", "-k", "web_smoke and a_time_line_missed_every_time"), {1}, "passed=0 failed=1 "),
+    # 終わり方を、最後の回だけで決める（線の内の回があったアプリを、重いと言う。逆の順なら、環境のせいにする）。測り直す元になった処理時間が、最後の1行に残らない。
+    ("test_web_smoke_only_the_last_attempt_decides", [rep(WEB_SMOKE_PY, "times_always_missed(self.missed)", "times_always_missed(self.missed[-1:])")], tool("test", "-k", "web_smoke and different_lines_missed"), {1}, "passed=0 failed=1 "),
+    ("test_web_smoke_time_is_lost_when_the_next_result_is_unreadable", [rep(WEB_SMOKE_PY, "[self.words(at_least=1)]", "[self.words()]")], tool("test", "-k", "web_smoke and a_second_attempt_that_fails"), {1}, "passed=0 failed=1 "),
     # アプリが、draw() の呼び出しごとの記しを残さない。守りのテストが拾う（ブラウザ版では、gate_mismatch と gate_clock が落ちる）。
     ("test_app_keeps_no_record_of_the_draw_calls", [drop_line(APP_PY, "self.meter.on_cycle(")], tool("test", "-k", "fixed_loop"), {1}, "reason=failed"),
     # 周期の長さを、更新の終わりから測る（重い更新の分が消え、アプリの抜けが、環境の抜けに見える）。
@@ -3106,6 +3113,15 @@ CASES = [
     ("control_run_passes_when_the_backdrop_shift_takes_degrees", [BACKDROP_SHIFT_IN_DEGREES], RUN, {0}, "run: OK driver=flip input=script"),
     # 判定の前に、裏画面を、いまの世界で描き直さない（1〜2 tick前の世界の絵と比べる）。車が走っている回で、落ちる。
     ("run_drive_judges_a_stale_back_buffer", [rep(APP_PY, APP_REDRAW, "        if self.drawn.shot is None:\n")], RUN_DRIVE, {1}, "problems=1 failed=scene_same not_yet="),
+    # 地面を、コースより先に描く（絵は同じで、遅くなるだけ。道具の時間の線では、分からない）。
+    (
+        "test_render_ground_is_drawn_before_the_course",
+        [
+            rep(RENDER_PY, GROUND_NODE, ""),
+            rep(RENDER_PY, "        # 塊ごとに、近い版と遠い版の、2つのノード。描くたびに、多くて、どちらか1つを見せる（show）。\n", GROUND_NODE),
+        ],
+        tool("test", "-k", "render and under_one_root"), {1}, "passed=0 failed=1 ",
+    ),
     # 世界が無いのに、3Dを描く（メニューの下に、スタート位置の絵が出る）。世界のある画面で終わる回は、通る。守りのテストで拾う
     # （ブラウザ版の件は web_shipped_draws_the_3d_without_a_world）。
     ("test_render_app_draws_the_3d_without_a_world", [SCENE_WITHOUT_A_WORLD], tool("test", "-k", "render and whenever_the_race_is_shown"), {1}, "reason=failed"),

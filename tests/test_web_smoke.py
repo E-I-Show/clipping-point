@@ -2189,7 +2189,7 @@ def test_web_smoke_rates_that_only_the_environment_missed_are_measured_again_unt
     # 2回目が、全部の確かめを通った。デスクトップ版は、1度だけ回す。2回目は、別の名の結果ファイルに書く（1回目の結果を、読み直さない）。
     assert reason == "" and failed(checks) == [] and pages_of(opened) == ["drive", "drive_2"]
     assert opened[0][0] == "desktop" and len(opened) == 3 and opened[1][1] == opened[2][1]
-    assert facts[0] == "drive_attempts=2 drive_gate_mismatch=0/0 drive_env_skips=29/0 drive_app_skips=0/0 drive_rates=60.0:28.7/60.0:29.97"
+    assert facts[0].startswith("drive_attempts=2 drive_gate_mismatch=0/0 drive_env_skips=29/0 drive_app_skips=0/0 drive_rates=60.0:28.7/60.0:29.97 drive_times=")
     out = capsys.readouterr().out
     assert "1 回目：実描画が毎秒 28.7 回" in out and "後で測り直す（2 回目" in out  # 外れた回の値も、読める
 
@@ -2201,15 +2201,58 @@ def test_web_smoke_rates_missed_every_time_are_incomplete_not_a_failure_and_not_
     checks, facts, reason = run_drive_scenario()
     assert checks is None and reason == web_smoke.SLOW_ENVIRONMENT == "slow_environment"
     assert pages_of(opened) == ["drive", "drive_2", "drive_3"]
-    assert "drive_attempts=3 " in facts[0] and "drive_env_skips=29/29/29 " in facts[0] and facts[0].endswith("drive_rates=60.0:28.7/60.0:28.7/60.0:28.7")
-    assert "3 回測っても" in capsys.readouterr().out
+    assert "drive_attempts=3 " in facts[0] and "drive_env_skips=29/29/29 " in facts[0] and "drive_rates=60.0:28.7/60.0:28.7/60.0:28.7 " in facts[0]
+    assert "回ごとに外れた線：renders_per_s / renders_per_s / renders_per_s）" in capsys.readouterr().out
+
+
+def timed_drive(**perf) -> dict:
+    """処理時間だけを替えた、走行の場面の結果（毎秒の回数と、抜けは、合格の形のまま）。"""
+    return drive_result(perf={**drive_result()["perf"], **perf})
+
+
+@pytest.mark.parametrize("name, slow, fast, words", [("render_ms_p95", 12.1, 12, "実描画1回が 12.1 ms"), ("update_ms_p95", 4.1, 4, "更新1回が 4.1 ms")])
+def test_web_smoke_a_time_line_missed_by_a_slow_machine_is_measured_again_until_one_passes(monkeypatch, capsys, name, slow, fast, words):
+    # 環境の揺れは、遅くなる向きにしか効かないので、1回でも線の内（線ちょうども）なら、合格。すぐには続けず、ほかの筋書きの後に測るのは、毎秒の回数と同じ道。
+    opened = fake_drive_openings(monkeypatch, [timed_drive(**{name: slow}), timed_drive(**{name: slow}), timed_drive(**{name: fast})], DRIVE_DESKTOP)
+    checks, facts, reason = run_drive_scenario()
+    assert reason == "" and failed(checks) == [] and pages_of(opened) == ["drive", "drive_2", "drive_3"] and facts[0].startswith("drive_attempts=3 ")
+    times = facts[0].split(" drive_times=")[1].split("/")
+    assert [float(pair.split(":")[name == "render_ms_p95"]) for pair in times] == [slow, slow, fast]  # 外れた回の値も、最後の1行に残る
+    out = capsys.readouterr().out
+    assert words in out and "後で測り直す（3 回目" in out
+
+
+def test_web_smoke_a_time_line_missed_every_time_is_a_failure_and_not_the_fault_of_the_environment(monkeypatch, capsys):
+    # 本当に重くなった形。何回測っても外れる。毎秒の回数と違い、2（回り切れない）にしない。
+    slow = timed_drive(render_ms_p95=12.1)
+    opened = fake_drive_openings(monkeypatch, [slow] * 3, DRIVE_DESKTOP)
+    checks, facts, reason = run_drive_scenario()
+    assert reason == "" and failed(checks) == ["render_ms_p95"] and pages_of(opened) == ["drive", "drive_2", "drive_3"]
+    assert "3 回とも、処理時間の線（render_ms_p95）に届かない" in capsys.readouterr().out
+    # 毎秒の回数か、もう1本の処理時間が、一緒に外れた回があっても、同じ。
+    both = slow_result(drive_result(), render_ms_p95=12.1)
+    fake_drive_openings(monkeypatch, [slow, timed_drive(update_ms_p95=4.1, render_ms_p95=12.1), both], DRIVE_DESKTOP)
+    checks, _, reason = run_drive_scenario()
+    assert reason == "" and failed(checks) == ["renders_per_s", "render_ms_p95"]
+    assert "回ごとに外れた線：render_ms_p95 / update_ms_p95,render_ms_p95 / renders_per_s,render_ms_p95）" in capsys.readouterr().out
+
+
+def test_web_smoke_different_lines_missed_each_time_are_incomplete_whatever_the_order(monkeypatch, capsys):
+    # どの処理時間の線にも、線の内だった回がある。重いとは言えず、合格でもない。最後の回に何が外れたかで、終わり方を変えない。
+    slow, update = timed_drive(render_ms_p95=12.1), timed_drive(update_ms_p95=4.1)
+    for tries in ([SLOW_DRIVE, SLOW_DRIVE, slow], [slow, slow, SLOW_DRIVE], [slow, SLOW_DRIVE, slow], [slow, update, slow], [update, slow, update]):
+        fake_drive_openings(monkeypatch, tries, DRIVE_DESKTOP)
+        checks, facts, reason = run_drive_scenario()
+        assert (checks, reason) == (None, "slow_environment") and facts[0].startswith("drive_attempts=3 ") and " drive_times=" in facts[0]
+        assert "全部の線に届いた回が無い" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize(
     "res, names",
     [
-        # 毎秒の回数のほかの確かめも外れた（処理時間、走行の要約、3Dの絵）。
-        (slow_result(drive_result(), render_ms_p95=12.1), ["renders_per_s", "render_ms_p95"]),
+        # 毎秒の回数と処理時間のほかの確かめも外れた（走行の要約、3Dの絵）。処理時間が、測れていない。
+        (drive_result(perf={**drive_result()["perf"], "render_ms_p95": 12.1}, scene={**DRIVE_SCENE, "track": 0}), ["scene3d", "render_ms_p95"]),
+        (drive_result(perf={**drive_result()["perf"], "render_ms_p95": None}), ["render_ms_p95"]),
         (slow_result(drive_result(sim={**DRIVE_SIM, "shifts": DRIVE_SIM["shifts"] + 1})), ["sim", "sim_reference", "renders_per_s"]),
         (slow_result(drive_result(scene={**DRIVE_SCENE, "track": 0})), ["scene3d", "renders_per_s"]),
         # 判断の食い違い。抜けがあっても、アプリのせい。
@@ -2239,6 +2282,10 @@ def test_web_smoke_a_second_attempt_that_fails_for_another_reason_is_a_failure(m
     fake_drive_openings(monkeypatch, [SLOW_DRIVE, None], DRIVE_DESKTOP)
     checks, facts, reason = run_drive_scenario()
     assert (checks, reason) == (None, "no_runner_result") and len(facts) == 1 and facts[0].startswith("drive_attempts=1 ")
+    # 1回目が、処理時間で外れた回でも、その値が、最後の1行に残る（ほかの値の並びは、もう無い）。
+    fake_drive_openings(monkeypatch, [timed_drive(render_ms_p95=12.1), None], DRIVE_DESKTOP)
+    checks, facts, reason = run_drive_scenario()
+    assert (checks, reason) == (None, "no_runner_result") and len(facts) == 1 and facts[0].endswith(":12.1") and " drive_times=" in facts[0]
     capsys.readouterr()
 
 
@@ -2258,7 +2305,7 @@ def test_web_smoke_probe_is_measured_again_under_its_own_name(monkeypatch, capsy
     # 偽のページの HTML の要約値と、パレットは、合っている形。2回目も、localStorage を読ませ、小さい窓で開く。
     extra = ("--local-storage", storage_web.PREFIX, "--window", "640x480")
     assert reason == "" and failed(checks) == [] and opened == [("probe", extra), ("probe_2", extra)]
-    assert facts[0] == "probe_attempts=2 gate_mismatch=0/0 env_skips=29/0 app_skips=0/0 rates=60.0:28.7/60.0:30.05"
+    assert facts[0] == "probe_attempts=2 gate_mismatch=0/0 env_skips=29/0 app_skips=0/0 rates=60.0:28.7/60.0:30.05 times=0.1:0.2/0.1:0.2"
     capsys.readouterr()
 
 

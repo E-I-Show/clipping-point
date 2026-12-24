@@ -252,10 +252,18 @@ def test_frame_rate_measuring_again_needs_every_condition():
     assert again(app_skips=limit) and not again(app_skips=limit + 1)
     assert again(env_skips=1) and not again(env_skips=0)
     assert not again(mismatches=1)
-    # 外れた確かめが無い。毎秒の回数のほかの確かめも外れた。
+    # 外れた確かめが無い。毎秒の回数と処理時間のほかの確かめも外れた。
+    timed = result_of(SKIPPED_BY_THE_BROWSER, update_ms_p95=0.8, render_ms_p95=12.1)
     assert not again(())
-    for other in ("update_ms_p95", "render_ms_p95", "sim", "scene3d", "error_overlay", "gate_clock", "perf_renders"):
-        assert not again(("renders_per_s", other)) and not again((other,))
+    for other in ("sim", "scene3d", "error_overlay", "gate_clock", "perf_renders", "load.data_ms"):
+        assert not again(("renders_per_s", other)) and not again((other,)) and not again(("render_ms_p95", other), timed)
+    # 処理時間（環境の揺れは、遅くなる向きにしか効かない）。毎秒の回数が合っていれば、環境の抜けは、要らない。ほかの条件は、同じ。
+    for name in ("update_ms_p95", "render_ms_p95"):
+        assert again((name,), timed) and again((name,), timed, env_skips=0) and again((name, "renders_per_s"), timed)
+        assert not again((name, "renders_per_s"), timed, env_skips=0)
+        assert not again((name,), timed, mismatches=1) and not again((name,), timed, app_skips=limit + 1)
+        for bad in (None, "12.1", True):
+            assert not again((name,), result_of(SKIPPED_BY_THE_BROWSER, **{"update_ms_p95": 0.8, "render_ms_p95": 12.1, name: bad}))
     # 毎秒の回数が、数として測れていない。
     for bad in (None, "28.5", True):
         assert not again(result=result_of(SKIPPED_BY_THE_BROWSER, renders_per_s=bad))
@@ -276,3 +284,14 @@ def test_frame_rate_words_of_the_last_line_show_every_attempt():
     assert frame_rate.attempt_words("probe", tries[:1]) == "probe_attempts=1 gate_mismatch=0 env_skips=3 app_skips=0 rates=60.0:28.5"
     words = frame_rate.attempt_words("drive", tries, "drive_")
     assert words == "drive_attempts=2 drive_gate_mismatch=0/0 drive_env_skips=3/0 drive_app_skips=0/0 drive_rates=60.0:28.5/60.0:30.0"
+    # 処理時間は、測り直したときだけ、全部の回を並べる（1回で決まれば、値は、ほかの所に出ている）。
+    tries = [(result_of(STEADY, update_ms_p95=0.8, render_ms_p95=render_ms), reading_of(STEADY)) for render_ms in (12.1, 9.0)]
+    assert frame_rate.time_words(tries[:1], "drive_") == "" and frame_rate.time_words(tries, "drive_") == "drive_times=0.8:12.1/0.8:9.0"
+    assert frame_rate.time_words([(None, reading_of(STEADY)), tries[0]]) == "times=None:None/0.8:12.1"
+    assert frame_rate.time_words(tries[:1], at_least=1) == "times=0.8:12.1" and frame_rate.time_words([], at_least=1) == ""
+    # どの回でも外れた、処理時間の線。線ごとに見る。毎秒の回数は、数えない。
+    update, render, rate = "update_ms_p95", "render_ms_p95", "renders_per_s"
+    assert frame_rate.times_always_missed([[render], [render, rate], [update, render]]) == [render]
+    assert frame_rate.times_always_missed([[update, render]] * 3) == [update, render]
+    for missed in ([], [[rate]] * 3, [[render], [render], [rate]], [[update], [render], [update]]):
+        assert frame_rate.times_always_missed(missed) == []

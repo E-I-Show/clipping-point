@@ -7,7 +7,7 @@
 筋書きは11本。回す順（run_scenarios()）：
   1. 処理時間と回数の線を見る2本（TIMED。probe と drive）を、ほかと重ねずに、1本ずつ
   2. 線を見ない9本を、同時に2本ずつ（budgets の web_side_by_side）
-  3. 毎秒の回数だけが、環境の抜けで外れた筋書きの、測り直し（ほかの筋書きを全部済ませてから、1本ずつ。環境の抜けは、同じ1分ほどの間に固まるので、
+  3. 毎秒の回数か、処理時間だけが外れた筋書きの、測り直し（ほかの筋書きを全部済ませてから、1本ずつ。環境の遅れは、同じ1分ほどの間に固まるので、
      間を空ける）
 最後の1行の並びは、回した順によらず、SCENARIOS の順。どの筋書きでも、直読みの警告（cp_app/input_web.py の WARN_MARK の付いたコンソールの行）が0件であることを見る。
   shipped  何も渡さずに開く。見るもの：Pythonの例外が無い、エラー表示が無い、読み込みの失敗が無い、
@@ -102,8 +102,10 @@ shipped と play は、検証の口が無いので、見ない。
   （gate_clock）を見て、抜けを、環境の抜けと、アプリの抜けに分ける。
   毎秒の回数の線（更新59回、実描画29回）だけが外れ、判断の食い違いが無く、アプリの抜けが少なく、環境の抜けがあるときだけ、測り直す
   （1回目を合わせて web_rate_attempts_max 回まで。すぐには続けず、線を見ない筋書きを済ませてから。結果のファイルは <筋書き>_2.json など）。
-  1回でも線を満たせば合格。
-  上限まで測っても届かなければ、2（reason=slow_environment）。ほかの確かめが1つでも外れたら、その場で1。
+  全部の確かめが合う回が、1回でもあれば合格。
+  上限まで測っても、全部の線に届く回が無ければ、2（reason=slow_environment）。ほかの確かめ（処理時間のほか）が1つでも外れたら、その場で1。
+処理時間の判定（更新1回と実描画1回の、95%点）：線だけが外れたら、毎秒の回数と同じ道で、合わせて同じ回数まで測り直す。環境の揺れは、
+  遅くなる向きにしか効かないため（定義データの読み込みの時間を、最小で見るのと、同じ考え方）。2本のうち、どの回でも外れた線があれば、1（環境のせいとは、言い切れない）。
 定義データの読み込みの時間（確かめの名は load.data_ms。結果の scene_stats の data_ms）：
   結果を出すページの全部（shipped と play のほか）の値を控え、最後に、いちばん小さい値が、budgets の web_data_ms_max 以内であることを見る。
   起動ごとに1度だけの値で、環境の揺れも、同時に開くことも、遅くなる向きにしか効かないため。どのページも線を超えていたら、ほかと重ねずに、
@@ -111,7 +113,7 @@ shipped と play は、検証の口が無いので、見ない。
   結果が読めた順の全部。
 毎秒の回数の、最後の1行：
   最後の1行の probe_attempts= と drive_attempts= は、測った回数。gate_mismatch=、env_skips=、app_skips=、rates=（更新:実描画の毎秒の回数）は、
-  probe の、回ごとの値（回どうしは「/」で並べる）。drive の値は、頭に drive_ が付く。
+  probe の、回ごとの値（回どうしは「/」で並べる）。測り直したときは、times=（更新1回:実描画1回の時間の95%点）も並べる。drive の値は、頭に drive_ が付く。
 世界の要約の突き合わせ（デスクトップ版とブラウザ版。probe の sim、script の sim と sim_reference、drive の sim と sim_reference の
 5つとも、同じ関数 summary_check で比べる）：
   浮動小数の結果は、デスクトップ版とブラウザ版で一致しない前提。項目ごとの比べ方は、世界（cp_core/sim.py の SUMMARY_FIELDS）から引く。
@@ -348,8 +350,8 @@ FAILURE_KINDS = {
     "request_failed": "読み込みの失敗がある",
     "http_status": "400以上の応答がある",
 }
-TIMING_CHECKS = (*frame_rate.RATE_CHECKS, "update_ms_p95", "render_ms_p95")  # 線の確かめの名。頭の2つ（毎秒の回数）だけが、測り直しの対象
-SLOW_ENVIRONMENT = "slow_environment"  # 測り直しの上限まで測っても、環境の抜けで、毎秒の回数の線に届かない（回り切れない）
+TIMING_CHECKS = (*frame_rate.RATE_CHECKS, *frame_rate.TIME_CHECKS)  # 線の確かめの名。外れたのが、この中だけなら、測り直しの対象
+SLOW_ENVIRONMENT = "slow_environment"  # 測り直しの上限まで測っても、環境が遅くて、全部の線に届く回が無い（回り切れない）
 
 
 def is_number(value) -> bool:
@@ -1141,7 +1143,7 @@ def scenario_play(args, budgets: dict, html_sha256: str, context: dict) -> tuple
 
 
 class Measurement:
-    """処理時間と回数の線を見る筋書き1本の、測り直しの控え。毎秒の回数だけが、環境の抜けで外れたら、上限（budgets の web_rate_attempts_max）まで測る。
+    """処理時間と回数の線を見る筋書き1本の、測り直しの控え。毎秒の回数（環境の抜けで）か、処理時間だけが外れたら、上限（budgets の web_rate_attempts_max）まで測る。
 
     続けては測らない：1度測るごとに、呼んだ側へ戻る（間に、ほかの筋書きを回すため。run_scenarios()）。
     """
@@ -1151,22 +1153,25 @@ class Measurement:
         を返す関数。prefix は、最後の1行に出す値の名の頭。"""
         self.name, self.budgets, self.open_once, self.prefix = name, budgets, open_once, prefix
         self.tries = []  # 測った回の (結果, 読み)
+        self.missed = []  # 測った回の、外れた確かめの名の並び
 
     def measure(self):
         """1度開いて、確かめる。決まったら、筋書きの関数と同じ (確かめ, 最後の1行に出す値, 回り切れない理由)。もう1度測るなら、自分を返す。
 
         1回でも、全部の確かめが合えば合格。測り直してよい条件（tools/frame_rate.py の頭の注）に当たらない外れ方なら、その場で、その回の確かめを返す
-        （問題あり）。上限まで測っても届かなければ、回り切れない（slow_environment）。値の頭に、測った回数と、全部の回の値を足す。
+        （問題あり）。上限まで測っても、全部が合う回が無ければ、処理時間の線のどれかが、どの回でも外れていれば、問題あり、ほかは、回り切れない
+        （slow_environment）。最後の回だけでは決めない（回ごとに、違う線が外れることがある）。値の頭に、測った回数と、全部の回の値を足す。
         """
         name, limit, tries = self.name, self.budgets[frame_rate.BUDGET_ATTEMPTS], self.tries
         attempt = len(tries) + 1
         checks, result, facts, reason = self.open_once(name if attempt == 1 else f"{name}_{attempt}")
         if checks is None or result is None:
-            return checks, [frame_rate.attempt_words(name, tries, self.prefix)] if tries else [], reason
+            return checks, [self.words(at_least=1)] if tries else [], reason  # 前の回の値の並びは、もう無いので、処理時間も、ここに出す
         reading = frame_rate.read(result)
-        tries.append((result, reading))
-        facts = [frame_rate.attempt_words(name, tries, self.prefix), *facts]
         failed = [check for check, ok, _ in checks if not ok]
+        tries.append((result, reading))
+        self.missed.append(failed)
+        facts = [self.words(), *facts]
         why_not = frame_rate.why_not_again(failed, result, reading, self.budgets)
         if why_not:
             if failed and set(failed) <= set(TIMING_CHECKS):
@@ -1175,11 +1180,21 @@ class Measurement:
         for check, ok, message in checks:
             if not ok:
                 print(f"  web_smoke: [{name}] {attempt} 回目：{message}。環境の抜けが {reading.env_skips} 回、アプリの抜けが {reading.app_skips} 回")
-        if attempt >= limit:
-            print(f"  web_smoke: [{name}] {limit} 回測っても、環境の抜けで、毎秒の回数の線に届かない。機械が空いているときに、もう1度回す。")
-            return None, facts, SLOW_ENVIRONMENT
-        print(f"  web_smoke: [{name}] 後で測り直す（{attempt + 1} 回目。{limit} 回まで）")
-        return self
+        if attempt < limit:
+            print(f"  web_smoke: [{name}] 後で測り直す（{attempt + 1} 回目。{limit} 回まで）")
+            return self
+        by_try = " / ".join(",".join(names) for names in self.missed)
+        always = frame_rate.times_always_missed(self.missed)
+        if always:
+            print(f"  web_smoke: [{name}] {limit} 回とも、処理時間の線（{', '.join(always)}）に届かない。環境のせいとは言い切れないので、失敗とする（回ごとに外れた線：{by_try}）。")
+            return checks, facts, ""
+        print(f"  web_smoke: [{name}] {limit} 回測っても、全部の線に届いた回が無い。環境が遅くて、測れない。機械が空いているときに、もう1度回す（回ごとに外れた線：{by_try}）。")
+        return None, facts, SLOW_ENVIRONMENT
+
+    def words(self, at_least: int = 2) -> str:
+        """最後の1行に出す、測った回数と、全部の回の値。処理時間は、at_least 回から出す。"""
+        times = frame_rate.time_words(self.tries, self.prefix, at_least)
+        return frame_rate.attempt_words(self.name, self.tries, self.prefix) + (f" {times}" if times else "")
 
 
 def run_scenarios(names: list, run_one, side_by_side: int) -> dict:
@@ -1200,7 +1215,7 @@ def run_scenarios(names: list, run_one, side_by_side: int) -> dict:
 
 
 def scenario_probe(args, budgets: dict, html_sha256: str, context: dict):
-    """回すtick数を渡して開く。処理時間と回数の線を見る。環境の抜けで、毎秒の回数だけが外れたら、測り直しの控えを返す（Measurement）。"""
+    """回すtick数を渡して開く。処理時間と回数の線を見る。毎秒の回数（環境の抜けで）か、処理時間だけが外れたら、測り直しの控えを返す（Measurement）。"""
     desktop_sim = desktop_reference("probe", args.ticks)
     if desktop_sim is None:
         return None, [], "no_desktop_reference"
@@ -1531,7 +1546,7 @@ def drive_scenario():
 
 def scenario_drive(args, budgets: dict, html_sha256: str, context: dict):
     """走行の場面。運転役の台本を渡して開き、処理時間と回数の線と、3Dの絵を見る。台本と筋書きは、main() が先に作って検査したもの。
-    環境の抜けで、毎秒の回数だけが外れたら、測り直しの控えを返す（Measurement）。"""
+    毎秒の回数（環境の抜けで）か、処理時間だけが外れたら、測り直しの控えを返す（Measurement）。"""
     scenario = context["drive_scenario"]
     script_path = WORK / DRIVE_SCRIPT_FILE  # デスクトップ版へは、ファイルで渡す（置き場は、main() が作り直してある）
     script_path.write_text(json.dumps(context["drive_script_value"]), encoding="utf-8")
