@@ -1,12 +1,85 @@
 {
-  "_notes": "保存する項目の一覧の写し（cp_core/profile.py の schema()）。項目を足す、消す、型を変えると、tools/fingerprint.py と守りのテストが落ちる。形式バージョンを上げるか（移行を書くのは、公開の後から）、NOT_SAVED に理由つきで入れるかを決めてから、python3 tools/fingerprint.py --update で取り直す（単独のコミットで、理由を添える）。",
-  "fields": {
-    "Settings.assist": "bool",
-    "Settings.bgm_volume": "int",
-    "Settings.race_serial": "int",
-    "Settings.sfx_volume": "int",
-    "Settings.transmission": "str",
-    "Settings.view": "str"
-  },
-  "version": 1
+  "_notes": "保存する項目の一覧の写し（cp_core/profile.py の schema()）。項目を足す、消す、型、範囲、選べる値を変えると、tools/fingerprint.py と守りのテストが落ちる。その鍵の形式バージョンを上げるか（移行を書くのは、公開の後から）、NOT_SAVED に理由つきで入れるかを決めてから、python3 tools/fingerprint.py --update で取り直す（単独のコミットで、理由を添える）。",
+  "keys": {
+    "controls": {
+      "items": {
+        "analog_levels": {
+          "max": 5,
+          "min": 1,
+          "order": [
+            "steer_curve",
+            "steer_speed",
+            "speed_lock",
+            "counter",
+            "throttle_curve",
+            "brake_curve",
+            "pedal_speed",
+            "dead_zone"
+          ],
+          "type": "levels"
+        },
+        "digital_levels": {
+          "max": 5,
+          "min": 1,
+          "order": [
+            "steer_curve",
+            "steer_speed",
+            "speed_lock",
+            "counter",
+            "throttle_curve",
+            "brake_curve",
+            "pedal_speed",
+            "dead_zone"
+          ],
+          "type": "levels"
+        },
+        "pedals": {
+          "choices": [
+            "trigger",
+            "button",
+            "r_stick"
+          ],
+          "type": "str"
+        }
+      },
+      "version": 1
+    },
+    "settings": {
+      "items": {
+        "assist": {
+          "type": "bool"
+        },
+        "bgm_volume": {
+          "max": 10,
+          "min": 0,
+          "type": "int"
+        },
+        "race_serial": {
+          "max": null,
+          "min": 0,
+          "type": "int"
+        },
+        "sfx_volume": {
+          "max": 10,
+          "min": 0,
+          "type": "int"
+        },
+        "transmission": {
+          "choices": [
+            "AT",
+            "MT"
+          ],
+          "type": "str"
+        },
+        "view": {
+          "choices": [
+            "chase",
+            "bumper"
+          ],
+          "type": "str"
+        }
+      },
+      "version": 1
+    }
+  }
 }
