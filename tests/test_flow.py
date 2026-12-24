@@ -277,7 +277,8 @@ def test_flow_opposite_directions_in_one_tick_move_nothing():
     ("title", ["time_attack", "options"]), ("select", ["car", "transmission", "assist"]),
     ("pause", ["resume", "return_to_track", "restart", "options", "finish", "title"]), ("result", ["again", "title"]),
     ("options", [
-        "back", "control", "steer_curve", "steer_speed", "speed_lock", "counter", "throttle_curve", "brake_curve", "dead_zone", "pedals", "sfx_volume", "bgm_volume", "preset",
+        "back", "control", "steer_curve", "steer_speed", "speed_lock", "counter", "throttle_curve", "brake_curve", "dead_zone", "pedals", "sfx_volume", "bgm_volume",
+        "drift_camera", "preset",
     ]),
 ])
 def test_flow_the_cursor_stops_at_both_ends(screen, items):
@@ -491,10 +492,10 @@ def test_flow_options_open_over_the_title_and_the_pause_and_close_to_them(route,
 
 def test_flow_options_show_the_items_that_matter_for_the_handling_and_the_cursor_stays_on_the_switch():
     made = opened()
-    assert levels_of(made) == dict(zip(ANALOG_ROWS, (1, 2, 3, 4, 5, 1, 3))) and views.option_rows(False)[2:-4] == ANALOG_ROWS
+    assert levels_of(made) == dict(zip(ANALOG_ROWS, (1, 2, 3, 4, 5, 1, 3))) and views.option_rows(False)[2:-5] == ANALOG_ROWS
     pick(made, "control", "right")
     assert options_of(made).digital is True and cursor(made) == "control"
-    assert levels_of(made) == dict(zip(DIGITAL_ROWS, (5, 4, 3, 2, 4))) and views.option_rows(True)[2:-4] == DIGITAL_ROWS
+    assert levels_of(made) == dict(zip(DIGITAL_ROWS, (5, 4, 3, 2, 4))) and views.option_rows(True)[2:-5] == DIGITAL_ROWS
     tap(made, "right")
     assert options_of(made).digital is True  # 端で止まる（折り返さない）
     tap(made, "left", "left")
@@ -537,6 +538,12 @@ def test_flow_options_the_pedals_and_the_volumes_move_and_stay_in_range():
             pick(made, row, name)
             seen.append(getattr(options_of(made), row))
         assert seen == [9, 10, 10, *range(9, -1, -1), 0, 0] and getattr(options_of(made), other) == before
+    # DRIFT CAM は、左が ON、右が OFF。端で止まる。
+    seen = [options_of(made).drift_camera]
+    for name in ("left", "right", "right", "left"):
+        pick(made, "drift_camera", name)
+        seen.append(options_of(made).drift_camera)
+    assert seen == [True, True, False, False, True]
 
 
 def test_flow_options_the_decision_does_nothing_except_on_back_and_preset():
@@ -553,8 +560,8 @@ def test_flow_options_the_decision_does_nothing_except_on_back_and_preset():
 
 @pytest.mark.parametrize("digital, group", [(False, "analog_levels"), (True, "digital_levels")])
 def test_flow_options_preset_brings_back_the_levels_of_the_shown_handling_only(digital, group):
-    # 戻すのは、見せている扱いの8項目だけ（画面に出ない項目も、保存の中では戻る）。もう片方の扱い、ペダルの割り当て、音量は、戻さない。
-    kept, settings = Kept(), Settings(sfx_volume=2, bgm_volume=3)
+    # 戻すのは、見せている扱いの8項目だけ（画面に出ない項目も、保存の中では戻る）。もう片方の扱い、ペダルの割り当て、音量、DRIFT CAM は、戻さない。
+    kept, settings = Kept(), Settings(sfx_volume=2, bgm_volume=3, drift_camera=False)
     made = pick(opened(settings=settings, keep=kept), "control", *["right"] * digital)
     pick(made, "preset", "confirm")
     preset = dict(zip(controls.ITEMS, getattr(PRESETS, group)))
@@ -565,7 +572,7 @@ def test_flow_options_preset_brings_back_the_levels_of_the_shown_handling_only(d
 
 
 def test_flow_options_are_kept_when_they_close_without_what_was_not_decided():
-    # 閉じた時に、音量2つと、いまの視点と、操作設定を渡す。選択の画面で替えただけで、決定していない変速とアシストは、渡さない。
+    # 閉じた時に、音量2つと、DRIFT CAM と、いまの視点と、操作設定を渡す。選択の画面で替えただけで、決定していない変速とアシストは、渡さない。
     kept, read = Kept(), Settings(race_serial=7)
     made = tap(make(read, keep=kept), "confirm", "confirm", "view", *FINISH, "back", "down", "right", "down", "right", "back")  # バンパー。MT とアシストOFF は、決定せずに戻る
     assert made.screen == "title" and len(kept.calls) == 1
@@ -573,8 +580,10 @@ def test_flow_options_are_kept_when_they_close_without_what_was_not_decided():
     pick(made, "sfx_volume", "left")
     pick(made, "bgm_volume", "right", "right")
     pick(made, "pedals", "right")
+    pick(made, "drift_camera", "right")
     assert len(kept.calls) == 1
     tap(made, "back")
+    read = dataclasses.replace(read, drift_camera=False)
     assert kept.calls[1:] == [(dataclasses.replace(read, sfx_volume=7, bgm_volume=10, view="bumper"), dataclasses.replace(PRESETS, pedals="button"))]
     # 決定していない値は、選択の画面には、残っている。決定すれば、音量と一緒に渡る。
     tap(made, "confirm")
@@ -1030,6 +1039,58 @@ def test_flow_a_lap_started_after_going_back_to_the_waiting_does_not_show_the_ti
     advance(made, lap_m + 1.0)
     assert made.events[0].kind == race.EVENT_START and made.session.tick - finished < views.DONE_TICKS and made.session.laps.history
     assert shown(made).time_state == "run" and shown(made).time_ms <= 17
+
+
+# --- 滑りに合わせて、カメラを回す角（DRIFT CAM） ---
+def sliding(settings: Settings = Settings(), slip_deg: float = 20.0, speed: float = 20.0) -> Flow:
+    """スタートの直線の上で、車体が、進む向きから横を向いて滑っている走行（向きだけを、右へ slip_deg 回して置く。進む向きは、車の左前）。"""
+    made = make(settings, start=input_reference.app_start())
+    x, z, heading = made.session.track.pose_at(100.0)
+    made.session.place_car(x, z, heading - math.radians(slip_deg), speed)
+    made.session.car.relocate(x, z, speed * math.cos(heading), speed * math.sin(heading))
+    assert slip_of(made) == pytest.approx(slip_deg)
+    return made
+
+
+def slip_of(made: Flow) -> float:
+    """いまの、進む向きと車の向きのずれ（度。左が正）。"""
+    return math.degrees(math.atan2(made.session.car.vy, made.session.car.vx))
+
+
+def test_flow_the_camera_turns_with_the_slide_of_the_car_and_holds_while_the_world_waits():
+    made = sliding()
+    assert made.view_turn == 0.0
+    # 1 tickに3度まで開いて、滑り角に追い付く（追い付いた後は、ちょうど滑り角。後ろのタイヤが戻すので、滑り角は小さくなっていく）。
+    made.step(NEUTRAL)
+    assert math.degrees(made.view_turn) == pytest.approx(3.0) and slip_of(made) > 10.0
+    hold(made, NEUTRAL, 9)
+    assert math.degrees(made.view_turn) == pytest.approx(slip_of(made)) and slip_of(made) > 3.0
+    # ポーズの間は、そのまま（世界が止まっているのに、カメラだけが動かない）。
+    before = made.view_turn
+    hold(tap(made, "pause"), NEUTRAL, 30)
+    assert made.screen == "pause" and made.view_turn == before
+
+
+@pytest.mark.parametrize("item, downs", [("return_to_track", 1), ("restart", 2)])
+def test_flow_the_camera_is_straight_again_when_the_car_is_put_somewhere_else(item, downs):
+    made = hold(sliding(), NEUTRAL, 5)
+    assert made.view_turn > 0.1
+    tap(made, "pause", *("down",) * downs)
+    assert cursor(made) == item
+    made.step(pressing("confirm"))
+    assert made.screen == "race" and made.view_turn == 0.0
+
+
+def test_flow_the_drift_camera_can_be_switched_off_and_on_in_the_middle_of_a_race():
+    made = hold(sliding(Settings(drift_camera=False)), NEUTRAL, 5)
+    assert made.view_turn == 0.0 and slip_of(made) > 3.0  # OFF なら、滑っていても0
+    tap(made, "pause", *("down",) * 3, "confirm")
+    assert options_of(made).drift_camera is False
+    pick(made, "drift_camera", "left")
+    # 替えた更新から効く。数えは、OFF の間も続けているので、いまの滑りに、すぐ合う。
+    assert options_of(made).drift_camera is True and made.view_turn > 0.1
+    pick(made, "drift_camera", "right")
+    assert made.view_turn == 0.0
 
 
 # --- 逆向き（WRONG WAY） ---

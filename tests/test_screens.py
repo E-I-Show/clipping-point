@@ -605,7 +605,8 @@ def test_screens_menu_marks_the_picked_row_with_a_band_and_a_sign(screen, cursor
 @pytest.mark.parametrize("screen, words", [
     ("title", ["TIME ATTACK", "OPTIONS"]), ("select", ["CAR", "TRANSMISSION", "ASSIST"]),
     ("options", [
-        "BACK", "CONTROL", "STEER CURVE", "STEER SPEED", "SPEED LOCK", "COUNTER", "PEDAL SPEED", "PEDALS", "SFX VOLUME", "BGM VOLUME", "PRESET (DIGITAL)",
+        "BACK", "CONTROL", "STEER CURVE", "STEER SPEED", "SPEED LOCK", "COUNTER", "PEDAL SPEED", "PEDALS", "SFX VOLUME", "BGM VOLUME", "DRIFT CAM",
+        "PRESET (DIGITAL)",
     ]),
     ("pause", ["RESUME", "RETURN TO TRACK", "RESTART", "OPTIONS", "FINISH", "TITLE"]), ("result", ["AGAIN", "TITLE"]),
 ])
@@ -695,7 +696,7 @@ def test_screens_options_fit_in_both_handlings_with_and_without_a_notice(digital
             assert [box.name for box in canvas.boxes if box.name.startswith("row_")] == [f"row_{name}" for name in rows]
             for index, box in enumerate(canvas.boxes):  # 題の帯、行、知らせ、案内が、1画素も重ならない
                 assert not [other.name for other in canvas.boxes[index + 1:] if touching(box.bounds, other.bounds)], box.name
-    assert ("notice" in [box.name for box in canvas.boxes]) is bool(notice) and len(canvas.commands) <= 110
+    assert ("notice" in [box.name for box in canvas.boxes]) is bool(notice) and len(canvas.commands) <= 115
 
 
 def gauge_of(canvas: Canvas, name: str) -> list:

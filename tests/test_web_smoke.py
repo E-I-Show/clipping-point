@@ -50,7 +50,7 @@ FIELD = {name: index for index, name in enumerate(QUANTIZED_FIELDS)}
 WARN_LINE = {"t": 5, "type": "warning", "text": input_web.WARN_MARK + " direct trigger read failed: AttributeError: mapping"}
 # 保存の往復が、ブラウザの localStorage に残す値（base64 の文字列）と、その鍵。
 SELFCHECK_KEY, SELFCHECK_CONTROLS_KEY = "clippingpoint/selfcheck.settings", "clippingpoint/selfcheck.controls"
-SELFCHECK_BLOB = storage.wrap(profile.encode(profile.SELFCHECK_SETTINGS), 1)
+SELFCHECK_BLOB = storage.wrap(profile.encode(profile.SELFCHECK_SETTINGS), 2)
 SELFCHECK_CONTROLS_BLOB = storage.wrap(profile.encode(profile.SELFCHECK_CONTROLS), 1)
 # 道具が、定義データのファイルを自分で読んで数えた、表ごとの項目の数（実物）。probe の筋書きが、結果の data と照らす。
 DATA_TABLES = web_smoke.data_reference.expected_tables()[0]
@@ -520,8 +520,9 @@ def test_web_smoke_probe_each_storage_deviation_fails_under_its_own_name(res, na
     assert probe_failed(res) == names
 
 
-def blob_of(value=profile.SELFCHECK_SETTINGS, version: int = 1) -> bytes:
-    return storage.wrap(profile.encode(value), version)
+def blob_of(value=profile.SELFCHECK_SETTINGS, version: int | None = None) -> bytes:
+    """封筒つきの値。version を渡さなければ、いまの形式バージョン（設定は2、操作設定は1）。"""
+    return storage.wrap(profile.encode(value), {profile.Settings: 2, profile.ControlSettings: 1}[type(value)] if version is None else version)
 
 
 @pytest.mark.parametrize(
@@ -534,7 +535,7 @@ def blob_of(value=profile.SELFCHECK_SETTINGS, version: int = 1) -> bytes:
         ({**ROUND_TRIP, SELFCHECK_KEY: stored(SELFCHECK_BLOB[:-1])}, ["storage_value"]),  # 最後の1バイトが欠けた封筒
         ({**ROUND_TRIP, SELFCHECK_KEY: stored(b"not an envelope")}, ["storage_value"]),
         ({**ROUND_TRIP, SELFCHECK_KEY: stored(blob_of(profile.Settings()))}, ["storage_value"]),  # 往復の見本でない設定（既定値）
-        ({**ROUND_TRIP, SELFCHECK_KEY: stored(blob_of(version=2))}, ["storage_value"]),  # 形式バージョンが違う
+        ({**ROUND_TRIP, SELFCHECK_KEY: stored(blob_of(version=1))}, ["storage_value"]),  # 形式バージョンが違う
         # 操作設定の鍵だけが、合わない（設定が合っていれば通る、にしない）。
         ({SELFCHECK_KEY: stored()}, ["storage_value"]),
         ({**ROUND_TRIP, SELFCHECK_CONTROLS_KEY: stored(SELFCHECK_CONTROLS_BLOB[:-1])}, ["storage_value"]),
@@ -1500,7 +1501,7 @@ def options_result(**changes) -> dict:
 def options_entries(**changes) -> dict:
     """1度目の終わりの、localStorage の中身。changes は {鍵: 保存する値}（None なら、その鍵が無い）。"""
     values = {
-        "settings": profile.Settings(sfx_volume=7),
+        "settings": profile.Settings(sfx_volume=7, drift_camera=False),
         "controls": profile.ControlSettings(analog_levels=(3, 3, 3, 3, 2, 2, 3, 3), digital_levels=(4, 4, 4, 3, 3, 3, 3, 3), pedals="trigger"), **changes,
     }
     return {f"clippingpoint/main.{key}": stored(blob_of(value)) for key, value in values.items() if value is not None}
@@ -1530,7 +1531,8 @@ def test_web_smoke_clean_options_scenario_passes():
     ({key: value for key, value in options_result().items() if key != "sfx_volume"}, None, ["sfx_volume"]),
     # 1度目に、書けていない、違う値、余計な鍵（試し書き、保存の往復）、読めない。
     (options_result(), options_page({}), ["stored"]), (options_result(), options_page(options_entries(controls=None)), ["stored"]),
-    (options_result(), options_page(options_entries(settings=profile.Settings(sfx_volume=6))), ["stored"]),
+    (options_result(), options_page(options_entries(settings=profile.Settings(sfx_volume=6, drift_camera=False))), ["stored"]),
+    (options_result(), options_page(options_entries(settings=profile.Settings(sfx_volume=7))), ["stored"]),  # DRIFT CAM が、OFF になっていない
     (options_result(), options_page({**options_entries(), **ROUND_TRIP}), ["stored"]), (options_result(), options_page({"clippingpoint/main.settings": "x"}), ["stored"]),
     (options_result(), options_page(first=None), ["first_started", "stored"]), (options_result(), options_page(started=False), ["first_started"]),
     (options_result(screen="title", held_ticks=OPTIONS_TICKS, sim=None, start=None), None, ["sim_ids", "screen"]),  # 走行まで進んでいない
@@ -1557,7 +1559,8 @@ def test_web_smoke_options_keys_change_what_the_tool_expects():
         flow.step(NEUTRAL)
     assert flow.screen == "title" and len(kept) == 1
     settings, controls = kept[0]
-    assert {"settings": (1, profile.to_plain(settings)), "controls": (1, profile.to_plain(controls))} == web_smoke.OPTIONS_STORED
+    assert settings.drift_camera is False is not profile.Settings().drift_camera
+    assert {"settings": (2, profile.to_plain(settings)), "controls": (1, profile.to_plain(controls))} == web_smoke.OPTIONS_STORED
     want = web_smoke.OPTIONS_WANT.options
     assert (want.analog_levels, want.digital_levels, want.pedals) == (controls.analog_levels, controls.digital_levels, controls.pedals)
     assert settings.sfx_volume == web_smoke.OPTIONS_SFX_VOLUME == 7 != profile.Settings().sfx_volume

@@ -257,9 +257,11 @@ SWIPE_PHONE, PAD_SIZE_SHARE = (844, 390), 0.2
 SWIPE_ELEMENTS, SWIPE_LOOKS = (input_touch.CROSS_ID, input_touch.GUIDE_ID), ("race", "pause")
 SWIPE_GAS, SWIPE_LIFTED_AFTER = 1, 5  # アクセルの指の番号と、舵の指を離した手から、舵が0になっているかを見るまでの更新の数（次の手は、10より後）
 # 筋書き options。1度目（何も渡さずに開く）に、押すキーの並び。タイトルで1つ下の OPTIONS を開き、CONTROL を DIGITAL へ、STEER SPEED を1つ右、SFX VOLUME を
-# 1つ左へ替えて、X（戻る）で閉じる。待つ長さと、押す長さ、間は、筋書き play の、取りこぼしが無かった形にそろえる（90 ms 押して、次の手まで 200 ms 以上）。
+# 1つ左、DRIFT CAM を OFF（1つ右）へ替えて、X（戻る）で閉じる。待つ長さと、押す長さ、間は、筋書き play の、取りこぼしが無かった形にそろえる（90 ms 押して、
+# 次の手まで 200 ms 以上）。
 OPTIONS_KEYS = (
-    "ArrowDown", "Enter", "ArrowDown", "ArrowRight", "ArrowDown", "ArrowDown", "ArrowRight", *("ArrowDown",) * 5, "ArrowLeft", "x",
+    "ArrowDown", "Enter", "ArrowDown", "ArrowRight", "ArrowDown", "ArrowDown", "ArrowRight", *("ArrowDown",) * 5, "ArrowLeft",
+    "ArrowDown", "ArrowDown", "ArrowRight", "x",
 )
 OPTIONS_FIRST_AT_MS, OPTIONS_KEY_STEP_MS, OPTIONS_KEY_HOLD_MS = 3500, 300, 90
 OPTIONS_STEPS = tuple(
@@ -273,7 +275,7 @@ OPTIONS_WANT = dataclasses.replace(
 OPTIONS_SFX_VOLUME = 7
 # 1度目の終わりに、localStorage にあるはずの、このアプリの鍵の全部と、(形式バージョン, 本体のJSONを読んだ値)。
 OPTIONS_STORED = {
-    "settings": (1, {"sfx_volume": 7, "bgm_volume": 8, "transmission": "AT", "assist": True, "view": "chase", "race_serial": 0}),
+    "settings": (2, {"sfx_volume": 7, "bgm_volume": 8, "transmission": "AT", "assist": True, "view": "chase", "race_serial": 0, "drift_camera": False}),
     "controls": (1, {"analog_levels": [3, 3, 3, 3, 2, 2, 3, 3], "digital_levels": [4, 4, 4, 3, 3, 3, 3, 3], "pedals": "trigger"}),
 }
 LOAD_TICKS = 10  # 読み込みの時間だけを測り足すページで、回すtick数（読み込みは、起動のときに済んでいる）

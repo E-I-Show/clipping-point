@@ -17,7 +17,7 @@
     "setup_traction": "仮の値：トラクションの、車ごとの3つの値。lock はロック率、transfer_k は、左右へ渡す強さ（coupling_n_s_per_m、preload_n、ramp）の倍率（ロック率の違いを打ち消した上で掛ける）、drive_use_k は、走り出した後の、駆動の許容の倍率。アシストONの、コーナーの出口の伸びが、段階の順に並び、左端の曲がり始めが、標準と右端より良くなるように、車ごとに測って決めた。シロガネの transfer_k の左端は、始めの決めの0.75から0.76にした（アシストOFFの出口の伸びが、段階1から2で時速0.54 km下がり、線の0.5を超えたため）。グリップを上げたとき（2回目の試走の後）、同じ理由で、0.80にした（測る踏み量0.67で、下がりは0.40と0.49）。合わせるのは、段3のセッティング画面と、段4。",
     "shape": "仮の値：車の形と、車体の揺れ（作るのは cp_core/car_shape.py）。描画用で、走りには効かない。height_m は全高（いちばん高い断面の上面と同じ）、ground_clearance_m は車体の底の高さ、sill_y_m は腰板の高さ、tire_width_m はタイヤの幅、paint は車体の色の役割の名（cp_core/palette.py）、wing は後ろの羽根の有無（後ろ姿で、車種を見分ける手がかり）。合わせるのは、段4の、車ごとの作り分け。",
     "shape_sections": "仮の値：sections は、断面の表。後ろから前へ9つ。x_m は模型の座標の X（鼻先が正。両端は、body の half_length_m と同じ）、sill_half_m は腰板の半幅、belt_y_m と belt_half_m は窓の下の線の高さと半幅、top_y_m と top_half_m は上面の高さと半幅。元は、描画の試作（spikes/render/common.py）の箱形クーペ COUPE。4台で同じ表から、次の2つだけを変えた。(1) 半幅3つに、（車輪の外の面 − 0.015）÷ 0.86 を掛けて、小数3桁に丸めた。車輪の外の面は、track_m ÷ 2 ＋ tire_width_m ÷ 2（カザネ 0.82、ツバメ 0.845、シロガネ 0.855、アラシ 0.865。倍率は 0.936、0.965、0.977、0.988）。試作の幅のままだと、車輪が車体に埋まる。(2) 屋根の2つの断面（x が −0.7 と 0.05）の top_y_m は、height_m − 0.02 と、height_m。合わせるのは、段4の、車ごとの作り分け。",
-    "shape_sway": "仮の値：車体の揺れ（見た目だけの傾き。車輪と影には掛けない）。pitch_deg_per_g と roll_deg_per_g は、ならした車体加速度が 1 g のときの、前後と左右の傾き（度）。pitch_max_deg と roll_max_deg は、その上限（度）。設計に値が無いので、段1 区切り6で決めた。4台で同じ。合わせるのは、段4。"
+    "shape_sway": "仮の値：車体の揺れ（見た目だけの傾き。車輪と影には掛けない）。pitch_deg_per_g と roll_deg_per_g は、ならした車体加速度が 1 g のときの、前後と左右の傾き（度）。pitch_max_deg と roll_max_deg は、その上限（度）。設計に値が無いので、段1 区切り6で決めた。左右は、2回目の試走の後に、1 g で2.0度、上限3.0度から、5.0度、6.5度へ増やした（旋回で、傾いて見えなかった）。4台で同じ。合わせるのは、段4。"
   },
   "cars": [
     {
@@ -137,9 +137,9 @@
         "paint": "red",
         "wing": false,
         "pitch_deg_per_g": 1.5,
-        "roll_deg_per_g": 2.0,
+        "roll_deg_per_g": 5.0,
         "pitch_max_deg": 2.0,
-        "roll_max_deg": 3.0,
+        "roll_max_deg": 6.5,
         "sections": [
           {"x_m": -2.1, "sill_half_m": 0.655, "belt_y_m": 0.6, "belt_half_m": 0.655, "top_y_m": 0.7, "top_half_m": 0.543},
           {"x_m": -1.95, "sill_half_m": 0.786, "belt_y_m": 0.7, "belt_half_m": 0.786, "top_y_m": 0.82, "top_half_m": 0.618},
@@ -271,9 +271,9 @@
         "paint": "yellow",
         "wing": false,
         "pitch_deg_per_g": 1.5,
-        "roll_deg_per_g": 2.0,
+        "roll_deg_per_g": 5.0,
         "pitch_max_deg": 2.0,
-        "roll_max_deg": 3.0,
+        "roll_max_deg": 6.5,
         "sections": [
           {"x_m": -2.1, "sill_half_m": 0.676, "belt_y_m": 0.6, "belt_half_m": 0.676, "top_y_m": 0.7, "top_half_m": 0.56},
           {"x_m": -1.95, "sill_half_m": 0.811, "belt_y_m": 0.7, "belt_half_m": 0.811, "top_y_m": 0.82, "top_half_m": 0.637},
@@ -404,9 +404,9 @@
         "paint": "silver",
         "wing": true,
         "pitch_deg_per_g": 1.5,
-        "roll_deg_per_g": 2.0,
+        "roll_deg_per_g": 5.0,
         "pitch_max_deg": 2.0,
-        "roll_max_deg": 3.0,
+        "roll_max_deg": 6.5,
         "sections": [
           {"x_m": -2.1, "sill_half_m": 0.684, "belt_y_m": 0.6, "belt_half_m": 0.684, "top_y_m": 0.7, "top_half_m": 0.567},
           {"x_m": -1.95, "sill_half_m": 0.82, "belt_y_m": 0.7, "belt_half_m": 0.82, "top_y_m": 0.82, "top_half_m": 0.645},
@@ -537,9 +537,9 @@
         "paint": "blue",
         "wing": true,
         "pitch_deg_per_g": 1.5,
-        "roll_deg_per_g": 2.0,
+        "roll_deg_per_g": 5.0,
         "pitch_max_deg": 2.0,
-        "roll_max_deg": 3.0,
+        "roll_max_deg": 6.5,
         "sections": [
           {"x_m": -2.1, "sill_half_m": 0.692, "belt_y_m": 0.6, "belt_half_m": 0.692, "top_y_m": 0.7, "top_half_m": 0.573},
           {"x_m": -1.95, "sill_half_m": 0.83, "belt_y_m": 0.7, "belt_half_m": 0.83, "top_y_m": 0.82, "top_half_m": 0.652},

@@ -89,10 +89,11 @@ def _options(variant: str) -> OptionsView:
         word = "W" * ITEM_WORD_MAX
         rows = tuple(LevelRow(name=name, label=word, low=word, high=word, level=LEVEL_MAX) for name in ANALOG_ITEMS)
         return OptionsView(
-            cursor=ROW_PRESET, digital=False, levels=rows, pedals=PEDALS_R_STICK, sfx_volume=VOLUME_MAX, bgm_volume=VOLUME_MAX, notice=longest_notice(),
+            cursor=ROW_PRESET, digital=False, levels=rows, pedals=PEDALS_R_STICK, sfx_volume=VOLUME_MAX, bgm_volume=VOLUME_MAX, drift_camera=False,
+            notice=longest_notice(),
         )
     rows = tuple(LevelRow(name=name, label=label, low=low, high=high, level=level) for name, label, low, high, level in TYPICAL_LEVELS)
-    return OptionsView(cursor="steer_speed", digital=True, levels=rows, pedals=PEDALS_TRIGGER, sfx_volume=8, bgm_volume=8, notice="")
+    return OptionsView(cursor="steer_speed", digital=True, levels=rows, pedals=PEDALS_TRIGGER, sfx_volume=8, bgm_volume=8, drift_camera=True, notice="")
 
 
 def _pause(variant: str) -> PauseView:

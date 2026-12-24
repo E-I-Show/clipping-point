@@ -24,7 +24,7 @@ SQUARE = MapView(points=((0, 0), (10, 0), (10, 10), (0, 10)), line=(0, -2, 0, 2)
 SAMPLES = {  # 型ごとの、正しい値
     TitleView: TitleView(cursor="time_attack", notice=""),
     SelectView: SelectView(cursor="car", car_name="KAZANE", car_number=1, car_count=4, transmission="AT", assist=True, notice=NOTICES[0]),
-    OptionsView: OptionsView(cursor="pedal_speed", digital=True, levels=LEVELS, pedals="button", sfx_volume=0, bgm_volume=10, notice=""),
+    OptionsView: OptionsView(cursor="pedal_speed", digital=True, levels=LEVELS, pedals="button", sfx_volume=0, bgm_volume=10, drift_camera=True, notice=""),
     LevelRow: LEVELS[0],
     RaceView: RaceView(
         lap=2, time_state="run", time_ms=34_567, best_ms=75_234, diff_ms=-312, speed_kmh=148, gear=4, rev=805, rev_cue=904, shift_cue=False,
@@ -70,6 +70,7 @@ def test_views_hold_integers_texts_and_truths_only(view):
     (SelectView, {"transmission": None}), (SelectView, {"assist": 1}), (SelectView, {"assist": "ON"}), (SelectView, {"notice": None}),
     (OptionsView, {"cursor": 1}), (OptionsView, {"digital": 1}), (OptionsView, {"digital": "DIGITAL"}), (OptionsView, {"levels": list(LEVELS)}), (OptionsView, {"levels": (4, 3, 4, 3, 3)}),
     (OptionsView, {"levels": None}), (OptionsView, {"pedals": None}), (OptionsView, {"sfx_volume": 8.0}), (OptionsView, {"bgm_volume": True}), (OptionsView, {"notice": None}),
+    (OptionsView, {"drift_camera": 1}), (OptionsView, {"drift_camera": "ON"}), (OptionsView, {"drift_camera": None}),
     (LevelRow, {"name": 0}), (LevelRow, {"label": None}), (LevelRow, {"low": 1}), (LevelRow, {"high": b"FAST"}), (LevelRow, {"level": 3.0}), (LevelRow, {"level": True}),
     (RaceView, {"lap": 2.0}), (RaceView, {"lap": None}), (RaceView, {"time_ms": 34_567.0}), (RaceView, {"time_ms": "0:34.567"}), (RaceView, {"best_ms": False}),
     (RaceView, {"time_state": None}), (RaceView, {"diff_ms": 0.5}), (RaceView, {"diff_ms": "-"}), (RaceView, {"speed_kmh": 148.2}), (RaceView, {"gear": None}), (RaceView, {"gear": "R"}),
@@ -120,9 +121,10 @@ def test_views_item_lists_start_with_the_item_that_leads_to_the_race():
     assert views.TITLE_ITEMS == ("time_attack", "options") and views.SELECT_ROWS == ("car", "transmission", "assist")
     assert views.PAUSE_ITEMS == ("resume", "return_to_track", "restart", "options", "finish", "title") and views.RESULT_ITEMS == ("again", "title")
     # 操作設定は、閉じる BACK から。調整項目は、見せている扱いで意味のあるものだけ。どちらでも、扱いの切り替えは2番目（切り替えても、カーソルが動かない）。
-    assert option_rows(True) == ("back", "control", *(row.name for row in LEVELS), "pedals", "sfx_volume", "bgm_volume", "preset")
+    assert option_rows(True) == ("back", "control", *(row.name for row in LEVELS), "pedals", "sfx_volume", "bgm_volume", "drift_camera", "preset")
     assert option_rows(False) == (
-        "back", "control", "steer_curve", "steer_speed", "speed_lock", "counter", "throttle_curve", "brake_curve", "dead_zone", "pedals", "sfx_volume", "bgm_volume", "preset",
+        "back", "control", "steer_curve", "steer_speed", "speed_lock", "counter", "throttle_curve", "brake_curve", "dead_zone", "pedals", "sfx_volume", "bgm_volume",
+        "drift_camera", "preset",
     )
 
 

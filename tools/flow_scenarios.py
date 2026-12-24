@@ -86,10 +86,10 @@ SCENARIOS = (
         held_ticks=49, sim_ticks=354, recoveries=1, shifts=2, view=camera.CHASE,
         floors=(
             ("lateral_mm", ">=", -20), ("lateral_mm", "<=", 20),  # 中央へ戻した後は、まっすぐ走る（戻す前は、中央の左、約4.1 m）
-            ("odometer_mm", ">=", 19_800),  # 走った距離（踏み直して、進んでいる）。仮の値：いまの値 22.1 m の、およそ9割。車の値を合わせて、満たさなくなった時に、置き直す
+            ("odometer_mm", ">=", 25_900),  # 走った距離（踏み直して、進んでいる）。仮の値：いまの値 28.8 m の、およそ9割。車の値を合わせて、満たさなくなった時に、置き直す
         ),
         # 36 で選択を決めたときに、MT とアシストOFFが、設定に入る。操作設定は、替えていないので、書かれない。
-        saved={"settings": (1, {"sfx_volume": 8, "bgm_volume": 8, "transmission": "MT", "assist": False, "view": "chase", "race_serial": 0})},
+        saved={"settings": (2, {"sfx_volume": 8, "bgm_volume": 8, "transmission": "MT", "assist": False, "view": "chase", "race_serial": 0, "drift_camera": True})},
     ),
     FlowScenario(
         "flow_menu", TOOLS / "input_script_flow_menu.json", input_reference.app_start(),
@@ -101,7 +101,7 @@ SCENARIOS = (
         earlier=(((12, 64, 12),), ((97, 129, 97),)),
         # 11 で決めた選択は、既定のままなので、何も書かれない。書かれるのは、344 で操作設定を閉じた時：音量と、その時の視点と、段階。
         saved={
-            "settings": (1, {"sfx_volume": 7, "bgm_volume": 8, "transmission": "AT", "assist": True, "view": "bumper", "race_serial": 0}),
+            "settings": (2, {"sfx_volume": 7, "bgm_volume": 8, "transmission": "AT", "assist": True, "view": "bumper", "race_serial": 0, "drift_camera": True}),
             "controls": (1, {"analog_levels": [3, 3, 3, 3, 3, 2, 3, 3], "digital_levels": [4, 3, 4, 3, 3, 3, 3, 3], "pedals": "trigger"}),
         },
         end_options=replace(input_reference.app_start().options, analog_levels=(3, 3, 3, 3, 3, 2, 3, 3)),

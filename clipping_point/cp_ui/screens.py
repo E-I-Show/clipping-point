@@ -29,8 +29,8 @@ from cp_core.race import HISTORY_MAX
 from cp_core.vehicle import REVERSE
 from cp_core.views import (
     ITEM_AGAIN, ITEM_FINISH, ITEM_OPTIONS, ITEM_RESTART, ITEM_RESUME, ITEM_RETURN, ITEM_TIME_ATTACK, ITEM_TITLE, MAP_W, PAUSE_ITEMS, RESULT_ITEMS, REV_FULL,
-    ROW_ASSIST, ROW_BACK, ROW_BGM, ROW_CAR, ROW_CONTROL, ROW_PEDALS, ROW_PRESET, ROW_SFX, ROW_TRANSMISSION, SELECT_ROWS, TIME_DONE, TIME_RUN, TIME_VOID,
-    TIME_WAIT, TITLE_ITEMS, VOLUME_ROWS, CarView, DebugView, OptionsView, PauseView, PerfView, RaceView, ResultView, SelectView, TitleView, option_rows,
+    ROW_ASSIST, ROW_BACK, ROW_BGM, ROW_CAR, ROW_CONTROL, ROW_DRIFT, ROW_PEDALS, ROW_PRESET, ROW_SFX, ROW_TRANSMISSION, SELECT_ROWS, TIME_DONE, TIME_RUN,
+    TIME_VOID, TIME_WAIT, TITLE_ITEMS, VOLUME_ROWS, CarView, DebugView, OptionsView, PauseView, PerfView, RaceView, ResultView, SelectView, TitleView, option_rows,
 )
 from cp_ui.canvas import FONT_H, FONT_W, SCREEN_W, Canvas, text_size
 from cp_ui.digits import GLYPH_H, big_text, big_text_width
@@ -55,7 +55,9 @@ ITEM_TEXTS = {  # 項目の名（cp_core.views）→ 画面の字
 }
 ROW_TEXTS = {ROW_CAR: "CAR", ROW_TRANSMISSION: "TRANSMISSION", ROW_ASSIST: "ASSIST"}  # 仮の選択の、行の名 → 画面の字
 # 操作設定の、調整項目でない行の名 → 画面の字（調整項目の名は、定義データの字。PRESET の行は、どちらを戻すかを、後ろに付ける）。
-OPTION_TEXTS = {ROW_BACK: "BACK", ROW_CONTROL: "CONTROL", ROW_PEDALS: "PEDALS", ROW_SFX: "SFX VOLUME", ROW_BGM: "BGM VOLUME", ROW_PRESET: "PRESET"}
+OPTION_TEXTS = {
+    ROW_BACK: "BACK", ROW_CONTROL: "CONTROL", ROW_PEDALS: "PEDALS", ROW_SFX: "SFX VOLUME", ROW_BGM: "BGM VOLUME", ROW_DRIFT: "DRIFT CAM", ROW_PRESET: "PRESET",
+}
 CONTROL_TEXTS = {False: "ANALOG", True: "DIGITAL"}  # 扱い（OptionsView の digital）→ 画面の字。並びは、左から
 PEDAL_TEXTS = {PEDALS_TRIGGER: "TRIGGER", PEDALS_BUTTON: "BUTTON", PEDALS_R_STICK: "R-STICK"}
 ASSIST_TEXTS = {True: "ON", False: "OFF"}
@@ -66,8 +68,8 @@ SELECT_LEFT, SELECT_W = 40, 240  # 仮の選択の、行の並びの左端と幅
 VALUE_AT, VALUE_CHARS = 84, 14  # 仮の選択の、値の字の位置（行の左端から）と、いちばん長い字数（車名の上限。cp_core.datadefs の NAME_MAX）
 NOTICE_TOP, GUIDE_TOP = 211, 224  # 下の、知らせの1行と、案内の帯の、上端
 PAUSE_BOX = (96, 52, 128, 117)  # ポーズの囲み（x, y, 幅, 高さ）
-# 操作設定。行の並びの左端、上端、幅と、まとまりの間を空ける画素。どちらの扱いでも、行は同じ所から始める。
-OPTIONS_LEFT, OPTIONS_TOP, OPTIONS_W, OPTIONS_GAP = 20, 18, 280, 3
+# 操作設定。行の並びの左端、上端、幅と、まとまりの間を空ける画素（行がいちばん多いアナログ操作で、下の知らせに掛からない幅）。どちらの扱いでも、行は同じ所から始める。
+OPTIONS_LEFT, OPTIONS_TOP, OPTIONS_W, OPTIONS_GAP = 20, 18, 280, 2
 CELL_W, CELL_H, CELL_STEP = 8, 7, 10  # 目盛り1つの幅と高さ、目盛りの間隔
 LEVEL_LOW_RIGHT, LEVEL_CELLS_AT, LEVEL_HIGH_AT = 158, 164, 218  # 段階の行の、左の言葉の右端（その画素を含まない）、目盛りの左端、右の言葉の左端
 VOLUME_CELLS_AT, AMOUNT_RIGHT = 136, 286  # 音量の行の、目盛りの左端。段階と音量の数の、右端（その画素を含まない）
@@ -234,7 +236,8 @@ def build_select(canvas: Canvas, view: SelectView) -> None:
 
 
 def build_options(canvas: Canvas, view: OptionsView) -> None:
-    """操作設定。行ごとに、字と値。段階は、両端の言葉の間に5つの目盛り（いまの段階まで塗る）と数。音量は、10の目盛りと数。扱いと割り当ては、選べる値を並べる。"""
+    """操作設定。行ごとに、字と値。段階は、両端の言葉の間に5つの目盛り（いまの段階まで塗る）と数。音量は、10の目盛りと数。扱い、割り当て、DRIFT CAM は、
+    選べる値を並べる。"""
     control = CONTROL_TEXTS[view.digital]
     levels = {row.name: row for row in view.levels}
     texts = OPTION_TEXTS | {name: row.label for name, row in levels.items()} | {ROW_PRESET: f"{OPTION_TEXTS[ROW_PRESET]} ({control})"}
@@ -253,6 +256,8 @@ def build_options(canvas: Canvas, view: OptionsView) -> None:
             _choices(canvas, y, tuple(CONTROL_TEXTS.values()), control)
         elif name == ROW_PEDALS:
             _choices(canvas, y, tuple(PEDAL_TEXTS[pedals] for pedals in PEDALS), PEDAL_TEXTS[view.pedals])
+        elif name == ROW_DRIFT:
+            _choices(canvas, y, tuple(ASSIST_TEXTS[value] for value in ASSIST_VALUES), ASSIST_TEXTS[view.drift_camera])
     _bottom(canvas, "UP/DOWN ROW  LEFT/RIGHT CHANGE  Z/A OK  X/B BACK", view.notice)  # 決定は、BACK と PRESET の行だけ
 
 

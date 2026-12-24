@@ -1,7 +1,7 @@
 """保存する項目（純Python）。決まりは docs/design/overview.md の「決定性と保存」の「保存するもの」。
 
 いまの保存の鍵は2つ。タイムの記録、セッティング、リプレイ、ゴーストは、作る段で足す。
-  settings  設定（Settings）。音量、変速、アシスト、視点、レースの通し番号。既定値は、型の中に持つ
+  settings  設定（Settings）。音量、変速、アシスト、視点、レースの通し番号、滑りに合わせるカメラ。既定値は、型の中に持つ
   controls  操作設定（ControlSettings）。調整項目の段階（アナログ操作の組と、デジタル操作の組）と、ペダルの割り当て。既定は、型の中に持たない。読み込みの
             関数が、引数で受ける（元は、定義データの既定の段階と TRIGGER。cp_core/flow.py の default_controls()）。段の途中で既定を変えても、
             保存した人の値は、変わらない
@@ -166,6 +166,7 @@ class Settings:
     assist: bool = _item(YesNo(), default=True)  # アシスト。ON が真
     view: str = _item(OneOf(VIEWS), default="chase")  # 視点。"chase"（後方追従）か "bumper"（バンパー）
     race_serial: int = _item(Whole(0), default=0)  # レースの通し番号
+    drift_camera: bool = _item(YesNo(), default=True)  # 車が滑ったとき、後方追従のカメラを、進む向きへ合わせるか（DRIFT CAM）。ON が真
 
     def __post_init__(self) -> None:
         _check_items(self)
@@ -195,12 +196,17 @@ class SavedKey:
     migrations: dict = field(default_factory=dict)
 
 
-SETTINGS = SavedKey("settings", 1, Settings)  # 設定
+def _settings_from_1(data: dict) -> dict:
+    """設定の、形式バージョン1から2へ。drift_camera を足した（段1の2回目の試走の後）。前の保存には無いので、既定の値。ほかの値は、そのまま。"""
+    return {**data, "drift_camera": Settings().drift_camera}
+
+
+SETTINGS = SavedKey("settings", 2, Settings, {1: _settings_from_1})  # 設定
 CONTROLS = SavedKey("controls", 1, ControlSettings)  # 操作設定
 SAVED_KEYS = (SETTINGS, CONTROLS)  # 保存の鍵の全部。保存する項目の一覧（schema）は、ここから作る
 # 往復の見本。全部の項目が、既定値と違う（段階は、8つとも。アナログの組とデジタルの組どうしも、8つとも違う）。アプリの保存の往復（selfcheck）、
 # テストの往復、道具が使う。
-SELFCHECK_SETTINGS = Settings(sfx_volume=3, bgm_volume=6, transmission="MT", assist=False, view="bumper", race_serial=12)
+SELFCHECK_SETTINGS = Settings(sfx_volume=3, bgm_volume=6, transmission="MT", assist=False, view="bumper", race_serial=12, drift_camera=False)
 SELFCHECK_CONTROLS = ControlSettings(analog_levels=(1, 2, 4, 5, 3, 1, 2, 5), digital_levels=(2, 1, 3, 1, 4, 2, 1, 4), pedals=PEDALS_R_STICK)
 SELFCHECK_SAMPLES = ((SETTINGS, SELFCHECK_SETTINGS), (CONTROLS, SELFCHECK_CONTROLS))
 

@@ -48,14 +48,14 @@ PAUSE_ITEMS = (ITEM_RESUME, ITEM_RETURN, ITEM_RESTART, ITEM_OPTIONS, ITEM_FINISH
     "resume", "return_to_track", "restart", "options", "finish", "title",
 )
 RESULT_ITEMS = (ITEM_AGAIN, ITEM_TITLE) = ("again", "title")
-# 操作設定の行のうち、調整項目でないもの。音量の2つは、設定（cp_core.profile の Settings）の項目と、同じ名。並びは option_rows()。
-ROW_BACK, ROW_CONTROL, ROW_PEDALS, ROW_SFX, ROW_BGM, ROW_PRESET = "back", "control", "pedals", "sfx_volume", "bgm_volume", "preset"
+# 操作設定の行のうち、調整項目でないもの。音量の2つと、滑りに合わせるカメラは、設定（cp_core.profile の Settings）の項目と、同じ名。並びは option_rows()。
+ROW_BACK, ROW_CONTROL, ROW_PEDALS, ROW_SFX, ROW_BGM, ROW_DRIFT, ROW_PRESET = "back", "control", "pedals", "sfx_volume", "bgm_volume", "drift_camera", "preset"
 VOLUME_ROWS = (ROW_SFX, ROW_BGM)
 
 
 def option_rows(digital: bool) -> tuple:
     """操作設定の行の並び（上から）。調整項目は、いま見せている扱い（digital が真なら、デジタル操作）で意味のあるものだけ。"""
-    return (ROW_BACK, ROW_CONTROL, *(DIGITAL_ITEMS if digital else ANALOG_ITEMS), ROW_PEDALS, *VOLUME_ROWS, ROW_PRESET)
+    return (ROW_BACK, ROW_CONTROL, *(DIGITAL_ITEMS if digital else ANALOG_ITEMS), ROW_PEDALS, *VOLUME_ROWS, ROW_DRIFT, ROW_PRESET)
 
 
 # --- 検査 ---
@@ -185,10 +185,12 @@ class OptionsView:
     pedals: str  # ペダルの割り当て。cp_core.options の PEDALS のどれか
     sfx_volume: int  # 効果音の音量（0〜10）
     bgm_volume: int  # BGMの音量（0〜10）
+    drift_camera: bool  # 滑りに合わせるカメラ。ON が真
     notice: str  # 知らせの1行。無ければ空
 
     def __post_init__(self) -> None:
         _truth("digital", self.digital)
+        _truth("drift_camera", self.drift_camera)
         _one_of("cursor", self.cursor, option_rows(self.digital))
         if type(self.levels) is not tuple or any(type(row) is not LevelRow for row in self.levels):
             raise TypeError(f"levels={self.levels!r} must be a tuple of LevelRow")

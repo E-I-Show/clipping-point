@@ -79,8 +79,8 @@ SCENE_SHOTS = {
     "test_loop": (("straight", CHASE, 60.0, 0.0, 0.0), ("corner", CHASE, 262.0, 1.5, 0.0), ("wall", CHASE, 620.0, -11.5, -0.35)),
 }
 # 見本の、車の見た目。巡回には世界が無いので、値を置く。ここに無い見本は、止まった車（REST）。
-# t4_entry だけ、制動しながら、右へ切り始めた所：ブレーキランプが点き、前が沈み（約1.4度）、左が沈み（約0.9度）、前輪が右を向く。
-SCENE_LOOKS = {"t4_entry": CarLook(steer=-0.15, spin=0.6, brake=True, pitch=-0.024, roll=-0.016)}
+# t4_entry だけ、制動しながら、右へ切り始めた所：ブレーキランプが点き、前が沈み（約1.4度）、左が沈み（約3.4度）、前輪が右を向く。
+SCENE_LOOKS = {"t4_entry": CarLook(steer=-0.15, spin=0.6, brake=True, pitch=-0.024, roll=-0.06)}
 
 
 @dataclass(frozen=True)

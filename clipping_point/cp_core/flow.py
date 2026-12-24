@@ -3,7 +3,7 @@
 Flow が、いまの画面（積み重ね）、カーソル、選択の値、世界（Sim）、いまの視点を持つ。更新のたびに step(入力フレーム) を1回呼ぶ。
   title    タイトル。TIME ATTACK で select、OPTIONS で options
   select   仮の選択（車、変速、アシスト）。上下で行、左右で値、どの行でも、決定で走行、戻るで title。1度決めた値は、戻ってきたときも残す
-  options  操作設定（調整項目の段階、ペダルの割り当て、音量）。title か pause の上に積む。上下で行、左右で値、決定は BACK と PRESET だけ、戻るで閉じる。
+  options  操作設定（調整項目の段階、ペダルの割り当て、音量、滑りに合わせるカメラ）。title か pause の上に積む。上下で行、左右で値、決定は BACK と PRESET だけ、戻るで閉じる。
            閉じると、下の画面へ戻る。開いている間、描くのは、この画面だけ（view() は、下の画面を返さない）
   race     走行。タイムアタック（周回は無制限）。世界を進めるのは、この画面だけ
   pause    ポーズ。走行の上に重ねる。再開、コース中央へ戻す、やり直し、操作設定、終えてリザルトへ、タイトルへ
@@ -22,14 +22,14 @@ Flow が、いまの画面（積み重ね）、カーソル、選択の値、世
 操作設定の画面：行は、見せている扱い（ANALOG か DIGITAL）で意味のある調整項目だけ（cp_core/views.py の option_rows()）。
   見せる扱いの始まりは、直近の走行の、舵の扱い。世界を進めた更新のたびに控える（キーで切っていれば DIGITAL、そうでなく、舵を切っていれば ANALOG、どちらでも
   なければ、前のまま。始まりは ANALOG）。開いた時に、世界の操作補正の状態を読まない（やり直しと、コース中央へ戻したときに、アナログへ戻っている）
-  PRESET は、見せている扱いの8項目だけを、定義データの既定へ戻す。ペダルの割り当てと音量は、戻さない
-  音量は、替えた更新から効く（アプリが、更新のたびに sfx_volume を読む）。ほかの値は、閉じたときに、まとめて効く：段階か割り当てが、開いた時と違えば、いまの世界を
+  PRESET は、見せている扱いの8項目だけを、定義データの既定へ戻す。ペダルの割り当て、音量、DRIFT CAM は、戻さない
+  音量と DRIFT CAM は、替えた更新から効く（アプリが、更新のたびに sfx_volume を、描くたびに view_turn を読む）。ほかの値は、閉じたときに、まとめて効く：段階か割り当てが、開いた時と違えば、いまの世界を
   差し替え（Sim.set_options()。だから、走行へ戻った最初のtickから効く）、同じ値を、いまの走行の開始の指定（AGAIN と RESTART が使う）にも入れる。次に選択で
   始める走行は、いまの操作設定から作る。変わっていなければ、世界に触れない（開始の指定で始めた回の、渡された値を、上書きしない）
 保存：保存の係（作るときに受け取る keep。cp_core/profile.py の Keeper）を呼ぶのは、次の2つの時だけ。1回ずつ。何を書くかは、保存の係が決める（値が変わっていなければ、
   書かない）。返った文が空でなければ、知らせを、それに替える（空なら、前の文を消さない）。起動時と、走行中の視点の切り替えでは、呼ばない（走行中に書くと、引っ掛かる）
     選択の画面で決定したとき  設定に、選んだ変速とアシスト、いまの視点を入れる。車は保存しない
-    操作設定を閉じたとき      設定に、音量2つと、いまの視点を入れる。選択の画面で替えただけで、決定していない変速とアシストは、入れない
+    操作設定を閉じたとき      設定に、音量2つ、DRIFT CAM、いまの視点を入れる。選択の画面で替えただけで、決定していない変速とアシストは、入れない
 世界は、Flow が作って、進める。種は WORLD_SEED、車とコースの既定は CAR_ID と TRACK_ID、既定の走らせ方は default_start()。
 走行の画面（HUD）のために、世界のほかに3つを持つ（どれも、世界にも、その要約にも入れない）：
   コース略図の元（views.CourseMap）  世界を作るときに、コースの表から作る。同じコースなら、作り直さない
@@ -37,6 +37,9 @@ Flow が、いまの画面（積み重ね）、カーソル、選択の値、世
               作ると、逆走してライン待ちに戻った後に周が始まったときも、前の周のタイムが出る。ライン待ちに戻ったとき、コース中央へ戻したとき、世界を作り直したときに、消す
   逆向きに走っている長さ（tick）  車の向きとコースの向きの差が90度を超え、かつ、進行距離が前のtickより減ったtickが、続いた数。どちらかが欠けたら0から
               （壁から後退で離れるだけでは、増えない）。世界を進めたtickだけ数える。ポーズの間は、数えを保ち、知らせは出さない
+カメラのために、もう1つ持つ（これも、世界と要約に入れない）：車の滑りに合わせて、カメラを進む向きへ回す角（cp_core/camera.py の follow_slip()）。世界を
+  進めたtickだけ動かし、設定が OFF でも、数えておく（読む口 view_turn が、OFF なら0を返す。走行の途中で ON にしても、すぐ、いまの滑りに合う）。車を、走りの
+  続きでない所へ置いたら、0に戻す
 描くのは、アプリ（cp_app/app.py）。view() の並びの順に、画面の名で cp_ui.screens の SCREENS を引いて組み立てる。3Dの絵は、並びに走行があるときだけ描く
 （ポーズから操作設定を開いている間は、世界があっても、描かない）。
 
@@ -48,7 +51,7 @@ from dataclasses import replace
 from math import cos
 from typing import NamedTuple
 
-from cp_core import controls
+from cp_core import camera, controls
 from cp_core.fixed_loop import TICK_HZ
 from cp_core.input_frame import InputFrame
 from cp_core.options import LEVEL_MAX, LEVEL_MIN, PEDALS, PEDALS_TRIGGER, TRANSMISSIONS, RunOptions, StartSpec
@@ -58,8 +61,8 @@ from cp_core.setup import STANDARD
 from cp_core.sim import SWAPPABLE_OPTIONS, Sim
 from cp_core.vehicle import REVERSE
 from cp_core.views import (
-    ITEM_FINISH, ITEM_OPTIONS, ITEM_RESTART, ITEM_RESUME, ITEM_RETURN, ITEM_TITLE, PAUSE_ITEMS, RESULT_ITEMS, ROW_ASSIST, ROW_BACK, ROW_CAR, ROW_CONTROL, ROW_PEDALS,
-    ROW_PRESET, ROW_SFX, ROW_TRANSMISSION, SELECT_ROWS, TITLE_ITEMS, VOLUME_ROWS, CourseMap, FinishedLap, LevelRow, OptionsView, PauseView, SelectView, TitleView,
+    ITEM_FINISH, ITEM_OPTIONS, ITEM_RESTART, ITEM_RESUME, ITEM_RETURN, ITEM_TITLE, PAUSE_ITEMS, RESULT_ITEMS, ROW_ASSIST, ROW_BACK, ROW_CAR, ROW_CONTROL, ROW_DRIFT,
+    ROW_PEDALS, ROW_PRESET, ROW_SFX, ROW_TRANSMISSION, SELECT_ROWS, TITLE_ITEMS, VOLUME_ROWS, CourseMap, FinishedLap, LevelRow, OptionsView, PauseView, SelectView, TitleView,
     option_rows, race_view, result_view,
 )
 
@@ -77,7 +80,7 @@ SCREEN_DEBUG = "debug"  # 開発用の表示の名。Flow の画面ではない�
 SCREEN_NAMES = (*FLOW_SCREENS, SCREEN_DEBUG)  # 画面の名の全部
 # メニューの画面の、項目の並び。操作設定の行は、見せている扱いで替わるので、ここに置かない（Flow._items()）。
 MENU_ITEMS = {SCREEN_TITLE: TITLE_ITEMS, SCREEN_SELECT: SELECT_ROWS, SCREEN_PAUSE: PAUSE_ITEMS, SCREEN_RESULT: RESULT_ITEMS}
-ASSIST_VALUES = (True, False)  # アシストの行の値の並び（左が ON、右が OFF）
+ASSIST_VALUES = (True, False)  # 入り切りの行（アシスト、DRIFT CAM）の値の並び（左が ON、右が OFF）
 PEDAL_BUTTONS = {"throttle_digital": "confirm", "brake_digital": "back"}  # 離すまで0にする、入力フレームの値の名 → 同じキーに重なる、メニューのボタンの名
 WRONG_WAY_TICKS = TICK_HZ  # 逆向きに走った状態が、これだけ（tick）続いたら、WRONG WAY を出す
 # 変速の出来事の種類（GearEvent.kind）。周回の出来事（cp_core.race の EVENT_…）と、重ならない名。
@@ -166,6 +169,7 @@ class Flow:
         self._digital = False  # 見せる扱い。直近の走行の、舵の扱いを控え、画面で切り替えたときも書き換える（始まりは ANALOG）
         self._edited = saved.controls  # 画面で替えている操作設定。閉じたときに _controls へ移す（開いていない間は、いつも同じ）
         self._volumes = {row: getattr(saved.settings, row) for row in VOLUME_ROWS}  # いまの音量。閉じたときに _settings へ移す
+        self._drift_camera = saved.settings.drift_camera  # 滑りに合わせるカメラの、入り切り。閉じたときに _settings へ移す
         # --- いまの画面 ---
         self._stack = (SCREEN_TITLE,)  # 画面の積み重ね。下から順
         self._cursor = 0  # いちばん上の画面の、カーソルの番号（_items() の並びの中）
@@ -177,6 +181,8 @@ class Flow:
         self._course = None  # いまのコースの、略図の元（views.CourseMap）。世界を作るときに作る
         self._finished = None  # 直近に終えた周（views.FinishedLap）。無ければ None
         self._backwards = 0  # 逆向きに走っている長さ（tick）
+        self._chase = camera.spec_from_entry(data.entry("cameras", camera.CHASE))  # 後方追従のカメラの値（滑りに合わせて回す角の計算に使う）
+        self._turn = 0.0  # 滑りに合わせて、カメラを回す角（rad）。入り切りを見る前の値
         self.viewpoint = saved.settings.view  # いまの視点の名（profile.VIEWS）。アプリを閉じるまで残す（走行を始め直しても、戻さない）
         self.events = ()  # 直近の step() の出来事（周回の LapEvent と、変速の GearEvent）。世界を進めなかったtickは、空
         self.held_ticks = 0  # 世界を進めなかった step() の回数
@@ -200,6 +206,11 @@ class Flow:
         """いまの、効果音の音量（0〜10）。アプリが、更新のたびに、鳴らす側へ渡す。操作設定の画面では、替えた更新から、その値。"""
         return self._volumes[ROW_SFX]
 
+    @property
+    def view_turn(self) -> float:
+        """滑りに合わせて、カメラを、車の向きから回す角（rad。左が正）。DRIFT CAM が OFF なら0。アプリが、車の姿勢（camera.car_pose_of）へ渡す。"""
+        return self._turn if self._drift_camera else 0.0
+
     def view(self) -> tuple:
         """描く画面。下から順の、(画面の名, 表示用の値) の並び。操作設定を開いている間は、それだけ（下の画面は、積み重ねに残すが、描かない）。"""
         shown = (SCREEN_OPTIONS,) if self.screen == SCREEN_OPTIONS else self._stack
@@ -217,7 +228,9 @@ class Flow:
         if name == SCREEN_OPTIONS:
             levels = dict(zip(controls.ITEMS, getattr(self._edited, self._level_group()), strict=True))
             rows = tuple(LevelRow(name=item, level=levels[item], **self._item_words[item]) for item in self._items() if item in levels)
-            return OptionsView(cursor=cursor, digital=self._digital, levels=rows, pedals=self._edited.pedals, notice=self._notice, **self._volumes)
+            return OptionsView(
+                cursor=cursor, digital=self._digital, levels=rows, pedals=self._edited.pedals, drift_camera=self._drift_camera, notice=self._notice, **self._volumes,
+            )
         if name == SCREEN_TITLE:
             return TitleView(cursor=cursor, notice=self._notice)
         if name == SCREEN_SELECT:
@@ -261,8 +274,8 @@ class Flow:
         self._forget_the_run()
 
     def _forget_the_run(self) -> None:
-        """終えた周のタイムと、逆向きに走っている長さを、消す。車を、走りの続きでない所へ置いたとき（世界を作った、コース中央へ戻した）に呼ぶ。"""
-        self._finished, self._backwards = None, 0
+        """終えた周のタイム、逆向きに走っている長さ、カメラを回す角を、消す。車を、走りの続きでない所へ置いたとき（世界を作った、コース中央へ戻した）に呼ぶ。"""
+        self._finished, self._backwards, self._turn = None, 0, 0.0
 
     def _go_race(self) -> None:
         """画面の操作で、走行へ入る。ペダルは、どちらも、離すまで0。"""
@@ -295,6 +308,7 @@ class Flow:
         # 逆向き。向きは −π〜π に折り返した値なので、引いた差を、そのまま比べない（コースの向きが、ちょうど ±π の直線がある）。余弦で見る。
         backwards = session.laps.progress < progress and cos(session.car.heading - session.track.pose_at(session.s)[2]) < 0.0
         self._backwards = self._backwards + 1 if backwards else 0
+        self._turn = camera.follow_slip(self._chase, self._turn, session.car.vx, session.car.vy)
 
     # --- メニュー ---
     def _open(self, *stack: str) -> None:
@@ -370,6 +384,8 @@ class Flow:
             self._edited = replace(self._edited, pedals=PEDALS[_moved(PEDALS.index(self._edited.pedals), step, len(PEDALS))])
         elif row in VOLUME_ROWS:
             self._volumes[row] = max(VOLUME_MIN, min(VOLUME_MAX, self._volumes[row] + step))
+        elif row == ROW_DRIFT:
+            self._drift_camera = ASSIST_VALUES[_moved(ASSIST_VALUES.index(self._drift_camera), step, len(ASSIST_VALUES))]
         elif row in controls.ITEMS:
             levels = list(getattr(self._edited, group))
             at = controls.ITEMS.index(row)
@@ -379,7 +395,7 @@ class Flow:
     def _close_options(self) -> None:
         """操作設定を閉じて、下の画面へ戻る。替えた値を保存し、段階か割り当てが、開いた時と違えば、いまの世界と、いまの走行の開始の指定へも入れる。"""
         changed, self._controls = self._edited != self._controls, self._edited
-        self._save(replace(self._settings, **self._volumes, view=self.viewpoint))
+        self._save(replace(self._settings, **self._volumes, drift_camera=self._drift_camera, view=self.viewpoint))
         if changed:
             swapped = {name: getattr(self._controls, name) for name in SWAPPABLE_OPTIONS}  # 世界が差し替えを受ける項目。操作設定の項目と、同じ名
             if self._start is not None:

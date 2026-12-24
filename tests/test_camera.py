@@ -77,9 +77,12 @@ def along(point: tuple, heading: float) -> tuple:
 def test_camera_chase_values_come_from_the_shipped_entry():
     spec = chase()
     assert type(spec) is CameraSpec and camera.CHASE == "chase"
-    assert dataclasses.astuple(spec) == ("chase", BACK_M, HEIGHT_M, LOOK_AHEAD_M, LOOK_HEIGHT_M, 0.0, FOV_DEG, NEAR_M, FAR_M)
+    # 後ろの4つは、滑りに合わせて回す値：上限30度、時速約11 kmから29 kmで効き始め、1 tickに3度まで（毎秒180度）。
+    assert dataclasses.astuple(spec) == (
+        "chase", BACK_M, HEIGHT_M, LOOK_AHEAD_M, LOOK_HEIGHT_M, 0.0, FOV_DEG, NEAR_M, FAR_M, math.radians(30.0), 3.0, 8.0, math.radians(180.0) / 60,
+    )
     assert [field.name for field in dataclasses.fields(CameraSpec)] == [
-        "camera_id", "back", "height", "look_ahead", "look_height", "pitch_share", "fov_deg", "near", "far",
+        "camera_id", "back", "height", "look_ahead", "look_height", "pitch_share", "fov_deg", "near", "far", "slip_max", "slip_from", "slip_to", "slip_step",
     ]
     with pytest.raises(dataclasses.FrozenInstanceError):
         spec.back = 3.0
@@ -87,7 +90,8 @@ def test_camera_chase_values_come_from_the_shipped_entry():
 
 def test_camera_bumper_values_come_from_the_shipped_entry():
     # 段1の設計の値。目は、車の中心の前方1.6 m（back が負）、高さ0.62 m。路面の前後の傾きを、全部足す。手前の切り取り面だけ、設計の0.3から下げた（下のテスト）。
-    assert dataclasses.astuple(bumper()) == ("bumper", -1.6, 0.62, 30.0, 0.5, 1.0, 62.0, 0.15, 300.0)
+    # 滑りに合わせて回す角の上限は0（回さない）。
+    assert dataclasses.astuple(bumper())[:10] == ("bumper", -1.6, 0.62, 30.0, 0.5, 1.0, 62.0, 0.15, 300.0, 0.0)
 
 
 def test_camera_view_names_are_the_values_of_the_saved_setting_and_the_ids_of_the_entries():
@@ -96,17 +100,25 @@ def test_camera_view_names_are_the_values_of_the_saved_setting_and_the_ids_of_th
 
 
 def test_camera_values_are_floats_even_when_the_entry_has_integers():
-    spec = camera.spec_from_entry(
-        {"id": "wide", "back_m": 6, "height_m": 2, "look_ahead_m": 6, "look_height_m": 1, "pitch_share": 1, "fov_deg": 58, "near_m": 1, "far_m": 300}
-    )
+    spec = camera.spec_from_entry({
+        "id": "wide", "back_m": 6, "height_m": 2, "look_ahead_m": 6, "look_height_m": 1, "pitch_share": 1, "fov_deg": 58, "near_m": 1, "far_m": 300,
+        "slip_max_deg": 30, "slip_from_m_s": 3, "slip_to_m_s": 8, "slip_rate_deg_s": 180,
+    })
     assert all(type(value) is float for value in dataclasses.astuple(spec)[1:]) and spec.camera_id == "wide"
 
 
 @pytest.mark.parametrize("back, ahead, fine", [(6.2, 6.0, True), (-1.6, 30.0, True), (-1.6, 1.61, True), (-1.6, 1.6, False), (-5.0, 0.5, False), (0.0, 0.5, True)])
 def test_camera_entry_whose_target_is_not_ahead_of_the_eye_is_a_problem(back, ahead, fine):
     # 目を車の前方に置けるので、鍵ごとの範囲を通っても、注視点が、目と同じ所か、後ろに来ることがある（カメラの向きが決まらないか、後ろ向きになる）。
-    found = camera_problems({"back_m": back, "look_ahead_m": ahead})
+    found = camera_problems({"back_m": back, "look_ahead_m": ahead, "slip_from_m_s": 3.0, "slip_to_m_s": 8.0})
     assert [path for path, _ in found] == ([] if fine else [("look_ahead_m",)])
+
+
+@pytest.mark.parametrize("start, full, fine", [(3.0, 8.0, True), (0.0, 0.1, True), (3.0, 3.0, False), (8.0, 3.0, False)])
+def test_camera_entry_whose_drift_camera_is_full_before_it_starts_is_a_problem(start, full, fine):
+    # 同じ速さだと、0で割る。逆だと、速いほど回さない。
+    found = camera_problems({"back_m": 6.2, "look_ahead_m": 6.0, "slip_from_m_s": start, "slip_to_m_s": full})
+    assert [path for path, _ in found] == ([] if fine else [("slip_to_m_s",)])
 
 
 # --- 後方追従 ---
@@ -227,10 +239,13 @@ def test_camera_bumper_sees_the_wall_it_hits_head_on():
 
 
 # --- 車の姿勢 ---
-def test_camera_car_pose_has_six_values_and_cannot_be_changed():
-    assert [field.name for field in dataclasses.fields(CarPose)] == ["x", "y", "z", "heading", "pitch", "roll"]
+def test_camera_car_pose_has_seven_values_and_cannot_be_changed():
+    assert [field.name for field in dataclasses.fields(CarPose)] == ["x", "y", "z", "heading", "pitch", "roll", "view_turn"]
     with pytest.raises(dataclasses.FrozenInstanceError):
         level(0.0, 0.0, 0.0).y = 1.0
+    # 世界から作るときは、カメラを回す角を、省けない（渡し忘れると、DRIFT CAM が効かないのが、絵を見るまで分からない）。
+    with pytest.raises(TypeError):
+        car_pose_of(input_reference.make_sim())
 
 
 @pytest.mark.parametrize("s, lateral, turn", [
@@ -243,7 +258,8 @@ def test_camera_car_pose_from_the_course_is_the_pose_of_a_world_placed_there(s, 
     sim = input_reference.make_sim(start=input_reference.tool_start(track_id="akane_short"))
     sim.place_car(x, z, heading + turn)
     pose = car_pose_at(akane, x, z, heading + turn)
-    assert pose == car_pose_of(sim) and type(pose) is CarPose
+    assert pose == car_pose_of(sim, 0.0) and type(pose) is CarPose
+    assert car_pose_of(sim, 0.25) == dataclasses.replace(pose, view_turn=0.25)  # カメラを回す角は、渡した値のまま。車の向きには、足さない
     assert (pose.x, pose.z, pose.heading) == (x, z, heading + turn)
     assert pose.y == pytest.approx(akane.height_at(s, lateral), abs=1e-6)
 
@@ -266,6 +282,65 @@ def test_camera_car_pose_has_the_slope_of_the_road_seen_from_the_car():
     # 平らな仮の周回路では、高さも傾きも、ちょうど0。
     loop = course("test_loop")
     assert dataclasses.astuple(car_pose_at(loop, *loop.pose_at(262.0, 1.5)))[1::2] == (0.0, loop.pose_at(262.0)[2], 0.0)
+
+
+# --- 滑りに合わせて、カメラを進む向きへ回す（DRIFT CAM） ---
+def moving(slip_deg: float, speed: float) -> tuple:
+    """滑り角 slip_deg（左が正）、速さ speed（m/s）の、車体の座標の速度 (前, 左)。"""
+    return speed * math.cos(math.radians(slip_deg)), speed * math.sin(math.radians(slip_deg))
+
+
+@pytest.mark.parametrize("slip, want", [
+    (0.0, 0.0), (4.0, 4.0), (29.9, 29.9), (30.0, 30.0), (45.0, 30.0), (90.0, 30.0), (120.0, 20.0), (150.0, 10.0), (180.0, 0.0),
+])
+def test_camera_slip_turn_looks_along_the_way_the_car_goes_up_to_thirty_degrees(slip, want):
+    # 30度までは、滑り角と同じだけ回す（カメラは、進む向きを見る）。超えたら30度で止め、90度を超えたら、後ろ向き（180度）で0になるまで減らす。左右は、鏡写し。
+    for way in (1.0, -1.0):
+        turn = camera.slip_turn(chase(), *moving(way * slip, 20.0))
+        assert abs(math.degrees(turn)) == pytest.approx(want, abs=1e-6) and (want < 1e-6 or turn * way > 0.0)
+
+
+def test_camera_slip_turn_never_jumps_whichever_way_the_car_slides():
+    # 滑り角を、0度から一回り、0.1度ずつ（真後ろの180度を、通り抜ける）。隣との差は、0.1度を超えない（真後ろの前後で、反対側へ跳ばない）。
+    turns = [math.degrees(camera.slip_turn(chase(), *moving(0.1 * step, 20.0))) for step in range(3601)]
+    assert max(abs(after - before) for before, after in zip(turns, turns[1:])) < 0.1 + 1e-6 and max(turns) == pytest.approx(30.0) == -min(turns)
+
+
+def test_camera_slip_turn_waits_for_speed():
+    # 時速約11 km（毎秒3 m）までは、回さない。時速約29 km（毎秒8 m）で、いっぱい。止まっている車と、ゆっくりの後退で、カメラが振れない。
+    turns = [math.degrees(camera.slip_turn(chase(), *moving(20.0, speed))) for speed in (0.0, 1.0, 3.0, 5.5, 8.0, 60.0)]
+    assert turns == pytest.approx([0.0, 0.0, 0.0, 10.0, 20.0, 20.0])
+    assert camera.slip_turn(bumper(), *moving(20.0, 20.0)) == 0.0  # バンパーは、上限が0
+
+
+def test_camera_follow_slip_keeps_up_with_a_drift_and_spreads_a_hit_over_a_few_ticks():
+    spec = chase()
+    # 走りの中の滑り（毎秒100度で開く）には、遅れずに付いていく。
+    turn = 0.0
+    for tick in range(1, 19):
+        turn = camera.follow_slip(spec, turn, *moving(tick * 100.0 / 60.0, 20.0))
+        assert math.degrees(turn) == pytest.approx(min(30.0, tick * 100.0 / 60.0))
+    # 壁に当たって、進む向きが1 tickで変わったら、1 tickに3度ずつ（30度で10 tick。約0.17秒）。行き過ぎない。
+    seen = []
+    for _ in range(12):
+        turn = camera.follow_slip(spec, turn, *moving(0.0, 20.0))
+        seen.append(math.degrees(turn))
+    assert seen == pytest.approx([27.0, 24.0, 21.0, 18.0, 15.0, 12.0, 9.0, 6.0, 3.0, 0.0, 0.0, 0.0], abs=1e-9)
+
+
+@pytest.mark.parametrize("heading", [0.0, 0.7, -2.0, math.pi - 0.1])
+def test_camera_view_turn_swings_the_eye_around_the_car_so_that_the_car_shows_its_side(heading):
+    for turn in (math.radians(20.0), math.radians(-30.0)):
+        pose = view_pose(chase(), dataclasses.replace(level(CAR_X, CAR_Z, heading, 5.0), view_turn=turn))
+        # 車の周りを、同じ距離、同じ高さで回る。カメラの向きは、車の向き＋回す角。車は、回さないときと同じく、画面の左右の真ん中に写る。
+        assert pose == view_pose(chase(), level(CAR_X, CAR_Z, heading + turn, 5.0))
+        assert math.remainder(pose.heading - heading, 2.0 * math.pi) == pytest.approx(turn)
+        # 左へ滑る（進む向きが、車の左）と、目は、車の右後ろへ回る：車の右の側面が見える。
+        assert along(pose.eye, heading)[1] * turn < 0.0
+    # 上限は、視点ごと。後方追従は30度、バンパーは0。
+    wide = dataclasses.replace(level(CAR_X, CAR_Z, heading), view_turn=1.0)
+    assert view_pose(chase(), wide) == view_pose(chase(), dataclasses.replace(wide, view_turn=math.radians(30.0)))
+    assert view_pose(bumper(), wide) == view_pose(bumper(), level(CAR_X, CAR_Z, heading))
 
 
 # --- 塊が見えるかの判定 ---

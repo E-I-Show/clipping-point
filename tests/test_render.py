@@ -968,7 +968,7 @@ def test_render_no_scenery_vanishes_while_the_driver_goes_round():
         for tick in range(run.ticks):
             sim.step(driver.decide(sim))
             if tick % 2 == 0:
-                assert vanished(scene, CHASE, camera.car_pose_of(sim)) == [], (run.name, tick)
+                assert vanished(scene, CHASE, camera.car_pose_of(sim, 0.0)) == [], (run.name, tick)
     assert sim.laps.progress > scene.track.length
 
 
@@ -1522,7 +1522,7 @@ def test_render_app_draws_the_3d_scene_whenever_the_race_is_shown_and_for_no_oth
     assert ast.unparse(world.test) == "SCREEN_RACE in dict(views)" and not world.orelse
     assert "session, views, shot = (self.flow.session, self.flow.view(), None)" in ast.unparse(picture)
     made = [ast.unparse(node) for node in world.body[:2]]
-    assert made == ["self.scene.set_car(session.car_id)", "shot = Shot(self.flow.viewpoint, session.car_id, camera.car_pose_of(session), self.car_look(session))"]
+    assert made == ["self.scene.set_car(session.car_id)", "shot = Shot(self.flow.viewpoint, session.car_id, self.car_pose(session), self.car_look(session))"]
     # (2) 描くか、消すかは、その値の有無だけ。
     conditions = [node for node in ast.walk(paint) if isinstance(node, (ast.If, ast.IfExp, ast.BoolOp, ast.While))]
     assert [ast.unparse(node.test) for node in conditions] == ["shot is None"] and conditions[0] in paint.body
@@ -1565,12 +1565,20 @@ def test_render_app_renders_in_every_due_cycle_and_checks_the_back_buffer_that_w
     # まとめる所の誤りが、見えない）。
     (judge,) = calls_to(report, "scene", "judge")
     assert [ast.unparse(arg) for arg in judge.args] == [
-        "render.read_pixels(self.back)", "rects", "self.flow.viewpoint", "camera.car_pose_of(session)", "self.car_look(session)",
+        "render.read_pixels(self.back)", "rects", "self.flow.viewpoint", "self.car_pose(session)", "self.car_look(session)",
     ] and not judge.keywords and judge.lineno > now.lineno
     assert "return {**judged, 'stale': stale, 'stale_ticks': stale_ticks}" in ast.unparse(report)
     # 覚えるのは、render() が、描いたのと同じ値を、描いた後に。ほかの所では、書き換えない（始めは None）。
     stored = [ast.unparse(node) for node in ast.walk(ast.parse(APP_PY.read_text(encoding="utf-8"))) if isinstance(node, ast.Assign) and is_self_attribute(node.targets[0], "drawn")]
     assert stored == ["self.drawn = None", "self.drawn = picture"]
+
+
+def test_render_app_takes_the_pose_and_the_turn_of_the_camera_from_the_flow_for_both_pictures():
+    # 守りのテスト。車の姿勢を作る口は1つで、滑りに合わせてカメラを回す角（DRIFT CAM）は、画面の状態から渡す。いつも0を渡しても、描き直しの絵と、判定用の絵は
+    # 同じになるので、道具（run、tour、web-smoke）は、全部通る（設定が効かないのが、見えない）。
+    pose = app_method("car_pose")
+    assert [ast.unparse(node.value) for node in ast.walk(pose) if isinstance(node, ast.Return)] == ["camera.car_pose_of(session, self.flow.view_turn)"]
+    assert APP_PY.read_text(encoding="utf-8").count("camera.car_pose_of(") == 1
 
 
 def test_render_app_takes_the_look_of_the_car_from_the_world_for_both_pictures():

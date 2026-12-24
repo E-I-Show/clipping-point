@@ -42,7 +42,7 @@ from cp_core.profile import (
 from cp_core.storage import MemoryBackend, NewerVersionError, SaveStore, StorageError, StorageFull, wrap
 from test_storage_web import FakeJs, FakeStorage
 
-SETTINGS_KEY, SETTINGS_VERSION = "settings", 1  # 設定の、保存の鍵と、いまの形式バージョン（変えたら、ここも直す）
+SETTINGS_KEY, SETTINGS_VERSION = "settings", 2  # 設定の、保存の鍵と、いまの形式バージョン（変えたら、ここも直す）
 MAIN_KEY = "main.settings"  # 保存先での、設定の鍵
 BAD_KEY = "main.settings.bad"  # 退避の鍵
 MAIN_CONTROLS, BAD_CONTROLS = "main.controls", "main.controls.bad"  # 同じく、操作設定
@@ -64,9 +64,11 @@ def backends(tmp_path) -> list:
     return [MemoryBackend(), FileBackend(tmp_path / "saves"), WebStorageBackend(FakeJs(FakeStorage()))]
 
 
-def raw(payload: dict | bytes, version: int = SETTINGS_VERSION) -> bytes:
-    """封筒つきの値。payload が辞書なら、JSONにする。"""
+def raw(payload: dict | list | bytes | None, version: int | None = None) -> bytes:
+    """封筒つきの値。payload が辞書なら、JSONにする。version を渡さなければ、いまの形式バージョン（操作設定の形なら1、ほかは設定のもの）。"""
     body = payload if isinstance(payload, bytes) else json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    if version is None:
+        version = 1 if isinstance(payload, dict) and "pedals" in payload else SETTINGS_VERSION
     return wrap(body, version)
 
 
@@ -181,9 +183,9 @@ def test_profile_default_settings_round_trip_too():
 
 def test_profile_payload_is_compact_json_with_sorted_keys():
     payload = encode(SELFCHECK_SETTINGS)
-    assert payload == b'{"assist":false,"bgm_volume":6,"race_serial":12,"sfx_volume":3,"transmission":"MT","view":"bumper"}'
+    assert payload == b'{"assist":false,"bgm_volume":6,"drift_camera":false,"race_serial":12,"sfx_volume":3,"transmission":"MT","view":"bumper"}'
     assert json.loads(payload.decode("utf-8")) == profile.to_plain(SELFCHECK_SETTINGS)
-    assert decode(SETTINGS, payload, 1, DEFAULTS) == SELFCHECK_SETTINGS
+    assert decode(SETTINGS, payload, 2, DEFAULTS) == SELFCHECK_SETTINGS
     payload = encode(SELFCHECK_CONTROLS)
     assert payload == b'{"analog_levels":[1,2,4,5,3,1,2,5],"digital_levels":[2,1,3,1,4,2,1,4],"pedals":"r_stick"}'
     assert decode(CONTROLS, payload, 1, DEFAULT_CONTROLS) == SELFCHECK_CONTROLS
@@ -228,10 +230,10 @@ def test_profile_schema_lists_the_saved_items_with_their_types_ranges_and_choice
     }
     assert schema() == {
         "settings": {
-            "version": 1,
+            "version": 2,
             "items": {
                 "sfx_volume": volume, "bgm_volume": volume, "transmission": {"type": "str", "choices": ["AT", "MT"]}, "assist": {"type": "bool"},
-                "view": {"type": "str", "choices": ["chase", "bumper"]}, "race_serial": {"type": "int", "min": 0, "max": None},
+                "view": {"type": "str", "choices": ["chase", "bumper"]}, "race_serial": {"type": "int", "min": 0, "max": None}, "drift_camera": {"type": "bool"},
             },
         },
         "controls": {
@@ -267,14 +269,14 @@ def test_profile_saved_item_list_matches_the_snapshot():
 def test_profile_schema_comparison_names_what_changed():
     current = schema()
 
-    def changed(key: str, version: int = 1, drop=(), **items) -> dict:
+    def changed(key: str, version: int | None = None, drop=(), **items) -> dict:
         kept = {name: shape for name, shape in current[key]["items"].items() if name not in drop}
-        return {**current, key: {"version": version, "items": {**kept, **items}}}
+        return {**current, key: {"version": current[key]["version"] if version is None else version, "items": {**kept, **items}}}
 
     assert fingerprint.compare_schema(current, current) == []
     for other, words in (
         (changed("settings", hud_visible={"type": "bool"}), ("settings.hud_visible",)), (changed("settings", assist={"type": "int"}), ("settings.assist",)),
-        (changed("settings", drop=("view",)), ("settings.view",)), (changed("settings", version=2), ("settings", "version")),
+        (changed("settings", drop=("view",)), ("settings.view",)), (changed("settings", version=3), ("settings", "version")),
         (changed("controls", drop=("pedals",)), ("controls.pedals",)), (changed("controls", version=2), ("controls", "version")),
         ({"settings": current["settings"]}, ("controls", "いまは無い")), ({**current, "times": {"version": 1, "items": {}}}, ("times", "ふるまいの写しに無い")),
     ):
@@ -285,7 +287,7 @@ def test_profile_schema_comparison_names_what_changed():
 # --- 設定の型と範囲 ---
 @pytest.mark.parametrize("changes", [
     {"sfx_volume": 0}, {"sfx_volume": 10}, {"bgm_volume": 0}, {"bgm_volume": 10}, {"transmission": "MT"}, {"assist": False},
-    {"view": "bumper"}, {"race_serial": 0}, {"race_serial": 10**12},
+    {"view": "bumper"}, {"race_serial": 0}, {"race_serial": 10**12}, {"drift_camera": False},
 ])
 def test_profile_settings_accept_the_whole_range(changes):
     assert dataclasses.replace(DEFAULTS, **changes) == Settings(**changes)
@@ -298,6 +300,7 @@ def test_profile_settings_accept_the_whole_range(changes):
     ({"assist": 1}, TypeError), ({"assist": 0}, TypeError), ({"assist": "ON"}, TypeError), ({"assist": None}, TypeError),
     ({"view": "heli"}, ValueError), ({"view": None}, TypeError),
     ({"race_serial": -1}, ValueError), ({"race_serial": 1.0}, TypeError), ({"race_serial": False}, TypeError),
+    ({"drift_camera": 1}, TypeError), ({"drift_camera": "ON"}, TypeError), ({"drift_camera": None}, TypeError),
 ])
 def test_profile_settings_reject_values_of_the_wrong_type_or_range(changes, error):
     with pytest.raises(error):
@@ -305,7 +308,9 @@ def test_profile_settings_reject_values_of_the_wrong_type_or_range(changes, erro
 
 
 def test_profile_settings_cannot_be_changed_and_have_the_documented_defaults():
-    assert dataclasses.asdict(DEFAULTS) == {"sfx_volume": 8, "bgm_volume": 8, "transmission": "AT", "assist": True, "view": "chase", "race_serial": 0}
+    assert dataclasses.asdict(DEFAULTS) == {
+        "sfx_volume": 8, "bgm_volume": 8, "transmission": "AT", "assist": True, "view": "chase", "race_serial": 0, "drift_camera": True,
+    }
     with pytest.raises(dataclasses.FrozenInstanceError):
         DEFAULTS.sfx_volume = 1
     with pytest.raises(TypeError):
@@ -372,8 +377,8 @@ def old_sample_migrations() -> dict:
     return {1: from_1, 2: from_2}
 
 
-OLD_V1 = {"volume": 7, "transmission": "MT", "assist": False, "race_serial": 4}
-OLD_V2 = {"sfx_volume": 2, "bgm_volume": 9, "transmission": "MT", "assist": False, "race_serial": 4}
+OLD_V1 = {"volume": 7, "transmission": "MT", "assist": False, "race_serial": 4, "drift_camera": False}
+OLD_V2 = {"sfx_volume": 2, "bgm_volume": 9, "transmission": "MT", "assist": False, "race_serial": 4, "drift_camera": False}
 
 
 def third(migrations: dict) -> SavedKey:
@@ -381,11 +386,25 @@ def third(migrations: dict) -> SavedKey:
     return dataclasses.replace(SETTINGS, version=3, migrations=migrations)
 
 
+def test_profile_the_settings_of_the_html_handed_over_before_are_read_with_the_drift_camera_on():
+    # 実物の移行（形式バージョン1 → 2）。段1の2回目の試走までに渡したHTMLの保存には、drift_camera が無い。ほかの値は、1つも失わない。
+    old = {"sfx_volume": 3, "bgm_volume": 6, "transmission": "MT", "assist": False, "view": "bumper", "race_serial": 12}
+    backend = MemoryBackend()
+    backend.items[MAIN_KEY] = raw(old, 1)
+    before = dict(backend.items)
+    assert load_settings(SaveStore(backend)) == Loaded(dataclasses.replace(SELFCHECK_SETTINGS, drift_camera=True), "", True)
+    assert backend.items == before  # 書き直しも、退避も、しない（次の保存で、いまの形になる）
+    # 1の形なのに、足した項目がある値も、辞書でない値も、起動を止めない。
+    for broken in ({**old, "sfx_volume": 11}, [old], None):
+        backend.items[MAIN_KEY] = raw(broken, 1)
+        assert load_settings(SaveStore(backend)).value == DEFAULTS
+
+
 def test_profile_load_row_3_old_versions_are_migrated_step_by_step_and_not_rewritten():
     key = third(old_sample_migrations())
     for old, version, want in (
-        (OLD_V1, 1, Settings(sfx_volume=7, bgm_volume=7, transmission="MT", assist=False, view="chase", race_serial=4)),
-        (OLD_V2, 2, Settings(sfx_volume=2, bgm_volume=9, transmission="MT", assist=False, view="chase", race_serial=4)),
+        (OLD_V1, 1, Settings(sfx_volume=7, bgm_volume=7, transmission="MT", assist=False, view="chase", race_serial=4, drift_camera=False)),
+        (OLD_V2, 2, Settings(sfx_volume=2, bgm_volume=9, transmission="MT", assist=False, view="chase", race_serial=4, drift_camera=False)),
     ):
         backend = MemoryBackend()
         backend.items[MAIN_KEY] = raw(old, version)
@@ -624,10 +643,10 @@ def test_profile_load_all_a_broken_key_leaves_the_other_one_alone(broken, bad, k
 
 
 @pytest.mark.parametrize("settings, control, notice, writable", [
-    (raw(plain(), 2), b"broken", storage.NOTICE_NEWER_VERSION, {"controls"}),  # 知らせは1つ。設定のほうが先
+    (raw(plain(), 3), b"broken", storage.NOTICE_NEWER_VERSION, {"controls"}),  # 知らせは1つ。設定のほうが先
     (b"broken", raw(controls_plain(), 2), storage.NOTICE_UNREADABLE, {"settings"}),
     (raw(plain()), raw(controls_plain(), 2), storage.NOTICE_NEWER_VERSION, {"settings"}),  # 設定に知らせが無ければ、操作設定のもの
-    (raw(plain(), 2), raw(controls_plain(), 2), storage.NOTICE_NEWER_VERSION, set()),
+    (raw(plain(), 3), raw(controls_plain(), 2), storage.NOTICE_NEWER_VERSION, set()),
 ])
 def test_profile_load_all_gives_one_notice_and_the_keys_that_may_be_written(settings, control, notice, writable):
     backend = MemoryBackend()
@@ -705,12 +724,12 @@ def test_profile_keeper_writes_again_what_could_not_be_written(error):
 @pytest.mark.parametrize("newer, other, name", [(MAIN_KEY, MAIN_CONTROLS, "controls"), (MAIN_CONTROLS, MAIN_KEY, "settings")])
 def test_profile_keeper_does_not_touch_a_key_that_may_not_be_written(newer, other, name):
     backend = CountingBackend()
-    backend.items[newer] = raw({"from_the_future": 1}, 2)
+    backend.items[newer] = raw({"from_the_future": 1}, 3)
     kept, keeper = backend.items[newer], keeper_on(backend)
     assert keeper.keep(DEFAULTS, DEFAULT_CONTROLS) == "" and backend.writes == []  # 替えていなければ、知らせない
     # 書こうともしない。替えた値が残らないことは、知らせる。2度目も（また替えたのと同じ）。
     assert keeper.keep(SELFCHECK_SETTINGS, SELFCHECK_CONTROLS) == storage.NOTICE_NEWER_VERSION
-    assert backend.writes == [other] and backend.items[newer] == kept and SaveStore(backend).get(name)[0] == 1
+    assert backend.writes == [other] and backend.items[newer] == kept and SaveStore(backend).get(name)[0] == {"settings": SETTINGS_VERSION, "controls": 1}[name]
     assert keeper.keep(SELFCHECK_SETTINGS, SELFCHECK_CONTROLS) == storage.NOTICE_NEWER_VERSION and backend.writes == [other]
 
 
@@ -801,12 +820,13 @@ def test_profile_load_row_5_corrupt_value_is_set_aside_on_every_backend(tmp_path
 
 
 # --- 形式バージョンと、移行の表 ---
-def test_profile_format_version_is_1_and_the_migration_table_is_empty_before_the_html_is_handed_over():
+def test_profile_format_versions_and_the_migrations_are_the_ones_we_decided():
     # 形式バージョンを1のままにしてよいのは、人にHTMLを渡す前（段0の間）だけ。渡した後は、保存する項目、型、範囲、選べる値を
-    # 変えるたびに上げる（ここの 1 も直す）。移行の表は、公開までは空でよい。古い形式バージョンの値は、退避する
+    # 変えるたびに上げる（ここの数も直す）。移行の表は、公開までは空でよい。古い形式バージョンの値は、退避する
     # （test_profile_load_row_5_old_version_without_a_migration_is_corrupt）。公開の後は、上げるたびに移行を書く。
-    # 設定の形式バージョンは、操作設定を別の鍵にしたので、段1でも変わっていない。操作設定は、段1で始めた、1つ目の形。
-    assert [(key.name, key.version, key.cls, key.migrations) for key in SAVED_KEYS] == [("settings", 1, Settings, {}), ("controls", 1, ControlSettings, {})]
+    # 設定は、段1の2回目の試走の後に、滑りに合わせるカメラ（drift_camera）を足して、2。試走の途中の人の設定を失わせないため、公開の前だが、移行を書いた。
+    # 操作設定は、段1で始めた、1つ目の形。
+    assert [(key.name, key.version, key.cls, sorted(key.migrations)) for key in SAVED_KEYS] == [("settings", 2, Settings, [1]), ("controls", 1, ControlSettings, [])]
 
 
 def test_profile_decode_rejects_versions_it_cannot_read():
@@ -855,7 +875,7 @@ def test_profile_selfcheck_passes_on_every_backend_and_leaves_its_key(tmp_path):
         # 書いた鍵は、残す（道具が、自分で読んで照らす）。名前空間は selfcheck。ふつうの鍵（main）には触れない。
         assert backend.keys() == ["selfcheck.controls", "selfcheck.settings"]
         store = SaveStore(backend, profile.SELFCHECK_NAMESPACE)
-        assert (store.get("settings"), store.get("controls")) == ((1, encode(SELFCHECK_SETTINGS)), (1, encode(SELFCHECK_CONTROLS)))
+        assert (store.get("settings"), store.get("controls")) == ((SETTINGS_VERSION, encode(SELFCHECK_SETTINGS)), (1, encode(SELFCHECK_CONTROLS)))
         assert selfcheck(backend) == (True, "")  # 2度目も通る（残っている鍵を、消してから回す）
 
 

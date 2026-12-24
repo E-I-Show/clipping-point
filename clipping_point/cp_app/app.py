@@ -421,7 +421,7 @@ class App:
         session, views, shot = self.flow.session, self.flow.view(), None
         if SCREEN_RACE in dict(views):
             self.scene.set_car(session.car_id)  # 世界の車を見せる（初めての車なら、ここで作る）
-            shot = Shot(self.flow.viewpoint, session.car_id, camera.car_pose_of(session), self.car_look(session))
+            shot = Shot(self.flow.viewpoint, session.car_id, self.car_pose(session), self.car_look(session))
             if self.show_debug:
                 views = tuple((SCREEN_DEBUG, self.debug_view(session)) if name == SCREEN_RACE else (name, view) for name, view in views)
         canvas = Canvas()
@@ -446,6 +446,10 @@ class App:
             perf=view_of(self.update_ring, self.render_ring, self.boot_s, self.page_s),
         )
 
+    def car_pose(self, session) -> camera.CarPose:
+        """いまの世界の、車の姿勢と、滑りに合わせてカメラを回す角。ふだんの実描画と、判定用の実描画が、どちらもここから取る（別に作ると、食い違う）。"""
+        return camera.car_pose_of(session, self.flow.view_turn)
+
     def car_look(self, session) -> car_shape.CarLook:
         """いまの世界の、車の見た目。ふだんの実描画と、判定用の実描画が、どちらもここから取る（別に作ると、食い違う）。形は、いま見せている車のもの。"""
         return car_shape.car_look_of(session, self.scene.car.shape)
@@ -469,7 +473,7 @@ class App:
             return None  # 3Dの絵を描いていない（世界が無いか、ポーズから操作設定を開いている）。黒い絵を、判定へ渡さない
         session = self.flow.session
         rects = [command.bounds for command in self.drawn.commands]
-        judged = self.scene.judge(render.read_pixels(self.back), rects, self.flow.viewpoint, camera.car_pose_of(session), self.car_look(session))
+        judged = self.scene.judge(render.read_pixels(self.back), rects, self.flow.viewpoint, self.car_pose(session), self.car_look(session))
         return {**judged, "stale": stale, "stale_ticks": stale_ticks}
 
     def scene_stats(self) -> dict:

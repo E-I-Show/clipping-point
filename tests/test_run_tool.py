@@ -23,9 +23,12 @@ from cp_core.storage import SaveStore
 MAIN_FILE = "main.settings.sav"  # ふつうの保存の、設定のファイルの名
 
 
-def blob_of(value, version: int = 1) -> bytes:
-    """保存する値の、封筒つきの形。"""
-    return storage.wrap(profile.encode(value), version)
+VERSIONS = {profile.Settings: 2, profile.ControlSettings: 1}  # 値の型 → いまの形式バージョン（変えたら、ここも直す）
+
+
+def blob_of(value, version: int | None = None) -> bytes:
+    """保存する値の、封筒つきの形。version を渡さなければ、その型の、いまの形式バージョン。"""
+    return storage.wrap(profile.encode(value), VERSIONS[type(value)] if version is None else version)
 
 
 # 保存の往復が残すファイルの名 → 中身。
@@ -76,7 +79,7 @@ def test_run_tool_saved_file_with_another_value_fails(tmp_path, name, value):
 
 
 @EACH_FILE
-@pytest.mark.parametrize("version", [2, 8, storage.VERSION_MAX])
+@pytest.mark.parametrize("version", [3, 8, storage.VERSION_MAX])
 def test_run_tool_saved_file_with_another_format_version_fails(tmp_path, name, version):
     # 本体は往復の見本と同じ。形式バージョンだけが違う。
     ok, message = run_tool.read_round_trip(saves_with(tmp_path, {**ROUND_TRIP, name: blob_of(SAMPLES[name], version)}))
@@ -133,7 +136,7 @@ def test_run_tool_files_of_a_namespace_are_listed_in_order(tmp_path):
 def test_run_tool_a_run_that_decides_nothing_leaves_no_ordinary_save(tmp_path):
     # 起動時に書いた、保存の往復を名前空間 main で回した（アプリの申告は「通った」になる）。道具は、ファイルで見分ける。
     saves = tmp_path / "saves"
-    SaveStore(FileBackend(saves)).put("settings", profile.encode(profile.SELFCHECK_SETTINGS), 1)
+    SaveStore(FileBackend(saves)).put("settings", profile.encode(profile.SELFCHECK_SETTINGS), 2)
     ok, message = run_tool.check_kept_saves(saves, None, {})
     assert ok is False and MAIN_FILE in message
     assert run_tool.read_round_trip(saves)[0] is False  # 名前空間 selfcheck のファイルは、できていない
@@ -148,9 +151,9 @@ CHOSEN = profile.Settings(transmission="MT", assist=False)  # flow_drive の終�
 
 def test_run_tool_the_scenarios_hold_what_they_leave_in_the_ordinary_save():
     # 数と字で持つ。flow_drive は、選択の画面で、既定と違う値を決定した設定だけ。flow_menu は、操作設定を閉じた時の、音量と視点（設定）と、段階（操作設定）。
-    assert DRIVE_SAVED == {"settings": (1, {"sfx_volume": 8, "bgm_volume": 8, "transmission": "MT", "assist": False, "view": "chase", "race_serial": 0})}
+    assert DRIVE_SAVED == {"settings": (2, {"sfx_volume": 8, "bgm_volume": 8, "transmission": "MT", "assist": False, "view": "chase", "race_serial": 0, "drift_camera": True})}
     assert MENU_SAVED == {
-        "settings": (1, {"sfx_volume": 7, "bgm_volume": 8, "transmission": "AT", "assist": True, "view": "bumper", "race_serial": 0}),
+        "settings": (2, {"sfx_volume": 7, "bgm_volume": 8, "transmission": "AT", "assist": True, "view": "bumper", "race_serial": 0, "drift_camera": True}),
         "controls": (1, {"analog_levels": [3, 3, 3, 3, 3, 2, 3, 3], "digital_levels": [4, 3, 4, 3, 3, 3, 3, 3], "pedals": "trigger"}),
     }
 
@@ -177,10 +180,10 @@ def test_run_tool_the_kept_save_is_opened_and_compared(tmp_path, pack, namespace
         "nothing": ({}, False),  # 保存しない
         "other_value": ({name: blob_of(profile.Settings(transmission="MT"))}, False),
         "defaults": ({name: blob_of(profile.Settings())}, False),
-        "other_version": ({name: blob_of(CHOSEN, 2)}, False),
+        "other_version": ({name: blob_of(CHOSEN, 1)}, False), "newer_version": ({name: blob_of(CHOSEN, 3)}, False),
         "damaged": ({name: blob_of(CHOSEN)[:-1]}, False),
-        "one_for_true": ({name: storage.wrap(profile.encode(CHOSEN).replace(b"false", b"0"), 1)}, False),
-        "not_json": ({name: storage.wrap(b"\xff{", 1)}, False),
+        "one_for_true": ({name: storage.wrap(profile.encode(CHOSEN).replace(b"false", b"0"), 2)}, False),
+        "not_json": ({name: storage.wrap(b"\xff{", 2)}, False),
         "controls_too": ({name: blob_of(CHOSEN), f"{namespace}.controls.sav": ROUND_TRIP[CONTROLS_FILE]}, False),  # 替えていない鍵まで書いた
         "set_aside": ({name: blob_of(CHOSEN), f"{namespace}.settings.bad.sav": b"x"}, False),
     }

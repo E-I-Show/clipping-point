@@ -175,7 +175,7 @@ def test_datadefs_shipped_data_loads_with_no_warnings():
     sections = car["shape"].pop("sections")
     assert car["shape"] == {
         "height_m": 1.24, "ground_clearance_m": 0.17, "sill_y_m": 0.4, "tire_width_m": 0.22, "paint": "red", "wing": False,
-        "pitch_deg_per_g": 1.5, "roll_deg_per_g": 2.0, "pitch_max_deg": 2.0, "roll_max_deg": 3.0,
+        "pitch_deg_per_g": 1.5, "roll_deg_per_g": 5.0, "pitch_max_deg": 2.0, "roll_max_deg": 6.5,
     }
     assert [section["x_m"] for section in sections] == [-2.1, -1.95, -1.3, -0.7, 0.05, 0.8, 1.65, 2.0, 2.1]
     assert sections[4] == {"x_m": 0.05, "sill_half_m": 0.805, "belt_y_m": 0.78, "belt_half_m": 0.805, "top_y_m": 1.24, "top_half_m": 0.534}
@@ -194,9 +194,11 @@ def test_datadefs_shipped_data_loads_with_no_warnings():
     }
     assert chase == {
         "id": "chase", "back_m": 6.2, "height_m": 2.1, "look_ahead_m": 6.0, "look_height_m": 0.9, "pitch_share": 0.0, "fov_deg": 58.0, "near_m": 0.3, "far_m": 300.0,
+        "slip_max_deg": 30.0, "slip_from_m_s": 3.0, "slip_to_m_s": 8.0, "slip_rate_deg_s": 180.0,
     }
     assert data.entry("cameras", "bumper") == {
         "id": "bumper", "back_m": -1.6, "height_m": 0.62, "look_ahead_m": 30.0, "look_height_m": 0.5, "pitch_share": 1.0, "fov_deg": 62.0, "near_m": 0.15, "far_m": 300.0,
+        "slip_max_deg": 0.0, "slip_from_m_s": 3.0, "slip_to_m_s": 8.0, "slip_rate_deg_s": 180.0,
     }
     # 音の値。どの鍵も必須。項目をまたぐ検査と、値の意味は tests/test_audio_model.py。
     sound = data.entry("audio", "default")
@@ -334,7 +336,11 @@ def test_datadefs_real_table_definitions_are_cars_tracks_assists_cameras_palette
     groups = [assist, *(rule.fields for rule in assist.values() if type(rule) is Obj), *(item.fields for item in assist["items"].fields.values())]
     assert all(type(rule) is not Opt for group in groups for rule in group.values())  # 省ける鍵は、無い
     lens = TABLES["cameras"].fields
-    assert list(lens) == ["id", "back_m", "height_m", "look_ahead_m", "look_height_m", "pitch_share", "fov_deg", "near_m", "far_m"]
+    assert list(lens) == [
+        "id", "back_m", "height_m", "look_ahead_m", "look_height_m", "pitch_share", "fov_deg", "near_m", "far_m",
+        "slip_max_deg", "slip_from_m_s", "slip_to_m_s", "slip_rate_deg_s",
+    ]
+    assert (lens["slip_max_deg"].low, lens["slip_max_deg"].high) == (0.0, 90.0)  # 滑りに合わせて回す角の上限は、90度まで（超えると、後ろ向きに進むときの減らし方が、つながらない）
     # 目は、車の後方50 mから、前方5 mまで（バンパー）。路面の前後の傾きを足す割合は、0〜1。
     assert (lens["back_m"].low, lens["back_m"].high) == (-5.0, 50.0) and (lens["pitch_share"].low, lens["pitch_share"].high) == (0.0, 1.0)
     assert list(TABLES["palettes"].fields) == ["id", "colors", "unshaded", "backdrop"]
@@ -852,6 +858,9 @@ BROKEN = {
     "cameras near plane beyond one metre": ("cameras", "near_m", chase_camera(near_m=3.0), ["cameras.json:cameras[0].near_m: 3.0 is outside 0.01..1.0"]),
     "cameras field of view of a half turn": ("cameras", "fov_deg", chase_camera(fov_deg=180.0), ["cameras.json:cameras[0].fov_deg: 180.0 is outside 10.0..120.0"]),
     # バンパーの目は、車の前方1.6 m。注視点が、それより手前だと、後ろを向く。
+    "cameras drift camera is full before it starts": (
+        "cameras", "slip_to_m_s", chase_camera(slip_to_m_s=3.0), ["cameras.json:cameras[0].slip_to_m_s: 3.0 is not above slip_from_m_s (3.0)"],
+    ),
     "cameras target behind the eye": (
         "cameras", "look_ahead_m", edited(CAMERAS, lambda doc: doc["cameras"][1].update(look_ahead_m=1.0)),
         ["cameras.json:cameras[1].look_ahead_m: 1.0 is not ahead of the eye, which is 1.6 m ahead of the car (back_m)"],
@@ -1879,7 +1888,8 @@ def test_datadefs_generated_broken_cases_are_built_from_the_key_paths_and_fixed_
     # 区切り8で、車に1（上げ時の合図 shift_cue_k）、メッシュに3（路面の印の、間隔、長さ、幅。横の位置は、並び）を足した。
     # 区切り9で、音の20（音色の大きさ1、エンジン4、スキール6、走行音3、縁石2、効果音2、接触2。番号、長さ、輪の数、高さは、整数）を足した。
     # 区切り10で、車に1（駆動の許容の倍率 lsd.drive_use_k）、スワイプの舵で、操作補正の項目に1（指の動き。離した後の長さは、整数）を足した。
-    assert len(numbers) == 80 + 59 + 42 + 8 + 20 + 1
+    # 段1の2回目の試走の後に、カメラに4（滑りに合わせて回す値 slip_…）を足した。
+    assert len(numbers) == 80 + 59 + 42 + 8 + 20 + 1 + 4
     # 段階の値の並び（調整項目の17と、セッティングの14）は、並びとして壊す（中の値の件は、上の BROKEN に、手で書いてある）。
     lists = {table: [path for path in key_paths(TABLES[table].fields) if type(rules_along(TABLES[table].fields, path)[-1][1]) is ListOf] for table in ("assists", "cars")}
     assert len(lists["assists"]) == 17 and len([path for path in lists["cars"] if path.startswith("setup.")]) == 14
@@ -2072,7 +2082,10 @@ def test_datadefs_broken_case_guard_collects_the_key_paths_down_to_the_nested_ke
         "ideal", "ideal.margin_m", "ideal.shape_digest", "ideal.offsets_m",
         "control_points", "control_points.x_m", "control_points.z_m", "control_points.y_m", "control_points.width_m", "control_points.bank_deg",
     ]
-    assert key_paths(TABLES["cameras"].fields) == ["id", "back_m", "height_m", "look_ahead_m", "look_height_m", "pitch_share", "fov_deg", "near_m", "far_m"]
+    assert key_paths(TABLES["cameras"].fields) == [
+        "id", "back_m", "height_m", "look_ahead_m", "look_height_m", "pitch_share", "fov_deg", "near_m", "far_m",
+        "slip_max_deg", "slip_from_m_s", "slip_to_m_s", "slip_rate_deg_s",
+    ]
     assert key_paths(TABLES["palettes"].fields) == [  # 並びの中が、数だけなら、鍵の道は、並びまで
         "id", "colors", "unshaded", "backdrop", "backdrop.rows_px",
         "backdrop.ridges", "backdrop.ridges.low_px", "backdrop.ridges.span_px", "backdrop.ridges.waves", "backdrop.ridges.phases_rad",

@@ -7,6 +7,8 @@ Pyxelの3Dへ渡すときの、z の反転は、cp_app/render.py の1つの関�
   カメラの位置（view_pose）  どの視点も、この1つの口で作る。車の後方 back m（負なら前方）、高さ height m から、車の前方 look_ahead m、
                           高さ look_height m を見る（高さは、車の下の路面から）。車の位置と向きに、そのまま付いていく（遅れや、ならしは、入れない）。
                           路面の前後の傾きは、割合 pitch_share だけ足す（後方追従は0、バンパーは1）。左右の傾きと、車体の揺れは、足さない
+  滑りに合わせて回す角（slip_turn、follow_slip）  設定 DRIFT CAM が ON のとき、車の周りで、カメラだけを、車の進む向きへ回す角。車が滑ると、画面の中で、
+                          車が斜めを向く。前の tick の値を持つのは、画面の状態（cp_core/flow.py）で、ここには持たない。車の姿勢の view_turn に入れて渡す
   見えるかの判定（chunk_visible）  塊の中心までの距離が、奥＋半径より近く、前方への射影が、−半径より大きく、画面の左右の外に出ていない
                           （平面で見る。画面の縦横比は、引数で受ける）
   近い版で描くかの判定（chunk_near）  目から塊の円の端までの距離で決める
@@ -18,9 +20,10 @@ Pyxelの3Dへ渡すときの、z の反転は、cp_app/render.py の1つの関�
 走行の視点は、後方追従（CHASE）と、バンパー（BUMPER）。TVカメラとヘリは、段2で足す。
 """
 from dataclasses import dataclass
-from math import atan, atan2, cos, floor, hypot, pi, radians, sin, tan
+from math import atan, atan2, copysign, cos, floor, hypot, pi, radians, sin, tan
 
 from cp_core import mesh
+from cp_core.fixed_loop import TICK_HZ
 
 TWO_PI = 2.0 * pi
 # 視点の名。表 cameras の項目の id で、保存する設定 view の値（cp_core/profile.py の VIEWS）と同じ。
@@ -55,6 +58,11 @@ class CameraSpec:
     fov_deg: float  # 画角（度。縦）
     near: float  # 手前の切り取り面（m）
     far: float  # 奥の切り取り面（m）
+    # 滑りに合わせて、カメラを進む向きへ回す値（slip_turn、follow_slip）
+    slip_max: float  # 回す角の上限（rad。0なら、この視点では、回さない）
+    slip_from: float  # 回し始める速さ（m/s）
+    slip_to: float  # いっぱいに回す速さ（m/s）
+    slip_step: float  # 1 tickに、回す角が動く上限（rad）
 
 
 def spec_from_entry(entry: dict) -> CameraSpec:
@@ -69,6 +77,10 @@ def spec_from_entry(entry: dict) -> CameraSpec:
         fov_deg=float(entry["fov_deg"]),
         near=float(entry["near_m"]),
         far=float(entry["far_m"]),
+        slip_max=radians(entry["slip_max_deg"]),
+        slip_from=float(entry["slip_from_m_s"]),
+        slip_to=float(entry["slip_to_m_s"]),
+        slip_step=radians(entry["slip_rate_deg_s"]) / TICK_HZ,
     )
 
 
@@ -76,11 +88,15 @@ def camera_problems(entry: dict) -> list:
     """カメラの項目をまたぐ検査。返すのは [(鍵の道, 問題の文)]。呼ぶのは、読み込み検査（cp_core/datadefs.py）。
 
     注視点が、目より前にあること。目は、車の前方にも置ける（back_m が負）ので、鍵ごとの範囲だけでは、後ろ向きのカメラを通す。
+    滑りに合わせて、いっぱいに回す速さが、回し始める速さより上であること。
     """
+    problems = []
     eye = -entry["back_m"]  # 目の、車の中心から前方への距離
-    if entry["look_ahead_m"] > eye:
-        return []
-    return [(("look_ahead_m",), f"{entry['look_ahead_m']} is not ahead of the eye, which is {eye} m ahead of the car (back_m)")]
+    if entry["look_ahead_m"] <= eye:
+        problems.append((("look_ahead_m",), f"{entry['look_ahead_m']} is not ahead of the eye, which is {eye} m ahead of the car (back_m)"))
+    if entry["slip_to_m_s"] <= entry["slip_from_m_s"]:
+        problems.append((("slip_to_m_s",), f"{entry['slip_to_m_s']} is not above slip_from_m_s ({entry['slip_from_m_s']})"))
+    return problems
 
 
 @dataclass(frozen=True, slots=True)
@@ -110,6 +126,7 @@ class CarPose:
     """車の姿勢。描く口、カメラ、判定用の柱が受ける、ただ1つの値。位置は、ロジックの座標。書き換えられない。
 
     作るのは car_pose_of()（世界から）か car_pose_at()（コースの表と、位置と向きから）。高さと傾きは、車の下の路面のもの。
+    view_turn は、カメラだけが読む（車、影、柱、印は、動かない）。
     """
 
     x: float  # 位置（m）
@@ -118,12 +135,16 @@ class CarPose:
     heading: float  # 向き（rad。+x が 0、+z が +π/2）
     pitch: float  # 前後の傾きの角度（rad。前が高いとき正）
     roll: float  # 左右の傾きの角度（rad。左が高いとき正）
+    view_turn: float = 0.0  # カメラだけを、車の向きから、車の周りに回す角（rad。左が正）。上限は、視点ごと（CameraSpec の slip_max）
 
 
-def car_pose_of(sim) -> CarPose:
-    """世界（cp_core.sim の Sim）の、いまの車の姿勢。世界が毎tick持つ値を、写すだけ（読むだけで、世界は変えない）。"""
+def car_pose_of(sim, view_turn: float) -> CarPose:
+    """世界（cp_core.sim の Sim）の、いまの車の姿勢。世界が毎tick持つ値を、写すだけ（読むだけで、世界は変えない）。
+
+    view_turn は、滑りに合わせてカメラを回す角（画面の状態が持つ。cp_core/flow.py の Flow.view_turn）。省けない（渡し忘れると、設定が効かないのが、見えない）。
+    """
     car = sim.car
-    return CarPose(car.x, sim.height, car.z, car.heading, sim.pitch, sim.roll)
+    return CarPose(car.x, sim.height, car.z, car.heading, sim.pitch, sim.roll, view_turn)
 
 
 def car_pose_at(course, x: float, z: float, heading: float) -> CarPose:
@@ -141,9 +162,10 @@ def view_pose(spec: CameraSpec, car: CarPose) -> CameraPose:
 
     目は、車の後方 back m（負なら前方）、注視点は、車の前方 look_ahead m。高さは、どちらも、車の下の路面の高さ car.y に、カメラの値を足す。
     さらに、路面の前後の傾き（前へ1 m進むごとの、高さの増し）の pitch_share 倍を、車の中心からの距離の分だけ足す（前が高ければ、前方の点が上がる）。
-    左右の傾きと、車体の揺れは、使わない。
+    左右の傾きと、車体の揺れは、使わない。「前方」と「後方」は、車の向きから car.view_turn だけ回した向き（視点の上限 slip_max で切る。バンパーは0）。
     """
-    fx, fz = cos(car.heading), sin(car.heading)
+    ahead = car.heading + max(-spec.slip_max, min(spec.slip_max, car.view_turn))
+    fx, fz = cos(ahead), sin(ahead)
     climb = spec.pitch_share * tan(car.pitch)
     return CameraPose(
         eye=(car.x - fx * spec.back, car.y + spec.height - climb * spec.back, car.z - fz * spec.back),
@@ -152,6 +174,28 @@ def view_pose(spec: CameraSpec, car: CarPose) -> CameraPose:
         near=spec.near,
         far=spec.far,
     )
+
+
+# --- 滑りに合わせて、カメラを進む向きへ回す角 ---
+def slip_turn(spec: CameraSpec, vx: float, vy: float) -> float:
+    """車の速度（車体の座標。vx が前、vy が左。m/s）に見合う、カメラを車の向きから回す角（rad。左が正）。ならす前の値。
+
+    進む向きと、車の向きのずれ（滑り角）が slip_max までは、ずれと同じ角（カメラは、進む向きを見る）。slip_max を超えたら、そこで止め、90度を超えたら、
+    180度（後ろ向きに進む）で0になるまで、減らす。速さが slip_from から slip_to までは、割合を0から1へ上げる（止まりかけと、車庫入れのような低い速さで、
+    向きのずれだけが大きく出るため）。どこでも、つながっている（後ろ向きになった瞬間に、カメラが反対側へ跳ばない）。
+    """
+    slip, speed = atan2(vy, vx), hypot(vx, vy)
+    turn = min(abs(slip), spec.slip_max, spec.slip_max * (pi - abs(slip)) / (0.5 * pi))
+    return copysign(turn * max(0.0, min(1.0, (speed - spec.slip_from) / (spec.slip_to - spec.slip_from))), slip)
+
+
+def follow_slip(spec: CameraSpec, turn: float, vx: float, vy: float) -> float:
+    """滑りに合わせて回す角の、1 tick後の値。turn は、いまの値。
+
+    動く上限 slip_step までは、slip_turn() に遅れずに付いていく（ならすと、車が素早く向きを変えたときに、カメラも一緒に回って、揺れて見える）。
+    上限があるのは、壁に当たったときのため：進む向きが、1 tickで大きく変わる。
+    """
+    return turn + max(-spec.slip_step, min(spec.slip_step, slip_turn(spec, vx, vy) - turn))
 
 
 def chunk_visible(pose: CameraPose, center_x: float, center_z: float, radius: float, aspect: float) -> bool:

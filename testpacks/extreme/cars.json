@@ -122,9 +122,9 @@
         "paint": "red",
         "wing": false,
         "pitch_deg_per_g": 1.5,
-        "roll_deg_per_g": 2.0,
+        "roll_deg_per_g": 5.0,
         "pitch_max_deg": 2.0,
-        "roll_max_deg": 3.0,
+        "roll_max_deg": 6.5,
         "sections": [
           {"x_m": -2.1, "sill_half_m": 0.655, "belt_y_m": 0.6, "belt_half_m": 0.655, "top_y_m": 0.7, "top_half_m": 0.543},
           {"x_m": -1.95, "sill_half_m": 0.786, "belt_y_m": 0.7, "belt_half_m": 0.786, "top_y_m": 0.82, "top_half_m": 0.618},
@@ -255,9 +255,9 @@
         "paint": "red",
         "wing": false,
         "pitch_deg_per_g": 1.5,
-        "roll_deg_per_g": 2.0,
+        "roll_deg_per_g": 5.0,
         "pitch_max_deg": 2.0,
-        "roll_max_deg": 3.0,
+        "roll_max_deg": 6.5,
         "sections": [
           {"x_m": -2.1, "sill_half_m": 0.655, "belt_y_m": 0.6, "belt_half_m": 0.655, "top_y_m": 0.7, "top_half_m": 0.543},
           {"x_m": -1.95, "sill_half_m": 0.786, "belt_y_m": 0.7, "belt_half_m": 0.786, "top_y_m": 0.82, "top_half_m": 0.618},

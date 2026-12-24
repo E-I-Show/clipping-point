@@ -848,11 +848,15 @@ CAMERA_BACK_AND_AHEAD_SWAPPED = [
     rep(CAMERA_PY, VIEW_TARGET, VIEW_TARGET.replace("spec.look_ahead", "spec.back")),
 ]
 VIEW_CLIMB = "    climb = spec.pitch_share * tan(car.pitch)\n"  # カメラに、路面の前後の傾きを足す所
-VIEW_FORWARD = "    fx, fz = cos(car.heading), sin(car.heading)\n" + VIEW_CLIMB  # カメラが、車の向きから、前方の向きを作る所
+VIEW_FORWARD = "    fx, fz = cos(ahead), sin(ahead)\n"  # カメラが、見る向きから、前方の向きを作る所
+VIEW_AHEAD = "    ahead = car.heading + max(-spec.slip_max, min(spec.slip_max, car.view_turn))\n"  # カメラの見る向き（車の向きと、滑りに合わせて回す角）を作る所
+SLIP_TURN = "    turn = min(abs(slip), spec.slip_max, spec.slip_max * (pi - abs(slip)) / (0.5 * pi))\n"  # 滑り角から、カメラを回す角を作る所
+SLIP_FADE = "max(0.0, min(1.0, (speed - spec.slip_from) / (spec.slip_to - spec.slip_from)))"  # 同じく、遅い間は回さない割合
+SLIP_STEP = "max(-spec.slip_step, min(spec.slip_step, slip_turn(spec, vx, vy) - turn))"  # 回す角が、1 tickに動く上限
 BLOCKS_NEAR = "    return hypot(px - share * dx, pz - share * dz) < radius + half_width\n"  # 景観物の円が、車を隠すかを決める所
 CAMERA_CHECK = "TableDef(ONE_TABLE, CAMERA_FIELDS, camera.camera_problems)"  # 読み込み検査が、カメラの項目をまたぐ検査を持つ所
 BUMPER_LOOK_AHEAD = '"look_ahead_m": 30.0'  # 実物のカメラの、バンパーの注視点
-CAR_POSE_OF = "    return CarPose(car.x, sim.height, car.z, car.heading, sim.pitch, sim.roll)\n"  # 世界から、車の姿勢を作る所
+CAR_POSE_OF = "    return CarPose(car.x, sim.height, car.z, car.heading, sim.pitch, sim.roll, view_turn)\n"  # 世界から、車の姿勢を作る所
 PILLAR_LEFT_SIDE = "    left_x, left_z = -fz * PILLAR_SIDE_M, fx * PILLAR_SIDE_M\n"  # 判定用の柱の、左の向き
 CHUNK_AHEAD = "    if ahead <= -radius:\n"  # 塊が見えるかの判定の、前方への射影
 CHUNK_STEEP = "    if pose.pitch < -radians(CULL_STEEP_DEG):\n"  # 同じく、見下ろすカメラでは、左右を見ない所
@@ -987,7 +991,8 @@ SET_PALETTE = "    pyxel.colors[:] = list(colors.colors)\n"  # パレットを�
 JUDGE_RESTORE = "        finally:\n            self.show(normal, view, self.pose(view, car), car)\n"  # 判定の後に、柱と印を隠して、コースと車を戻す所
 APP_DRAW_SCENE = "            self.scene.draw(self.back, shot.view, shot.pose, shot.look)\n"  # アプリの実描画が、3Dを描く所
 APP_NO_WORLD = "            self.scene.clear(self.back)\n"  # アプリの実描画が、世界が無いときに、裏画面を黒で消す所
-APP_JUDGE_VIEW = "rects, self.flow.viewpoint, camera.car_pose_of(session)"  # アプリが、判定用の実描画へ、視点を渡す所
+APP_CAR_POSE = "        return camera.car_pose_of(session, self.flow.view_turn)\n"  # アプリが、車の姿勢と、カメラを回す角を作る所
+APP_JUDGE_VIEW = "rects, self.flow.viewpoint, self.car_pose(session)"  # アプリが、判定用の実描画へ、視点を渡す所
 APP_DRAWS_FROM_THE_BUMPER = rep(APP_PY, APP_DRAW_SCENE, APP_DRAW_SCENE.replace("shot.view", "camera.BUMPER"))
 APP_JUDGES_FROM_THE_BUMPER = rep(APP_PY, APP_JUDGE_VIEW, APP_JUDGE_VIEW.replace("self.flow.viewpoint", "camera.BUMPER"))
 TOUR_VIEW = "    name, view = sample[:2]\n"  # 巡回が、見本の視点を引く所
@@ -1128,7 +1133,11 @@ FLOW_PRESET = "            self._edited = replace(self._edited, **{group: getatt
 FLOW_SWAP = "                self.session.set_options(replace(self.session.options, **swapped))\n"  # 閉じたときに、いまの世界を差し替える所
 FLOW_SWAP_START = "                self._start = replace(self._start, options=replace(self._start.options, **swapped))\n"  # 同じく、いまの走行の開始の指定へ入れる所
 FLOW_CHANGED = "        changed, self._controls = self._edited != self._controls, self._edited\n"  # 開いた時と違うかを見る所
-FLOW_CLOSES = "        self._save(replace(self._settings, **self._volumes, view=self.viewpoint))\n"  # 閉じたときに、保存の係を呼ぶ所
+FLOW_CLOSES = "        self._save(replace(self._settings, **self._volumes, drift_camera=self._drift_camera, view=self.viewpoint))\n"  # 閉じたときに、保存の係を呼ぶ所
+FLOW_FOLLOWS_SLIP = "        self._turn = camera.follow_slip(self._chase, self._turn, session.car.vx, session.car.vy)\n"  # 世界を進めたtickに、カメラを回す角を動かす所
+FLOW_VIEW_TURN = "        return self._turn if self._drift_camera else 0.0\n"  # カメラを回す角を、入り切りを見て返す所
+FLOW_FORGETS = "        self._finished, self._backwards, self._turn = None, 0, 0.0\n"  # 車を置き直したときに、走りの続きの値を消す所
+SETTINGS_KEY_LINE = 'SETTINGS = SavedKey("settings", 2, Settings, {1: _settings_from_1})'  # 設定の鍵の、形式バージョンと、移行の表
 FLOW_SHOWN = "        shown = (SCREEN_OPTIONS,) if self.screen == SCREEN_OPTIONS else self._stack\n"  # 操作設定を開いている間、それだけを返す所
 FLOW_STEERS_DIGITAL = "        if session.control.steer_is_digital:\n            self._digital = True\n"  # 直近の走行の、舵の扱いを控える所
 FLOW_OPENS_OPTIONS = "        self._open(*self._stack, SCREEN_OPTIONS)\n"  # 操作設定を開く所
@@ -2825,8 +2834,50 @@ CASES = [
     ("test_camera_back_and_ahead_swapped", CAMERA_BACK_AND_AHEAD_SWAPPED, tool("test", "-k", "camera and chase"), {1}, "reason=failed"),
     # カメラ。向きの符号を逆にする（描画の試作の決まり。向きが増えると、右旋回）。向き0では同じ答えになるので、向きを振ったテストで拾う。
     (
-        "test_camera_heading_grows_to_the_right", [rep(CAMERA_PY, VIEW_FORWARD, VIEW_FORWARD.replace("sin(car.heading)", "-sin(car.heading)"))],
+        "test_camera_heading_grows_to_the_right", [rep(CAMERA_PY, VIEW_FORWARD, VIEW_FORWARD.replace("sin(ahead)", "-sin(ahead)"))],
         tool("test", "-k", "camera and chase"), {1}, "reason=failed",
+    ),
+    # 滑りに合わせるカメラ（DRIFT CAM）。回さない、逆へ回す、30度で止めない、バンパーでも回す、遅い車でも回す、後ろ向きで反対側へ跳ぶ、壁に当たると跳ぶ。
+    # どれも、描き直しの絵と判定用の絵が同じになるので、道具は通る。テストで拾う。
+    ("test_camera_drift_camera_does_not_turn", [rep(CAMERA_PY, VIEW_AHEAD, "    ahead = car.heading\n")], tool("test", "-k", "camera and view_turn_swings"), {1}, "passed=0 failed=4 "),
+    (
+        "test_camera_drift_camera_turns_the_other_way", [rep(CAMERA_PY, VIEW_AHEAD, VIEW_AHEAD.replace("car.heading + ", "car.heading - "))],
+        tool("test", "-k", "camera and view_turn_swings"), {1}, "passed=0 failed=4 ",
+    ),
+    (
+        "test_camera_drift_camera_turns_the_bumper_too", [rep(CAMERA_PY, VIEW_AHEAD, "    ahead = car.heading + car.view_turn\n")],
+        tool("test", "-k", "camera and view_turn_swings"), {1}, "passed=0 failed=4 ",
+    ),
+    ("test_camera_drift_camera_has_no_limit", [rep(CAMERA_PY, SLIP_TURN, "    turn = abs(slip)\n")], tool("test", "-k", "camera and slip_turn"), {1}, "reason=failed"),
+    (
+        "test_camera_drift_camera_jumps_when_the_car_goes_backwards", [rep(CAMERA_PY, SLIP_TURN, "    turn = min(abs(slip), spec.slip_max)\n")],
+        tool("test", "-k", "camera and never_jumps"), {1}, "passed=0 failed=1 ",
+    ),
+    ("test_camera_drift_camera_turns_a_slow_car", [rep(CAMERA_PY, SLIP_FADE, "1.0")], tool("test", "-k", "camera and waits_for_speed"), {1}, "passed=0 failed=1 "),
+    (
+        "test_camera_drift_camera_jumps_at_the_wall", [rep(CAMERA_PY, SLIP_STEP, "slip_turn(spec, vx, vy) - turn")],
+        tool("test", "-k", "camera and follow_slip"), {1}, "passed=0 failed=1 ",
+    ),
+    # 画面の状態と、アプリ。角を動かさない、設定を見ない、車を置き直しても残る、アプリが渡さない。
+    ("test_flow_drift_camera_never_moves", [rep(FLOW_PY, FLOW_FOLLOWS_SLIP, "")], tool("test", "-k", "flow_the_camera_turns or flow_the_drift_camera"), {1}, "passed=0 failed=2 "),
+    ("test_flow_drift_camera_ignores_the_setting", [rep(FLOW_PY, FLOW_VIEW_TURN, "        return self._turn\n")], tool("test", "-k", "flow_the_drift_camera"), {1}, "passed=0 failed=1 "),
+    (
+        "test_flow_drift_camera_stays_turned_after_the_car_is_put_back", [rep(FLOW_PY, FLOW_FORGETS, FLOW_FORGETS.replace(", self._turn = None, 0, 0.0", " = None, 0"))],
+        tool("test", "-k", "flow_the_camera_is_straight_again"), {1}, "passed=0 failed=2 ",
+    ),
+    (
+        "test_render_app_loses_the_turn_of_the_camera", [rep(APP_PY, APP_CAR_POSE, APP_CAR_POSE.replace("self.flow.view_turn", "0.0"))],
+        tool("test", "-k", "render_app_takes_the_pose"), {1}, "passed=0 failed=1 ",
+    ),
+    # 前にお渡ししたHTMLの設定を、読めない値として退避する（移行を書き忘れる）。
+    (
+        "test_settings_of_the_html_before_are_thrown_away", [rep(PROFILE_PY, SETTINGS_KEY_LINE, 'SETTINGS = SavedKey("settings", 2, Settings)')],
+        tool("test", "-k", "profile and handed_over_before"), {1}, "passed=0 failed=1 ",
+    ),
+    # 読み込み検査が、いっぱいに回す速さと、回し始める速さの逆転を通す。
+    (
+        "check_data_camera_drift_camera_is_full_before_it_starts", [rep(CAMERAS_JSON, '"slip_max_deg": 30.0,\n      "slip_from_m_s": 3.0,', '"slip_max_deg": 30.0,\n      "slip_from_m_s": 9.0,')],
+        CHECK_DATA, {1}, "check: FAILED data=2 problems=1 failed=data",
     ),
     # バンパーに、路面の前後の傾きを足さない。傾きの符号が逆（上りで、カメラが、路面へ下を向く）。傾きは小さいので、道具は通る。テストで拾う。
     ("test_camera_bumper_ignores_the_slope", [rep(CAMERA_PY, VIEW_CLIMB, "    climb = 0.0\n")], tool("test", "-k", "camera and bumper"), {1}, "reason=failed"),

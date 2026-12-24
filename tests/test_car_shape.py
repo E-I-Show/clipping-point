@@ -424,28 +424,36 @@ def test_car_look_leans_out_of_the_turn_and_turns_the_front_wheels_into_it():
         look = car_look_of(sim, shape())
         # 左旋回：舵が正、左右の揺れも正（左が高い＝右が沈む）。右旋回は、逆。
         assert look.steer == sim.car.steer and side * look.steer > 0.02
-        assert side * sim.car.ayf > 3.0 and look.roll == pytest.approx(math.radians(2.0) * sim.car.ayf / GRAVITY) and side * math.degrees(look.roll) > 0.6
+        # 大きさは、1 g あたり5度（限界の旋回で、5度を超える）。
+        assert side * sim.car.ayf > 3.0 and look.roll == pytest.approx(math.radians(5.0) * sim.car.ayf / GRAVITY) and side * math.degrees(look.roll) > 1.5
 
 
 def test_car_look_sway_stops_at_its_limits():
     sim = world()
     sim.car.axf, sim.car.ayf = -30.0, 30.0
     look = car_look_of(sim, shape())
-    assert (math.degrees(look.pitch), math.degrees(look.roll)) == pytest.approx((-2.0, 3.0))
+    assert (math.degrees(look.pitch), math.degrees(look.roll)) == pytest.approx((-2.0, 6.5))
     sim.car.axf, sim.car.ayf = 30.0, -30.0
     look = car_look_of(sim, shape())
-    assert (math.degrees(look.pitch), math.degrees(look.roll)) == pytest.approx((2.0, -3.0))
+    assert (math.degrees(look.pitch), math.degrees(look.roll)) == pytest.approx((2.0, -6.5))
 
 
 @pytest.mark.parametrize("car_id", CAR_IDS)
 def test_car_look_sway_at_the_limits_keeps_the_body_off_the_road(car_id):
-    # 揺れの上限（前後と左右の両方）でも、胴の下の端が、平らな路面に届かない。中心は、車軸の高さ（cp_app/render.py の body_transform）。
+    # 中心は、車軸の高さ（cp_app/render.py の body_transform）。
     made = shape(car_id)
-    pitch, roll, pivot = made.sway.pitch_max, made.sway.roll_max, made.wheel_radius
-    lowest = min(
-        pivot + (y - pivot) * math.cos(pitch) * math.cos(roll) - abs(x) * math.sin(pitch) - abs(z) * math.sin(roll) for x, y, z in points_of(torso(car_id))
-    )
-    assert 0.04 < lowest < CLEARANCE_M
+    sway, pivot, points = made.sway, made.wheel_radius, points_of(torso(car_id))
+
+    def lowest(pitch: float, roll: float) -> float:
+        """揺れた胴の、下の端の高さ（m）。"""
+        return min(pivot + (y - pivot) * math.cos(pitch) * math.cos(roll) - abs(x) * math.sin(pitch) - abs(z) * math.sin(roll) for x, y, z in points)
+
+    # 合わせて1.4 g までの、どの向きの加速度でも（4車種の限界は、1.11〜1.19 g）、4 cmの余裕がある。
+    for step in range(19):
+        ahead, side = 1.4 * math.cos(math.radians(5.0 * step)), 1.4 * math.sin(math.radians(5.0 * step))
+        assert 0.04 < lowest(min(sway.pitch_max, sway.pitch_per_g * ahead), min(sway.roll_max, sway.roll_per_g * side)) < CLEARANCE_M, step
+    # 前後と左右の上限を重ねても（走りでは、起きない）、平らな路面に届かない。
+    assert lowest(sway.pitch_max, sway.roll_max) > 0.0
 
 
 def test_car_look_spin_follows_the_distance_along_the_course_and_reverses_when_backing_up():

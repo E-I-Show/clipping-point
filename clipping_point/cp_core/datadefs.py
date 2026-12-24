@@ -374,11 +374,13 @@ ASSIST_FIELDS = {
     "touch": Obj({"full_px": Num(10.0, 400.0), "release_ticks": Int(1, 30)}),  # スワイプの舵。読むのは、入力の層（cp_app/input_touch.py）
 }
 # カメラの項目の鍵。意味は cp_core/camera.py の CameraSpec。目は、車の前方にも置く（back_m が負。バンパー）。手前は、1.0 を超えない
-# （超えると、足元が欠ける。試作の実測）。奥は、手前より、いつも大きい（範囲が、重ならない）。
+# （超えると、足元が欠ける。試作の実測）。奥は、手前より、いつも大きい（範囲が、重ならない）。滑りに合わせて回す角の上限は、90度を超えない（超えると、
+# 後ろ向きに進むときの減らし方が、つながらない）。
 CAMERA_FIELDS = {
     ID_KEY: Ident(),
     "back_m": Num(-5.0, 50.0), "height_m": Num(0.1, 50.0), "look_ahead_m": Num(0.5, 200.0), "look_height_m": Num(0.0, 50.0),
     "pitch_share": Num(0.0, 1.0), "fov_deg": Num(10.0, 120.0), "near_m": Num(0.01, 1.0), "far_m": Num(10.0, 5000.0),
+    "slip_max_deg": Num(0.0, 90.0), "slip_from_m_s": Num(0.0, 50.0), "slip_to_m_s": Num(0.1, 50.0), "slip_rate_deg_s": Num(1.0, 3600.0),
 }
 # パレットの項目の鍵。意味は cp_core/palette.py。色は、ちょうど32個（番号の役割は、palette.ROLES）。
 PALETTE_FIELDS = {

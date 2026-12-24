@@ -407,11 +407,12 @@ def test_fingerprint_update_names_the_key_whose_items_changed_without_a_new_form
     now = fingerprint.current_schema()
     volume = now["settings"]["items"]["sfx_volume"]
     older = {name: value for name, value in now["settings"]["items"].items() if name != "view"}
+    same = now["settings"]["version"]
     for items, version, named in (
-        ({**now["settings"]["items"], "sfx_volume": {**volume, "max": volume["max"] + 2}}, 1, True),  # 範囲
-        (older, 1, True), (older, 2, True),  # 項目を足した（写しの形式バージョンのほうが、上のときも）
-        (older, 0, False),  # 上げてある
-        (now["settings"]["items"], 0, False),  # 形式バージョンだけ
+        ({**now["settings"]["items"], "sfx_volume": {**volume, "max": volume["max"] + 2}}, same, True),  # 範囲
+        (older, same, True), (older, same + 1, True),  # 項目を足した（写しの形式バージョンのほうが、上のときも）
+        (older, same - 1, False),  # 上げてある
+        (now["settings"]["items"], same - 1, False),  # 形式バージョンだけ
     ):
         write_snapshots(tmp_path, schema_text=json.dumps({"keys": {**now, "settings": {"version": version, "items": items}}}))
         capsys.readouterr()
@@ -558,7 +559,7 @@ def test_fingerprint_check_fails_on_an_unmet_floor_even_when_the_snapshot_is_the
     assert fingerprint.check(tmp_path, with_an_unmet_floor()) == 1  # 写しと同じでも、走行が成り立っていなければ、落とす
     out = capsys.readouterr().out
     assert "筋書き no_script_120 の走行の下限：odometer_mm が 0（>= 1 のはず）" in out
-    assert "scenarios=7 fields=9 problems=1 failed=floor env=same" in out.strip().splitlines()[-1]
+    assert "scenarios=7 fields=10 problems=1 failed=floor env=same" in out.strip().splitlines()[-1]
 
 
 def test_fingerprint_update_writes_nothing_when_a_floor_is_not_met(tmp_path, capsys):
