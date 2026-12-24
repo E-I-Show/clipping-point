@@ -55,7 +55,7 @@ COPY_ITEMS = (
     "clipping_point", "tools", "tests", "testpacks", ".claude/rules", ".claude/agents", ".claude/settings.json", "docs/canon", "docs/handoff.md",
     "spikes/track/track.py", "spikes/track/akane_short.json", "CLAUDE.md", "pytest.ini",
 )
-CASE_TIMEOUT_S = 300  # 1件の時間切れ（秒）。いちばん長い件（verify --all。ブラウザ版の煙テストの8本を含む）で約180〜220秒
+CASE_TIMEOUT_S = 300  # 1件の時間切れ（秒）。いちばん長い件（verify --all。ブラウザ版の煙テストの9本を含む）で約180〜220秒
 
 RUNTIME_CACHE = ".cache"  # ランタイムの写しの置き場。複製には、ここへのリンクだけを置く（中身は書き換えない）
 
@@ -337,7 +337,7 @@ HEAVY_FRAME = DRAW_ENDED + (
 WEB_SCRIPT, WEB_PAD = tool("web_smoke", "--only", "script"), tool("web_smoke", "--only", "gamepad")
 FROM_SCRIPT = "            return self.script.frame_at(self.ticks)\n"  # 台本から入力フレームを作る所
 SCRIPT_BY_THE_WORLD_TICK = rep(APP_PY, FROM_SCRIPT, FROM_SCRIPT.replace("self.ticks", "self.ticks if self.flow.session is None else self.flow.session.tick"))
-FROM_ADAPTER = "        return self.adapter.read(self.js is not None, direct, pedals)\n"  # 入力アダプタから作る所
+FROM_ADAPTER = "        return self.adapter.read(self.js is not None, direct, pedals, swipe)\n"  # 入力アダプタから作る所
 DIRECT_READ = "self.triggers.read()\n"  # 直読みを、余分に1度呼ぶ文
 # 道具が、台本を相対パスで渡す。パスは、アプリの作業ディレクトリ（out/run）から見て実在する形にする。
 # 実在しないパスだと、アプリの絶対パスの検査が無くても、ファイルが見つからずに同じ落ち方になり、検査の有無を見分けられない。
@@ -351,7 +351,7 @@ DEBUG_BY_DEFAULT = "        self.show_debug = False  #"  # 走行の画面に出
 DEBUG_TOGGLE = "            self.show_debug = not self.show_debug\n"  # F2 で、替える所
 DEBUG_VIEW_HEAD = "        return DebugView(\n"  # アプリが、debug の値を作る所
 MAKE_FLOW = "        self.flow = Flow(data, loaded.settings, selected.notice or loaded.notice, start)\n"  # アプリが、画面の状態を作る所
-STEER_AXIS_READ = "steer_analog=_clamp(-btnv(self._steer_axis) / AXIS_MAX, -1.0, 1.0)"
+STEER_AXIS_READ = "steer_analog = _clamp(-btnv(self._steer_axis) / AXIS_MAX, -1.0, 1.0)"
 DIRECT_ANALOG = "            throttle_analog, brake_analog = _clamp(float(right), 0.0, 1.0), _clamp(float(left), 0.0, 1.0)\n"
 # 直読みができたtickにも、Pyxel経由の2値のトリガーをデジタル値へ入れる。
 DIRECT_PLUS_DIGITAL = (
@@ -1068,6 +1068,21 @@ SIM_IMPACT = "        self.impact = 0.0 if self.on_wall else impact"  # 世界�
 AUDIO_LOST = "    if lost:\n        print(f\"  audio: 録れていない所がある"  # 道具が、録れていない回を、調べずに終える所
 AUDIO_LOST_LIST = '    lost = ["length"] if recorded < RECORDED_MIN_SHARE * fed * RATE else []\n'
 RECORDS_TO_NOWHERE = rep(AUDIO_TOOL_PY, 'SDL_AUDIODRIVER="disk"', 'SDL_AUDIODRIVER="dummy"')  # 録らない音の出口（鳴らす側は、同じに動く）
+# --- スワイプの舵（スマホ） ---
+TOUCH_PY, ADAPTER_PY = "clipping_point/cp_app/input_touch.py", "clipping_point/cp_app/input_pyxel.py"
+WEB_SWIPE = tool("web_smoke", "--only", "swipe")  # スマホの形で開いて、画面をなぞる筋書きだけを回す
+SWIPE_READ = "        swipe = self.touch.read(self.flow.screen == SCREEN_RACE)  # スワイプの舵は、走行の画面でだけ\n"  # アプリが、スワイプの舵を読む所
+SWIPE_VALUE = "            return (self._origin - self._x) / self._full_px\n"  # 動かした量を、舵の値にする所
+SWIPE_FOLLOWS = "        self._origin = min(max(self._origin, x - self._full_px), x + self._full_px)\n"  # 行き過ぎた分だけ、中心がついてくる所
+SWIPE_LIFTED = "            self._let_go()\n            return\n"  # 舵の指が、1本も残っていないとき
+SWIPE_NEWEST = "self._fingers[-1] if self._fingers"  # いちばん後に触れた指を、舵の指にする所
+SWIPE_STILL_HERE = "[finger for finger in self._fingers if finger in here]"  # まだ触れている指を、残す所（舵の指が離れたら、残りが引き継ぐ）
+SWIPE_DROPS_CROSS = "            down, hit = down & ~self._cross, hit & ~self._cross\n"  # 入力アダプタが、舵の指の下の十字キーを捨てる所
+SWIPE_LEFT_HALF = "        if x >= self._js.window.innerWidth / 2:\n            return False\n"  # 舵の指を、左半分だけで受ける所
+SWIPE_ENTERS = "            if entered:\n                self._origin = self._x\n"  # 触れたまま走行に入った指の、中心を取り直す所
+SWIPE_KEEPS_ZERO = "        self.finger, self._left = None, self._release_ticks\n"  # 離した後に、0を返す長さを置く所
+SWIPE_LOADS = "        self._observer.observe(cross)\n"  # 十字の絵の大きさが変わったら（読み込まれた、画面を回した）、ガイドを置き直す合図
+SWIPE_HIDES_CROSS = '        self._cross.style.visibility = "hidden" if racing else "visible"\n'  # 走行中に、十字の絵を隠す所
 
 
 # --- 件数 ---
@@ -3330,6 +3345,36 @@ CASES = [
         tool("test", "-k", "options and another_shape"), {1}, "reason=failed",
     ),
     ("test_options_setup_range_is_not_checked", [rep(OPTIONS_PY, "        car_setup.check_levels(self.setup)\n", "")], tool("test", "-k", "options and wrong_values"), {1}, "reason=failed"),
+    # --- スワイプの舵（スマホ）。本物の指の出来事で通す筋書きと、単体のテスト ---
+    ("control_web_swipe", [], WEB_SWIPE, {0}, "web_smoke: OK scenarios=1 swipe=ok"),
+    # アプリが、スワイプの舵を読まない（十字の絵の上の指が、十字キーの押しとして届き、いっぱいに切れる）。
+    ("web_swipe_is_not_wired", [rep(APP_PY, SWIPE_READ, "        swipe = None\n")], WEB_SWIPE, {1}, "failed=swipe.steer,swipe.cross_is_dropped,"),
+    # ポーズの間も、舵として読む。
+    ("web_swipe_steers_in_the_pause", [rep(APP_PY, SWIPE_READ, "        swipe = self.touch.read(True)\n")], WEB_SWIPE, {1}, "failed=swipe.steer,swipe.guide"),
+    # 左右が逆。
+    ("web_swipe_is_mirrored", [rep(TOUCH_PY, SWIPE_VALUE, "            return (self._x - self._origin) / self._full_px\n")], WEB_SWIPE, {1}, "failed=swipe.steer,swipe.turned"),
+    # 舵の指の下の、十字キーを捨てない（デジタル操作と見なされて、少し動かしただけで、いっぱいに切れる）。
+    ("web_swipe_cross_goes_through", [rep(ADAPTER_PY, SWIPE_DROPS_CROSS, "")], WEB_SWIPE, {1}, "failed=swipe.cross_is_dropped"),
+    ("test_input_pyxel_swipe_keeps_the_cross", [rep(ADAPTER_PY, SWIPE_DROPS_CROSS, "")], tool("test", "-k", "input_pyxel and swipe_drops_the_cross"), {1}, "reason=failed"),
+    # 指を離しても、舵が戻らない。
+    ("web_swipe_never_lets_go", [rep(TOUCH_PY, SWIPE_LIFTED, "            return\n")], WEB_SWIPE, {1}, "failed=swipe.lets_go"),
+    # 舵の指を離したとき、残った指が引き継がない（十字の絵の上に残った指が、十字キーとして届き、いっぱいに切れる）。後から触れた指が、舵の指にならない。
+    ("web_swipe_finger_left_behind_becomes_the_cross", [rep(TOUCH_PY, SWIPE_STILL_HERE, SWIPE_STILL_HERE + " if swipe.finger in here else []")], WEB_SWIPE, {1}, "failed=swipe.cross_is_dropped"),
+    ("test_input_touch_first_finger_keeps_the_wheel", [rep(TOUCH_PY, SWIPE_NEWEST, SWIPE_NEWEST.replace("[-1]", "[0]"))], tool("test", "-k", "input_touch and newest_finger"), {1}, "reason=failed"),
+    # 行き過ぎた指を戻し始めても、舵が戻らない（中心がついてこない）。
+    ("web_swipe_center_does_not_follow", [rep(TOUCH_PY, SWIPE_FOLLOWS, "")], WEB_SWIPE, {1}, "failed=swipe.steer"),
+    ("test_input_touch_center_does_not_follow", [rep(TOUCH_PY, SWIPE_FOLLOWS, "")], tool("test", "-k", "input_touch and going_too_far"), {1}, "reason=failed"),
+    # 右半分（ボタンの側）でも、舵の指として受ける。
+    ("test_input_touch_right_half_steers_too", [rep(TOUCH_PY, SWIPE_LEFT_HALF, "")], tool("test", "-k", "input_touch and where_a_finger_can_steer"), {1}, "reason=failed"),
+    # 触れたまま走行に入ると、その間に動かした分だけ、いきなり切れる。離した直後に、十字キーの押しを通す。
+    ("test_input_touch_race_starts_with_the_old_center", [rep(TOUCH_PY, SWIPE_ENTERS, "")], tool("test", "-k", "input_touch and starts_from_the_finger"), {1}, "reason=failed"),
+    ("web_swipe_tap_becomes_the_cross", [rep(TOUCH_PY, SWIPE_KEEPS_ZERO, "        self.finger = None\n")], WEB_SWIPE, {1}, "failed=swipe.cross_is_dropped"),
+    ("test_input_touch_release_is_not_covered", [rep(TOUCH_PY, SWIPE_KEEPS_ZERO, "        self.finger = None\n")], tool("test", "-k", "input_touch and keeps_zero"), {1}, "reason=failed"),
+    # 十字の絵が読み込まれる前の大きさで、ガイドを置いたまま。走行中も、十字の絵が出たまま。
+    ("web_swipe_guide_is_placed_too_early", [rep(TOUCH_PY, SWIPE_LOADS, "")], WEB_SWIPE, {1}, "failed=swipe.guide_place"),
+    ("web_swipe_cross_stays", [rep(TOUCH_PY, SWIPE_HIDES_CROSS, "")], WEB_SWIPE, {1}, "failed=swipe.guide"),
+    # スマホの形で開けていない（指で触れられず、画面上パッドも出ない）。合格にせず、回り切れない（2）にする。
+    ("web_swipe_is_not_a_phone", [rep(WEBRUN_JS, "{ viewport: opt.phone, isMobile: true, hasTouch: true }", "{ viewport: opt.phone }")], WEB_SWIPE, {2}, "incomplete=swipe.no_runner_result"),
 ]
 
 

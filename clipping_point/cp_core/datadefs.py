@@ -371,6 +371,7 @@ ASSIST_FIELDS = {
         "slide_brake": Num(0.0, 1.0), "slide_from_rad": Num(0.0, 1.5), "slide_to_rad": Num(0.0, 1.5), "slide_min_speed_m_s": Num(0.0, 50.0),
     }),
     "reverse": Obj({"stop_speed_m_s": Num(0.01, 10.0), "brake_hold_s": Num(0.0, 10.0), "pedal_press_min": Num(0.001, 1.0)}),
+    "touch": Obj({"full_px": Num(10.0, 400.0), "release_ticks": Int(1, 30)}),  # スワイプの舵。読むのは、入力の層（cp_app/input_touch.py）
 }
 # カメラの項目の鍵。意味は cp_core/camera.py の CameraSpec。目は、車の前方にも置く（back_m が負。バンパー）。手前は、1.0 を超えない
 # （超えると、足元が欠ける。試作の実測）。奥は、手前より、いつも大きい（範囲が、重ならない）。

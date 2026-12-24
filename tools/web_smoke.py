@@ -1,12 +1,12 @@
 """ブラウザ版の煙テスト。出荷するHTMLそのものを、ヘッドレスのChromiumで開く。
 
-  python3 tools/web_smoke.py [--only shipped|probe|script|gamepad|storage_blocked|drive|play|tab] [--ticks N] [--timeout 秒]
+  python3 tools/web_smoke.py [--only shipped|probe|script|gamepad|storage_blocked|drive|play|tab|swipe] [--ticks N] [--timeout 秒]
 
 開くのは、この道具が tools/export.py を回して作らせた dist/clipping_point.html そのもの（同じバイト列）。
 煙テスト用に作り直したHTMLは開かない。ランタイムへの要求は、ランタイムの写し（.cache/pyxel_web/mirror/）へ差し替える。
-筋書きは8本。回す順（run_scenarios()）：
+筋書きは9本。回す順（run_scenarios()）：
   1. 処理時間と回数の線を見る2本（TIMED。probe と drive）を、ほかと重ねずに、1本ずつ
-  2. 線を見ない6本を、同時に2本ずつ（budgets の web_side_by_side）
+  2. 線を見ない7本を、同時に2本ずつ（budgets の web_side_by_side）
   3. 毎秒の回数だけが、環境の抜けで外れた筋書きの、測り直し（ほかの筋書きを全部済ませてから、1本ずつ。環境の抜けは、同じ1分ほどの間に固まるので、
      間を空ける）
 最後の1行の並びは、回した順によらず、SCENARIOS の順。どの筋書きでも、直読みの警告（cp_app/input_web.py の WARN_MARK の付いたコンソールの行）が0件であることを見る。
@@ -73,8 +73,14 @@
            止まり、終わりの画面がポーズ（戻っても、勝手に再開しない）、2つの合図のどちらでも音を止めた、隠れている間（止めた直後の 0.3 秒を除く）が無音。
            隠れる前の音が録れていなければ、無音は何も示さないので、2（incomplete=tab.no_sound_recorded）。
            本物のタブではない（ヘッドレスのブラウザでは、隠せない）。本物は、人の試走で見る。
-script、gamepad、storage_blocked、tab は、処理時間と回数の線を見ない（見るのは probe と drive）。慣らしは0。
-開始の指定（車、コース、走らせ方）：probe、script、gamepad、drive、tab は、window.CP_PROBE の start で渡し、世界が実際に使った値（結果の start）が、
+  swipe    スマホの形（指で触れる端末、横向きの画面）で開く。Pyxelの画面上パッドが出る。走行中に、本物の指の出来事（ブラウザが作るもの）で、Aを押したまま、
+           画面の左半分をなぞる（手の並びは swipe_steps()）。見るもの：舵のアナログ値が、動かした量のとおり（半分、行き過ぎ、戻し始めたらすぐ戻る、離すと0、
+           別の所から逆へ）、十字の絵の上の指が、十字キーの押しとして届いていない（なぞる間、短くたたいた後、2本のうち1本を離した後）、アクセルの指が
+           離れない、世界の入力の要約値が入力の跡と同じ、離した後の実舵角が0、右へ寄った、ポーズを開いた後は、なぞっても舵にならない、走行中だけ、
+           十字の絵の代わりに、舵のガイドが、同じ所に出る。
+           実機の指、端の扱い（前のページへ戻る、など）、手触りは、人の試走で見る。
+script、gamepad、storage_blocked、tab、swipe は、処理時間と回数の線を見ない（見るのは probe と drive）。慣らしは0。
+開始の指定（車、コース、走らせ方）：probe、script、gamepad、drive、tab、swipe は、window.CP_PROBE の start で渡し、世界が実際に使った値（結果の start）が、
 渡した値と同じことを見る（確かめの名は sim_ids）。storage_blocked は、渡さずに開くので、世界が無く、見ない（アプリの既定を照らすのは、デスクトップ版の
 手順 run-default。既定を作るのは、どちらの版でも、同じ cp_core の関数）。shipped と play は、検証の口が無いので、見ない。
 毎秒の回数の判定（probe と drive。中身は tools/frame_rate.py）：
@@ -118,6 +124,7 @@ drive_picture= は、判定用の3枚目の画素の要約値が、デスクト�
 最後の1行の script_changes= は、台本の筋書きの入力の跡の件数。pad_lag= は、偽のコントローラーの筋書きで、
 見えるはずの値が、予定の区間の境目から何tick遅れて見えたかの最大（判定しないtick数の余裕を見るための値）。
 tab_tick= は、隠れた時の更新の数、tab_sound= は、隠れる前の出音の大きさの平均、tab_hidden_peak= は、隠れている間の出音の山（どちらも、16ビットの値の単位）。
+swipe_ticks= は、スワイプの舵の値を使った更新の数、swipe_last_step= は、最後の手を行った更新の数と、回す更新の数（余裕を見るための値）。
 結果は out/web_smoke/ に書く。前回の結果は、回す前に消す。
 言葉：偽のコントローラーの予定の、同じ値が続くひと続きは「予定の区間」と呼ぶ（番号を付けるときは「区間3」。1始まり）。
 英語の名前（PAD_STAGES、PadStage、stage_ticks、判定の名 pad_stage_N、コンソールの行の stage=）は、この予定の区間のこと。
@@ -149,8 +156,9 @@ for extra_path in (str(TOOLS / "web"), str(APP)):
         sys.path.append(extra_path)
 
 import fetch_runtime  # noqa: E402
-from cp_app import input_trace, input_web, storage_select, storage_web, web_bridge  # noqa: E402
-from cp_core import camera, profile, storage  # noqa: E402
+from cp_app import input_touch, input_trace, input_web, storage_select, storage_web, web_bridge  # noqa: E402
+from cp_app.input_pyxel import CROSS_BUTTONS  # noqa: E402
+from cp_core import camera, controls, profile, storage  # noqa: E402
 from cp_core.input_frame import BUTTONS, QUANTIZED_FIELDS, button_bits  # noqa: E402
 
 WORK = OUT / "web_smoke"
@@ -160,7 +168,7 @@ FAKE_PAD_JS = TOOLS / "web" / "fake_gamepad.js"
 BLOCK_STORAGE_JS = TOOLS / "web" / "block_storage.js"  # localStorage に触れると例外になるようにする、差し込むスクリプト
 CAPTURE_AUDIO_JS = TOOLS / "web" / "capture_audio.js"  # 出音の大きさを控える、差し込むスクリプト
 HIDE_TAB_JS = TOOLS / "web" / "hide_tab.js"  # タブが隠れた形を作る、差し込むスクリプト
-SCENARIOS = ("shipped", "probe", "script", "gamepad", "storage_blocked", "drive", "play", "tab")
+SCENARIOS = ("shipped", "probe", "script", "gamepad", "storage_blocked", "drive", "play", "tab", "swipe")
 TIMED = ("probe", "drive")  # 処理時間と回数の線を見る筋書き。先に、ほかと重ねずに、1本ずつ回す
 # 走行の場面の筋書き（drive）。アプリが走るコースの、指紋の筋書き（tools/fingerprint.py）の台本を、頭の DRIVE_TICKS で切って回す（全部を回すと
 # 35秒かかる）。切った長さ用の、走行の下限を、別に持つ。走る距離が違うので、指紋の筋書きの下限は、そのままでは掛からない。
@@ -218,6 +226,11 @@ TAB_TRACE_MAX = 10  # 入力の跡の件数の上限。跡は見ない（1以上
 # 隠れてから、音の山を見始めるまで（ms）。止めた直後は、波の途中から0へ、約0.25秒かけて、ならされながら戻る（tools/budgets.json の audio_silent_peak_max の注）。
 TAB_QUIET_FROM_MS = 300
 TAB_QUIET_MIN = 3  # その後に、控えが、これだけは要る（1回が約23 ms。隠している 500 ms なら、8回ほど）
+# 筋書き swipe。スマホの形の画面（幅、高さ。横向き）、画面上パッドの絵の大きさ（画面の長いほうに対する割合。Pyxelの pyxel.css の --min-width-ratio）、
+# 見えているかを控える要素（十字の絵、舵のガイド）と、控える時の名（走行中、ポーズ）。
+SWIPE_PHONE, PAD_SIZE_SHARE = (844, 390), 0.2
+SWIPE_ELEMENTS, SWIPE_LOOKS = (input_touch.CROSS_ID, input_touch.GUIDE_ID), ("race", "pause")
+SWIPE_GAS, SWIPE_LIFTED_AFTER = 1, 5  # アクセルの指の番号と、舵の指を離した手から、舵が0になっているかを見るまでの更新の数（次の手は、10より後）
 LOAD_TICKS = 10  # 読み込みの時間だけを測り足すページで、回すtick数（読み込みは、起動のときに済んでいる）
 MIN_MEASURED_TICKS = 60  # 慣らしの後に測るtick数の下限。これより短いと、毎秒の回数が1回の揺れで線を外れる
 PAD_PLAN_NAME = "CP_FAKE_PAD_PLAN"  # 偽のコントローラーの予定を置く、window の値の名前（fake_gamepad.js と同じ）
@@ -1172,6 +1185,127 @@ def scenario_tab(args, budgets: dict, html_sha256: str, context: dict) -> tuple:
     return judge_tab(page, html_sha256, result, hidden, budgets["web_tab_ticks"], budgets), facts, ""
 
 
+def swipe_places() -> dict:
+    """スマホの形の画面で、指を置く所（ページの画素）。画面上パッドの置き方（Pyxelの pyxel.css と pyxel.js）から、数で書いた。
+
+    A はAのボタン、arm は十字の左の腕の上、start はSTARTのボタン、other は画面の左半分の、絵の無い所。
+    """
+    width, height = SWIPE_PHONE
+    size = PAD_SIZE_SHARE * max(width, height)
+    top, menu_height = height * 0.95 - size, size * 26 / 92
+    return {
+        "A": (width * 0.99 - size * 0.5, top + size * 0.8), "arm": (width * 0.01 + size * 0.2, top + size * 0.5),
+        "start": (width * 0.5 + size * 0.25, height * 0.99 - menu_height * 0.5), "other": (width * 0.3, height * 0.3),
+    }
+
+
+def swipe_steps(full_px: float) -> list:
+    """指の手の並び（形は tools/web/webrun.js の --steps）。full_px は、舵がいっぱいになる、指の横の動き（定義データの値）。右へ動かすと、舵は負。
+
+    アクセル（A）は、ポーズを開いた後まで、別の指で押したまま。舵の指は、十字の左の腕の上から始める（十字キーの押しとして、舵へ届けば、すぐ左いっぱいに切れる）。
+    """
+    places, half = swipe_places(), full_px / 2
+    gas = [SWIPE_GAS, *places["A"]]
+
+    def hand(wait: int, *fingers) -> dict:
+        return {"wait": wait, "touch": [gas, *fingers]}
+
+    def finger(number: int, place: str, moved: float = 0.0) -> list:
+        x, y = places[place]
+        return [number, x + moved, y]
+
+    return [
+        hand(20), hand(20, finger(2, "arm")),
+        hand(20, finger(2, "arm", half)), hand(20, finger(2, "arm", 2 * full_px)), hand(20, finger(2, "arm", 2 * full_px - half)),  # 右へ半分、行き過ぎ、半分だけ戻す
+        hand(20),  # 離す
+        hand(20, finger(3, "other")), hand(10, finger(3, "other", -half)), {"wait": 20, "look": SWIPE_LOOKS[0]},  # 左半分の別の所から、左へ半分
+        hand(10),  # 離す
+        *({"wait": 10, "tap": finger(6, "arm")} for _ in range(3)),  # 十字の左の腕を、短くたたく（まだ読まれていない押しを、Pyxelが、離した後に届ける）
+        hand(10, finger(7, "arm")), hand(10, finger(7, "arm"), finger(8, "other")), hand(10, finger(7, "arm")),  # 腕の上に1本を残して、後から触れた指を離す
+        hand(20), hand(10, finger(4, "start")), hand(10),  # 離して、STARTでポーズを開く
+        hand(10, finger(5, "other")), hand(10, finger(5, "other", -half)), {"wait": 10, "look": SWIPE_LOOKS[1]},  # ポーズの間は、なぞっても、舵にならない
+        {"wait": 5, "touch": []},
+    ]
+
+
+SWIPE_RUNS = [0, -500, -1000, -500, 0, 500, 0]  # 上の手で見えるはずの、舵のアナログ値（千分率）の、同じ値の続きをまとめた並び
+
+
+def judge_swipe(page: dict, html_sha256: str, result: dict, ticks: int) -> list:
+    """スマホの形で開き、走行中に、画面の左半分をなぞって舵を切る筋書きの確かめ。"""
+    rows, why = read_trace(result, ticks)
+    no_trace = f"入力の跡が使えない（{why}）"
+    sim = result.get("sim") if isinstance(result.get("sim"), dict) else {}
+    steps = [step for step in page.get("steps") or [] if isinstance(step, dict)]
+    last = steps[-1].get("tick") if steps else None
+    rows = rows or []
+    steer, digital, throttle, held, pressed = (QUANTIZED_FIELDS.index(name) for name in ("steer_analog", "steer_digital", "throttle_digital", "held", "pressed"))
+    runs = [row[steer] for index, row in enumerate(rows) if index == 0 or row[steer] != rows[index - 1][steer]]
+    cross = button_bits(CROSS_BUTTONS)
+    leaked = [tick for tick, row in enumerate(rows) if row[digital] or (row[held] | row[pressed]) & cross]
+    coasting = [tick for tick, row in enumerate(rows) if row[steer] and not row[throttle]]
+    lifted = [step["tick"] + SWIPE_LIFTED_AFTER for step in steps if [finger[0] for finger in step.get("touch") or []] == [SWIPE_GAS]]  # アクセルの指だけになった手の後
+    stuck = [tick for tick in lifted if tick < len(rows) and rows[tick][steer]]
+    moved = sim.get("tick")
+    fed = input_reference.digest_of(rows[:moved]) if rows and type(moved) is int else None
+    looks = {look.get("name"): look.get("elements") or {} for look in page.get("looks") or [] if isinstance(look, dict)}
+    race, pause = ([(looks.get(name) or {}).get(element) or {} for element in SWIPE_ELEMENTS] for name in SWIPE_LOOKS)
+
+    def shown(elements: list) -> list:
+        return [element.get("visible") for element in elements]
+
+    return page_checks(page, html_sha256) + input_checks(result, ticks, "adapter") + [
+        start_check(result, START),
+        (
+            "steps", len(steps) == len(swipe_steps(1.0)) and type(last) is int and last < ticks,
+            f"指の手が、回し終わるまでに、全部は済んでいない（{len(steps)} 手、最後は tick {last}。{ticks} tickの内に {len(swipe_steps(1.0))} 手のはず）",
+        ),
+        ("trace_complete", bool(rows), no_trace),
+        ("steer", runs == SWIPE_RUNS, f"舵のアナログ値の並びが {runs}（{SWIPE_RUNS} のはず。千分率で、左が正）"),
+        # 上の並びだけでは見えない：離しても残った舵が、次に触れた時の0（触れた所が中心）に隠れて、同じ並びになる。
+        ("lets_go", bool(rows and lifted) and not stuck, f"舵の指を離したのに、舵が残っている（tick {stuck[:5]}。離した手は {len(lifted)} 回）"),
+        ("cross_is_dropped", bool(rows) and not leaked, f"舵の指が、十字キーの押しとしても届いている（tick {leaked[:5]}）"),
+        ("other_finger", bool(rows) and not coasting, f"舵を切っている間に、アクセルの指が離れた扱いになっている（tick {coasting[:5]}）"),
+        ("sim_from_trace", fed is not None and sim.get("input_digest") == fed, f"世界の入力の要約値が {sim.get('input_digest')}（入力の跡からは {fed}）"),
+        ("centered", sim.get("steer_e5") == 0, f"指を離した後の実舵角が {sim.get('steer_e5')}（0 のはず）"),
+        ("turned", type(sim.get("lateral_mm")) is int and sim["lateral_mm"] < 0, f"右へなぞったのに、右へ寄っていない（横のずれ {sim.get('lateral_mm')} mm。左が正）"),
+        (
+            "screen", result.get("screen") == "pause" and type(moved) is int and moved + (result.get("held_ticks") or 0) == ticks,
+            f"終わりの画面が {result.get('screen')!r}（'pause' のはず）、世界のtickが {moved!r}、進めなかった更新が {result.get('held_ticks')!r}",
+        ),
+        ("guide", shown(race) == [False, True] and shown(pause) == [True, False], f"十字の絵とガイドの出方が、走行中 {shown(race)}、ポーズ {shown(pause)}（走行中だけガイドのはず）"),
+        (
+            "guide_place", guide_is_on_the_cross(*race) and race[1].get("child") == "translateX(-100%)",
+            f"ガイドが、十字の絵の上に無いか、つまみが、舵の値（左へ半分）の所に無い（絵 {race[0].get('box')}、ガイド {race[1].get('box')}、つまみ {race[1].get('child')}）",
+        ),
+    ]
+
+
+def guide_is_on_the_cross(cross: dict, guide: dict) -> bool:
+    """ガイドが、十字の絵と、左端と幅が同じで、縦の真ん中もそろっているか（1画素まで許す）。絵の大きさは、画面の長いほうの2割（読み込まれる前の大きさで置いていないこと）。"""
+    boxes = [element.get("box") for element in (cross, guide)]
+    if not all(isinstance(box, list) and len(box) == 4 and all(map(is_number, box)) for box in boxes):
+        return False
+    (left, top, width, height), (guide_left, guide_top, guide_width, guide_height) = boxes
+    gaps = (left - guide_left, width - guide_width, top + height / 2 - guide_top - guide_height / 2, width - PAD_SIZE_SHARE * max(SWIPE_PHONE))
+    return all(abs(gap) <= 1.0 for gap in gaps)
+
+
+def scenario_swipe(args, budgets: dict, html_sha256: str, context: dict) -> tuple:
+    """スマホの形で開き、走行中に、画面の左半分をなぞる。手の並びは、main() が先に作ったもの。"""
+    ticks = budgets["web_swipe_ticks"]
+    init_script = probe_script({"ticks": ticks, "trace_max": budgets["web_input_trace_max"], "start": START.as_value()})
+    width, height = SWIPE_PHONE
+    words = ("--phone", f"{width}x{height}", "--steps", json.dumps(context["swipe_steps"]), "--look", json.dumps(SWIPE_ELEMENTS))
+    page, result, checks, reason = open_with_probe("swipe", args.timeout, init_script, html_sha256, words)
+    if result is None:
+        return checks, [], reason
+    note_load(context, "swipe", result)
+    steps = page.get("steps") or []
+    fact = f"swipe_ticks={result.get('swipe_ticks')} swipe_last_step={steps[-1].get('tick') if steps else None}/{ticks}"
+    return judge_swipe(page, html_sha256, result, ticks), [fact], ""
+
+
 def picture_word(result: dict, desktop: dict) -> str:
     """判定用の3枚目の画素の要約値が、デスクトップ版の参照と同じか（same か differs。読めなければ unknown）。合否には、使わない。"""
     seen = (result.get("scene") or {}).get("digest") if isinstance(result.get("scene"), dict) else None
@@ -1239,7 +1373,7 @@ def open_drive(page_name: str, args, budgets: dict, html_sha256: str, context: d
 
 RUNNERS = {
     "shipped": scenario_shipped, "probe": scenario_probe, "script": scenario_script, "gamepad": scenario_gamepad,
-    "storage_blocked": scenario_storage_blocked, "drive": scenario_drive, "play": scenario_play, "tab": scenario_tab,
+    "storage_blocked": scenario_storage_blocked, "drive": scenario_drive, "play": scenario_play, "tab": scenario_tab, "swipe": scenario_swipe,
 }
 
 
@@ -1331,6 +1465,14 @@ def main() -> int:
         except (OSError, ValueError) as exc:  # 無い、読めない、UTF-8でない
             print(f"  web_smoke: タブが隠れた形を作るスクリプト（{CAPTURE_AUDIO_JS.name}、{HIDE_TAB_JS.name}）が読めない：{type(exc).__name__}: {exc}")
             return finish("web_smoke", INCOMPLETE, "scenarios=0 reason=no_hide_tab")
+    if "swipe" in names:
+        # 指を動かす量を、定義データの値（舵がいっぱいになる動き）から作る（値を合わせても、筋書きは変えなくてよい）。
+        try:
+            touch = input_reference.load_data().entry("assists", controls.DEFAULT_SET)["touch"]
+        except ValueError as exc:
+            print(f"  web_smoke: 指の手を作れない（定義データが読めない）：{exc}")
+            return finish("web_smoke", INCOMPLETE, "scenarios=0 reason=no_reference")
+        context["swipe_steps"] = swipe_steps(touch["full_px"])
     if not shutil.which("node"):
         return finish("web_smoke", INCOMPLETE, "scenarios=0 reason=no_node")
     try:

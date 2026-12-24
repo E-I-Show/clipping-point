@@ -26,12 +26,12 @@ paths:
 - 入力フレームは、1 tickに1度だけ作る。台本があれば台本から、無ければ入力アダプタから。台本のときは、入力アダプタも直読みも呼ばない。
 - 舵は左が正。Pyxelの左スティックの軸（右が正）は、入力アダプタで符号を反転する。
 - 入力フレームは、アナログ値（小数）とデジタル値（整数）を並べて持つ。どちらを使うかは、操作補正（`cp_core/controls.py`）が決める。
-- 入力アダプタは、値の範囲をそろえるだけ。遊びの除去と応答カーブは入れない。
+- 入力アダプタは、値の範囲をそろえるだけ。遊びの除去と応答カーブは入れない。例外：スワイプの値があるtickは、十字キーと、舵のデジタル値を捨てる（`touch.md`）。
 - 「押した瞬間」は、入力アダプタが `btnp`（引数なし）で読み、台本は区間の頭で導く。受ける側（世界、画面の状態）は、押した瞬間だけを見て動く。「押している」の立ち上がりを、自分では見ない。
 - アナログ値は、bool でない整数も受けて小数に直す。デジタル値は、bool と小数を受けない。
 - 比較は、量子化した整数で行う（アナログ値は千分率。丸めの前の計算は、掛け算と割り算だけ）。
 - `input_pyxel`、`input_web`、`input_trace` は、pyxel と js をimportしない。引数で受け、偽の実装でテストする。
-- ペダルの割り当て（`cp_core/options.py` の `PEDALS`）は、`PyxelInput.read(is_web, direct, pedals)` で受ける。変わるのは、アナログ値を読む軸だけ：`trigger` は両トリガー、`button` は読まない（0）、`r_stick` は右スティックの上がアクセル、下がブレーキ。割り当てから外れた軸は読まない。キーと A、B は、どの割り当てでもデジタル値。遊びは、ここに入れない。
+- ペダルの割り当て（`cp_core/options.py` の `PEDALS`）は、`PyxelInput.read()` の `pedals` で受ける。変わるのは、アナログ値を読む軸だけ：`trigger` は両トリガー、`button` は読まない（0）、`r_stick` は右スティックの上がアクセル、下がブレーキ。割り当てから外れた軸は読まない。キーと A、B は、どの割り当てでもデジタル値。遊びは、ここに入れない。
 - 直読みは `trigger` のときだけ。呼ぶかは、アプリ（`app.py` の `read_frame()`）が決める。ほかの割り当てで `direct` を渡したら `ValueError`。
 - ブラウザ版で直読みができたtickは、Pyxel経由のトリガーを読まない。直読みは、最初の空でないコントローラーの枠だけを見る。
 - 直読みは、例外を捕まえたら、印の付いた警告を出す。煙テストは、どの筋書きでも、この警告が0件であることを見る。
@@ -47,7 +47,7 @@ paths:
 - 入力の跡の形と戻し方：`cp_app/input_trace.py` の頭の注と `expand()`
 - 台本からの参照（世界の要約、tickごとの値）と、道具が使う開始の指定（`tool_options()`、`tool_start()`、`app_start()`、`start_problem()`。決まりは `controls.md`）：`tools/input_reference.py`
 - 偽のコントローラーの予定と、判定に使う値：`tools/web_smoke.py` の `PAD_STAGES`。予定の区間の長さと、判定しないtick数は `tools/budgets.json`
-- 結果に出す入力の値（`input_source`、`adapter_reads`、`direct_reads`）：`cp_app/app.py` の `input_report()`。2つの回数は、台本なら0、入力アダプタなら回したtickと同じ（直読みは、`trigger` のとき）
+- 結果に出す入力の値（`input_source`、`adapter_reads`、`direct_reads`、`swipe_ticks`）：`cp_app/app.py` の `input_report()`。読んだ回数は、台本なら0、入力アダプタなら回したtickと同じ（直読みは、`trigger` のとき）
 
 ## Xを足したらYも
 

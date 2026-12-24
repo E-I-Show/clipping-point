@@ -19,7 +19,7 @@ paths:
 - 回す順は `run_scenarios()`：線を見る `probe` と `drive`（`TIMED`）を、ほかと重ねずに1本ずつ → 残りを、同時に2本ずつ（`web_side_by_side`） → 測り直し。最後の1行の並びは、いつも `SCENARIOS` の順。同時に回して合否が揺れる筋書きは、`TIMED` のように1本ずつへ戻し、理由を注に書く。
 - 間引きの判断は、アプリが `draw()` の呼び出しごとに残した値（結果の `perf` の `cycles`）から、`tools/frame_rate.py` が、自分で書いた式で回し直して見る。アプリの `RenderGate` を読み込まない（同じ誤りを写さないため）。
 - 世界の要約の、デスクトップ版との突き合わせ（probe の `sim`、script と drive の `sim` と `sim_reference`）は、1つの関数（`summary_check()`）で、項目ごとに比べる（完全一致、許容差つき、折り返した差。比べ方の表は `cp_core/sim.py` の `SUMMARY_FIELDS`）。表に無い項目が要約にあれば、見ずに通さず、2にする。
-- 開始の指定（車、コース、走らせ方）は、probe、script、gamepad、drive、tab が渡し、世界が使った値（結果の `start`）と同じことを見る（確かめ `sim_ids`）。`storage_blocked` は、渡さないので、タイトルのまま終わる（知らせだけを見る。アプリの既定は、手順 `run-default`）。デスクトップ版の参照と、1周の長さも、同じ開始の指定から引く。
+- 開始の指定（車、コース、走らせ方）は、probe、script、gamepad、drive、tab、swipe が渡し、世界が使った値（結果の `start`）と同じことを見る（確かめ `sim_ids`）。`storage_blocked` は、渡さないので、タイトルのまま終わる（知らせだけを見る。アプリの既定は、手順 `run-default`）。デスクトップ版の参照と、1周の長さも、同じ開始の指定から引く。
 - 筋書き `script` は、デスクトップ版を同じ台本で2度回し、2回の要約が、完全に同じことも見る（`sim_repeat`）。台本の途中で、ポーズが世界を止め、視点が替わる。参照は、画面の状態を通して作り、終わりの画面、止まった更新の数、戻した回数、視点は、道具の側に書いた数（`SCRIPT_END`）でも見る（参照だけだと、同じ誤りを写す）。
 - 筋書き `shipped` は、タイトルが出ていることを、背景と違う画素の数で見る（`title_ink`。デスクトップ版の巡回の口で描いたタイトルの9倍と、ちょうど同じ）。知らせ、`debug`、3Dの絵が余計に出れば、数が違う。
 - 筋書き `play` は、何も渡さずに開き、実物のキーで走行まで進み、アクセルを踏む（手は `PLAY_STEPS`）。ふつうの起動の、走行の絵を見る、ただ1つの筋書き。違う画素で見る：右のキーを1度押すたびに車の行の字、左の帯（進んだ）、空の帯は変わらない（ポーズが無い）、終わりの F2 で、HUDのタイムの囲みの中（`debug` に替わった）。走行の絵の色の数も見る。
@@ -43,7 +43,7 @@ paths:
 
 - テスト `tests/test_web_smoke.py`：判定の関数（失敗の種類ごと、線を外れた値ごと）、node が無い場合、取得と照合。ブラウザもネットワークも使わない。
 - テスト `tests/test_frame_rate.py`：毎秒の回数の判定（作り物の、呼び出しの列）。
-- 道具 web-smoke（`python3 tools/web_smoke.py [--only 筋書きの名] [--ticks N] [--timeout 秒]`）：筋書きは8本（名は `SCENARIOS`）で、約85秒。入力の2本の決まりは `input.md`、保存は `save.md`、`tab`（タブが隠れる）は `audio.md`。
+- 道具 web-smoke（`python3 tools/web_smoke.py [--only 筋書きの名] [--ticks N] [--timeout 秒]`）：筋書きは9本（`SCENARIOS`）で、約90秒。入力の2本は `input.md`、保存は `save.md`、`tab` は `audio.md`、`swipe` は `touch.md`。
 - 壊す件は `web_`、`fetch_`、`test_web_smoke_`。
 
 ## 落とし穴

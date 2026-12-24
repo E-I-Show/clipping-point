@@ -1,0 +1,30 @@
+区切り：人の依頼：スマホの舵をスワイプで切る（指を離すと中央へ戻る）
+
+== touch
+■ touch-1 [中/確かめた] 所：clipping_point/cp_app/input_touch.py 121〜134行（_on_touch）、59〜72行（Swipe.value）。clipping_point/cp_app/input_pyxel.py 117〜121行
+   直し：左半分で触れ始めた指の番号を全部控える。舵の指が離れたとき、残りがあれば、その指を、その時の所を中心にして舵の指にする（値は0から始まるので、いきなり切れない）。引き継がない決めにするなら、左半分の指が1本でも残っている間は、None でなく 0.0 を返して、十字を捨て続ける。どちらでも、離して4 tick目より後まで見るテストを足す。
+   反証：コードを最後まで追うと、例のとおりになる。2本目の指はPyxelの十字の接触として LEFT を押し続け、舵の指を離すと value() は 0.0 を3回返した後 None になり、アダプタが十字を捨てなくなって steer_digital=+1、_step_steer() がデジタルの上限まで切る。「先に触れた1本だけ」は決めてあるが、残った指が十字キーとして舵に通ることは決めておらず、改訂案0002の「十字キーの左右では、舵は切れない」とも食い違う。直し方の1つ目（残った指を引き継ぐ）を採るなら、touch.md 18行の「先に触れた1本だけ」も書き直す必要がある。
+■ touch-4 [低/確かめた] 所：clipping_point/cp_app/input_touch.py 140〜141行「次の read() で、置き直す（Pyxelが、絵の大きさを直した後になる）」と、116行。照らした先は、pyxel.js 412〜415行と364〜375行
+   直し：十字の絵に ResizeObserver を付けて、大きさが変わったら _shown を None にする（位置だけが変わる分は、いまの resize を残す）。付けないなら、resize から100 msより長く後に、もう1度置き直す。注の順の説明も直す。
+   反証：Pyxelは resize の100 ms後に絵の min-width を直すのに、こちらは resize の次のtickで測って _shown を確定させ、その後に置き直す合図は無い。141行の注「Pyxelが、絵の大きさを直した後になる」は実物と逆で、画面の長いほうの長さが変わる回転では、ガイドの幅と縦の位置が、ポーズかメニューを通るまで絵とずれる。害は見た目だけなので、重さは低のままでよい。長いほうの長さが変わらない回転（844×390 と 390×844）では起きないので、主の確かめでは見えない。
+
+== proof
+■ proof-1 [中/確かめた] 所：clipping_point/cp_app/input_touch.py:140-141（_on_resize）、tests/test_input_touch.py:301-310、.claude/rules/touch.md:36
+   直し：resize のときは、Pyxelが直した後に置き直す（例：合図の後の十数tickは毎回測る、または、絵の幅が前に置いた時と違えば置き直す）。テストは「resize → 数tick → 絵の大きさが変わる」の順にし、141行の注を直す。
+   反証：Pyxelが絵の minWidth を直すのは resize の100 ms後で、アプリは合図の次の read() で一度だけ置き直すため、長いほうの辺が変わる端末（iPhoneのSafariなど、帯で縦と横の見える高さが違うもの）ではガイドが古い大きさのまま残る。141行の注「Pyxelが、絵の大きさを直した後になる」は resize では事実と逆で、テストも絵の大きさを先に変えてから合図を投げている。害は見た目だけ。直し方は、resize の合図ごとにPyxelのタイマーが掛け直されることに合わせ、最後の合図から100 msより後まで測る形にする。
+■ proof-2 [中/確かめた] 所：docs/proposals/0002-touch-steering.md:27、clipping_point/cp_app/input_touch.py:121-134、clipping_point/cp_app/input_pyxel.py の read()、tests/test_input_touch.py:218-224
+   直し：舵の指が離れた時に、左半分に別の指が残っていれば、その指を、その時の所を中心にして引き継ぐ。または、画面上パッドの指が残っている間は、0を返し続けて十字キーを捨てる。単体テストに「2本目を残して離し、release_ticks の後まで読む」を足す。
+   反証：コードを追うと、指摘のとおりになる。1本目の touchend では release() だけで、引き継ぎは touchstart のときに限られる。3 tick後に None になると、Pyxelが持ち続けている2本目の左の押しが steer_digital=1 として通る。隠れた十字で舵がいっぱいに切れるのは、改訂案の「十字キーの左右では、舵は切れない」とも、離すと中央へ戻るという指示とも合わず、テストは離した直後の1 tickしか見ていない。引き継ぐ形で直すなら、event.touches には右半分のボタンから滑ってきた指も入るので、左半分で触れ始めた指だけに限り、touch.md:18「舵の指は、先に触れた1本だけ」も合わせて直す。
+■ proof-3 [中/確かめた] 所：.claude/rules/input.md:28-29, 34, 50、.claude/rules/controls.md:31、docs/design/overview.md:36, 181、.claude/rules/ui.md:21
+   直し：input.md の29、34、50行に、スワイプの例外（値があるtickは十字キーを捨てる。`touch.md`）と、引数 swipe、swipe_ticks を足す。controls.md:31 に touch を足し、overview.md:36（か169行）と ui.md:21 に「舵のガイドはページの要素で、例外」と1句足す。
+   反証：input.md の29行（値の範囲をそろえるだけ）、34行の read(is_web, direct, pedals)、50行の結果の値の一覧と、controls.md:31 の必須の鍵の一覧は、どれも今のコード（引数 swipe、十字キーを捨てる処理、swipe_ticks、必須の touch）と合っていない。input_pyxel.py を触っても touch.md は読み込まれず、input.md の差分は22行の1句だけ。ただし overview.md:36 と ui.md:21 の分は弱い。ガイドはページの要素でPyxelの描画関数ではなく、touch.md:20 と overview.md:169 に書いてあるので、足すなら1句でよい。
+■ proof-4 [中/確かめた] 所：docs/proposals/0002-touch-steering.md:10, 40、clipping_point/data/assists.json の _notes.touch、docs/design/overview.md:967
+   直し：スマホで開く方法と時を1つに決めて書く。いま見ていただくなら、0002 とお願いの文に開き方を添え、plan.md:76 と overview.md:975 を合わせる。開けないなら、0002 の伺う時と touch の注を、Webに置いた後に直す。
+   反証：plan.md:76「スマホでの確認にはWebに置く必要がある」と overview.md:975「スマホと画面上パッドは段4」が残ったまま、改訂案0002の40行は、iPhoneの動きや縦持ちの確認を「HTMLをお送りして、見ていただく」としており、確かめる方法と時が食い違う。食い違いの中心は0002の40行だけ。正本の改訂を「HTMLをお送りする時」に伺うことは standing-policy.md:70 で決めてあり、assists.json の注は「段4」も挙げているので、この2つは直さなくてよい。開き方を1句添えるか、plan.md と overview.md の側を合わせれば足りる。
+■ proof-5 [低/確かめた] 所：docs/glossary.md:255、docs/design/overview.md:877, 896、docs/plan.md:345-371、tools/selftest_break.py:58
+   直し：glossary.md:255 に swipe を足して9本にし、overview.md:877 と896、plan.md の表に1句（1行）ずつ足す。selftest_break.py:58 の本数を直す。
+   反証：glossary.md:255 は「…tab の8本」、selftest_break.py:58 は「8本を含む」のままで、実物の SCENARIOS と web-smoke.md:46 は9本。plan.md の規則ファイルの表には、複製にある24本のうち touch だけが無い。overview.md:877 と896 にも、スマホの形の筋書きが無い。どれも数字と1行の直しで済む。
+■ proof-8 [低/確かめた] 所：docs/design/overview.md:967
+   直し：967行を「ボタンの配置と大きさは、Pyxelの既定のまま。画面の拡大は、PCと同じ整数倍のまま（スマホ向けには変えない）」のように直す。
+   反証：967行の「画面の拡大は、Pyxelの既定のまま」は、同じ文書の144行（整数倍にする。Pyxelの既定は端数の倍率）と app.py:234 の integer_scale(True) に、正面から反する。この差分で新しく書いた文である。案の「スマホ向けには変えない」は、144行の「スマホで小さくなりすぎる場合の扱いは、実機で見て決める」とぶつかるので、「整数倍のまま。小さすぎるかは実機で見て決める」のようにする。
+review_summary: OK lenses=2 findings=12 passed=8 rejected=4 unevaluated=0 role_notes=9

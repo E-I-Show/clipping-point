@@ -2,7 +2,8 @@
 
 1回の周期：入力を1度だけ読む → 更新（1 tick）→ 描画の番なら裏画面に描く → 裏画面を画面へ写す（毎回）。
 入力フレームは、1 tickに1度だけ作る。台本があれば台本から、無ければ入力アダプタ（cp_app/input_pyxel.py）から。
-ブラウザ版のトリガーは、直読み（cp_app/input_web.py）を先に試す。台本があるときは、入力アダプタも直読みも呼ばない。
+ブラウザ版のトリガーは、直読み（cp_app/input_web.py）を先に試す。スマホでは、走行中の舵を、スワイプ（cp_app/input_touch.py）で切る。
+台本があるときは、入力アダプタも、直読みも、スワイプの舵も呼ばない。
 画面の状態（いまの画面、カーソル、選択の値、世界、視点）は、cp_core/flow.py の Flow が持つ。アプリは、更新のたびに Flow.step() へ入力フレームを渡し、
 描くときに、いまの画面と世界を読むだけ（世界を、自分では持たない）。世界（Flow.session）は、走行とポーズの間だけある。
 実描画（render()）の順：背景 → 3D（根の draw を1回。背景を消さない設定）→ 2Dの描画命令 → （draw() が）裏画面を画面へ写す。
@@ -98,7 +99,7 @@ from dataclasses import dataclass
 
 import pyxel
 
-from cp_core import audio_model, camera, car_shape, input_script, profile
+from cp_core import audio_model, camera, car_shape, controls, input_script, profile
 from cp_core.fixed_loop import TICK_HZ, RenderGate
 from cp_core.flow import GEAR_EVENTS, SCREEN_DEBUG, SCREEN_RACE, Flow, default_start
 from cp_core.input_frame import NEUTRAL, InputFrame, quantize
@@ -112,6 +113,7 @@ from . import data_files, render, storage_select, tour, web_bridge
 from .audio import AudioPlayer
 from .canvas_pyxel import execute
 from .input_pyxel import PyxelInput
+from .input_touch import TouchSteer
 from .input_trace import InputTrace
 from .input_web import TriggerReader
 from .perf import RENDER_RING, UPDATE_RING, PerfMeter, PerfRing, view_of
@@ -232,6 +234,8 @@ class App:
         pyxel.integer_scale(True)  # 拡大は整数倍にする
         self.adapter = PyxelInput(pyxel)  # 入力アダプタ。割り当ての表の名前を、ここ（起動時）で全部引く
         self.triggers = TriggerReader(js)  # 直読み。デスクトップ版では、いつも None を返す
+        self.touch = TouchSteer(js, data.entry("assists", controls.DEFAULT_SET)["touch"])  # スワイプの舵。画面上パッドの出ない端末では、いつも None を返す
+        self.touch.watch()
         # 音。要求を作る側と、鳴らす側（チャンネルと音色の準備と、MMLの解析は、ここで済む）。音量は、保存した設定から。
         audio_entry = data.entry("audio", audio_model.DEFAULT_SET)
         self.audio_model = audio_model.AudioModel(audio_model.values_from_entry(audio_entry))
@@ -263,13 +267,15 @@ class App:
             self.show_debug = not self.show_debug
         pedals = self.flow.pedals
         direct = self.triggers.read() if pedals == PEDALS_TRIGGER else None  # 直読みは、トリガーで踏む割り当てのときだけ
-        return self.adapter.read(self.js is not None, direct, pedals)
+        swipe = self.touch.read(self.flow.screen == SCREEN_RACE)  # スワイプの舵は、走行の画面でだけ
+        return self.adapter.read(self.js is not None, direct, pedals, swipe)
 
     def input_report(self) -> dict:
         """結果に足す、入力の出どころと、読んだ回数。指定ではなく、実際に読んだ所を書く。
 
         adapter_reads は入力アダプタ、direct_reads は直読みを呼んだ回数。どちらも、台本のときは0、
         入力アダプタから読むときは回したtickと同じになる（1 tickに1度。直読みは、ペダルの割り当てが trigger のとき）。
+        swipe_ticks は、スワイプの舵の値を使ったtickの数（画面上パッドの出ない端末と、台本のときは0）。
         """
         adapter_reads = self.adapter.reads
         if self.script_reads and adapter_reads:
@@ -278,7 +284,7 @@ class App:
             source = "script"
         else:
             source = "adapter" if adapter_reads else "none"
-        return {"input_source": source, "adapter_reads": adapter_reads, "direct_reads": self.triggers.reads}
+        return {"input_source": source, "adapter_reads": adapter_reads, "direct_reads": self.triggers.reads, "swipe_ticks": self.touch.swipe_ticks}
 
     # --- 画面の状態と、世界 ---
     def world_report(self) -> dict:

@@ -319,7 +319,41 @@ def test_input_pyxel_app_reads_the_browser_triggers_only_for_the_trigger_assignm
     assert [ast.unparse(node.value) for node in assigned_once(read_frame, "pedals")] == ["self.flow.pedals"]
     assert [ast.unparse(node.value) for node in assigned_once(read_frame, "direct")] == ["self.triggers.read() if pedals == PEDALS_TRIGGER else None"]
     reads = [call for call in ast.walk(read_frame) if isinstance(call, ast.Call) and ast.unparse(call.func) == "self.adapter.read"]
-    assert len(reads) == 1 and [ast.unparse(arg) for arg in reads[0].args] == ["self.js is not None", "direct", "pedals"]
+    assert len(reads) == 1 and [ast.unparse(arg) for arg in reads[0].args] == ["self.js is not None", "direct", "pedals", "swipe"]
+    # スワイプの舵は、走行の画面でだけ。毎tick 1度だけ読む（メニューでも呼ぶ。絵の出し分けと、触れたまま走行に入った指のため）。
+    assert [ast.unparse(node.value) for node in assigned_once(read_frame, "swipe")] == ["self.touch.read(self.flow.screen == SCREEN_RACE)"]
+    init = app_method("__init__")
+    made = [ast.unparse(node.value) for node in ast.walk(init) if isinstance(node, ast.Assign) and ast.unparse(node.targets[0]) == "self.touch"]
+    assert made == ["TouchSteer(js, data.entry('assists', controls.DEFAULT_SET)['touch'])"]
+    assert [ast.unparse(call) for call in ast.walk(init) if isinstance(call, ast.Call) and ast.unparse(call.func).startswith("self.touch.")] == ["self.touch.watch()"]
+
+
+# --- スワイプの舵（スマホ。値を作る所は tests/test_input_touch.py） ---
+@pytest.mark.parametrize("swipe, expected", [(0.0, 0.0), (-0.5, -0.5), (1.0, 1.0), (1.0000000000000002, 1.0), (-1.2, -1.0)])
+def test_input_pyxel_swipe_becomes_the_analog_steering(swipe, expected):
+    # 左が正のまま。−1〜1 に切る（割り算の丸めで、わずかに超えることがある）。左スティックは、読まない。
+    fake = FakePyxel(axes={STEER: 32767})
+    assert PyxelInput(fake).read(True, (0.0, 0.0), "trigger", swipe) == InputFrame(steer_analog=expected)
+    assert ("btnv", STEER) not in fake.calls
+
+
+def test_input_pyxel_swipe_drops_the_cross_under_the_same_finger_and_keeps_the_other_buttons():
+    # 舵の指が、隠した十字の絵の上にあると、十字キーの押しとしても届く。捨てないと、デジタル操作と見なされて、いっぱいに切れる。
+    cross = [PAD + "BUTTON_DPAD_" + way for way in ("UP", "DOWN", "LEFT", "RIGHT")]
+    others = [key for key in ONE_KEY if key.startswith(PAD) and key not in cross]
+    for value in (0.0, 0.4):
+        frame = PyxelInput(FakePyxel(down=cross + others, hit=cross + others)).read(True, None, "trigger", value)
+        assert frame == PyxelInput(FakePyxel(down=others, hit=others)).read(True, None, "trigger", value)
+        assert (frame.steer_analog, frame.steer_digital, frame.throttle_digital, frame.brake_digital) == (value, 0, 1, 1)
+        assert frame.held == frame.pressed == {"shift_up", "shift_down", "view", "pause", "confirm", "back"}
+    # 舵の指が触れていなければ、十字キーは、これまでどおり。
+    assert PyxelInput(FakePyxel(down=[cross[2]])).read(True, None, "trigger", None) == InputFrame(steer_digital=1, held=frozenset({"left"}))
+    assert set(input_pyxel.STEER_LEFT_KEYS + input_pyxel.STEER_RIGHT_KEYS) <= {key for name in input_pyxel.CROSS_BUTTONS for key in input_pyxel.BUTTON_KEYS[name]}
+
+
+def test_input_pyxel_swipe_on_the_desktop_is_an_error():
+    with pytest.raises(ValueError):
+        PyxelInput(FakePyxel()).read(False, None, "trigger", 0.0)
 
 
 def test_input_pyxel_app_plays_the_script_by_the_count_of_updates_and_then_reads_nothing_else():

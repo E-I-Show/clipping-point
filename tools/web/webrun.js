@@ -4,7 +4,7 @@
 //
 //   node tools/web/webrun.js --html FILE --mirror DIR --json FILE
 //                            [--init-script JS] [--until REGEX] [--watch-ms N] [--timeout-ms N] [--shot FILE]
-//                            [--local-storage PREFIX] [--steps JSON --shot-dir DIR --regions JSON]
+//                            [--local-storage PREFIX] [--steps JSON --shot-dir DIR --regions JSON] [--phone 幅x高さ] [--look JSON]
 //
 //   --html FILE      開くHTML。書き換えずに、そのまま file:// で開く
 //   --mirror DIR     ランタイムの写し（tools/web/fetch_runtime.py が組み立てた mirror/）
@@ -17,14 +17,23 @@
 //   --shot FILE      最後の画面（canvas）のPNGを保存する
 //   --local-storage PREFIX  終わりに、ページの localStorage の、鍵が PREFIX で始まるものを全部読んで、結果に入れる
 //                    （localStorage: {prefix, entries: {鍵: 値}, error}。読めなければ entries が null で、error に理由）
-//   --steps JSON     開始のクリックの後に、順に行うこと。並びの1つは、どちらか：
+//   --steps JSON     開始のクリックの後に、順に行うこと。並びの1つは、どれか：
 //                      {"at": ms, "key": 名, "hold": ms}  実物のキーを、hold の間、押して離す（名は、Playwright の keyboard のもの）
 //                      {"at": ms, "shot": 名}             画面のPNGを <shot-dir>/<名>.png へ保存し、色の数と、1つ前の絵との違いを数える
+//                      {"wait": tick数, "touch": [[指の番号, x, y], …]}  その時に触れている指の全部（ページの画素）。空なら、全部離す。前の手との差から、
+//                                                        触れる、動く、離れるの出来事を、ブラウザへ投げる（ページの中で作った偽の出来事ではない）
+//                      {"wait": tick数, "tap": [指の番号, x, y]}  ほかの指はそのままで、触れてすぐ離す（2つの出来事を続けて投げるので、間に更新がほとんど入らない）
+//                      {"wait": tick数, "look": 名}       --look の要素の、見えているか、置き場所、最初の子の transform を控える
 //                    at は、クリックからの時間。その時を過ぎていれば、すぐ行う（遅れた分は、詰めない）。押したままの間に、ほかの手は行えない。
+//                    wait は、前の手の後に、アプリの更新が、それだけ進むまで待つ（tick の印 window.CP_PROBE_TICK で見る。印を置かせるには、入力の跡を頼む）。
+//                    遅い環境でも、手と手の間に、アプリが必ず更新を回す。touch と tap と look は wait、key と shot は at を使う
+//                    結果の steps に、touch と tap と look を行った時の tick の印を、行った順に入れる（{tick, touch か tap か look}）。look の値は、結果の looks に入れる
 //                    結果の shots に、撮った順に入れる（{name, t, file, colors, ink, changed}。t は、実際に撮った時の、クリックからの時間。changed は、
 //                    --regions の範囲ごとの、1つ前の絵と違う画素の数 {名: 数}。1枚目は null）。エラー表示が出たら、残りは行わない
-//   --shot-dir DIR   --steps の絵の置き場
+//   --shot-dir DIR   --steps の絵の置き場（絵を撮る手があるときだけ要る。--regions も）
 //   --regions JSON   --steps の絵の違いを数える範囲。{名: [x, y, 幅, 高さ]}（ページの画素。画面の拡大の分を掛けた値）
+//   --phone 幅x高さ  スマホの形で開く（この大きさの画面、指で触れる端末。Pyxelが、画面上パッドを出す）。開始も、指で触れる
+//   --look JSON      look の手で控える、要素の id の並び
 //
 // ランタイムへの要求（https://kitao.dev/…）は、ランタイムの写し（--mirror）のファイルで応える。
 // そこに無いファイルへの要求と、その外へ出る要求（ほかのホスト、ほかのファイル）は、通さずに失敗として記す。
@@ -92,6 +101,7 @@ function parseArgs(argv) {
     "--html": "html", "--mirror": "mirror", "--json": "json", "--init-script": "initScript",
     "--until": "until", "--watch-ms": "watchMs", "--timeout-ms": "timeoutMs", "--shot": "shot",
     "--local-storage": "localStorage", "--steps": "steps", "--shot-dir": "shotDir", "--regions": "regions",
+    "--phone": "phone", "--look": "look",
   };
   for (let i = 0; i < argv.length; i += 2) {
     const name = names[argv[i]];
@@ -100,17 +110,36 @@ function parseArgs(argv) {
   }
   for (const must of ["html", "mirror", "json"]) if (!opt[must]) usage(`--${must} is required`);
   if (!Number.isFinite(opt.watchMs) || !Number.isFinite(opt.timeoutMs)) usage("--watch-ms and --timeout-ms take numbers");
+  if (opt.phone) {
+    const size = /^(\d+)x(\d+)$/.exec(opt.phone);
+    if (!size) usage("--phone takes WIDTHxHEIGHT");
+    opt.phone = { width: Number(size[1]), height: Number(size[2]) };
+  }
   if (opt.steps) {
     try {
       opt.steps = JSON.parse(opt.steps);
       opt.regions = Object.entries(JSON.parse(opt.regions || "null") || {});
+      opt.look = JSON.parse(opt.look || "[]");
     } catch (e) {
-      usage(`--steps or --regions is not JSON: ${e.message}`);
+      usage(`--steps, --regions or --look is not JSON: ${e.message}`);
     }
-    const good = (step) => step && Number.isFinite(step.at) && (typeof step.shot === "string" ? step.key === undefined : typeof step.key === "string" && Number.isFinite(step.hold));
-    if (!Array.isArray(opt.steps) || !opt.steps.length || !opt.steps.every(good)) usage("--steps takes a list of {at, key, hold} or {at, shot}");
+    const isFinger = (finger) => Array.isArray(finger) && finger.length === 3 && finger.every(Number.isFinite);
+    const kinds = {
+      shot: (step) => Number.isFinite(step.at) && typeof step.shot === "string",
+      key: (step) => Number.isFinite(step.at) && typeof step.key === "string" && Number.isFinite(step.hold),
+      touch: (step) => Number.isInteger(step.wait) && Array.isArray(step.touch) && step.touch.every(isFinger),
+      tap: (step) => Number.isInteger(step.wait) && isFinger(step.tap),
+      look: (step) => Number.isInteger(step.wait) && typeof step.look === "string",
+    };
+    const good = (step) => {
+      const found = step ? Object.keys(kinds).filter((kind) => step[kind] !== undefined) : [];
+      return found.length === 1 && kinds[found[0]](step);
+    };
+    if (!Array.isArray(opt.steps) || !opt.steps.length || !opt.steps.every(good)) usage("--steps takes a list of {at, key, hold}, {at, shot}, {wait, touch}, {wait, tap} or {wait, look}");
+    if (opt.steps.some((step) => step.touch || step.tap) && !opt.phone) usage("--steps with touch or tap needs --phone");
+    if (opt.steps.some((step) => step.look) && !(Array.isArray(opt.look) && opt.look.length)) usage("--steps with look needs --look [id, ...]");
     const area = ([, box]) => Array.isArray(box) && box.length === 4 && box.every(Number.isInteger);
-    if (!opt.shotDir || !opt.regions.length || !opt.regions.every(area)) usage("--steps needs --shot-dir and --regions {name: [x, y, width, height]}");
+    if (opt.steps.some((step) => step.shot) && (!opt.shotDir || !opt.regions.length || !opt.regions.every(area))) usage("--steps with shot needs --shot-dir and --regions {name: [x, y, width, height]}");
   }
   return opt;
 }
@@ -188,22 +217,78 @@ async function countChanged(browser, before, after, regions) {
   }
 }
 
-// --steps の並びを、開始のクリックからの時間のとおりに行う。撮った絵は、数えるのを後に回す（数えている間に、次の手が遅れないように）。
+// 指の出来事を投げる口を作る。返す touch() へ、その時に触れている指の全部を渡すと、前との差を投げる（実測：touchEnd には、離す指だけを渡す。
+// touchStart と touchMove には、触れている指の全部を渡す。離す指を抜いた touchMove では、離れない）。tap() は、触れてすぐ離す（1つ目の返事を待たずに投げる）。
+async function fingersOf(page) {
+  const session = await page.context().newCDPSession(page);
+  let down = new Map();
+  const send = (type, touchPoints) => within(session.send("Input.dispatchTouchEvent", { type, touchPoints }), ASK_TIMEOUT_MS, "Input.dispatchTouchEvent");
+  const tap = async ([id, x, y]) => {
+    const point = { id, x, y };
+    await Promise.all([send("touchStart", [...down.values(), point]), send("touchEnd", [point])]);
+  };
+  const touch = async (fingers) => {
+    const next = new Map(fingers.map(([id, x, y]) => [id, { id, x, y }]));
+    const points = [...next.values()];
+    const lifted = [...down.values()].filter((point) => !next.has(point.id));
+    if (lifted.length) await send("touchEnd", lifted);
+    if (points.some((point) => !down.has(point.id))) await send("touchStart", points);
+    else if (points.some((point) => point.x !== down.get(point.id).x || point.y !== down.get(point.id).y)) await send("touchMove", points);
+    down = next;
+  };
+  return { touch, tap };
+}
+
+// --steps の並びを、順に行う。時は、開始のクリックからの時間（at）か、前の手からの更新の数（wait）。撮った絵は、数えるのを後に回す（数えている間に、次の手が
+// 遅れないように）。
 async function takeSteps(browser, page, opt, result, env) {
-  const { now, ask } = env;
+  const { now, ask, deadline } = env;
   const since = () => now() - result.clickedAt;
+  const readTick = () => ask(() => window.CP_PROBE_TICK ?? null, null);
+  const fingers = opt.steps.some((step) => step.touch || step.tap) ? await fingersOf(page) : null;
   const shots = [];
+  let lastTick = 0;
   for (const step of opt.steps) {
-    while (since() < step.at) await page.waitForTimeout(Math.min(POLL_MS, step.at - since()));
+    let tick = null;
+    if (step.wait === undefined) {
+      while (since() < step.at) await page.waitForTimeout(Math.min(POLL_MS, step.at - since()));
+    } else {
+      for (tick = await readTick(); (tick === null || tick < lastTick + step.wait) && Date.now() < deadline; tick = await readTick()) {
+        if (await ask(() => !!document.getElementById("pyxel-error-overlay"), false)) break;
+        await page.waitForTimeout(POLL_MS / 5);
+      }
+    }
     if (await ask(() => !!document.getElementById("pyxel-error-overlay"), false)) break;
-    if (step.shot === undefined) {
+    if (step.key !== undefined) {
       await within(page.keyboard.down(step.key), ASK_TIMEOUT_MS, "page.keyboard.down");
       await page.waitForTimeout(step.hold);
       await within(page.keyboard.up(step.key), ASK_TIMEOUT_MS, "page.keyboard.up");
+    } else if (step.touch !== undefined) {
+      await fingers.touch(step.touch);
+    } else if (step.tap !== undefined) {
+      await fingers.tap(step.tap);
+    } else if (step.look !== undefined) {
+      const elements = await ask(
+        (ids) => Object.fromEntries(ids.map((id) => {
+          const element = document.getElementById(id);
+          if (!element) return [id, null];
+          const { left, top, width, height } = element.getBoundingClientRect();
+          return [id, { visible: getComputedStyle(element).visibility === "visible", box: [left, top, width, height], child: element.firstElementChild ? element.firstElementChild.style.transform : null }];
+        })),
+        {},
+        opt.look,
+      );
+      result.looks.push({ name: step.look, elements });
     } else {
       shots.push({ name: step.shot, t: since(), png: await within(page.screenshot(), ASK_TIMEOUT_MS, "page.screenshot") });
     }
+    if (tick !== null) {
+      lastTick = (await readTick()) ?? tick; // 手を行った後の印。次の手は、ここから数える
+      const { wait, ...what } = step;
+      result.steps.push({ tick: lastTick, ...what });
+    }
   }
+  if (!shots.length) return;
   fs.mkdirSync(path.resolve(opt.shotDir), { recursive: true });
   for (const [index, { name, t, png }] of shots.entries()) {
     const file = path.join(path.resolve(opt.shotDir), `${name}.png`);
@@ -239,9 +324,11 @@ async function drive(browser, page, opt, result, env) {
   if (result.promptAt === null) {
     fail("no_start_prompt", "img#pyxel-prompt did not appear");
   } else {
-    await within(page.mouse.click(VIEWPORT.width / 2, VIEWPORT.height / 2), ASK_TIMEOUT_MS, "page.mouse.click");
+    const { width, height } = opt.phone || VIEWPORT;
+    if (opt.phone) await within(page.touchscreen.tap(width / 2, height / 2), ASK_TIMEOUT_MS, "page.touchscreen.tap");
+    else await within(page.mouse.click(width / 2, height / 2), ASK_TIMEOUT_MS, "page.mouse.click");
     result.clickedAt = now();
-    if (opt.steps) await takeSteps(browser, page, opt, result, { now, ask });
+    if (opt.steps) await takeSteps(browser, page, opt, result, { now, ask, deadline });
     while (Date.now() < deadline) {
       const watched = now() - result.clickedAt >= opt.watchMs;
       if (watched && (untilRe === null || result.untilAt !== null)) break;
@@ -334,6 +421,8 @@ async function main() {
     state: null,
     canvas: null,
     shots: [],
+    steps: [],
+    looks: [],
     localStorage: null,
     elapsedMs: null,
   };
@@ -344,7 +433,7 @@ async function main() {
   const browser = await chromium.launch();
   const closeBrowser = () => within(browser.close(), CLOSE_TIMEOUT_MS, "browser.close").catch(() => {});
   try {
-    const context = await browser.newContext({ viewport: VIEWPORT });
+    const context = await browser.newContext(opt.phone ? { viewport: opt.phone, isMobile: true, hasTouch: true } : { viewport: VIEWPORT });
     if (opt.initScript) await context.addInitScript(opt.initScript);
     const refused = new Set(); // ここで通さなかった要求。読み込みの失敗として二重に数えない
     await context.route("**/*", async (route) => {

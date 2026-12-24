@@ -240,14 +240,14 @@ AREAS = (
     Area(
         "ブラウザ連携",
         # 直読み（input_web）と、localStorage の保存先（storage_web）、保存先を選ぶ所（storage_select。ブラウザ版の試し書きと
-        # 切り替えを持つ）は、計画の表の「ブラウザ連携（入力の直読み、保存先、ファイルの受け渡し）」に入る。
+        # 切り替えを持つ）は、計画の表の「ブラウザ連携（入力の直読み、保存先、ファイルの受け渡し）」に入る。スワイプの舵（input_touch。スマホ）も。
         (
-            "clipping_point/cp_app/web_bridge.py", "clipping_point/cp_app/input_web.py",
+            "clipping_point/cp_app/web_bridge.py", "clipping_point/cp_app/input_web.py", "clipping_point/cp_app/input_touch.py",
             "clipping_point/cp_app/storage_web.py", "clipping_point/cp_app/storage_select.py",
-            "tests/test_web_bridge.py", "tests/test_input_web.py", "tests/test_storage_web.py", "tests/test_storage_select.py",
+            "tests/test_web_bridge.py", "tests/test_input_web.py", "tests/test_input_touch.py", "tests/test_storage_web.py", "tests/test_storage_select.py",
         ),
-        # 計画の表のテストの絞りは「保存」。保存のテスト（storage と profile。段0 区切り7）を、橋と直読みのテストに足した。
-        "web_bridge or input_web or storage or profile",
+        # 計画の表のテストの絞りは「保存」。保存のテスト（storage と profile。段0 区切り7）を、橋と直読みとスワイプの舵のテストに足した。
+        "web_bridge or input_web or input_touch or storage or profile",
         ("web-smoke",),
     ),
     Area(

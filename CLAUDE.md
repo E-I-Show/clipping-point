@@ -75,7 +75,7 @@ Pyxel 3.0の3D機能（Pyxel Cube）で作る、初代PS時代風ローポリゴ
 | 運転役に周回させて、事故とラップを数える（短い回は約6秒。`--long` は段1の通過条件で、約35秒。引数で絞った回は、測れても2） | `python3 tools/drive.py [--long] [--car ID] [--input analog\|digital] [--seed N] [--laps N] [--grip X] [--set 鍵=値]` |
 | 配布物のHTMLを作って検査する | `python3 tools/export.py` |
 | 音の回帰（約15秒。決めた音の要求を、実時間で鳴らして録り、高さ、大きさ、ポーズ中の無音、頭打ちを見る。録れていなければ2。音の良し悪しは見ない） | `python3 tools/audio_check.py` |
-| ブラウザ版の煙テスト（約85秒。`drive` は、走行の場面。`play` は、キーで、タイトルから走行まで。`tab` は、走行中にタブが隠れて戻る形。画面の絵は `out/web_smoke/` の `drive.png` と `play_….png`） | `python3 tools/web_smoke.py [--only shipped\|probe\|script\|gamepad\|storage_blocked\|drive\|play\|tab]` |
+| ブラウザ版の煙テスト（約90秒。`drive` は、走行の場面。`play` は、キーで、タイトルから走行まで。`tab` は、走行中にタブが隠れて戻る形。`swipe` は、スマホの形で、指で舵を切る。画面の絵は `out/web_smoke/` の `drive.png` と `play_….png`） | `python3 tools/web_smoke.py [--only shipped\|probe\|script\|gamepad\|storage_blocked\|drive\|play\|tab\|swipe]` |
 | 道具をわざと壊して確かめる（約1時間。時間に頼らない件は、同時に4件ずつ回す） | `python3 tools/selftest_break.py [--only 名前の頭] [--jobs N]` |
 | 壊す件の、壊す所が当たるかだけを見る（数秒。全体の検証の selftest-plants） | `python3 tools/selftest_break.py --plant-only [--only 名前の頭]` |
 | 環境のセットアップ（新しいコンテナで1度。環境に登録してある） | `bash tools/setup_env.sh` |
@@ -139,6 +139,7 @@ Pyxel 3.0の3D機能（Pyxel Cube）で作る、初代PS時代風ローポリゴ
 | 段の設計 | `段N 設計：下書き`、`段N 設計：批評の反映`、`段N 設計：確かめの反映` |
 | 準備（手を入れる前のふるまいを固める） | `段N 準備：<中身>` |
 | 段の仕上げ | `段N 仕上げ：<中身>` |
+| 区切りの外の、人の依頼 | `段N 依頼：<中身>` |
 | 採られた改訂案を正本に当てる | `改訂案NNNN：<題>` |
 | 進捗レポートだけ | `進捗レポート：<日時>` |
 
@@ -182,6 +183,7 @@ Pyxel 3.0の3D機能（Pyxel Cube）で作る、初代PS時代風ローポリゴ
 | `.claude/rules/web.md` | ブラウザ連携（`cp_app/web_bridge.py`）、ブラウザの実行役とランタイムの写し（`tools/web/`）、そのテスト |
 | `.claude/rules/web-smoke.md` | ブラウザ版の煙テストの筋書きと線（`tools/web_smoke.py`）、毎秒の回数の判定（`tools/frame_rate.py`）、そのテスト |
 | `.claude/rules/input.md` | 入力フレームと台本（`cp_core/input_frame.py`、`input_script.py`）、入力アダプタ、直読み、入力の跡（`cp_app/input_pyxel.py`、`input_web.py`、`input_trace.py`）、台本からの参照（`tools/input_reference.py`）、偽のコントローラー、そのテスト |
+| `.claude/rules/touch.md` | スワイプの舵（`cp_app/input_touch.py`。スマホで、走行中に、画面の左半分をなぞって舵を切る）、舵のガイド、そのテスト |
 | `.claude/rules/controls.md` | 操作補正とアシスト（`cp_core/controls.py`、`assist.py`、`data/assists.json`）、走らせ方と開始の指定（`cp_core/options.py`）、挙動の場面を回す部品（`tests/control_rig.py`）、そのテスト |
 | `.claude/rules/save.md` | 保存の口と保存する項目（`cp_core/storage.py`、`profile.py`）、保存先と、保存先を選ぶ所（`cp_app/storage_file.py`、`storage_web.py`、`storage_select.py`）、保存先に触れると例外にするスクリプト（`tools/web/block_storage.js`）、そのテスト |
 | `.claude/rules/data.md` | 定義データの読み込み検査（`cp_core/datadefs.py`）、ファイルを読む所（`cp_app/data_files.py`）、実物の定義データ（`clipping_point/data/`）、そのテスト |

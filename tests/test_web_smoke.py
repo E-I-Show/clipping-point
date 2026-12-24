@@ -765,7 +765,7 @@ def test_web_smoke_browser_runner_reads_local_storage_only_when_asked_and_throug
 def test_web_smoke_every_scenario_with_a_world_checks_what_the_world_used():
     judged = {
         "probe": (probe_failed, result), "script": (script_failed, script_result), "gamepad": (pad_failed, pad_result), "drive": (drive_failed, drive_result),
-        "tab": (tab_failed, tab_result),
+        "tab": (tab_failed, tab_result), "swipe": (swipe_failed, swipe_result),
     }
     # shipped と storage_blocked は、開始の指定を渡さず、タイトルのまま終わる。play は、検証の口が無いので、世界の値を読めない（絵で見る）。
     assert set(judged) == set(web_smoke.SCENARIOS) - {"shipped", "storage_blocked", "play"}
@@ -798,7 +798,7 @@ def test_web_smoke_desktop_reference_starts_from_the_same_start(monkeypatch, tmp
 
 # --- 筋書きの並びと、直読みの警告（どの筋書きでも見る） ---
 def test_web_smoke_scenarios_come_in_the_fixed_order():
-    assert web_smoke.SCENARIOS == ("shipped", "probe", "script", "gamepad", "storage_blocked", "drive", "play", "tab")
+    assert web_smoke.SCENARIOS == ("shipped", "probe", "script", "gamepad", "storage_blocked", "drive", "play", "tab", "swipe")
     assert tuple(web_smoke.RUNNERS) == web_smoke.SCENARIOS
     assert set(web_smoke.TIMED) == {"probe", "drive"} < set(web_smoke.SCENARIOS) and BUDGETS["web_side_by_side"] == 2
 
@@ -910,7 +910,7 @@ def test_web_smoke_tab_init_script_captures_the_sound_before_it_hides_the_tab():
     assert "later((time) => (stopped ? kept.push(draw) : draw(time)))" in source
 
 
-# --- 台本を渡して開く筋書き ---
+# --- スマホの形で開いて、画面をなぞる筋書き ---
 def trace_report(rows, max_changes: int = 100000) -> dict:
     """tickごとの値の列から、アプリが出す形の入力の跡を作る。"""
     trace = InputTrace(max_changes)
@@ -919,6 +919,152 @@ def trace_report(rows, max_changes: int = 100000) -> dict:
     return trace.report()
 
 
+SWIPE_TICKS = BUDGETS["web_swipe_ticks"]  # 回すtick数
+SWIPE_STEPS = web_smoke.swipe_steps(70.0)
+SWIPE_AT = [sum(step["wait"] for step in SWIPE_STEPS[:index + 1]) + 2 * index for index in range(len(SWIPE_STEPS))]  # 手ごとの、行ったtick（1手で2 tick遅れる形）
+SWIPE_PAUSE = next(index for index, step in enumerate(SWIPE_STEPS) if step.get("touch") and step["touch"][-1][0] == 4)  # STARTを押す手
+SWIPE_WORLD = SWIPE_AT[SWIPE_PAUSE] + 1  # ポーズを開くまでに、世界が進むtick数
+PAD_CROSS, PAUSE = 1 << BUTTONS.index("left"), 1 << BUTTONS.index("pause")
+
+
+def swipe_values() -> list:
+    """手ごとの、舵のアナログ値（千分率）。指の動きだけから計算し直す（アプリの側の計算は、使わない）。舵の指は、後から触れたほうで、いつも左半分から始まる。"""
+    full, holder, center, values = 70.0, None, 0.0, []
+    for index, step in enumerate(SWIPE_STEPS):
+        if "touch" not in step or index >= SWIPE_PAUSE:  # 短くたたく手と、要素を控える手では、変わらない。ポーズの間は0
+            values.append(values[-1] if index < SWIPE_PAUSE else 0)
+            continue
+        gas, *fingers = step["touch"]
+        assert gas[0] == 1  # アクセルの指は、離さない
+        number, x = fingers[-1][:2] if fingers else (None, 0.0)
+        if number != holder:
+            assert x < web_smoke.SWIPE_PHONE[0] / 2
+            holder, center = number, x
+        center = min(max(center, x - full), x + full)
+        values.append(round((center - x) / full * 1000))
+    return values
+
+
+SWIPE_VALUES = swipe_values()
+
+
+def swipe_changed(changes: dict) -> list:
+    """手ごとの舵の値のうち、挙げた手（番号）だけを替えたもの。"""
+    return [changes.get(index, value) for index, value in enumerate(SWIPE_VALUES)]
+
+
+def swipe_rows(values=SWIPE_VALUES, **at) -> list:
+    """入力の跡の列。手を行った次のtickから、その手の舵の値（values）になる。最初の手から終わりまで、アクセルを押している。at は、値の名ごとの {tick: 値} の上書き。"""
+    rows = []
+    for tick in range(SWIPE_TICKS):
+        done = sum(at_tick < tick for at_tick in SWIPE_AT)  # 済んだ手の数
+        row = [values[done - 1] if done else 0, 0, 0, 1 if done else 0, 0, 0, PAUSE if tick == SWIPE_WORLD else 0, PAUSE if tick == SWIPE_WORLD else 0]
+        for name, changes in at.items():
+            row[QUANTIZED_FIELDS.index(name)] = changes.get(tick, row[QUANTIZED_FIELDS.index(name)])
+        rows.append(tuple(row))
+    return rows
+
+
+def swipe_result(rows=None, **changes) -> dict:
+    """問題の無い、画面をなぞる筋書きの結果。"""
+    rows = swipe_rows() if rows is None else rows
+    base = {
+        "ticks": SWIPE_TICKS, "screen": "pause", "held_ticks": SWIPE_TICKS - SWIPE_WORLD, "start": GIVEN_START, "platform": "emscripten",
+        "input_source": "adapter", "adapter_reads": SWIPE_TICKS, "direct_reads": SWIPE_TICKS, "swipe_ticks": 143, "inputs": trace_report(rows),
+        "sim": {"tick": SWIPE_WORLD, "input_digest": input_reference.digest_of(rows[:SWIPE_WORLD]), "steer_e5": 0, "lateral_mm": -2300},
+    }
+    return {**base, **changes}
+
+
+def swipe_look(name: str, cross=True, box=(8.0, 261.0, 169.0, 51.0), knob="translateX(-100%)") -> dict:
+    """要素の控え。走行中は、十字の絵が隠れて、ガイドが出ている（cross は、十字の絵が見えているか）。"""
+    elements = {
+        "pyxel-gamepad-cross": {"visible": cross, "box": [8.4, 201.7, 168.8, 168.8], "child": None},
+        "cp-steer-guide": {"visible": not cross, "box": list(box), "child": knob},
+    }
+    return {"name": name, "elements": elements}
+
+
+def swipe_page(race=None, pause=None, steps=len(SWIPE_STEPS), last=SWIPE_AT[-1]) -> dict:
+    """実行役の結果。steps は、済んだ手の数。last は、最後の手を行ったtick。"""
+    done = [{"tick": tick, **{key: value for key, value in step.items() if key != "wait"}} for tick, step in zip(SWIPE_AT, SWIPE_STEPS)][:steps]
+    done[-1]["tick"] = min(last, SWIPE_AT[steps - 1]) if last < SWIPE_TICKS else last
+    return page(untilAt=14000, looks=[race or swipe_look("race", cross=False), pause or swipe_look("pause", knob="translateX(0%)")], steps=done)
+
+
+def swipe_failed(res, a_page=None) -> list:
+    return failed(web_smoke.judge_swipe(a_page or swipe_page(), SHA, res, SWIPE_TICKS))
+
+
+def test_web_smoke_clean_swipe_scenario_passes():
+    assert swipe_failed(swipe_result()) == []
+
+
+@pytest.mark.parametrize("res, a_page, names", [
+    (swipe_result(swipe_rows([0] * len(SWIPE_STEPS))), None, ["steer"]),  # スワイプが、舵に届いていない
+    (swipe_result(swipe_rows([-value for value in SWIPE_VALUES])), None, ["steer"]),  # 左右が逆
+    (swipe_result(swipe_rows(swipe_changed({4: -1000}))), None, ["steer"]),  # 行き過ぎた指を戻し始めても、舵が戻らない（中心がついてこない）
+    # 離しても、0に戻らない。次に触れた時に0になるので、舵の値の並びは同じ（手ごとに見る確かめだけが拾う）。
+    (swipe_result(swipe_rows(swipe_changed({5: -500}))), None, ["lets_go"]),
+    (swipe_result(swipe_rows(swipe_changed({9: 500}))), None, ["lets_go"]),
+    (swipe_result(swipe_rows(swipe_changed({len(SWIPE_STEPS) - 3: 500}))), None, ["steer"]),  # ポーズの間も、舵になる
+    (swipe_result(swipe_rows(steer_digital={40: 1})), None, ["cross_is_dropped"]),
+    (swipe_result(swipe_rows(held={40: PAD_CROSS})), None, ["cross_is_dropped"]),
+    (swipe_result(swipe_rows(pressed={151: PAD_CROSS})), None, ["cross_is_dropped"]),
+    (swipe_result(swipe_rows(throttle_digital={95: 0})), None, ["other_finger"]),
+    (swipe_result(sim={**swipe_result()["sim"], "input_digest": 5}), None, ["sim_from_trace"]),
+    (swipe_result(sim={**swipe_result()["sim"], "steer_e5": -40}), None, ["centered"]),
+    (swipe_result(sim={**swipe_result()["sim"], "lateral_mm": 2300}), None, ["turned"]),
+    (swipe_result(sim=None), None, ["sim_from_trace", "centered", "turned", "screen"]),
+    (swipe_result(screen="race"), None, ["screen"]),
+    (swipe_result(held_ticks=0), None, ["screen"]),
+    (swipe_result(inputs=None), None, ["trace_complete", "steer", "lets_go", "cross_is_dropped", "other_finger", "sim_from_trace"]),
+    (swipe_result(inputs={**trace_report(swipe_rows()), "truncated": True}), None, ["trace_complete", "steer", "lets_go", "cross_is_dropped", "other_finger", "sim_from_trace"]),
+    (swipe_result(platform="linux"), None, ["platform"]),
+    (swipe_result(ticks=SWIPE_TICKS - 1), None, ["ticks"]),
+    (swipe_result(input_source="script"), None, ["input_source"]),
+    # 指の手が、足りない。最後の手が、回し終わった後。
+    (swipe_result(), swipe_page(steps=len(SWIPE_STEPS) - 1), ["steps"]),
+    (swipe_result(), swipe_page(last=SWIPE_TICKS), ["steps"]),
+    (swipe_result(), page(untilAt=14000), ["steps", "lets_go", "guide", "guide_place"]),
+    # 絵の出方：走行中も十字のまま、ポーズでもガイドのまま、ガイドの置き場所と大きさ、つまみ。
+    (swipe_result(), swipe_page(race=swipe_look("race", cross=True)), ["guide"]),
+    (swipe_result(), swipe_page(pause=swipe_look("pause", cross=False)), ["guide"]),
+    (swipe_result(), swipe_page(race=swipe_look("race", cross=False, box=(8.0, 305.0, 98.0, 29.0))), ["guide_place"]),  # 絵が読み込まれる前の大きさ
+    (swipe_result(), swipe_page(race=swipe_look("race", cross=False, knob="translateX(100%)")), ["guide_place"]),
+    (swipe_result(), swipe_page(race=swipe_look("race", cross=False, box=(8.0, 261.0, None, 51.0))), ["guide_place"]),
+])
+def test_web_smoke_swipe_each_deviation_fails_under_its_own_name(res, a_page, names):
+    assert swipe_failed(res, a_page) == names
+
+
+def test_web_smoke_swipe_steps_are_the_ones_the_expected_runs_were_counted_from():
+    # 手の並びから計算し直した舵の値（swipe_values()）の、同じ値の続きをまとめると、SWIPE_RUNS になる。
+    places = web_smoke.swipe_places()
+    assert [0, *(value for index, value in enumerate(SWIPE_VALUES) if index and value != SWIPE_VALUES[index - 1])] == web_smoke.SWIPE_RUNS
+    assert [step["tap"][1:] for step in SWIPE_STEPS if "tap" in step] == [list(places["arm"])] * 3
+    assert min(step["wait"] for step in SWIPE_STEPS[:-1]) == 10 > web_smoke.SWIPE_LIFTED_AFTER  # 離した後の舵は、次の手の前に見る
+    waits = sum(step["wait"] for step in SWIPE_STEPS)
+    assert waits == 315 and SWIPE_TICKS >= waits + 8 * len(SWIPE_STEPS)  # 手ごとに、数tick遅れる
+    assert {name: tuple(round(value) for value in place) for name, place in places.items()} == {"A": (751, 337), "arm": (42, 286), "start": (464, 362), "other": (253, 117)}
+
+
+def test_web_smoke_swipe_opens_the_page_as_a_phone(monkeypatch):
+    seen = {}
+
+    def opened(name, timeout, script, sha, extra=()):
+        seen.update(name=name, script=script, extra=dict(zip(extra[::2], extra[1::2])))
+        return swipe_page(), swipe_result(), None, ""
+
+    monkeypatch.setattr(web_smoke, "open_with_probe", opened)
+    checks, facts, reason = web_smoke.scenario_swipe(argparse.Namespace(timeout=9), BUDGETS, SHA, {"swipe_steps": SWIPE_STEPS})
+    assert failed(checks) == [] and reason == "" and facts == [f"swipe_ticks=143 swipe_last_step={SWIPE_AT[-1]}/{SWIPE_TICKS}"]
+    assert seen["name"] == "swipe" and seen["extra"]["--phone"] == "844x390" and json.loads(seen["extra"]["--steps"]) == json.loads(json.dumps(SWIPE_STEPS))
+    assert json.loads(seen["extra"]["--look"]) == ["pyxel-gamepad-cross", "cp-steer-guide"]
+    assert '"script"' not in seen["script"] and '"trace_max": 400' in seen["script"]  # 台本は渡さない（渡すと、指を読まない）
+
+
+# --- 台本を渡して開く筋書き ---
 def script_rows() -> list:
     return input_reference.quantized_rows(SCRIPT, SCRIPT_TICKS)
 
@@ -2245,7 +2391,7 @@ def test_web_smoke_a_load_over_the_line_on_every_page_is_measured_again_alone(mo
 def test_web_smoke_every_page_with_a_result_notes_its_load_time():
     # 結果が読めたページの全部で控える。控え忘れた筋書きがあっても、ほかのページの値で通ってしまうため、呼ぶ所の数を、ソースで見る。
     source = (ROOT / "tools" / "web_smoke.py").read_text(encoding="utf-8")
-    assert source.count(" = open_with_probe(") == source.count("    note_load(context, ") == 7
+    assert source.count(" = open_with_probe(") == source.count("    note_load(context, ") == 8
 
 
 def test_web_smoke_desktop_reference_is_the_summary_of_the_desktop_result(monkeypatch):

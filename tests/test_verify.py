@@ -39,7 +39,7 @@ VEHICLE_WORDS = "vehicle or sim or fingerprint or control_scenes or setup"
 SETUP, SETUP_WORDS = "セッティングの対応", "setup or sim or fingerprint or options or datadefs or data_files"
 TRACK_WORDS = "track or scenery or ideal_line or sim or fingerprint or datadefs or data_files"
 RACE, RACE_WORDS = "レース進行", "test_race or sim or fingerprint"
-WEB_WORDS = "web_bridge or input_web or storage or profile"
+WEB_WORDS = "web_bridge or input_web or input_touch or storage or profile"
 # どの分野にも当たらない見本。設計のモジュールの表に出てこない名前にする（本物のファイルと重ならないように）。
 NO_AREA_CODE = "clipping_point/cp_core/zz_no_area.py"
 NO_AREA_TEST = "tests/test_zz_no_area.py"
@@ -210,8 +210,8 @@ def test_verify_input_files_map_to_the_input_area_and_the_direct_read_to_the_web
     ):
         assert names_of(path) == [INPUT], path
     # 直読みは、計画の表の「ブラウザ連携（入力の直読み、保存先、ファイルの受け渡し）」。
-    assert names_of("clipping_point/cp_app/input_web.py") == [WEB]
-    assert names_of("tests/test_input_web.py") == [WEB]
+    for name in ("input_web", "input_touch"):  # スワイプの舵（スマホ）も、同じ
+        assert names_of(f"clipping_point/cp_app/{name}.py") == names_of(f"tests/test_{name}.py") == [WEB]
     # 道具の側（台本、参照、偽のコントローラー）は、道具の分野。
     for path in (
         "tools/input_script_smoke.json", "tools/input_script_world.json", "tools/input_reference.py", "tools/web/fake_gamepad.js",
@@ -496,7 +496,7 @@ def test_verify_focused_plan_joins_areas_in_the_fixed_order():
 def test_verify_focused_plan_does_not_repeat_a_word_two_areas_share():
     plan, _, _ = verify.plan_for([area(INPUT), area(WEB)], [], focused=True)
     words = plan[1][1][-1].split(" or ")
-    assert words == [*INPUT_WORDS.split(" or "), "web_bridge", "input_web", "storage"]  # profile は、1度だけ
+    assert words == [*INPUT_WORDS.split(" or "), "web_bridge", "input_web", "input_touch", "storage"]  # profile は、1度だけ
     assert len(words) == len(set(words))
 
 

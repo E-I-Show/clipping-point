@@ -170,6 +170,7 @@ def test_datadefs_shipped_data_loads_with_no_warnings():
     assert all(loop[key] == akane[key] for key in ("layout", "table", "surfaces", "wall", "mesh"))
     assert loop["surfaces"]["gravel"] == {"mu": 0.45, "roll_extra": 0.1, "bump": 0.5} and loop["layout"] == "forward"
     assert assist["reverse"] == {"stop_speed_m_s": 0.5, "brake_hold_s": 0.5, "pedal_press_min": 0.1}
+    assert assist["touch"] == {"full_px": 70.0, "release_ticks": 3}
     # 描画の値（車の形、メッシュの寸法、カメラ、パレット）も、数字で固定する。
     sections = car["shape"].pop("sections")
     assert car["shape"] == {
@@ -316,7 +317,7 @@ def test_datadefs_real_table_definitions_are_cars_tracks_assists_cameras_palette
     assert all(type(rule) is not Opt for group in groups for rule in group.values())  # 省ける鍵は、無い
     # 操作補正。調整項目の並びは、どれも段階1〜5の5つ。既定の段階は、2つの組とも、8項目の名を鍵にした、1〜5の整数。
     assist = TABLES["assists"].fields
-    assert list(assist) == ["id", "items", "presets", "fixed", "reverse"] and type(assist["id"]) is Ident
+    assert list(assist) == ["id", "items", "presets", "fixed", "reverse", "touch"] and type(assist["id"]) is Ident
     assert tuple(assist["items"].fields) == controls.ITEMS and list(assist["presets"].fields) == ["analog", "digital"]
     for item in assist["items"].fields.values():
         words, levels = dict(list(item.fields.items())[:3]), dict(list(item.fields.items())[3:])
@@ -427,6 +428,7 @@ def test_datadefs_values_that_would_divide_by_zero_cannot_be_zero():
     times = [rule.item for item in items.values() for key, rule in item.fields.items() if key.endswith("_s")] + [fixed["counter_hold_s"], fixed["pedal_analog_s"]]
     assert len(times) == 9 and all(rule.low == 0.02 for rule in times)
     assert zero_is_outside(fixed["limit_min_speed_m_s"]) and zero_is_outside(fixed["digital_ramp"]) and zero_is_outside(assist["reverse"].fields["pedal_press_min"])
+    assert zero_is_outside(assist["touch"].fields["full_px"])  # 指の動きを、これで割る
     assert zero_is_outside(items["steer_curve"].fields["digital_start"].item) and items["steer_curve"].fields["digital_start"].item.high == 1.0  # 0だと、押しても動き出さない
     assert all(zero_is_outside(fixed[key]) for key in ("brake_recover_per_s", "drive_recover_per_s", "brake_cap_min", "drive_cap_min"))  # 0だと、絞った上限が、戻らない
     assert all((items[name].fields[key].item.low, items[name].fields[key].item.high) == (0.0, 1.0) for name, key in (("steer_curve", "analog_k"), ("throttle_curve", "k"), ("brake_curve", "k")))
@@ -600,6 +602,9 @@ BROKEN = {
     "assists label that is too long": (
         "assists", "items.throttle_curve.label", assist_at("items", "throttle_curve", label="THROTTLE CURVES"),
         ["assists.json:assists[0].items.throttle_curve.label: 'THROTTLE CURVES' is 15 characters (at most 14)"],
+    ),
+    "assists touch that keeps nothing after a release": (
+        "assists", "touch.release_ticks", assist_at("touch", release_ticks=0), ["assists.json:assists[0].touch.release_ticks: 0 is outside 1..30"],
     ),
     # 項目をまたぐ検査（段階の並び、対の順。cp_core/controls.py）。
     "assists levels out of order": (
@@ -1867,8 +1872,8 @@ def test_datadefs_generated_broken_cases_are_built_from_the_key_paths_and_fixed_
     # コーナー2、メッシュ16（路面を割る数は、整数。遠い版と法面と地面の7を含む）、景観物3、理想ライン1、制御点5。
     # 区切り8で、車に1（上げ時の合図 shift_cue_k）、メッシュに3（路面の印の、間隔、長さ、幅。横の位置は、並び）を足した。
     # 区切り9で、音の20（音色の大きさ1、エンジン4、スキール6、走行音3、縁石2、効果音2、接触2。番号、長さ、輪の数、高さは、整数）を足した。
-    # 区切り10で、車に1（駆動の許容の倍率 lsd.drive_use_k）を足した。
-    assert len(numbers) == 80 + 59 + 42 + 8 + 20
+    # 区切り10で、車に1（駆動の許容の倍率 lsd.drive_use_k）、スワイプの舵で、操作補正の項目に1（指の動き。離した後の長さは、整数）を足した。
+    assert len(numbers) == 80 + 59 + 42 + 8 + 20 + 1
     # 段階の値の並び（調整項目の17と、セッティングの14）は、並びとして壊す（中の値の件は、上の BROKEN に、手で書いてある）。
     lists = {table: [path for path in key_paths(TABLES[table].fields) if type(rules_along(TABLES[table].fields, path)[-1][1]) is ListOf] for table in ("assists", "cars")}
     assert len(lists["assists"]) == 17 and len([path for path in lists["cars"] if path.startswith("setup.")]) == 14
@@ -2091,6 +2096,7 @@ def test_datadefs_broken_case_guard_collects_the_key_paths_down_to_the_nested_ke
             )
         ),
         "reverse", "reverse.stop_speed_m_s", "reverse.brake_hold_s", "reverse.pedal_press_min",
+        "touch", "touch.full_px", "touch.release_ticks",
     ]
     car_paths = key_paths(TABLES["cars"].fields)
     # 車の形（shape）と、その11の鍵と、断面の中の6つ。目標速度の限界（pace）と、その3つ。ターボと、その5つ。荒れで下がる割合。上げ時の合図。駆動の許容の倍率。
