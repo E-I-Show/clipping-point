@@ -25,7 +25,7 @@ import pytest
 
 import input_reference
 from conftest import ROOT
-from cp_core import camera, car_shape, controls, datadefs, palette, profile, scenery, storage, track, vehicle
+from cp_core import audio_model, camera, car_shape, controls, datadefs, palette, profile, scenery, storage, track, vehicle
 from cp_core.datadefs import (
     ONE_ENTRY,
     ONE_TABLE,
@@ -38,6 +38,7 @@ from cp_core.datadefs import (
     Int,
     Label,
     ListOf,
+    Mml,
     Num,
     Obj,
     Opt,
@@ -51,6 +52,7 @@ CARS, LOOP, ASSISTS = "cars.json", "tracks/test_loop.json", "assists.json"  # �
 CAR_IDS = ("kazane", "tsubame", "shirogane", "arashi")  # 実物の車の id。頭は、kazane のまま（壊す件とテストが、頭の1台を kazane として読む）
 AKANE = "tracks/akane_short.json"  # 同じく、アカネ・ショート（どの並びも空でない、コースの項目の見本）
 CAMERAS, PALETTES = "cameras.json", "palettes.json"  # 同じく、カメラとパレット（段0 区切り10）
+AUDIO = "audio.json"  # 同じく、音（段1 区切り9）
 
 
 def real_sources() -> dict:
@@ -86,6 +88,11 @@ def real_camera() -> dict:
 def real_palette() -> dict:
     """実物のパレットの項目（evening）。引くたびに、新しい辞書。"""
     return json.loads(real_sources()[PALETTES])["palettes"][0]
+
+
+def real_audio() -> dict:
+    """実物の音の項目（default）。引くたびに、新しい辞書。"""
+    return json.loads(real_sources()[AUDIO])["audio"][0]
 
 
 def without(entry: dict, *keys) -> dict:
@@ -139,7 +146,7 @@ def test_datadefs_shipped_data_loads_with_no_warnings():
     data = load_game_data(real_sources())
     assert type(data) is GameData
     assert data.warnings == ()  # 出荷するデータは、警告0件
-    assert data.counts() == {"cars": 4, "tracks": 2, "assists": 1, "cameras": 2, "palettes": 1}
+    assert data.counts() == {"cars": 4, "tracks": 2, "assists": 1, "cameras": 2, "palettes": 1, "audio": 1} and data.ids("audio") == ("default",)
     assert data.ids("cars") == CAR_IDS and data.ids("tracks") == ("akane_short", "test_loop") and data.ids("assists") == ("default",)
     assert data.ids("cameras") == ("chase", "bumper") and data.ids("palettes") == ("evening",)
     car, loop, assist = data.entry("cars", "kazane"), data.entry("tracks", "test_loop"), data.entry("assists", "default")
@@ -189,6 +196,11 @@ def test_datadefs_shipped_data_loads_with_no_warnings():
     assert data.entry("cameras", "bumper") == {
         "id": "bumper", "back_m": -1.6, "height_m": 0.62, "look_ahead_m": 30.0, "look_height_m": 0.5, "pitch_share": 1.0, "fov_deg": 62.0, "near_m": 0.15, "far_m": 300.0,
     }
+    # 音の値。どの鍵も必須。項目をまたぐ検査と、値の意味は tests/test_audio_model.py。
+    sound = data.entry("audio", "default")
+    assert sound == real_audio() and list(sound) == list(TABLES["audio"].fields)
+    assert (sound["engine"]["ref_rpm"], sound["skid"]["use_on"], sound["skid"]["use_off"], sound["skid"]["off_ticks"]) == (1962.19, 1.06, 0.97, 6)
+    assert [len(tone["wavetable"]) for tone in sound["tones"]] == [32, 2, 4, 0, 64, 64, 0, 0]
     assert len(evening["colors"]) == 32 and evening["colors"][0] == 0x16111D and evening["colors"][31] == 0xE26487 and evening["unshaded"] == [15, 30]
     assert data.pack is None and data.save_namespace == "main" == storage.DEFAULT_NAMESPACE
 
@@ -256,10 +268,14 @@ def test_datadefs_shipped_files_carry_their_notes_and_the_notes_are_not_handed_o
             assert not [key for key in data.entry(table, ident) if key.startswith("_")]
 
 
-def test_datadefs_real_table_definitions_are_cars_tracks_assists_cameras_and_palettes():
-    assert list(TABLES) == ["cars", "tracks", "assists", "cameras", "palettes"]
+def test_datadefs_real_table_definitions_are_cars_tracks_assists_cameras_palettes_and_audio():
+    assert list(TABLES) == ["cars", "tracks", "assists", "cameras", "palettes", "audio"]
     assert TABLES["cars"].layout == ONE_TABLE and TABLES["tracks"].layout == ONE_ENTRY and TABLES["assists"].layout == ONE_TABLE
-    assert TABLES["cameras"].layout == ONE_TABLE and TABLES["palettes"].layout == ONE_TABLE
+    assert TABLES["cameras"].layout == ONE_TABLE and TABLES["palettes"].layout == ONE_TABLE and TABLES["audio"].layout == ONE_TABLE
+    # 音。音色は、ちょうど8つ。MML は、空でない、400字までの、決めた字だけの文字列。
+    sound = TABLES["audio"].fields
+    assert list(sound) == ["id", "tones", "engine", "skid", "rough", "kerb", "effects", "contact"] and (sound["tones"].min_len, sound["tones"].max_len) == (8, 8)
+    assert [path for path in key_paths(sound) if type(rules_along(sound, path)[-1][1]) is Mml] == list(audio_model.MML_PATHS)
     for name in ("cars", "tracks"):
         table = TABLES[name]
         assert list(table.fields)[:3] == ["id", "name", "data_version"]
@@ -457,6 +473,11 @@ def akane(change):
 
 def chase_camera(**values):
     return edited(CAMERAS, lambda doc: doc["cameras"][0].update(values))
+
+
+def sound_entry(change):
+    """実物の音の項目を、change で書き換えたもの。"""
+    return edited(AUDIO, lambda doc: change(doc["audio"][0]))
 
 
 def evening_palette(**values):
@@ -810,6 +831,47 @@ BROKEN = {
         "palettes", "backdrop.ridges", backdrop(lambda doc: doc["ridges"].append(doc["ridges"][0])),
         ["palettes.json:palettes[0].backdrop.ridges: expected a list of 2..2 items, got 3"],
     ),
+    # 音。MML は、字と、指している音色の番号を見る（構文は、起動時に Pyxel が見る）。音色は、ちょうど8つ。
+    "audio unknown key": ("audio", None, sound_entry(lambda entry: entry.update(bgm={})), ["audio.json:audio[0].bgm: unknown key"]),
+    "audio bad id": ("audio", "id", sound_entry(lambda entry: entry.update(id="Default")), ["audio.json:audio[0].id: 'Default' is not an id (lowercase ASCII, digits, _)"]),
+    "audio seven tones": (
+        "audio", "tones", sound_entry(lambda entry: entry["tones"].pop()), ["audio.json:audio[0].tones: expected a list of 8..8 items, got 7"],
+    ),
+    "audio tone number beyond seven": (
+        "audio", "tones.number", sound_entry(lambda entry: entry["tones"][7].update(number=8)), ["audio.json:audio[0].tones[7].number: 8 is outside 0..7"],
+    ),
+    "audio tone with no bits": (
+        "audio", "tones.sample_bits", sound_entry(lambda entry: entry["tones"][3].update(sample_bits=0)), ["audio.json:audio[0].tones[3].sample_bits: 0 is outside 1..16"],
+    ),
+    "audio sample below zero": (
+        "audio", "tones.wavetable", sound_entry(lambda entry: entry["tones"][4]["wavetable"].__setitem__(2, -1)),
+        ["audio.json:audio[0].tones[4].wavetable[2]: -1 is outside 0..65535"],
+    ),
+    "audio mml in small letters": (
+        "audio", "skid.mml", sound_entry(lambda entry: entry["skid"].update(mml="T600 @6 c")), ["audio.json:audio[0].skid.mml: characters that no MML command uses: ['c']"],
+    ),
+    "audio mml that is empty": ("audio", "kerb.mml", sound_entry(lambda entry: entry["kerb"].update(mml="")), ["audio.json:audio[0].kerb.mml: expected a non-empty text, got ''"]),
+    "audio mml that is a number": (
+        "audio", "rough.mml", sound_entry(lambda entry: entry["rough"].update(mml=600)), ["audio.json:audio[0].rough.mml: expected a non-empty text, got 600"],
+    ),
+    "audio mml that is too long": (
+        "audio", "effects.shift.mml", sound_entry(lambda entry: entry["effects"]["shift"].update(mml="@1" + "C" * 399)),
+        ["audio.json:audio[0].effects.shift.mml: the MML is 401 characters (at most 400)"],
+    ),
+    "audio mml with a tone that does not exist": (
+        "audio", "engine.mml.na", sound_entry(lambda entry: entry["engine"]["mml"].update(na="T600 @8 C")),
+        ["audio.json:audio[0].engine.mml.na: tone @8 is not in the table of tones"],
+    ),
+    "audio effect with no length": (
+        "audio", "effects.contact.ticks", sound_entry(lambda entry: entry["effects"]["contact"].update(ticks=0)),
+        ["audio.json:audio[0].effects.contact.ticks: 0 is outside 1..240"],
+    ),
+    "audio skid that stops above where it starts": (
+        "audio", "skid.use_off", sound_entry(lambda entry: entry["skid"].update(use_off=1.2)), ["audio.json:audio[0].skid.use_off: 1.2 is not below use_on (1.06)"],
+    ),
+    "audio pitch that is not whole cents": (
+        "audio", "skid.from_cents", sound_entry(lambda entry: entry["skid"].update(from_cents=-300.5)), ["audio.json:audio[0].skid.from_cents: expected an integer, got float"],
+    ),
 }
 
 # --- 数、入れ子の項目、並びの鍵の、壊した場合を、鍵の道から作る ---
@@ -821,6 +883,7 @@ HEADS = {
     "assists": (ASSISTS, "assists.json:assists[0].", lambda doc: doc["assists"][0]),
     "cameras": (CAMERAS, "cameras.json:cameras[0].", lambda doc: doc["cameras"][0]),
     "palettes": (PALETTES, "palettes.json:palettes[0].", lambda doc: doc["palettes"][0]),
+    "audio": (AUDIO, "audio.json:audio[0].", lambda doc: doc["audio"][0]),
 }
 MISSING = object()  # 鍵を消す、の印
 
@@ -1045,10 +1108,9 @@ def test_datadefs_missing_table_files_are_problems():
     assert problems_of(without(sources, ASSISTS)) == ["assists.json: missing file"]
     assert problems_of(without(sources, CAMERAS)) == ["cameras.json: missing file"]
     assert problems_of(without(sources, PALETTES)) == ["palettes.json: missing file"]
-    assert problems_of({CARS: sources[CARS]}) == ["tracks/: no entry files", "assists.json: missing file", "cameras.json: missing file", "palettes.json: missing file"]
-    assert problems_of({}) == [
-        "cars.json: missing file", "tracks/: no entry files", "assists.json: missing file", "cameras.json: missing file", "palettes.json: missing file",
-    ]
+    assert problems_of(without(sources, AUDIO)) == ["audio.json: missing file"]
+    rest = ["tracks/: no entry files", "assists.json: missing file", "cameras.json: missing file", "palettes.json: missing file", "audio.json: missing file"]
+    assert problems_of({CARS: sources[CARS]}) == rest and problems_of({}) == ["cars.json: missing file", *rest]
 
 
 # --- ファイルの頭の形の誤り。2つの形のそれぞれで ---
@@ -1238,6 +1300,7 @@ def test_datadefs_degenerate_car_values_are_data_errors_and_never_anything_else(
         (Enum("FF", "FR"), ["FF", "FR"], ["RR", "ff", "", 1, None, ["FF"]]),
         (Ident(), ["kazane", "a", "test_loop", "x_1", "9lives"], ["", "Kazane", "a b", "a-b", "a.b", "é", 5, None, ["a"]]),
         (Label(14), ["KAZANE", "A", "K" * 14, "A b-1!~"], ["", "K" * 15, "カザネ", "A\tB", "A\nB", "é", "\x7f", 5, None, ["A"]]),
+        (Mml(), ["@4 C", "T600 Q100 @4 V127 @GLI1{*,*} O0 L24 C", "C" * 400, "[C#4&R.]8 >D- <E+"], ["", "C" * 401, "c", "H", "@4\nC", "ド", 5, None, ["@4 C"]]),
         (Ref("cars"), ["kazane", ""], [5, None, ["kazane"], True]),
         (ListOf(Int(0), 1, 3), [[1], [1, 2, 3], ["not checked here"]], [[], [1, 2, 3, 4], "abc", (1,), None, {"0": 1}]),
         (Obj({"a": Int(0)}), [{}, {"a": "not checked here"}], [[], "x", None, 5]),
@@ -1437,13 +1500,13 @@ def test_datadefs_loading_does_not_change_the_sources():
 # --- 問題の行の順 ---
 def test_datadefs_problem_lines_come_in_the_same_order_every_time():
     # 辞書へ入れた順と、JSONの中の鍵の順を変えても、問題の行は、同じ順で並ぶ（集合を回した順に頼らない）。
-    # ほかの鍵（走りの値、コースの形）は、実物の値のまま（問題にならない）。操作補正、カメラ、パレットのファイルも、実物のまま。
+    # ほかの鍵（走りの値、コースの形）は、実物の値のまま（問題にならない）。操作補正、カメラ、パレット、音のファイルも、実物のまま。
     car = {"zz": 1, "id": "kazane", "aa": 2, "data_version": 0, "name": "", "mm": 3, **without(ENTRY, "id", "name", "data_version")}
     loop_entry = {"data_version": "1", "zz": 1, "name": "カ", "aa": 2, "id": "test_loop", **without(LOOP_ENTRY, "id", "name", "data_version")}
-    names = ["notes.txt", CARS, "zz.json", LOOP, "aa.json", ASSISTS, PALETTES, CAMERAS]
+    names = ["notes.txt", CARS, "zz.json", LOOP, "aa.json", ASSISTS, PALETTES, AUDIO, CAMERAS]
     texts = {
         CARS: {"cars": [car, dict(reversed(car.items()))]}, LOOP: loop_entry, "notes.txt": {}, "zz.json": {}, "aa.json": {},
-        ASSISTS: json.loads(real_sources()[ASSISTS]), CAMERAS: json.loads(real_sources()[CAMERAS]), PALETTES: json.loads(real_sources()[PALETTES]),
+        **{name: json.loads(real_sources()[name]) for name in (ASSISTS, CAMERAS, PALETTES, AUDIO)},
     }
     want = [
         "aa.json: unknown file (no table reads this name)",
@@ -1489,7 +1552,7 @@ def test_datadefs_pack_replaces_the_same_id_and_appends_a_new_id():
     assert replaced == PACK_CARS["cars"][0] and (replaced["name"], replaced["data_version"]) == ("KAZANE RS TEST", 3)
     assert replaced["body"]["mass_kg"] == 1234.5  # 項目ごと差し替える（入れ子の中の値も、試験用データの値）
     assert data.entry("cars", "wide_test_car")["name"] == "W" * 14
-    assert data.counts() == {"cars": 5, "tracks": 2, "assists": 1, "cameras": 2, "palettes": 1}  # 重ねなかった表は、そのまま
+    assert data.counts() == {"cars": 5, "tracks": 2, "assists": 1, "cameras": 2, "palettes": 1, "audio": 1}  # 重ねなかった表は、そのまま
     # 元のデータは変わらない。
     plain = load_game_data(sources)
     assert plain.pack is None and plain.ids("cars") == CAR_IDS and plain.entry("cars", "kazane")["name"] == "KAZANE"
@@ -1522,7 +1585,7 @@ def test_datadefs_pack_of_one_entry_files_replaces_the_same_name_and_adds_a_new_
     data = load_game_data(real_sources(), ("extreme", pack))
     assert data.ids("tracks") == ("akane_short", "test_loop", "another_loop", "wide_test_loop")  # 元の順のあとに、新しい名（名を整列した順）
     assert data.entry("tracks", "test_loop") == replaced and data.entry("tracks", "test_loop")["wall"]["restitution"] == 0.5
-    assert data.counts() == {"cars": 4, "tracks": 4, "assists": 1, "cameras": 2, "palettes": 1}
+    assert data.counts() == {"cars": 4, "tracks": 4, "assists": 1, "cameras": 2, "palettes": 1, "audio": 1}
     assert load_game_data(real_sources()).entry("tracks", "test_loop")["name"] == "TEST LOOP"
 
 
@@ -1733,14 +1796,15 @@ def test_datadefs_generated_broken_cases_are_built_from_the_key_paths_and_fixed_
             rule = rules_along(definition.fields, path)[-1][1]
             want = {"missing"} | ({"wrong type", "out of range"} if type(rule) is Num else {"unknown choice"} if type(rule) is Enum else set())
             want |= {"wrong type"} if type(rule) in (Obj, ListOf) else set()
-            want |= {"empty"} if type(rule) is ListOf and path not in ("sides", "scenery") else set()
+            want |= {"empty"} if type(rule) is ListOf and path not in ("sides", "scenery", "tones.wavetable") else set()
             assert {name.rsplit(f" {path} ", 1)[1] for name in GENERATED if name.startswith(f"{table} {path} ")} == want, (table, path)
     # 実物の表の定義の、数の鍵の数（足したら、ここも変える。鍵が、規則ごと消えていないこと）。
     numbers = [path for table in TABLES.values() for path in key_paths(table.fields) if type(rules_along(table.fields, path)[-1][1]) is Num]
     # 車の78（うち形の8と、断面の中の6、目標速度の限界の3、ターボの5。変速の長さは、整数）、操作補正の42（固定の値の39と、後退の条件の3）、カメラの8。パレットには無い（背景の寸法は整数で、波の始まりの角度は並び）。コースの56は、表の刻み2と壁の寄り方1、路面の種類12、壁2、ライン1、スタートの枠3、路肩の既定3と区間5、
     # コーナー2、メッシュ16（路面を割る数は、整数。遠い版と法面と地面の7を含む）、景観物3、理想ライン1、制御点5。
     # 区切り8で、車に1（上げ時の合図 shift_cue_k）、メッシュに3（路面の印の、間隔、長さ、幅。横の位置は、並び）を足した。
-    assert len(numbers) == 79 + 59 + 42 + 8
+    # 区切り9で、音の20（音色の大きさ1、エンジン4、スキール6、走行音3、縁石2、効果音2、接触2。番号、長さ、輪の数、高さは、整数）を足した。
+    assert len(numbers) == 79 + 59 + 42 + 8 + 20
     # 段階の値の並び（調整項目の17）は、並びとして壊す（中の値の件は、上の BROKEN に、手で書いてある）。
     assert len([path for path in key_paths(TABLES["assists"].fields) if type(rules_along(TABLES["assists"].fields, path)[-1][1]) is ListOf]) == 17
 

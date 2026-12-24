@@ -43,6 +43,8 @@ tool_options()）。参照の世界も、同じ車、コース、走らせ方で
 世界の要約が、指紋の写し（tests/snapshots/fingerprint.json）の、同じ筋書き（台本の有無と中身、回したtick数、開始の指定が同じもの）の要約と違う、
 同じ筋書き（--scenario の回は、名指しした筋書き）に、走行の下限（tools/fingerprint.py の Scenario.floors）があって、アプリの世界の要約が、それを
 満たさない（確かめの名は floor。指紋を照らさない --pack の回でも、見る）、
+鳴らした音の数（結果の audio。種類ごとの、鳴らしたtickの数、スキールの鳴り始め、効果音の数、外からの合図で止めた回数）が、世界を直に回して数えた参照
+（tools/audio_reference.py）と1つでも違う（確かめの名は audio。音そのものは、道具 audio が見る）、
 保存の往復が通っていない・保存先の名が file でない、道具が自分で読んだ保存のファイルが往復の見本と違う、
 名前空間 main のファイルができている、
 結果の data が合わない（表ごとの件数が、道具が定義データのファイルを自分で読んで数えた件数と違う。警告が0件でない。
@@ -72,6 +74,7 @@ fingerprint=skipped と出す。運転役の台本と、壁とMTの手順の台�
 3Dの場面が見せている車とコース（結果の scene_stats の car と track）が、世界が使ったものと同じ（確かめの名は scene_ids）。
 三角形の数（確かめの名は triangles）：その回の実描画の中で、いちばん多く描いた三角形の数（結果の scene_stats の triangles_max）が、上限以下。
 下限、上限、余裕は tools/budgets.json（無ければ2。reason=no_scene_budgets）。
+最後の1行の audio= は、エンジン/スキール:鳴り始め/走行音/縁石/変速/接触 の数。
 最後の1行には、3Dの絵の値（sky、track、car、paints、ink、stale、stale_ticks、digest）、処理時間の要約（update_ms と render_ms は「平均/95%点/最大」。
 cycles_over_tick は、実描画のある周期が、1 tickの長さを超えた回数）、場面の数（描いた三角形の数と、その最大、場面を組む時間、メッシュを
 作る時間、直近に作った車1台の時間、起動にかかった時間）も出す。処理時間は、判定に使わない（線の判定は、ブラウザ版の煙テスト）。
@@ -82,6 +85,7 @@ import shutil
 import sys
 from pathlib import Path
 
+import audio_reference
 import data_reference
 import fingerprint
 import flow_scenarios
@@ -132,6 +136,14 @@ def named_scenario(name: str) -> tuple:
 
 def scenario_names() -> str:
     return ", ".join(entry.name for entry in (*fingerprint.SCENARIOS, *flow_scenarios.SCENARIOS))
+
+
+def audio_words(audio) -> str:
+    """最後の1行に出す、鳴らした音の数。読めなければ None。"""
+    try:
+        return f"audio={audio['engine']}/{audio['skid']}:{audio['skid_starts']}/{audio['rough']}/{audio['kerb']}/{audio['effects']['shift']}/{audio['effects']['contact']}"
+    except (KeyError, TypeError):
+        return "audio=None"
 
 
 def scene_checks_of(data: dict, budgets: dict, car_id: str, driver: str, pack=None, view: str = camera.CHASE) -> dict:
@@ -304,9 +316,11 @@ def main() -> int:
     try:
         # 参照。台本なしなら、何も押していない入力。世界は、アプリと同じ読み方で読んだ定義データ（--pack の回は、同じ試験用データを
         # 重ねたもの）と、同じ車、コース、走らせ方から作る。走行の前の更新の分は、流さない。画面を進める筋書きは、筋書きが持つ進み方のとおりに。
+        # 音の要求も、同じ世界から数える（listener）。
+        listener = audio_reference.Listener(args.pack)
         want_sim = (
-            input_reference.sim_summary(script, args.ticks, 0, args.pack, start, held_ticks) if flow is None
-            else flow_scenarios.reference(flow, script, args.pack)
+            input_reference.sim_summary(script, args.ticks, 0, args.pack, start, held_ticks, listener) if flow is None
+            else flow_scenarios.reference(flow, script, args.pack, listener)
         )
     except ValueError as exc:
         print(f"  run: 参照の世界を作れない（定義データが読めない）：{exc}")
@@ -362,6 +376,10 @@ def main() -> int:
         ),
         # アプリの世界が実際に使った、車とコースの id と、走らせ方。期待する値と違えば、参照と、アプリの世界が、別のデータか、別の走らせ方で回っている。
         "sim_ids": (not start_problem, start_problem),
+        "audio": (
+            data.get("audio") == listener.report(),
+            f"鳴らした音の数が {data.get('audio')}（参照は {listener.report()}。音の要求が、鳴らす側へ届いていないか、世界を進めない更新でも鳴らしている）",
+        ),
     }
     if compare_fingerprint:
         # 指紋。参照（上の sim）は、いまのコードで計算し直した値。こちらは、保存してある指紋の写し。世界の式が変わると、こちらだけが落ちる。
@@ -396,7 +414,7 @@ def main() -> int:
     summary = (
         f"driver={driver} input={data.get('input_source')} ticks={data.get('ticks')} renders={data.get('renders')} "
         f"{scene_reference.scene_words(data)} screen_diff={data.get('screen_diff')} wall_s={data.get('wall_s')} "
-        f"{scene_reference.perf_words(data)} {scene_reference.stats_words(data)} "
+        f"{scene_reference.perf_words(data)} {scene_reference.stats_words(data)} {audio_words(data.get('audio'))} "
         f"scenario={args.scenario or 'none'} start={'chosen' if flow is not None else 'app_default' if args.app_default else 'given'}:{start.car}/{start.track} "
         f"pack={'none' if loaded.get('pack') is None else loaded.get('pack')} namespace={loaded.get('namespace')} "
         f"save={saved.get('backend')} checks={len(checks)} problems={len(failed)}"

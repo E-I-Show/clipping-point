@@ -14,6 +14,7 @@ import json
 import sys
 import tarfile
 import threading
+import types
 import urllib.error
 
 import pytest
@@ -569,7 +570,7 @@ def test_web_smoke_probe_data_checks_come_right_after_the_storage_checks():
     at = names.index("storage_main")
     assert names[at + 1:at + 5] == DATA_CHECKS == list(web_smoke.data_reference.DATA_CHECKS)
     assert all(names.count(name) == 1 for name in DATA_CHECKS)
-    assert DATA_TABLES == {"cars": 4, "tracks": 2, "assists": 1, "cameras": 2, "palettes": 1}  # 実物の定義データを、道具が自分で数えた件数
+    assert DATA_TABLES == {"cars": 4, "tracks": 2, "assists": 1, "cameras": 2, "palettes": 1, "audio": 1}  # 実物の定義データを、道具が自分で数えた件数
 
 
 @pytest.mark.parametrize(
@@ -764,6 +765,7 @@ def test_web_smoke_browser_runner_reads_local_storage_only_when_asked_and_throug
 def test_web_smoke_every_scenario_with_a_world_checks_what_the_world_used():
     judged = {
         "probe": (probe_failed, result), "script": (script_failed, script_result), "gamepad": (pad_failed, pad_result), "drive": (drive_failed, drive_result),
+        "tab": (tab_failed, tab_result),
     }
     # shipped と storage_blocked は、開始の指定を渡さず、タイトルのまま終わる。play は、検証の口が無いので、世界の値を読めない（絵で見る）。
     assert set(judged) == set(web_smoke.SCENARIOS) - {"shipped", "storage_blocked", "play"}
@@ -796,7 +798,7 @@ def test_web_smoke_desktop_reference_starts_from_the_same_start(monkeypatch, tmp
 
 # --- 筋書きの並びと、直読みの警告（どの筋書きでも見る） ---
 def test_web_smoke_scenarios_come_in_the_fixed_order():
-    assert web_smoke.SCENARIOS == ("shipped", "probe", "script", "gamepad", "storage_blocked", "drive", "play")
+    assert web_smoke.SCENARIOS == ("shipped", "probe", "script", "gamepad", "storage_blocked", "drive", "play", "tab")
     assert tuple(web_smoke.RUNNERS) == web_smoke.SCENARIOS
     assert set(web_smoke.TIMED) == {"probe", "drive"} < set(web_smoke.SCENARIOS) and BUDGETS["web_side_by_side"] == 2
 
@@ -810,6 +812,102 @@ def test_web_smoke_input_warning_fails_the_shipped_and_the_probe_scenario():
 def test_web_smoke_other_console_lines_are_not_input_warnings():
     lines = [{"t": 1, "type": "warning", "text": "some other warning"}, {"t": 2, "type": "log", "text": "CP_PROBE_DONE"}]
     assert failed(judge_shipped(shipped_page(console=lines), SHA)) == []
+
+
+# --- 走行中に、タブが隠れて、戻る筋書き ---
+TAB_TICKS, TAB_AT = BUDGETS["web_tab_ticks"], BUDGETS["web_tab_hide_tick"]
+
+
+def tab_levels(before: float = 2300, after: float = 0, step: int = 20) -> list:
+    """出音の控え。隠れる前は、大きさ before（山は、その2倍）。隠れた後は、2回ぶんが、まだ前の音で、300 ms の後は、山が after。"""
+    levels = [[at, before, 2 * before] for at in range(-500, 40, step)]
+    return levels + [[at, 0 if at >= 300 else 5, after if at >= 300 else 13] for at in range(40, 500, step)]
+
+
+def tab_hidden(**changes) -> dict:
+    return {"hide_tick": TAB_AT, "show_tick": TAB_AT, "hidden_ms": 501, "kept": 1, "levels": tab_levels(), **changes}
+
+
+def tab_line(value) -> dict:
+    return {"t": 9, "type": "log", "text": f"CP_HIDDEN_TAB {value if type(value) is str else json.dumps(value)}"}
+
+
+def tab_result(**changes) -> dict:
+    """問題の無い、タブが隠れる筋書きの結果。隠れた時のtickで、世界が止まり、ポーズのまま終わる。"""
+    base = {
+        "ticks": TAB_TICKS, "screen": "pause", "held_ticks": TAB_TICKS - TAB_AT, "sim": {"tick": TAB_AT}, "start": GIVEN_START, "platform": "emscripten",
+        "input_source": "script", "adapter_reads": 0, "direct_reads": 0, "audio": {"engine": TAB_AT, "stops": 2},
+    }
+    return {**base, **changes}
+
+
+def tab_failed(res, hidden=None, a_page=None) -> list:
+    return failed(web_smoke.judge_tab(a_page or page(untilAt=6000), SHA, res, hidden or tab_hidden(), TAB_TICKS, BUDGETS))
+
+
+def test_web_smoke_clean_tab_scenario_passes():
+    assert tab_failed(tab_result()) == []
+    # 隠す時までに、隠れる前の 500 ms の音が録れ、止めた直後を除いても、見る所が残る長さ。
+    assert TAB_AT / 60 > 0.5 and TAB_TICKS - TAB_AT >= 60 and BUDGETS["web_tab_hidden_ms"] >= web_smoke.TAB_QUIET_FROM_MS + 150
+
+
+@pytest.mark.parametrize("res, hidden, names", [
+    (tab_result(screen="race", held_ticks=0, sim={"tick": TAB_TICKS}), tab_hidden(), ["screen", "stopped"]),  # 隠れても、ポーズにならない
+    (tab_result(screen="race", held_ticks=1, sim={"tick": TAB_TICKS - 1}), tab_hidden(), ["screen", "stopped"]),  # ポーズを開いて、すぐ再開した
+    (tab_result(sim=None), tab_hidden(), ["stopped"]),
+    (tab_result(audio={"stops": 0}), tab_hidden(levels=tab_levels(after=4600)), ["audio_stops", "silent"]),  # 音を止めていない
+    (tab_result(audio={"stops": 1}), tab_hidden(), ["audio_stops"]),  # 合図の片方しか、受けていない
+    (tab_result(audio=None), tab_hidden(), ["audio_stops"]),
+    (tab_result(), tab_hidden(levels=tab_levels(after=51)), ["silent"]),
+    (tab_result(), tab_hidden(levels=[row for row in tab_levels() if row[0] < 330]), ["silent"]),  # 隠れている間の控えが、足りない
+    (tab_result(), tab_hidden(show_tick=TAB_AT + 1), ["frozen"]),  # 隠している間に、更新が進んだ
+    (tab_result(), tab_hidden(kept=0), ["frozen"]),  # 画面の更新を止めていない（Pyxelが、自分で止めただけ）
+    (tab_result(), {key: value for key, value in tab_hidden().items() if key != "kept"}, ["frozen"]),
+    (tab_result(), tab_hidden(hide_tick=None, show_tick=None), ["frozen", "stopped"]),
+    (tab_result(platform="linux"), tab_hidden(), ["platform"]),
+    (tab_result(ticks=TAB_TICKS - 1), tab_hidden(), ["ticks"]),
+    (tab_result(input_source="adapter"), tab_hidden(), ["input_source"]),
+])
+def test_web_smoke_tab_each_deviation_fails_under_its_own_name(res, hidden, names):
+    assert tab_failed(res, hidden) == names
+
+
+def test_web_smoke_tab_reads_the_one_line_of_the_hide_script():
+    want = tab_hidden()
+    assert web_smoke.read_hidden_tab(page(console=[{"t": 1, "type": "log", "text": "x"}, tab_line(want)])) == want
+    for lines in ([], [tab_line(want), tab_line(want)], [tab_line("{")], [tab_line("[]")], [tab_line({**want, "levels": None})], [tab_line({**want, "levels": [[1, 2]]})],
+                  [tab_line({**want, "levels": [[1, 2, "x"]]})]):
+        assert web_smoke.read_hidden_tab(page(console=lines)) is None
+    assert web_smoke.tab_sound(want) == (2300, [0] * 10) and web_smoke.tab_sound(tab_hidden(levels=[])) == (0.0, [])
+
+
+@pytest.mark.parametrize("console, state, reason", [
+    ([tab_line(tab_hidden())], True, ""),
+    ([], None, "tab_not_hidden"),  # 隠れた形を、作れていない
+    ([tab_line(tab_hidden(levels=[]))], None, "no_sound_recorded"),  # 出音を、控えられていない
+    ([tab_line(tab_hidden(levels=tab_levels(before=0)))], None, "no_sound_recorded"),  # 隠れる前から、鳴っていない（無音の確かめだけでは、通ってしまう）
+    ([tab_line(tab_hidden(levels=tab_levels(before=BUDGETS["web_tab_sound_min"] - 1)))], None, "no_sound_recorded"),
+])
+def test_web_smoke_tab_without_a_sound_before_it_was_hidden_is_not_a_pass(monkeypatch, console, state, reason):
+    monkeypatch.setattr(web_smoke, "open_with_probe", lambda *args: (page(untilAt=6000, console=console), tab_result(), None, ""))
+    checks, _, got = web_smoke.scenario_tab(argparse.Namespace(timeout=9), BUDGETS, SHA, {"tab_init_script": ""})
+    assert got == reason and (checks is None if state is None else failed(checks) == [])
+
+
+def test_web_smoke_tab_init_script_captures_the_sound_before_it_hides_the_tab():
+    script = web_smoke.tab_init_script(TAB_TICKS, TAB_AT, 500)
+    lines = script.splitlines()
+    assert lines[0] == f'window.CP_HIDE_TAB = {{"tick": {TAB_AT}, "ms": 500}};'
+    probe = web_bridge.read_probe(types.SimpleNamespace(JSON=types.SimpleNamespace(stringify=lambda value: value), CP_PROBE=lines[-1].partition(" = ")[2][:-1]))
+    assert (probe.ticks, probe.trace_max >= 1, probe.start.as_value()) == (TAB_TICKS, True, GIVEN_START)  # 入力の跡を頼むと、アプリが tick の印を置く
+    assert probe.script.frame_at(TAB_TICKS - 1).throttle_digital == 1 and probe.script.frame_at(0).pressed == frozenset()
+    # 名は、差し込むスクリプトと同じ。出音を控えるスクリプトが先（隠すスクリプトが、控えを読む）。
+    source = web_smoke.HIDE_TAB_JS.read_text(encoding="utf-8")
+    assert all(name in source for name in (web_smoke.TAB_PLAN_NAME, f"`{web_smoke.TAB_MARK} ", web_bridge.TICK_NAME, "window.CP_AUDIO_LEVELS"))
+    assert script.index("window.CP_AUDIO_LEVELS = levels") < script.index("window.CP_AUDIO_LEVELS.filter")
+    # 投げる合図は2つ。画面の更新は、もう予約してある1回も、溜める（溜めないと、Pyxelが、自分で音を止める）。
+    assert source.count(".dispatchEvent(new Event(") == web_smoke.TAB_SIGNALS + 1  # 隠すときの2つと、戻すときの1つ
+    assert "later((time) => (stopped ? kept.push(draw) : draw(time)))" in source
 
 
 # --- 台本を渡して開く筋書き ---
@@ -2147,7 +2245,7 @@ def test_web_smoke_a_load_over_the_line_on_every_page_is_measured_again_alone(mo
 def test_web_smoke_every_page_with_a_result_notes_its_load_time():
     # 結果が読めたページの全部で控える。控え忘れた筋書きがあっても、ほかのページの値で通ってしまうため、呼ぶ所の数を、ソースで見る。
     source = (ROOT / "tools" / "web_smoke.py").read_text(encoding="utf-8")
-    assert source.count(" = open_with_probe(") == source.count("    note_load(context, ") == 6
+    assert source.count(" = open_with_probe(") == source.count("    note_load(context, ") == 7
 
 
 def test_web_smoke_desktop_reference_is_the_summary_of_the_desktop_result(monkeypatch):
@@ -2191,6 +2289,18 @@ def test_web_smoke_drive_too_short_a_warmup_window_is_2_before_anything_is_opene
     # 慣らしが長すぎて、運転役の台本の900 tickの中に、測るtickが足りない。
     code, line = guarded_main(monkeypatch, capsys, ["--only", "drive"], web_probe_warmup_ticks=DRIVE_TICKS - 10)
     assert code == 2 and "reason=ticks_shorter_than_script" in line and "scenarios=0" in line
+
+
+@pytest.mark.parametrize("name", ["CAPTURE_AUDIO_JS", "HIDE_TAB_JS"])
+def test_web_smoke_missing_hide_tab_scripts_are_2_before_anything_is_opened(monkeypatch, capsys, tmp_path, name):
+    # 隠さずに開いて、別の理由で落とさない。使わない筋書きだけを回すときは、止まらない。
+    monkeypatch.setattr(web_smoke, name, tmp_path / "no_such_script.js")
+    for argv in (["--only", "tab"], []):
+        code, line = guarded_main(monkeypatch, capsys, argv)
+        assert code == 2 and "reason=no_hide_tab" in line and "scenarios=0" in line
+    monkeypatch.setattr(web_smoke.shutil, "which", lambda name: None)
+    monkeypatch.setattr(sys, "argv", ["web_smoke.py", "--only", "script"])
+    assert web_smoke.main() == 2 and "reason=no_node" in last_line(capsys)
 
 
 @pytest.mark.parametrize("settle", [STAGE, STAGE + 5, -1])

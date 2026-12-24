@@ -5,7 +5,7 @@
   1ファイル1表    <表>.json        中身は {"<表>": [項目, …]}。ほかの鍵は、注（_ で始まる鍵）だけ
   1ファイル1項目  <表>/<id>.json   中身は、項目そのもの。ファイルの名と id が同じ
 表の定義は、表ごとに、ファイルの形と、項目の鍵ごとの規則の部品を持つ。規則の部品は、値を受けて、問題の文（無ければ None）を返す。
-  Int、Num、Bool、Enum、Ident（id）、Label（表示名）、Ref（参照）、ListOf（並び）、Obj（入れ子の項目）、Opt（省ける項目）
+  Int、Num、Bool、Enum、Ident（id）、Label（表示名）、Mml（音の並びの文字列）、Ref（参照）、ListOf（並び）、Obj（入れ子の項目）、Opt（省ける項目）
   型は type(...) is で見る。bool を整数や数として受けない。文字列の数字を受けない。NaN と無限大は、数として受けない。
   並びと入れ子の項目の中は、読み込み検査が、鍵の道を付けて、最初の1件で止めずに並べる。
   Opt は、項目の鍵の規則にだけ使う（並びの中には置かない）。
@@ -17,7 +17,7 @@
   項目をまたぐ検査（車の値の矛盾、コースの形の誤り）。表の定義が、関数（項目 → [(鍵の道, 問題の文)]）として持つ（TableDef.check）。
   呼ぶのは、鍵ごとの規則を全部通った項目だけ。関数が、計算の例外（0で割る、など）を出したら、その項目の問題の行に直す。
   車の検査は cp_core/vehicle.py と cp_core/car_shape.py（車の形の寸法）、コースの検査は cp_core/track.py、操作補正の検査は
-  cp_core/controls.py、カメラの検査は cp_core/camera.py に置く（そちらからは、ここを読み込まない）。
+  cp_core/controls.py、カメラの検査は cp_core/camera.py、音の検査は cp_core/audio_model.py に置く（そちらからは、ここを読み込まない）。
 問題の行の形：「cars.json:cars[0].name: …」「tracks/test_loop.json:name: …」。試験用データの中の問題は、頭に testpacks/<名>/ が付く。
 警告：参照される側の表で、どこからも参照されていない定義。出荷するデータは0件（テストと道具 check が見張る）。
 注：_ で始まる鍵は、どの階でも注。検査の外で、使う側へも渡さない。根拠の薄い値は、同じファイルの頭の _notes に
@@ -34,7 +34,7 @@ import json
 import math
 from dataclasses import dataclass
 
-from cp_core import camera, car_shape, controls, options, palette, scenery, storage, track, vehicle
+from cp_core import audio_model, camera, car_shape, controls, options, palette, scenery, storage, track, vehicle
 from cp_core.input_frame import MASK_32
 
 NAME_MAX = 14  # 表示名（車名、コース名）の字数の上限。変えるときは、画面と一緒に変える
@@ -135,6 +135,23 @@ class Label:
             return f"{value!r} has characters outside printable ASCII"
         if len(value) > self.max_len:
             return f"{value!r} is {len(value)} characters (at most {self.max_len})"
+        return None
+
+
+class Mml:
+    """MML（音の並びの文字列）。使ってよい字（cp_core/audio_model.py の MML_CHARS）だけの、空でない文字列。字数は MML_MAX まで。
+
+    構文は見ない（Pyxel に解析させる。cp_app/audio.py）。
+    """
+
+    def check(self, value):
+        if type(value) is not str or not value:
+            return f"expected a non-empty text, got {value!r}"
+        strange = sorted(set(value) - audio_model.MML_CHARS)
+        if strange:
+            return f"characters that no MML command uses: {strange}"
+        if len(value) > audio_model.MML_MAX:
+            return f"the MML is {len(value)} characters (at most {audio_model.MML_MAX})"
         return None
 
 
@@ -359,6 +376,29 @@ PALETTE_FIELDS = {
         ),
     }),
 }
+# 音の項目の鍵。意味は data/audio.json の _notes と、cp_core/audio_model.py。項目は、1つだけ（default）。音色は、ちょうど8つ（番号の重なりと、MML の中の番号は、
+# 項目をまたぐ検査が見る）。大きさ（gain）の上限は1（Pyxel の Channel.gain。1で、いちばん大きい）。0で割ることになる値は、範囲で0を外す。
+GAIN = Num(0.0, 1.0)
+MML = Mml()
+EFFECT = Obj({"mml": MML, "ticks": Int(1, 240)})
+AUDIO_FIELDS = {
+    ID_KEY: Ident(),
+    "tones": ListOf(Obj({
+        "number": Int(0, audio_model.TONE_COUNT - 1), "source": Enum(*audio_model.SOURCES), "sample_bits": Int(1, 16), "gain": GAIN,
+        "wavetable": ListOf(Int(0, 65535), 0, 256),
+    }), audio_model.TONE_COUNT, audio_model.TONE_COUNT),
+    "engine": Obj({
+        "mml": Obj(dict.fromkeys(audio_model.ENGINE_TONES, MML)), "ref_rpm": Num(100.0, 20000.0), "gain_off": GAIN, "gain_throttle": GAIN, "rev_floor": GAIN,
+    }),
+    "skid": Obj({
+        "mml": MML, "use_on": Num(0.1, 5.0), "use_off": Num(0.0, 5.0), "off_ticks": Int(1, 120), "amount_span": Num(0.01, 5.0),
+        "min_speed_m_s": Num(0.0, 50.0), "gain": GAIN, "gain_floor": GAIN, "from_cents": Int(-4800, 4800), "span_cents": Int(-4800, 4800),
+    }),
+    "rough": Obj({"mml": MML, "wheels": Int(1, 4), "min_speed_m_s": Num(0.0, 50.0), "full_speed_m_s": Num(0.1, 100.0), "gain": GAIN}),
+    "kerb": Obj({"mml": MML, "wheels": Int(1, 4), "min_speed_m_s": Num(0.0, 50.0), "gain": GAIN}),
+    "effects": Obj({"gain": GAIN, "gain_floor": GAIN, **dict.fromkeys(audio_model.EFFECTS, EFFECT)}),
+    "contact": Obj({"min_speed_m_s": Num(0.0, 50.0), "full_speed_m_s": Num(0.1, 100.0), "gap_ticks": Int(0, 240)}),
+}
 
 
 def car_problems(entry: dict) -> list:
@@ -381,6 +421,7 @@ TABLES = {
     "assists": TableDef(ONE_TABLE, ASSIST_FIELDS, controls.assist_problems),
     "cameras": TableDef(ONE_TABLE, CAMERA_FIELDS, camera.camera_problems),
     "palettes": TableDef(ONE_TABLE, PALETTE_FIELDS),
+    "audio": TableDef(ONE_TABLE, AUDIO_FIELDS, audio_model.audio_problems),
 }
 
 

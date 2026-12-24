@@ -142,6 +142,7 @@ class Sim:
         self.lateral = 0.0  # 横のずれ（m。左が正）
         self.surface = track.SURFACE_ASPHALT  # 路面の種類（車の中心の所）
         self.on_wall = False  # 直近のtickで、壁に当たっていたか
+        self.impact = 0.0  # 直近のtickで、壁に当たり始めた速さ（壁へ向かう速さ。m/s）。当たり始めでないtickは0。音が読む（要約には入れない）
         # --- 路面が車に渡す値。直近の照会から _take_ground() が置き、次のtickの、操作補正（mu）と車両モデル（全部）へ渡す ---
         self.wheel_surfaces = (track.SURFACE_ASPHALT,) * 4  # 輪ごとの、路面の種類。並びは vehicle.WHEELS
         self.wheel_mu = (0.0,) * 4  # 輪ごとの、路面の摩擦係数
@@ -170,7 +171,7 @@ class Sim:
         self.s = query.s
         self.lateral = query.lateral
         self.surface = query.surface
-        self.on_wall = False
+        self.on_wall, self.impact = False, 0.0
         self._take_ground(query)
 
     def _take_ground(self, query) -> None:
@@ -251,7 +252,8 @@ class Sim:
         query = course.query(car.x, car.z, self.segment)
         if query.requeried:
             self.requery_count += 1
-        x, z, wvx, wvz, hit, _ = course.push_out(query, car.x, car.z, car.wvx, car.wvz, car.heading, spec.half_length, spec.half_width)
+        x, z, wvx, wvz, hit, impact = course.push_out(query, car.x, car.z, car.wvx, car.wvz, car.heading, spec.half_length, spec.half_width)
+        self.impact = 0.0 if self.on_wall else impact  # 当たり始めだけ（壁に押し付けている間は0）。当たっていなければ、impact は0
         if hit:
             car.relocate(x, z, wvx, wvz)
             # 押し戻した後の位置で、照会し直す（前回の区間つき。要約と、次のtickの路面は、押し戻した後の位置の値にする）。

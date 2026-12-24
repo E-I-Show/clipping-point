@@ -6,8 +6,8 @@
 件ごとに、要るファイルだけを out/selftest/ の下へ一時に複製し、複製の上で1か所壊し、
 複製の中の道具を1本回して、終了コードと最後の1行の語を期待と比べる。作業ツリーは書き換えない。
 時間に頼らない件（test、check、画面なしの run、tour、export など）は、同時に N 件ずつ回す（既定は tools/budgets.json の selftest_jobs）。
-時間に頼る件（ブラウザ版の煙テスト、本番と同じ経路の run、全体の検証。is_timed()）は、その後に、1件ずつ回す
-（並列に回すと、毎秒の回数や、処理時間の線が揺れる）。件は、どれも自分の複製の中だけを書くので、同時に回しても、取り合わない。
+時間に頼る件（ブラウザ版の煙テスト、本番と同じ経路の run、音の回帰、全体の検証。is_timed()）は、その後に、1件ずつ回す
+（並列に回すと、毎秒の回数や、処理時間の線や、録れる音が揺れる）。件は、どれも自分の複製の中だけを書くので、同時に回しても、取り合わない。
 壊したのに落ちない件（終了コードが違う、落ちた理由が違う）が1つでもあれば1。
 壊さない件（control）は0で通ること。何でも落とす道具になっていないことの確かめ。
 終了コード：0＝全件が期待どおり、1＝期待と違う件がある、2＝壊す所が見つからず回せない件がある・件が0。
@@ -31,6 +31,7 @@ from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+import audio_reference
 import data_reference
 import drive
 import fingerprint
@@ -54,7 +55,7 @@ COPY_ITEMS = (
     "clipping_point", "tools", "tests", "testpacks", ".claude/rules", ".claude/agents", ".claude/settings.json", "docs/canon", "docs/handoff.md",
     "spikes/track/track.py", "spikes/track/akane_short.json", "CLAUDE.md", "pytest.ini",
 )
-CASE_TIMEOUT_S = 300  # 1件の時間切れ（秒）。いちばん長い件（verify --all。ブラウザ版の煙テストの7本を含む）で約160〜200秒
+CASE_TIMEOUT_S = 300  # 1件の時間切れ（秒）。いちばん長い件（verify --all。ブラウザ版の煙テストの8本を含む）で約180〜220秒
 
 RUNTIME_CACHE = ".cache"  # ランタイムの写しの置き場。複製には、ここへのリンクだけを置く（中身は書き換えない）
 
@@ -117,9 +118,11 @@ STALE_BUMPER_SCENE = {
 # 場面が見せている車とコース（世界の id と照らす）と、三角形の最大。
 STALE_SCENE_STATS = {"car": input_reference.CAR_ID, "track": input_reference.TRACK_ID, "triangles_drawn": 1800, "triangles_max": 1800, "data_ms": 90.0}
 # いまの結果の形に合わせる（入力の出どころ、入力アダプタと直読みを呼んだ回数、種と乱数の流れの状態つきの世界の要約、3Dの絵の判定の値、
-# 保存の往復、定義データ）。読まれたら合格になる形。保存の往復が残したファイル（STALE_SAVE）も、一緒に置く。
+# 鳴らした音の数、保存の往復、定義データ）。読まれたら合格になる形。保存の往復が残したファイル（STALE_SAVE）も、一緒に置く。
+STALE_LISTENER = audio_reference.Listener()
 STALE_FIELDS = {
-    "ticks": 120, "renders": 60, "sim": input_reference.sim_summary(input_reference.load_script(input_reference.WORLD_SCRIPT)[1], 120),
+    "ticks": 120, "renders": 60,
+    "sim": input_reference.sim_summary(input_reference.load_script(input_reference.WORLD_SCRIPT)[1], 120, listener=STALE_LISTENER), "audio": STALE_LISTENER.report(),
     "screen": "race", "held_ticks": 0, "recoveries": 0, "scene_stats": STALE_SCENE_STATS,
     "scene": STALE_SCENE, "screen_diff": 0, "driver": "flip", "start": input_reference.tool_start().as_value(),
     "input_source": "script", "adapter_reads": 0, "direct_reads": 0,
@@ -410,7 +413,7 @@ SELFTEST_PY = "tools/selftest_break.py"
 TEST_TOOL_PY = "tools/test.py"
 TEST_SELFTEST_TOOL = tool("test", "-k", "selftest_tool")
 PLANT_ONLY = tool("selftest_break", "--plant-only")  # 壊す所が当たるかだけを、全部の件について見る（複製の中で、もう1度複製する）
-SELFTEST_IS_TIMED = '    return "web_smoke.py" in words or "verify.py" in words or "--realtime" in words\n'
+SELFTEST_IS_TIMED = '    return any(name in words for name in ("web_smoke.py", "audio_check.py", "verify.py")) or "--realtime" in words\n'
 SELFTEST_SPLIT = "    return [case for case in cases if not is_timed(case[2])], [case for case in cases if is_timed(case[2])]\n"
 SELFTEST_KEPT_LINE = '        "last_line": line[:300] if verdict == VERDICT_OK else line,\n'
 SELFTEST_SHOWN_LINE = '    line = row["last_line"][:150] if row["verdict"] == VERDICT_OK else row["last_line"]\n'
@@ -737,7 +740,8 @@ SCRIPT_ZERO_LEFT_OUT = "for key in input_script.VALUE_KEYS if getattr(frame, key
 RUN_NAMED_START = "        start = (named or flow).start\n"  # 道具 run が、開始の指定を、筋書きから引く所
 RUN_NAMED_SNAPSHOT = "        if named is not None and fingerprint.recorded_summary(snapshot, named) is None:\n"  # 道具 run が、名指しした筋書きの写しの有無を見る所
 SIM_SURFACE_MU = "        self._take_ground(query)  # 次のtickの、操作補正と車両モデルへ渡す、路面と傾き\n"  # 世界が、step の終わりに、次のtickの路面と傾きを置く所
-SIM_SETTLE_GROUND = "        self.on_wall = False\n        self._take_ground(query)\n"  # 世界が、車を置いた所の路面と傾きを置く所
+SIM_SETTLE_WALL = "        self.on_wall, self.impact = False, 0.0\n"  # 世界が、車を置いたときに、壁に当たっていない形へ戻す所
+SIM_SETTLE_GROUND = SIM_SETTLE_WALL + "        self._take_ground(query)\n"  # その続きの、車を置いた所の路面と傾きを置く所
 # 世界が、4輪の所の路面の種類を、輪ごとに引く所。
 SIM_WHEEL_SURFACES = "        names = (surface_at(s, front + side), surface_at(s, front - side), surface_at(s, rear + side), surface_at(s, rear - side))\n"
 SIM_FIELD_X = '    ("x_mm", MM, COMPARE_NEAR),  # 位置\n'  # 要約の項目の表の、位置の x の行
@@ -1022,6 +1026,46 @@ CAMERA_NOT_FLIPPED = rep(RENDER_PY, CAMERA_FLIP, "        eye, aim = pose.eye, p
 # 車を、いつも隠す。
 CAR_NEVER_SHOWN = rep(RENDER_PY, SHOW_CAR, "            node.visible = False\n")
 
+# --- 走行音（段1 区切り9） ---
+AUDIO_MODEL_PY = "clipping_point/cp_core/audio_model.py"
+AUDIO_PY = "clipping_point/cp_app/audio.py"
+AUDIO_JSON = "clipping_point/data/audio.json"
+AUDIO_TOOL_PY = "tools/audio_check.py"
+CAPTURE_AUDIO_JS, HIDE_TAB_JS = "tools/web/capture_audio.js", "tools/web/hide_tab.js"
+AUDIO_CHECK = tool("audio_check")  # 音の回帰。鳴らして録る（1件で約15秒）
+WEB_TAB = tool("web_smoke", "--only", "tab")  # 走行中にタブが隠れて戻る筋書きだけを回す
+ENGINE_CENTS = "log2(max(rpm, 1.0) / values.ref_rpm)"  # 回転数から、高さを出す式
+ENGINE_CENTS_REVERSED = rep(AUDIO_MODEL_PY, ENGINE_CENTS, "log2(values.ref_rpm / max(rpm, 1.0))")
+SHIFTING_THROTTLE = "        throttle = 0.0 if car.shift_left > 0 else heard.command.throttle\n"  # 変速中は、アクセルを0とみなす所
+SLIP_SIZE = "max(abs(side), abs(along))"  # 使用率の、大きさを見る所
+SKID_STOPS = "            self._skidding = self._low_ticks < values.skid_off_ticks\n"  # スキールが、鳴り止みを決める所
+OFF_ROAD_FIRST = "        if off_road or speed < values.skid_min_speed:\n"  # 路外か、遅いときに、スキールを止める所
+MODEL_STARTS_OVER = "        if heard is None:\n            self._start_over()\n"  # 音なしで、状態を始まりに戻す所
+CONTACT_WAITS = "            self._contact_wait = values.contact_gap_ticks\n"
+SHIFT_AFTER_CONTACT = "        if heard.shifts and not (self._effect == CONTACT and self._effect_left > 0):\n"  # 接触の音の間は、変速の音を出さない所
+KERB_HOLDS = "        if self._effect_left == 0:\n"  # 効果音の間は、縁石の真偽を替えない所
+PLAYER_SCALE = "        self._scale = volume / VOLUME_MAX\n"  # 音量の設定
+PLAYER_WRITES = "            channel.detune, channel.gain = sound.cents, sound.gain * self._scale\n"  # 続く音の、高さと大きさを書く所
+PLAYER_STARTS = "            if changed:\n                channel.play(self._loops[name], loop=True)\n"  # 続く音を、鳴らし始める所
+PLAYER_KERB_STOPS = "            else:\n                channel.stop()\n            self._kerb_on = kerb\n"  # 縁石のループを、止める所
+PLAYER_KERB_GAIN = "        elif kerb and ended:\n"  # 効果音が終わったtickだけ、縁石の大きさを書く所
+PLAYER_EFFECT = "            channel.play(self._effects[effect.name], resume=True)\n"
+PLAYER_SILENCE = "                for number in (CH_ENGINE, CH_TYRE, CH_EFFECT):\n"  # 音なしで、止めるチャンネル
+PLAYER_STOP_ALL = "        self._pyxel.stop()\n        self._forget()\n"  # 外からの合図で、全部を止める所
+IN_AUDIO = "        self.audio.step(self.audio_model.step(self.heard(held_ticks)))\n"  # アプリが、音の要求を作って、鳴らす所
+HEARD_ONLY_WHEN_MOVED = "        if self.flow.held_ticks != held_before:\n"  # アプリが、世界を進めなかった更新を、音なしにする所
+ONLY_GEAR_EVENTS = " if event.kind in GEAR_EVENTS)"  # アプリが、周回の出来事を、音へ渡さない所
+TAB_FRAME = "        frame = self.tab.frame_for(self.flow, self.read_frame())  # タブが隠れていたら、ここでポーズを開く\n"  # アプリが、隠れた合図の旗を読む所
+TAB_STOPS_SOUND = "        self._stop_sound()\n"  # 合図の中で、音を止める所
+TAB_TAKES_FLAG = "        hidden, self._hidden = self._hidden, False\n"  # 旗を読んで、下ろす所
+TAB_EMPTY_PRESS = "        return replace(frame, pressed=frozenset()) if hidden and flow.request_pause() else frame\n"  # ポーズを開いた更新で、押した瞬間を空にする所
+TAB_PAGE_HIDE = '        js.window.addEventListener("pagehide", self._proxies[1])\n'
+SIM_IMPACT = "        self.impact = 0.0 if self.on_wall else impact"  # 世界が、当たり始めの速さを置く所
+AUDIO_LOST = "    if lost:\n        print(f\"  audio: 録れていない所がある"  # 道具が、録れていない回を、調べずに終える所
+AUDIO_LOST_LIST = '    lost = ["length"] if recorded < RECORDED_MIN_SHARE * fed * RATE else []\n'
+RECORDS_TO_NOWHERE = rep(AUDIO_TOOL_PY, 'SDL_AUDIODRIVER="disk"', 'SDL_AUDIODRIVER="dummy"')  # 録らない音の出口（鳴らす側は、同じに動く）
+
+
 # --- 件数 ---
 # 期待の語の中の件数。数字を、件の行に直に書かない（件数が変わるたびに、数十か所を直すことになる）。道具の側から数えられるものは、数える。
 SCENARIO_COUNT = len(fingerprint.SCENARIOS)  # 指紋の筋書きの数
@@ -1044,7 +1088,7 @@ BUMPER_COUNT = list(SCENE_SHOT_VIEWS.values()).count("bumper")  # そのうち�
 # 道具 run の確かめの数。道具の側に、数の定数は無い（確かめは、回しながら組み立てる）。確かめを足したら、ここだけを直す。
 # どの回にもある確かめが、CHECKS_PACK。指紋の写しと照らす回は、1つ多い。走行の下限のある筋書きの回も、1つ多い。画面を進める筋書きの回も、1つ多い
 # （変速の回数）。
-CHECKS_PACK = 33  # 試験用データを重ねた回（指紋は照らさない）
+CHECKS_PACK = 34  # 試験用データを重ねた回（指紋は照らさない）
 CHECKS_RUN = CHECKS_PACK + 1  # 既定の回
 CHECKS_DRIVE = CHECKS_PACK + 2  # 車が走る筋書きの回、壁の筋書きの回
 CHECKS_PACK_DRIVE = CHECKS_PACK + 1  # 試験用データを重ねて、走る筋書きを回す回
@@ -2084,7 +2128,7 @@ CASES = [
     # 世界が、左右の傾きの符号を、逆にして車へ渡す（バンクのあるコーナーで、車が逆へ引かれる）。
     ("test_sim_bank_reaches_the_car_with_the_wrong_sign", [rep(SIM_PY, "slope_lat=self.slope_lat", "slope_lat=-self.slope_lat")], tool("test", "-k", "sim and slopes_reach_the_car"), {1}, "reason=failed"),
     # 世界が、車を置いた所の路面と傾きを、引き直さない（コース中央へ戻した直後のtickに、前の場所の値を渡す）。
-    ("test_sim_ground_of_the_old_place_after_a_return", [rep(SIM_PY, SIM_SETTLE_GROUND, "        self.on_wall = False\n")], tool("test", "-k", "sim and leaves_the_ground_of_the_old_place"), {1}, "reason=failed"),
+    ("test_sim_ground_of_the_old_place_after_a_return", [rep(SIM_PY, SIM_SETTLE_GROUND, SIM_SETTLE_WALL)], tool("test", "-k", "sim and leaves_the_ground_of_the_old_place"), {1}, "reason=failed"),
     # 世界の要約から、車の項目を1つ落とす（位置の x）。指紋の写しとも、違う（筋書きごとに1件）。
     ("test_sim_summary_drops_a_car_item", [rep(SIM_PY, SIM_FIELD_X, "")], tool("test", "-k", "sim and field_table"), {1}, "reason=failed"),
     ("fingerprint_summary_drops_a_car_item", [rep(SIM_PY, SIM_FIELD_X, "")], FINGERPRINT, {1}, f"scenarios={SCENARIO_COUNT} fields=6 problems={SCENARIO_COUNT} failed=world env="),
@@ -2326,8 +2370,10 @@ CASES = [
     ("test_flow_selected_options_are_not_used", [rep(FLOW_PY, FLOW_CHOSEN_OPTIONS, "            options = self._default.options\n")], tool("test", "-k", "flow and same_start_in_a_new_world"), {1}, "reason=failed"),
     # 知らせが、タイトルに出ない（選択とリザルトには出る）。
     ("test_flow_notice_is_not_shown_on_the_title", [rep(FLOW_PY, FLOW_NOTICE, FLOW_NOTICE.replace("self._notice", '""'))], tool("test", "-k", "flow and notice_goes"), {1}, "reason=failed"),
-    # 世界を進めなかった更新を、数えない。決定を2度目に押さない台本で、選択の画面のまま終わる（世界が無い終わりを、合格にしない）。
-    ("run_default_held_ticks_are_not_counted", [rep(FLOW_PY, FLOW_HELD, "")], RUN_DEFAULT, {1}, "failed=held_ticks"),
+    # 世界を進めなかった更新を、数えない（アプリは、これで音なしを決めるので、世界の無いタイトルで、音を作ろうとして、例外で止まる）。2度数える。
+    # 決定を2度目に押さない台本で、選択の画面のまま終わる（世界が無い終わりを、合格にしない）。
+    ("run_default_held_ticks_are_not_counted", [rep(FLOW_PY, FLOW_HELD, "")], RUN_DEFAULT, {1}, "reason=app_exit_code app_exit=1"),
+    ("run_default_held_ticks_are_counted_twice", [rep(FLOW_PY, FLOW_HELD, FLOW_HELD.replace("+= 1", "+= 2"))], RUN_DEFAULT, {1}, "problems=1 failed=held_ticks"),
     (
         "run_default_ends_on_the_selection",
         [rep("tools/input_script_menu.json", '{"ticks": 3, "held": ["confirm"]},\n    {"ticks": 4}', '{"ticks": 3},\n    {"ticks": 4}')],
@@ -2338,20 +2384,20 @@ CASES = [
     ("control_run_flow_menu", [], RUN_FLOW_MENU, {0}, f"scenario=flow_menu start=chosen:kazane/akane_short pack=none namespace=main save=file checks={CHECKS_FLOW_MENU} problems=0 fingerprint=skipped"),
     # アプリが、いまの世界の車を、場面に見せさせない。車を替えた回なので、前の車（既定の赤い車）のままの絵で落ちる。
     ("run_flow_drive_app_never_sets_the_car", list(APP_NEVER_SETS_THE_CAR), RUN_FLOW_DRIVE, {1}, "problems=2 failed=car_paint,scene_ids fingerprint=skipped"),
-    # 選んだ車と、選んだアシストと変速を、世界へ渡さない。
-    ("run_flow_drive_selected_car_is_dropped", [rep(FLOW_PY, FLOW_CHOSEN_CAR, "")], RUN_FLOW_DRIVE, {1}, "problems=3 failed=car_paint,sim,sim_ids fingerprint=skipped"),
-    ("run_flow_drive_selected_options_are_dropped", [rep(FLOW_PY, FLOW_CHOSEN_OPTIONS, "            options = self._default.options\n")], RUN_FLOW_DRIVE, {1}, "problems=3 failed=shifts,sim,sim_ids fingerprint=skipped"),
+    # 選んだ車と、選んだアシストと変速を、世界へ渡さない（走りが違うので、鳴らす音の数も違う。下の件も同じ）。
+    ("run_flow_drive_selected_car_is_dropped", [rep(FLOW_PY, FLOW_CHOSEN_CAR, "")], RUN_FLOW_DRIVE, {1}, "problems=4 failed=car_paint,sim,sim_ids,audio fingerprint=skipped"),
+    ("run_flow_drive_selected_options_are_dropped", [rep(FLOW_PY, FLOW_CHOSEN_OPTIONS, "            options = self._default.options\n")], RUN_FLOW_DRIVE, {1}, "problems=4 failed=shifts,sim,sim_ids,audio fingerprint=skipped"),
     # RETURN TO TRACK が、車を戻さない：画面の状態が、世界の口を呼ばない。世界の口が、数えるだけで、車を動かさない（参照も同じ世界で作るので、
     # 下限の、横のずれだけが拾う）。
-    ("run_flow_drive_return_is_not_called", [rep(FLOW_PY, FLOW_RETURN, "                pass\n")], RUN_FLOW_DRIVE, {1}, "problems=3 failed=recoveries,sim,floor fingerprint=skipped"),
+    ("run_flow_drive_return_is_not_called", [rep(FLOW_PY, FLOW_RETURN, "                pass\n")], RUN_FLOW_DRIVE, {1}, "problems=4 failed=recoveries,sim,audio,floor fingerprint=skipped"),
     ("run_flow_drive_return_does_not_move_the_car", [rep(SIM_PY, SIM_RETURN_PLACE, SIM_RETURN_PLACE.split("\n")[1] + "\n")], RUN_FLOW_DRIVE, {1}, "problems=1 failed=floor fingerprint=skipped"),
     # MT の「上げる」が、アプリで効かない：アプリが、押した瞬間を世界へ渡さない。操作補正が、指示を出さない（参照も同じ世界で作るので、数で拾う）。
-    ("run_flow_drive_shift_up_does_not_reach_the_world", [NO_SHIFT_UP_IN_APP], RUN_FLOW_DRIVE, {1}, "problems=2 failed=shifts,sim fingerprint=skipped"),
+    ("run_flow_drive_shift_up_does_not_reach_the_world", [NO_SHIFT_UP_IN_APP], RUN_FLOW_DRIVE, {1}, "problems=3 failed=shifts,sim,audio fingerprint=skipped"),
     ("run_flow_drive_shift_up_gives_no_order", [rep(CONTROLS_PY, "return SHIFT_UP if car.gear < spec.n_gears else SHIFT_NONE", "return SHIFT_NONE")], RUN_FLOW_DRIVE, {1}, "problems=1 failed=shifts fingerprint=skipped"),
     # 離すまで0が、アプリで効かない（決定の Z を押し続けている間も、進む）。
-    ("run_flow_drive_held_throttle_goes_through", [rep(FLOW_PY, FLOW_WAIT, "        self._waiting = ()\n")], RUN_FLOW_DRIVE, {1}, "problems=1 failed=sim fingerprint=skipped"),
+    ("run_flow_drive_held_throttle_goes_through", [rep(FLOW_PY, FLOW_WAIT, "        self._waiting = ()\n")], RUN_FLOW_DRIVE, {1}, "problems=2 failed=sim,audio fingerprint=skipped"),
     # ポーズが、世界を止めない。ブラウザ版の筋書き script でも落ちる（デスクトップ版も、参照も、同じ誤りなので、道具の側に書いた数で拾う）。
-    ("run_flow_menu_world_moves_while_paused", [WORLD_MOVES_WHILE_PAUSED], RUN_FLOW_MENU, {1}, "problems=2 failed=sim_tick,sim fingerprint=skipped"),
+    ("run_flow_menu_world_moves_while_paused", [WORLD_MOVES_WHILE_PAUSED], RUN_FLOW_MENU, {1}, "problems=3 failed=sim_tick,sim,audio fingerprint=skipped"),
     ("web_script_world_moves_while_paused", [WORLD_MOVES_WHILE_PAUSED], WEB_SCRIPT, {1}, "problems=1 failed=script.end_sim_tick"),
     # 終わりの画面が違う：RESTART が、走行へ戻らない（ポーズのまま）。視点のボタンが、効かない。AGAIN が、前の走行の世界を使う誤りは、後の RESTART が
     # 新しい世界を作るので、この筋書きでは見えない（拾うのは、tests/test_flow.py）。
@@ -3058,6 +3104,111 @@ CASES = [
         "web_drive_script_is_not_passed", [rep(WEB_SMOKE_PY, DRIVE_PROBE, DRIVE_PROBE.replace('"script": script_value, ', ""))],
         WEB_DRIVE, {1}, "failed=drive.input_source,drive.adapter_reads,drive.direct_reads,drive.sim,drive.sim_reference,drive.floor",
     ),
+    # --- 走行音：音の要求（作る側） ---
+    ("control_audio", [], AUDIO_CHECK, {0}, "audio: OK parts="),
+    # エンジンの高さの符号が、逆（回転数が上がると、下がる）。式のテストと、録った音の両方で拾う。
+    ("test_audio_model_engine_pitch_is_reversed", [ENGINE_CENTS_REVERSED], tool("test", "-k", "audio_model and engine_pitch"), {1}, "reason=failed"),
+    ("audio_engine_pitch_is_reversed", [ENGINE_CENTS_REVERSED], AUDIO_CHECK, {1}, "failed=pitch_na_900,"),
+    # アクセルで、大きさが変わらない。変速中も、アクセルの分の大きさが残る。
+    (
+        "test_audio_model_throttle_does_not_change_the_gain", [rep(AUDIO_MODEL_PY, "values.engine_throttle * throttle", "values.engine_throttle")],
+        tool("test", "-k", "audio_model and engine_gain"), {1}, "reason=failed",
+    ),
+    (
+        "test_audio_model_throttle_stays_while_shifting", [rep(AUDIO_MODEL_PY, SHIFTING_THROTTLE, "        throttle = heard.command.throttle\n")],
+        tool("test", "-k", "audio_model and while_shifting"), {1}, "reason=failed",
+    ),
+    # 過給の有る車と無い車の、音色が逆。
+    ("test_audio_model_tones_are_swapped", [rep(AUDIO_MODEL_PY, "spec.boost_base < 1.0", "spec.boost_base >= 1.0")], tool("test", "-k", "audio_model and tone_is_of_the_car"), {1}, "reason=failed"),
+    # スキールの線が、高すぎる（設計の始めの案。速い周回でも、ほとんど鳴らず、滑り出しに気づけない）。合格の線の、下の線で拾う。
+    (
+        "test_audio_model_skid_line_is_too_high", [rep(AUDIO_JSON, '"use_on": 1.06', '"use_on": 1.1'), rep(AUDIO_JSON, '"use_off": 0.97', '"use_off": 1.0')],
+        tool("test", "-k", "audio_model and line_a_clean_lap"), {1}, "reason=failed",
+    ),
+    # 使用率の、大きさでなく、値を見る（右へ滑るときと、制動で、鳴らない）。
+    ("test_audio_model_skid_sees_the_sign", [rep(AUDIO_MODEL_PY, SLIP_SIZE, "max(side, along)")], tool("test", "-k", "audio_model and full_braking"), {1}, "reason=failed"),
+    ("test_audio_model_skid_is_deaf_to_one_side", [rep(AUDIO_MODEL_PY, SLIP_SIZE, "max(side, abs(along))")], tool("test", "-k", "audio_model and size_and_not_the_sign"), {1}, "reason=failed"),
+    # 鳴り止みの線が無い（鳴りっぱなし）。
+    ("test_audio_model_skid_never_stops", [rep(AUDIO_MODEL_PY, SKID_STOPS, "            self._skidding = True\n")], tool("test", "-k", "audio_model and starts_at_one_line"), {1}, "reason=failed"),
+    # 路外でも、スキール。
+    (
+        "test_audio_model_skid_on_the_grass", [rep(AUDIO_MODEL_PY, OFF_ROAD_FIRST, "        if speed < values.skid_min_speed:\n")],
+        tool("test", "-k", "audio_model and off_the_road_roll"), {1}, "reason=failed",
+    ),
+    # 音なしで、状態を戻さない（前の走行のスキールと、効果音の残りが、次へ続く）。
+    ("test_audio_model_state_is_not_cleared", [rep(AUDIO_MODEL_PY, MODEL_STARTS_OVER, "        if heard is None:\n")], tool("test", "-k", "audio_model and back_to_the_start"), {1}, "reason=failed"),
+    # 接触の間隔が無い。
+    ("test_audio_model_contacts_have_no_gap", [rep(AUDIO_MODEL_PY, CONTACT_WAITS, "")], tool("test", "-k", "audio_model and ten_ticks_apart"), {1}, "reason=failed"),
+    # 接触の音を、変速の音が消す。本物の世界で、壁に当てて拾う。
+    ("test_audio_model_shift_cuts_the_contact", [rep(AUDIO_MODEL_PY, SHIFT_AFTER_CONTACT, "        if heard.shifts:\n")], tool("test", "-k", "audio_model and real_hit"), {1}, "reason=failed"),
+    # 効果音の途中で、縁石の真偽を替える（止めると、効果音も切れる）。
+    ("test_audio_model_kerb_changes_during_an_effect", [rep(AUDIO_MODEL_PY, KERB_HOLDS, "        if True:\n")], tool("test", "-k", "audio_model and kerb_does_not_change"), {1}, "reason=failed"),
+    # 世界の、当たり始めの速さ：押し付けている間も入る。車を置き直しても、残る。
+    ("test_sim_impact_is_kept_while_pressed", [rep(SIM_PY, SIM_IMPACT, "        self.impact = impact or self.impact")], tool("test", "-k", "sim_impact and only_on_the_tick"), {1}, "reason=failed"),
+    (
+        "test_sim_impact_survives_a_return", [rep(SIM_PY, SIM_SETTLE_WALL, "        self.on_wall = False\n")],
+        tool("test", "-k", "sim_impact and put_back"), {1}, "reason=failed",
+    ),
+    # --- 走行音：鳴らす側と、つなぎ ---
+    # 縁石を降りても、鳴り続ける。効果音が終わった後でなく、毎tick、縁石の大きさを書く。効果音で、ループが消える。
+    (
+        "test_audio_kerb_never_stops", [rep(AUDIO_PY, PLAYER_KERB_STOPS, "            self._kerb_on = kerb\n")],
+        tool("test", "-k", "test_audio and kerb_gets_its_gain_back"), {1}, "reason=failed",
+    ),
+    ("test_audio_kerb_gain_is_written_every_tick", [rep(AUDIO_PY, PLAYER_KERB_GAIN, "        elif kerb:\n")], tool("test", "-k", "test_audio and kerb_gets_its_gain_back"), {1}, "reason=failed"),
+    ("test_audio_effect_does_not_resume_the_kerb", [rep(AUDIO_PY, PLAYER_EFFECT, PLAYER_EFFECT.replace(", resume=True", ""))], tool("test", "-k", "test_audio and kerb_gets_its_gain_back"), {1}, "reason=failed"),
+    # 音量の設定を、掛けない。
+    ("test_audio_volume_is_ignored", [rep(AUDIO_PY, PLAYER_SCALE, "        self._scale = volume ** 0\n")], tool("test", "-k", "test_audio and volume_is_multiplied"), {1}, "reason=failed"),
+    # 大きさを、二重に掛ける（エンジンが、約5分の1になる）。録った音の山で拾う。
+    ("audio_gain_is_multiplied_twice", [rep(AUDIO_PY, PLAYER_WRITES, PLAYER_WRITES.replace("sound.gain *", "0.22 * sound.gain *"))], AUDIO_CHECK, {1}, "failed=engine_peak_na,engine_peak_turbo"),
+    # 鳴らし始めを、毎tick呼ぶ。
+    ("test_audio_loop_starts_every_tick", [rep(AUDIO_PY, PLAYER_STARTS, PLAYER_STARTS.replace("if changed:", "if True:"))], tool("test", "-k", "test_audio and engine_starts_once"), {1}, "reason=failed"),
+    # 音なしで、効果音の途中が残る（ポーズの頭で、接触の音が鳴り続ける）。録った音でも拾う。
+    ("test_audio_effect_plays_on_into_the_pause", [rep(AUDIO_PY, PLAYER_SILENCE, PLAYER_SILENCE.replace(", CH_EFFECT", ""))], tool("test", "-k", "test_audio and stops_every_channel"), {1}, "reason=failed"),
+    ("audio_effect_plays_on_into_the_pause", [rep(AUDIO_PY, PLAYER_SILENCE, PLAYER_SILENCE.replace(", CH_EFFECT", ""))], AUDIO_CHECK, {1}, "failed=silent"),
+    # 外から止めた後に、鳴り直さない（「鳴っている」の控えが残る）。
+    ("test_audio_does_not_start_again", [rep(AUDIO_PY, PLAYER_STOP_ALL, "        self._pyxel.stop()\n")], tool("test", "-k", "test_audio and starts_again"), {1}, "reason=failed"),
+    # アプリが、音をつなぎ忘れる。ポーズ中も鳴らす。周の出来事でも、変速の音を鳴らす。どれも、鳴らした数が、参照と違う。
+    ("run_audio_is_not_wired", [rep(APP_PY, IN_AUDIO, "")], RUN, {1}, "problems=1 failed=audio not_yet="),
+    ("run_flow_menu_audio_goes_on_in_the_pause", [rep(APP_PY, HEARD_ONLY_WHEN_MOVED, "        if self.flow.session is None:\n")], RUN_FLOW_MENU, {1}, "problems=1 failed=audio fingerprint=skipped"),
+    ("run_akane_audio_shifts_at_every_gate", [rep(APP_PY, ONLY_GEAR_EVENTS, ")")], RUN_AKANE, {1}, "problems=1 failed=audio not_yet="),
+    # MML の、構文の打ち間違い（15分音符は無い）と、MML に合わない長さ。どちらも、起動時に、アプリが例外で止まる。
+    ("run_audio_mml_does_not_parse", [rep(AUDIO_JSON, "@ENV1{127,8,40,16,0} O5 L16 C", "@ENV1{127,8,40,16,0} O5 L15 C")], RUN, {1}, "reason=app_exit_code app_exit=1"),
+    ("run_audio_effect_length_is_wrong", [rep(AUDIO_JSON, '"ticks": 23', '"ticks": 30')], RUN, {1}, "reason=app_exit_code app_exit=1"),
+    # 音色の、無い番号を指す MML（Pyxel は例外にせず、黙って別の音で鳴らす）。
+    ("check_data_audio_tone_is_not_defined", [rep(AUDIO_JSON, '"T600 Q100 @6 V127 O9 L24 Y3600 B"', '"T600 Q100 @8 V127 O9 L24 Y3600 B"')], CHECK_DATA, {1}, "problems=1 failed=data"),
+    (
+        "test_data_audio_check_is_not_called", [rep(DATADEFS_PY, '    "audio": TableDef(ONE_TABLE, AUDIO_FIELDS, audio_model.audio_problems),\n', '    "audio": TableDef(ONE_TABLE, AUDIO_FIELDS),\n')],
+        tool("test", "-k", "datadefs and broken_shipped"), {1}, "reason=failed",
+    ),
+    # 参照が、手放した世界の音を数えない（AGAIN と RESTART を通る回だけが、違う）。
+    ("test_flow_scenarios_earlier_worlds_are_not_counted", [rep(FLOW_SCENARIOS_PY, "(*scenario.earlier, scenario.parts)", "(scenario.parts,)")], tool("test", "-k", "flow_scenarios and every_world"), {1}, "reason=failed"),
+    # --- 走行音：道具 audio ---
+    # 音が、録れない。無音の確かめだけは、録れていなくても通るので、合格にせず、回り切れない（2）にする。
+    ("audio_nothing_is_recorded", [RECORDS_TO_NOWHERE], AUDIO_CHECK, {2}, "reason=not_recorded lost=length,na_900,"),
+    ("test_audio_tool_silence_passes_as_a_recording", [rep(AUDIO_TOOL_PY, AUDIO_LOST, AUDIO_LOST.replace("if lost:", "if False:"))], tool("test", "-k", "audio_tool and without_a_recording"), {1}, "reason=failed"),
+    ("test_audio_tool_length_is_not_checked", [rep(AUDIO_TOOL_PY, AUDIO_LOST_LIST, "    lost = [] if fed else [recorded]\n")], tool("test", "-k", "audio_tool and told_apart"), {1}, "reason=failed"),
+    ("test_audio_tool_clipping_is_not_counted", [rep(AUDIO_TOOL_PY, '("clipped", clipped == 0,', '("clipped", clipped >= 0,')], tool("test", "-k", "audio_tool and clipped"), {1}, "reason=failed"),
+    ("audio_budget_left_out", [drop_line(BUDGETS_JSON, '"audio_peak_tolerance": 0.2,')], AUDIO_CHECK, {2}, "reason=no_audio_budgets missing=audio_peak_tolerance"),
+    # --- 走行音：タブが隠れたとき ---
+    ("control_web_tab", [], WEB_TAB, {0}, "web_smoke: OK scenarios=1 tab=ok"),
+    # 隠れても、音を止めない（画面の更新が呼ばれないので、鳴り続ける）。
+    ("web_tab_sound_is_not_stopped", [rep(BRIDGE_PY, TAB_STOPS_SOUND, "")], WEB_TAB, {1}, "failed=tab.audio_stops,tab.silent"),
+    ("test_web_bridge_sound_is_not_stopped", [rep(BRIDGE_PY, TAB_STOPS_SOUND, "")], tool("test", "-k", "web_bridge and inside_the_event"), {1}, "reason=failed"),
+    # 隠れても、ポーズにならない（アプリが、旗を読まない）。
+    ("web_tab_does_not_pause", [rep(APP_PY, TAB_FRAME, "        frame = self.read_frame()\n")], WEB_TAB, {1}, "failed=tab.screen,tab.stopped"),
+    # 合図の片方（ページを離れた）を、受けない。
+    ("web_tab_page_hide_is_not_heard", [rep(BRIDGE_PY, TAB_PAGE_HIDE, "")], WEB_TAB, {1}, "failed=tab.audio_stops"),
+    # 旗を下ろし忘れる（タイトルで隠れて戻ると、次の走行で、覚えの無いポーズが開く）。押した瞬間を、空にしない（決定を押しながら戻ると、すぐ走り出す）。
+    ("test_web_bridge_flag_is_not_lowered", [rep(BRIDGE_PY, TAB_TAKES_FLAG, "        hidden = self._hidden\n")], tool("test", "-k", "web_bridge and hiding_on_a_menu"), {1}, "reason=failed"),
+    (
+        "test_web_bridge_press_is_not_emptied", [rep(BRIDGE_PY, TAB_EMPTY_PRESS, "        return frame if not hidden or flow.request_pause() is not None else None\n")],
+        tool("test", "-k", "web_bridge and opens_the_pause"), {1}, "reason=failed",
+    ),
+    # 隠れた形を、作れていない（画面の更新が、止まっていない）。出音を、控えられていない。どちらも、合格にしない。
+    ("web_tab_frames_go_on", [rep(HIDE_TAB_JS, "        stopped = true;\n", "")], WEB_TAB, {1}, "failed=tab.frozen"),
+    ("web_tab_sound_is_not_captured", [rep(CAPTURE_AUDIO_JS, "          note(event.outputBuffer.getChannelData(0));\n", "")], WEB_TAB, {2}, "incomplete=tab.no_sound_recorded"),
+    ("web_tab_hide_script_is_missing", [rm(HIDE_TAB_JS)], WEB_TAB, {2}, "scenarios=0 reason=no_hide_tab"),
 ]
 
 
@@ -3217,12 +3368,12 @@ VERDICT_PLANT_ERROR = "COULD NOT PLANT"
 
 
 def is_timed(cmd) -> bool:
-    """時間に頼る件か。ブラウザ版の煙テスト、本番と同じ経路の run（--realtime）、全体の検証（どちらも含む）。
+    """時間に頼る件か。ブラウザ版の煙テスト、本番と同じ経路の run（--realtime）、音の回帰（実時間で鳴らして録る）、全体の検証（どれも含む）。
 
     時間に頼る件は、1件ずつ回す。並列に回すと、毎秒の回数や、処理時間の線が揺れて、壊さない件が落ちる。
     """
     words = [Path(str(word)).name for word in cmd]
-    return "web_smoke.py" in words or "verify.py" in words or "--realtime" in words
+    return any(name in words for name in ("web_smoke.py", "audio_check.py", "verify.py")) or "--realtime" in words
 
 
 def run_case(case) -> dict:

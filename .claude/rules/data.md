@@ -21,7 +21,7 @@ paths:
 - 置き場の下のファイルは、全部を、名を挙げて検査へ渡す。2つの形に当たらない名は「知らないファイル」の問題（黙って無視しない）。
 - `_` で始まる鍵は、どの階でも注（検査の外。使う側へ渡さない）。根拠の薄い値は、同じファイルの頭の `_notes` に `仮の値：<根拠>。<合わせる時>` と書く。
 - 参照は、全部の表を読んでから照らす。どこからも参照されていない定義は警告。
-- 項目をまたぐ検査（車の値の矛盾、コースの形、景観物の置き場所、操作補正の段階の並びと対の順、カメラの注視点が目より前）は、表の定義の関数（`TableDef.check`）。規則を全部通った項目にだけ呼ぶ。関数の例外は、問題の行にする。範囲で書けるものは、表の定義の側に書く。決まりは `vehicle.md`、`track-data.md`、`controls.md`。
+- 項目をまたぐ検査（車の値の矛盾、コースの形、景観物の置き場所、操作補正の段階の並びと対の順、カメラの注視点が目より前、MML が指す音色の番号）は、表の定義の関数（`TableDef.check`）。規則を全部通った項目にだけ呼ぶ。関数の例外は、問題の行にする。範囲で書けるものは、表の定義の側に書く。決まりは `vehicle.md`、`track-data.md`、`controls.md`、`audio.md`。
 - 警告は、出荷するデータも、試験用データを重ねた結果も、0件にする。道具 check（重ねた組も）と run `--pack` が、問題に数える。
 - 表示名の字数の上限（`NAME_MAX`。車名もコース名も14字）は、画面と一緒に変える。
 - 起動時に、デスクトップ版もブラウザ版も、巡回の口でも、定義データを読む（`cp_app/app.py` の `main()`。保存先を選んだ後）。
@@ -29,7 +29,7 @@ paths:
 
 ## 値を読む口
 
-- 規則の部品（`Int`、`Num`、`Bool`、`Enum`、`Ident`、`Label`、`Ref`、`ListOf`、`Obj`、`Opt`）と、実物の表の定義：`datadefs.py` の `TABLES`
+- 規則の部品（`Int`、`Num`、`Bool`、`Enum`、`Ident`、`Label`、`Mml`（音の並び。`audio.md`）、`Ref`、`ListOf`、`Obj`、`Opt`）と、実物の表の定義：`datadefs.py` の `TABLES`
 - 読み込み：`datadefs.load_game_data(sources, pack=None, tables=TABLES)`。アプリからは `data_files.load(env, js)`
 - 読み込んだ定義：`GameData` の `counts()`、`ids(表)`、`entry(表, id)`、`warnings`、`pack`、`save_namespace`
 - 問題の行の形：`cars.json:cars[0].name: …`、`tracks/test_loop.json:name: …`。試験用データの中は、頭に `testpacks/<名>/`

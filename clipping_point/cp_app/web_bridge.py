@@ -1,7 +1,7 @@
 """ブラウザ連携。外から渡された値を読む所と、結果をコンソールへ出す所。
 
 ブラウザの機能（js のモジュール）は引数で受ける。テストから偽の実装を渡して確かめるため。
-このモジュールは pyxel を読み込まない。js を読み込むのは browser_js() の中だけ（ブラウザ版でだけ通る）。
+このモジュールは pyxel を読み込まない。js を読み込むのは browser_js() の中、pyodide.ffi を読み込むのは HiddenTab.watch() の中だけ（どちらも、ブラウザ版でだけ通る）。
 
 外から渡す値（ブラウザ版の煙テストが、ページを開く前に差し込むスクリプトで置く）：
   window.CP_PROBE = {ticks: 660, warmup_ticks: 60, script: {…}, trace_max: 400, start: {…}}
@@ -16,9 +16,13 @@
 値の形が違えば ValueError。黙って普通に起動すると、煙テストが完了の合図を待ち続けるため。
 ブラウザ版では、結果を出した後も終了しない（sys.exit と pyxel.quit を呼ぶと、メインループが止まり戻れない）。
 ブラウザの時計（performance.now()。ページを開いてからの時間）を読む所（page_elapsed_s）も、ここに置く。開発用の表示 debug の PAGE に使う。
+
+タブが隠れた合図（HiddenTab）。隠れると、画面の更新が呼ばれなくなり（世界は、ひとりでに止まる）、音だけが鳴り続ける（実測）。更新を待たずに、
+合図の中で、音を止めて、旗を立てる。旗は、次の更新の頭で読んで下ろし、走行中ならポーズを開く（戻っても、勝手に再開しない）。
+音の出口（AudioContext）には触らない（止めると、戻った後に、再開の手順が要る）。
 """
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from cp_core import input_script
 from cp_core.options import StartSpec, start_from_value
@@ -107,6 +111,51 @@ def page_elapsed_s(js):
     except Exception:  # noqa: BLE001 - 時計が無いブラウザ、数にならない値
         return None
     return elapsed_ms / 1000.0 if elapsed_ms == elapsed_ms and elapsed_ms >= 0.0 else None
+
+
+class HiddenTab:
+    """タブが隠れた合図の控え。デスクトップ版では、合図が来ないので、何もしない。"""
+
+    def __init__(self, stop_sound) -> None:
+        """stop_sound は、鳴っている音を全部止める関数（合図の中で呼ぶ）。"""
+        self._stop_sound = stop_sound
+        self._hidden = False  # 合図が来てから、まだ更新が読んでいないか
+        self._proxies = ()  # ブラウザへ渡した関数の包み。持ち続ける（消えると、呼ばれなくなる）
+
+    def watch(self, js) -> None:
+        """ブラウザの合図を受け始める。起動時に1度だけ呼ぶ。js が None（デスクトップ版）なら、何もしない。
+
+        受けるのは2つ：タブが見えなくなった（document の visibilitychange で、hidden が真）、ページを離れた（window の pagehide）。
+        続けて来ることがある。何度来ても、同じ結果になる。
+        """
+        if js is None:
+            return
+        from pyodide.ffi import create_proxy  # Pyodideが用意するモジュール。デスクトップ版には無い
+
+        def on_visibility_change(_event) -> None:
+            if js.document.hidden:
+                self.hide()
+
+        def on_page_hide(_event) -> None:
+            self.hide()
+
+        self._proxies = (create_proxy(on_visibility_change), create_proxy(on_page_hide))
+        js.document.addEventListener("visibilitychange", self._proxies[0])
+        js.window.addEventListener("pagehide", self._proxies[1])
+
+    def hide(self) -> None:
+        """隠れた。その場で音を止めて、旗を立てる。"""
+        self._stop_sound()
+        self._hidden = True
+
+    def frame_for(self, flow, frame):
+        """更新の頭で、毎回呼ぶ。旗を読んで下ろし（どの画面でも）、立っていて、走行中なら、ポーズを開く。返すのは、画面の状態へ渡す入力フレーム。
+
+        flow は画面の状態（cp_core.flow の Flow）、frame は、このtickの入力フレーム。ポーズを開いた更新では、押した瞬間を空にする
+        （決定を押しながら戻った人の車が、ポーズの絵を1度も出さずに、走り出さないように）。
+        """
+        hidden, self._hidden = self._hidden, False
+        return replace(frame, pressed=frozenset()) if hidden and flow.request_pause() else frame
 
 
 def mark_tick(js, ticks: int) -> None:

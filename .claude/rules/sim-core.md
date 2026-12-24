@@ -36,6 +36,7 @@ paths:
 - 世界の要約：`Sim.summary()`。比べ方は `summary_compare()`、折り返す項目の1周の長さは `Sim.summary_periods()`
 - 入力の要約値：`Sim.input_digest`。受け取った入力フレームを、毎tick量子化して畳み込んだ整数
 - 車、車の値、コースの表、直近の照会の値：`Sim.car`、`spec`、`track`、`s`、`lateral`、`surface`（車の中心の所）、`mu`（4輪の平均）、`on_wall`
+- 壁に当たり始めた速さ（m/s。当たった回数を数えるtickだけ。ほかは0。要約の外）：`Sim.impact`。読むのは音（`audio.md`）
 - 輪ごとの路面の種類（運転役と音が読む）：`Sim.wheel_surfaces`（並びは `vehicle.WHEELS`）。路面の高さと、傾きの角度（描画が読む。前が高い、左が高い、が正）：`Sim.height`、`pitch`、`roll`
 - 車を置き直す口（テストと道具用）：`Sim.place_car(x, z, 向き, 速さ)`。コース中央へ戻した回数：`Sim.recoveries`
 - 周回、門、ラップ：`Sim.laps`。直近のtickの出来事：`Sim.lap_events`

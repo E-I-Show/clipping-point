@@ -1,12 +1,12 @@
 """ブラウザ版の煙テスト。出荷するHTMLそのものを、ヘッドレスのChromiumで開く。
 
-  python3 tools/web_smoke.py [--only shipped|probe|script|gamepad|storage_blocked|drive|play] [--ticks N] [--timeout 秒]
+  python3 tools/web_smoke.py [--only shipped|probe|script|gamepad|storage_blocked|drive|play|tab] [--ticks N] [--timeout 秒]
 
 開くのは、この道具が tools/export.py を回して作らせた dist/clipping_point.html そのもの（同じバイト列）。
 煙テスト用に作り直したHTMLは開かない。ランタイムへの要求は、ランタイムの写し（.cache/pyxel_web/mirror/）へ差し替える。
-筋書きは7本。回す順（run_scenarios()）：
+筋書きは8本。回す順（run_scenarios()）：
   1. 処理時間と回数の線を見る2本（TIMED。probe と drive）を、ほかと重ねずに、1本ずつ
-  2. 線を見ない5本を、同時に2本ずつ（budgets の web_side_by_side）
+  2. 線を見ない6本を、同時に2本ずつ（budgets の web_side_by_side）
   3. 毎秒の回数だけが、環境の抜けで外れた筋書きの、測り直し（ほかの筋書きを全部済ませてから、1本ずつ。環境の抜けは、同じ1分ほどの間に固まるので、
      間を空ける）
 最後の1行の並びは、回した順によらず、SCENARIOS の順。どの筋書きでも、直読みの警告（cp_app/input_web.py の WARN_MARK の付いたコンソールの行）が0件であることを見る。
@@ -67,8 +67,14 @@
            （確かめの名は debug。アプリが debug を作って描く道を、実物で通すのは、ここだけ。例外が出れば、エラー表示で落ちる）。
            絵は out/web_smoke/play_title.png、play_select_1.png〜play_select_3.png、play_start.png、play_race.png、play_debug.png（目で見る）。
            保存は、見ない。
-script、gamepad、storage_blocked は、処理時間と回数の線を見ない（見るのは probe と drive）。慣らしは0。
-開始の指定（車、コース、走らせ方）：probe、script、gamepad、drive は、window.CP_PROBE の start で渡し、世界が実際に使った値（結果の start）が、
+  tab      走行中に、タブが隠れて、戻る。window.CP_PROBE に、アクセルを踏み続ける台本を置き、出音の大きさを控えるスクリプト（tools/web/capture_audio.js）と、
+           隠れた形を作るスクリプト（tools/web/hide_tab.js。hidden を差し替え、合図を2つ投げ、画面の更新を 0.5 秒止めて、戻す）を差し込んで開く。
+           見るもの：ブラウザ版であること、回したtick、入力の出どころが台本、隠している間に更新が進んでいない（隠れた形を作れている）、世界が、隠れた時のtickで
+           止まり、終わりの画面がポーズ（戻っても、勝手に再開しない）、2つの合図のどちらでも音を止めた、隠れている間（止めた直後の 0.3 秒を除く）が無音。
+           隠れる前の音が録れていなければ、無音は何も示さないので、2（incomplete=tab.no_sound_recorded）。
+           本物のタブではない（ヘッドレスのブラウザでは、隠せない）。本物は、人の試走で見る。
+script、gamepad、storage_blocked、tab は、処理時間と回数の線を見ない（見るのは probe と drive）。慣らしは0。
+開始の指定（車、コース、走らせ方）：probe、script、gamepad、drive、tab は、window.CP_PROBE の start で渡し、世界が実際に使った値（結果の start）が、
 渡した値と同じことを見る（確かめの名は sim_ids）。storage_blocked は、渡さずに開くので、世界が無く、見ない（アプリの既定を照らすのは、デスクトップ版の
 手順 run-default。既定を作るのは、どちらの版でも、同じ cp_core の関数）。shipped と play は、検証の口が無いので、見ない。
 毎秒の回数の判定（probe と drive。中身は tools/frame_rate.py）：
@@ -98,7 +104,8 @@ script、gamepad、storage_blocked は、処理時間と回数の線を見ない
 終了コード：0＝合格、1＝問題あり、2＝回り切れない（ランタイムの写しが無い・照合が合わない、node が無い、
 ビルドできない、デスクトップ版の参照が取れない、道具の参照の世界を作れない、ブラウザの実行役の結果が無い、完了の合図が出ない、
 台本が読めない、回すtick数が台本の合計より短い、偽のコントローラーの予定の区間に判定するtickが無い、
-偽のコントローラーのスクリプトが読めない、保存先に触れると例外にするスクリプトが読めない、世界の要約に、比べ方の表に無い項目がある、
+偽のコントローラーのスクリプトが読めない、保存先に触れると例外にするスクリプトが読めない、タブが隠れた形を作るスクリプトが読めない、
+隠れた形を作れていない、隠れる前の音が録れていない、世界の要約に、比べ方の表に無い項目がある、
 測り直しの上限まで測っても、環境の抜けで、毎秒の回数の線に届かない）。
 2を合格にしない。
 ページが返らない（Pythonが主スレッドを握ったまま。失敗の種類 unresponsive）は、1にする。
@@ -110,6 +117,7 @@ drive_picture= は、判定用の3枚目の画素の要約値が、デスクト�
 合否には、使わない）、drive_triangles= などは、場面の数と、起動にかかった時間（ms）。
 最後の1行の script_changes= は、台本の筋書きの入力の跡の件数。pad_lag= は、偽のコントローラーの筋書きで、
 見えるはずの値が、予定の区間の境目から何tick遅れて見えたかの最大（判定しないtick数の余裕を見るための値）。
+tab_tick= は、隠れた時の更新の数、tab_sound= は、隠れる前の出音の大きさの平均、tab_hidden_peak= は、隠れている間の出音の山（どちらも、16ビットの値の単位）。
 結果は out/web_smoke/ に書く。前回の結果は、回す前に消す。
 言葉：偽のコントローラーの予定の、同じ値が続くひと続きは「予定の区間」と呼ぶ（番号を付けるときは「区間3」。1始まり）。
 英語の名前（PAD_STAGES、PadStage、stage_ticks、判定の名 pad_stage_N、コンソールの行の stage=）は、この予定の区間のこと。
@@ -150,7 +158,9 @@ HTML = DIST / f"{APP.name}.html"
 WEBRUN = TOOLS / "web" / "webrun.js"
 FAKE_PAD_JS = TOOLS / "web" / "fake_gamepad.js"
 BLOCK_STORAGE_JS = TOOLS / "web" / "block_storage.js"  # localStorage に触れると例外になるようにする、差し込むスクリプト
-SCENARIOS = ("shipped", "probe", "script", "gamepad", "storage_blocked", "drive", "play")
+CAPTURE_AUDIO_JS = TOOLS / "web" / "capture_audio.js"  # 出音の大きさを控える、差し込むスクリプト
+HIDE_TAB_JS = TOOLS / "web" / "hide_tab.js"  # タブが隠れた形を作る、差し込むスクリプト
+SCENARIOS = ("shipped", "probe", "script", "gamepad", "storage_blocked", "drive", "play", "tab")
 TIMED = ("probe", "drive")  # 処理時間と回数の線を見る筋書き。先に、ほかと重ねずに、1本ずつ回す
 # 走行の場面の筋書き（drive）。アプリが走るコースの、指紋の筋書き（tools/fingerprint.py）の台本を、頭の DRIVE_TICKS で切って回す（全部を回すと
 # 35秒かかる）。切った長さ用の、走行の下限を、別に持つ。走る距離が違うので、指紋の筋書きの下限は、そのままでは掛からない。
@@ -164,7 +174,7 @@ DRIVE_SCRIPT_FILE = "drive_script.json"  # その筋書きの台本を、デス�
 # 保存の往復が残す値の、localStorage での鍵（clippingpoint/selfcheck.settings）と、ふつうの保存の鍵の頭（clippingpoint/main.）。
 SELFCHECK_STORAGE_KEY = f"{storage_web.PREFIX}{profile.SELFCHECK_NAMESPACE}{storage.NAMESPACE_SEPARATOR}{profile.SETTINGS_KEY}"
 MAIN_STORAGE_PREFIX = f"{storage_web.PREFIX}{storage.DEFAULT_NAMESPACE}{storage.NAMESPACE_SEPARATOR}"
-# 開始の指定（車、コース、走らせ方）。検証の口を通す筋書きは、これを渡して開く（drive は、指紋の筋書きの値）。渡さないのは、shipped、play、storage_blocked。
+# 開始の指定（車、コース、走らせ方）。検証の口を通す筋書きは、これを渡して開く（drive だけは、指紋の筋書きの値）。渡さないのは、shipped、play、storage_blocked。
 START = input_reference.tool_start()
 # 筋書き script の終わりの値。参照も同じ Flow で作るので、数でも持つ（1つずつ動かして確かめた：tick 48 で視点がバンパーになり、56 でポーズが開き、73 で
 # RETURN TO TRACK を選んで、走行へ戻る。進めなかった更新は、56〜73 の18回）。台本（tools/input_script_smoke.json）を変えたら、数え直す。
@@ -201,6 +211,13 @@ PLAY_RACE, PLAY_DEBUG = "play_race", "play_debug"  # アクセルを踏んだ後
 # panel は、F2 の前と後の絵で見る。HUDのタイムの囲みの中（黒地に、時刻の大きい字）で、debug では、題の帯の中（紺の1色）。3Dの絵は、F2 が効かなくても
 # 動く（車は、アクセルを離しても進み続ける）ので、暗い矩形を敷く所で見る。
 PLAY_REGIONS = {"car": (124, 82, 88, 11), "side": (0, 44, 96, 126), "sky": (100, 53, 120, 19), "panel": (240, 2, 78, 10)}
+# 筋書き tab。予定の値と、コンソールの行の頭の名は、hide_tab.js と同じ。
+TAB_PLAN_NAME, TAB_MARK = "CP_HIDE_TAB", "CP_HIDDEN_TAB"
+TAB_SIGNALS = 2  # hide_tab.js が、隠すときに投げる合図の数（visibilitychange と pagehide）。アプリは、どちらでも音を止める
+TAB_TRACE_MAX = 10  # 入力の跡の件数の上限。跡は見ない（1以上で、アプリが tick の印を置く。hide_tab.js が、それを見る）
+# 隠れてから、音の山を見始めるまで（ms）。止めた直後は、波の途中から0へ、約0.25秒かけて、ならされながら戻る（tools/budgets.json の audio_silent_peak_max の注）。
+TAB_QUIET_FROM_MS = 300
+TAB_QUIET_MIN = 3  # その後に、控えが、これだけは要る（1回が約23 ms。隠している 500 ms なら、8回ほど）
 LOAD_TICKS = 10  # 読み込みの時間だけを測り足すページで、回すtick数（読み込みは、起動のときに済んでいる）
 MIN_MEASURED_TICKS = 60  # 慣らしの後に測るtick数の下限。これより短いと、毎秒の回数が1回の揺れで線を外れる
 PAD_PLAN_NAME = "CP_FAKE_PAD_PLAN"  # 偽のコントローラーの予定を置く、window の値の名前（fake_gamepad.js と同じ）
@@ -1082,6 +1099,79 @@ def scenario_storage_blocked(args, budgets: dict, html_sha256: str, context: dic
     return judge_storage_blocked(page, html_sha256, result, budgets["web_blocked_ticks"]), [fact], ""
 
 
+def tab_init_script(ticks: int, tick: int, hidden_ms: int) -> str:
+    """タブが隠れる筋書きで差し込むスクリプト。予定を置く1行、capture_audio.js と hide_tab.js の中身、外から渡す値を置く1行（開始の指定と、アクセルを踏み続ける台本）。"""
+    plan_line = f"window.{TAB_PLAN_NAME} = {json.dumps({'tick': tick, 'ms': hidden_ms})};"
+    script = {"segments": [{"ticks": ticks, "throttle_digital": 1}]}
+    scripts = [path.read_text(encoding="utf-8") for path in (CAPTURE_AUDIO_JS, HIDE_TAB_JS)]
+    return "\n".join([plan_line, *scripts, probe_script({"ticks": ticks, "script": script, "trace_max": TAB_TRACE_MAX, "start": START.as_value()})])
+
+
+def read_hidden_tab(page: dict):
+    """hide_tab.js が、戻すときにコンソールへ出した1行の値（形は、そのファイルの頭の注）。ちょうど1行でないか、読めなければ None。"""
+    lines = [text for text in (str(entry.get("text", "")) for entry in page.get("console") or []) if text.startswith(TAB_MARK + " ")]
+    try:
+        data = json.loads(lines[0][len(TAB_MARK) + 1:]) if len(lines) == 1 else None
+    except ValueError:
+        data = None
+    good = isinstance(data, dict) and isinstance(data.get("levels"), list) and all(isinstance(row, list) and len(row) == 3 and all(map(is_number, row)) for row in data["levels"])
+    return data if good else None
+
+
+def tab_sound(hidden: dict) -> tuple:
+    """隠れる前の、出音の大きさの平均（控えが無ければ0）と、隠れてから TAB_QUIET_FROM_MS の後の、山の並び。"""
+    before = [rms for at, rms, _ in hidden["levels"] if at < 0]
+    return sum(before) / len(before) if before else 0.0, [peak for at, _, peak in hidden["levels"] if at >= TAB_QUIET_FROM_MS]
+
+
+def judge_tab(page: dict, html_sha256: str, result: dict, hidden: dict, ticks: int, budgets: dict) -> list:
+    """走行中にタブが隠れて、戻る筋書きの確かめ。hidden は、read_hidden_tab() の値（隠れる前の音が録れていることは、呼ぶ側が、先に見る）。
+
+    世界は、隠れた時の更新で止まり、戻った後は、ポーズのまま進まない。音は、隠れてすぐ止まる。
+    """
+    sim, audio = (result.get(key) if isinstance(result.get(key), dict) else {} for key in ("sim", "audio"))
+    hide_tick, show_tick, kept = (hidden.get(key) for key in ("hide_tick", "show_tick", "kept"))
+    quiet, peak_max = tab_sound(hidden)[1], budgets["audio_silent_peak_max"]
+    want_held = ticks - hide_tick if type(hide_tick) is int else None
+    return page_checks(page, html_sha256) + input_checks(result, ticks, "script") + [
+        start_check(result, START),
+        (
+            "frozen", type(hide_tick) is int and hide_tick == show_tick and type(kept) is int and kept >= 1,
+            f"隠している間に、画面の更新を止められていない（tick の印が {hide_tick} から {show_tick}、溜めた更新が {kept}。同じ印で、1つ以上のはず）。"
+            "止めないと、Pyxelが、自分で音を止めるので、アプリが止め忘れても、無音になる",
+        ),
+        ("screen", result.get("screen") == "pause", f"終わりの画面が {result.get('screen')!r}（'pause' のはず。戻っても、勝手に再開しない）"),
+        (
+            "stopped", type(hide_tick) is int and sim.get("tick") == hide_tick and result.get("held_ticks") == want_held,
+            f"世界のtickが {sim.get('tick')!r}（隠れた時の {hide_tick} のまま、のはず）、進めなかった更新が {result.get('held_ticks')!r}（{want_held} のはず）",
+        ),
+        ("audio_stops", audio.get("stops") == TAB_SIGNALS, f"隠れた合図で音を止めた回数が {audio.get('stops')!r}（投げた合図の数の {TAB_SIGNALS} のはず）"),
+        (
+            "silent", len(quiet) >= TAB_QUIET_MIN and max(quiet) <= peak_max,
+            f"隠れている間の、出音の山が {quiet}（隠れてから {TAB_QUIET_FROM_MS} ms の後に、{TAB_QUIET_MIN} 回以上控えて、どれも {peak_max} 以下のはず）",
+        ),
+    ]
+
+
+def scenario_tab(args, budgets: dict, html_sha256: str, context: dict) -> tuple:
+    """走行中に、タブが隠れた形を作り、戻す。差し込むスクリプトは、main() が先に組んだもの。"""
+    page, result, checks, reason = open_with_probe("tab", args.timeout, context["tab_init_script"], html_sha256)
+    if result is None:
+        return checks, [], reason
+    note_load(context, "tab", result)
+    hidden = read_hidden_tab(page)
+    if hidden is None:
+        print("  web_smoke: [tab] タブが隠れた形を作れていない（hide_tab.js の行が、コンソールに無いか、読めない）")
+        return None, [], "tab_not_hidden"
+    before, quiet = tab_sound(hidden)
+    facts = [f"tab_tick={hidden.get('hide_tick')} tab_sound={before:.0f} tab_hidden_peak={max(quiet, default=None)}"]
+    if before < budgets["web_tab_sound_min"]:
+        # 隠れる前の音が録れていなければ、隠れている間の無音は、何も示さない。
+        print(f"  web_smoke: [tab] 隠れる前の音が録れていない（大きさの平均が {before:.0f}。{budgets['web_tab_sound_min']} 以上のはず）")
+        return None, facts, "no_sound_recorded"
+    return judge_tab(page, html_sha256, result, hidden, budgets["web_tab_ticks"], budgets), facts, ""
+
+
 def picture_word(result: dict, desktop: dict) -> str:
     """判定用の3枚目の画素の要約値が、デスクトップ版の参照と同じか（same か differs。読めなければ unknown）。合否には、使わない。"""
     seen = (result.get("scene") or {}).get("digest") if isinstance(result.get("scene"), dict) else None
@@ -1149,7 +1239,7 @@ def open_drive(page_name: str, args, budgets: dict, html_sha256: str, context: d
 
 RUNNERS = {
     "shipped": scenario_shipped, "probe": scenario_probe, "script": scenario_script, "gamepad": scenario_gamepad,
-    "storage_blocked": scenario_storage_blocked, "drive": scenario_drive, "play": scenario_play,
+    "storage_blocked": scenario_storage_blocked, "drive": scenario_drive, "play": scenario_play, "tab": scenario_tab,
 }
 
 
@@ -1234,6 +1324,13 @@ def main() -> int:
         except (OSError, ValueError) as exc:  # 無い、読めない、UTF-8でない
             print(f"  web_smoke: 保存先に触れると例外にするスクリプト（{BLOCK_STORAGE_JS.name}）が読めない：{type(exc).__name__}: {exc}")
             return finish("web_smoke", INCOMPLETE, "scenarios=0 reason=no_block_storage")
+    if "tab" in names:
+        # 差し込むスクリプトを、先に組む。読めなければ、回り切れない（隠さずに開いて、別の理由で落とさない）。
+        try:
+            context["tab_init_script"] = tab_init_script(budgets["web_tab_ticks"], budgets["web_tab_hide_tick"], budgets["web_tab_hidden_ms"])
+        except (OSError, ValueError) as exc:  # 無い、読めない、UTF-8でない
+            print(f"  web_smoke: タブが隠れた形を作るスクリプト（{CAPTURE_AUDIO_JS.name}、{HIDE_TAB_JS.name}）が読めない：{type(exc).__name__}: {exc}")
+            return finish("web_smoke", INCOMPLETE, "scenarios=0 reason=no_hide_tab")
     if not shutil.which("node"):
         return finish("web_smoke", INCOMPLETE, "scenarios=0 reason=no_node")
     try:

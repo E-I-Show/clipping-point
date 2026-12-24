@@ -30,11 +30,12 @@ paths:
 - 手順 `run-pack`（`run.py --pack extreme --car wide_test_car --track wide_test_loop`）：試験用データを重ねて、足した車とコースで回す（渡した id が使われていることも、ここで見る）。指紋は照らさない。無い名は2。
 - 手順 `run-drive`、`run-akane`、`run-wall`（`run.py --scenario 名`）：車が走る筋書きを、アプリに通す。台本、tick数、車、コースは、筋書きから引く（`fingerprint.md`）。3Dの絵の、向きの符号の誤りは、`run-drive` が拾う。
 - 手順 `drive`（`drive.py`。引数なし）：運転役に、アカネ・ショートを周回させる短い回（約6秒）。事故、周の数え、ラップの比を見る。決まりは `drive.md`。長い回（`--long`）は、ここに入れない。名の似た `run-drive` とは、別の手順。
+- 手順 `audio`（`audio_check.py`）：音の回帰（`audio.md`）。録る約13秒は、縮められない。
 - 手順 `selftest-plants`（`python3 tools/selftest_break.py --plant-only`）：全部の件の、壊す所が当たるかだけを、道具を回さずに見る（数秒）。当たらない件は、全部並べて2。
 - 守りのテスト `tests/test_verify.py`：ファイルから分野を引く所、表の手順とテストの語が実在すること、回す手順の決め方、落ちた手順の数え方、基点の選び方、変更したファイルをgitから読む所（一時のリポジトリで回す）。
 - 道具 verify（`python3 tools/verify.py --all [--selftest]`、`--touched [--base REV]`）：`--touched` の基点の既定は、直近の区切りのコミット（題が「段N 区切りM：」で始まり「（途中）」を含まない）。
 - 道具 verify の `--steps 名,名`：名を挙げた手順だけを回す。途中の確かめと、壊す件で使う。区切りの検証には使わない。
-- 道具 selftest-break（`python3 tools/selftest_break.py [--only 名前の頭] [--jobs N]`）：時間に頼る件（web-smoke、`--realtime`、verify。`is_timed()`）は1件ずつ、ほかは同時に `selftest_jobs` 件。分け方と順は `tests/test_selftest_tool.py`。道具か検査の決まりに触れた区切りで回す。壊す件が1つでも落ちなければ不合格。古い結果ファイルを読んで合格にしないことも、ここで見る。
+- 道具 selftest-break（`python3 tools/selftest_break.py [--only 名前の頭] [--jobs N]`）：時間に頼る件（web-smoke、`--realtime`、audio、verify。`is_timed()`）は1件ずつ、ほかは同時に `selftest_jobs` 件。分け方と順は `tests/test_selftest_tool.py`。道具か検査の決まりに触れた区切りで回す。壊す件が1つでも落ちなければ不合格。古い結果ファイルを読んで合格にしないことも、ここで見る。
 
 ## 落とし穴
 

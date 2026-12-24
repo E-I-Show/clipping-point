@@ -143,7 +143,7 @@ def test_profile_default_settings_round_trip_too():
 
 def test_profile_payload_is_compact_json_with_sorted_keys():
     payload = encode(SELFCHECK_SETTINGS)
-    assert payload == b'{"assist":false,"bgm_volume":8,"race_serial":12,"sfx_volume":3,"transmission":"MT","view":"bumper"}'
+    assert payload == b'{"assist":false,"bgm_volume":6,"race_serial":12,"sfx_volume":3,"transmission":"MT","view":"bumper"}'
     assert json.loads(payload.decode("utf-8")) == profile.to_plain(SELFCHECK_SETTINGS)
     assert decode(payload) == SELFCHECK_SETTINGS
 
@@ -232,7 +232,7 @@ def test_profile_settings_reject_values_of_the_wrong_type_or_range(changes, erro
 
 
 def test_profile_settings_cannot_be_changed_and_have_the_documented_defaults():
-    assert dataclasses.asdict(DEFAULTS) == {"sfx_volume": 5, "bgm_volume": 5, "transmission": "AT", "assist": True, "view": "chase", "race_serial": 0}
+    assert dataclasses.asdict(DEFAULTS) == {"sfx_volume": 8, "bgm_volume": 8, "transmission": "AT", "assist": True, "view": "chase", "race_serial": 0}
     with pytest.raises(dataclasses.FrozenInstanceError):
         DEFAULTS.sfx_volume = 1
     with pytest.raises(TypeError):

@@ -197,10 +197,12 @@ class Flow:
         else:
             self._step_menu(menu_action(frame.pressed, with_pause=self.screen == SCREEN_PAUSE))
 
-    def request_pause(self) -> None:
-        """走行中なら、ポーズを開く（次の step() を待たない）。ほかの画面では、何もしない。タブが隠れたときにも、アプリが呼ぶ。"""
-        if self.screen == SCREEN_RACE:
+    def request_pause(self) -> bool:
+        """走行中なら、ポーズを開く（次の step() を待たない）。ほかの画面では、何もしない。返すのは、開いたか。タブが隠れたときにも、アプリが呼ぶ。"""
+        opened = self.screen == SCREEN_RACE
+        if opened:
             self._open(SCREEN_RACE, SCREEN_PAUSE)
+        return opened
 
     # --- 走行 ---
     def _make_world(self, start: StartSpec) -> None:

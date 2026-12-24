@@ -1,0 +1,95 @@
+{
+  "_notes": {
+    "audio": "仮の値：走行音の値の1組。使う項目の id は default（cp_core/audio_model.py の DEFAULT_SET）。形と値の元は、設計時の音の試作（spikes/audio/）。音の良し悪しは、まだ人が聴いて決めていない。鍵の名の終わりは単位（_rpm、_m_s、_ticks、_cents）。gain は、どれも Pyxel の Channel.gain の単位（音量の設定が10のときの大きさ。山は、およそ 32767 × gain）で、全部を足しても1を超えない（超えると、頭打ちで歪む）。合わせるのは、2回目の試走と、段4。",
+    "tones": "仮の値：音色。number は、Pyxel の音色（Tone）の番号で、0〜7を1つずつ。MML の @番号 が、これを指す。source は、音源の種類（wave は波形表、short_noise は短周期のノイズ、long_noise は長周期のノイズ）。wavetable は、1周ぶんの波形表（0 から 2^sample_bits − 1。ノイズは空で、sample_bits も使われない）。0〜3は、Pyxel の既定と同じ音（段3のBGMが使う。変えない）。4と5はエンジン（64点が、4ストロークの1周期。点火の山が4つ。4は山の高さが不ぞろいで、過給の無い車。5は、そろえて丸くしたもので、過給のある車）、6はスキール、7は芝とグラベルの走行音と、接触。合わせるのは、2回目の試走と、段4。",
+    "engine": "仮の値：高さは round(1200 × log2(回転数 ÷ ref_rpm)) セント。ref_rpm は、MML の音符（O0 C、16.3516 Hz）が、そのままの高さで鳴る回転数（音符の周波数 × 120）。大きさは (gain_off + gain_throttle × アクセル) × (rev_floor + (1 − rev_floor) × 回転数の割合)。割合の両端は、車の値の idle_rpm と redline_rpm。MML は、1/60秒の音符1つ（T600 の L24）で、@GLI1{*,*} が、前の高さから、滑らかにつなぐ。合わせるのは、2回目の試走と、段4。",
+    "skid": "仮の値：スキール。use_on は鳴り始めの使用率、use_off と off_ticks は鳴り止み（use_off 未満が、off_ticks 続いたら止める）。鳴っている間の量は (使用率 − use_off) ÷ amount_span を0〜1に切った値、大きさは gain × (gain_floor + (1 − gain_floor) × 量)、高さは from_cents + span_cents × 量。線は、段1 区切り7の前の走りで測って選んだ（筋書き drive_900 で7.7%、akane_2400 で20.6%の間、鳴る。1.10 だと0〜4%で、滑り出しに気づけない）。min_speed_m_s は時速5 km。合わせるのは、2回目の試走と、段4。",
+    "rough": "仮の値：芝とグラベルの走行音。舗装でも縁石でもない輪が wheels 以上で、スキールの代わりに鳴らす。大きさは gain × min(速さ ÷ full_speed_m_s, 1)。長周期のノイズは、スキールの短周期のノイズより、同じ gain でも大きく聞こえるので、小さくしてある（試作）。合わせるのは、2回目の試走と、段4。",
+    "kerb": "仮の値：縁石のループ（0.2秒の、低い音の連打）。縁石に乗っている輪が wheels 以上の間。効果音と同じチャンネルで鳴る。合わせるのは、2回目の試走と、段4。",
+    "effects": "仮の値：効果音。大きさは gain × (gain_floor + (1 − gain_floor) × 強さ)。ticks は、効果音の長さ（tick。MML の長さの秒 × 60 を、切り上げた値。接触 0.375秒、変速 0.1875秒）。MML を変えたら、一緒に変える（合わなければ、起動時に例外になる）。合わせるのは、2回目の試走と、段4。",
+    "contact": "仮の値：接触の音の強さは、壁に当たり始めた速さ ÷ full_speed_m_s（1で切る）。min_speed_m_s 未満は鳴らさず、前の接触の音から gap_ticks 空ける。合わせるのは、2回目の試走と、段4。"
+  },
+  "audio": [
+    {
+      "id": "default",
+      "tones": [
+        {"number": 0, "source": "wave", "sample_bits": 4, "gain": 1.0, "wavetable": [8, 9, 10, 11, 12, 13, 14, 15, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0, 0, 1, 2, 3, 4, 5, 6, 7]},
+        {"number": 1, "source": "wave", "sample_bits": 1, "gain": 0.3, "wavetable": [1, 0]},
+        {"number": 2, "source": "wave", "sample_bits": 1, "gain": 0.3, "wavetable": [1, 0, 0, 0]},
+        {"number": 3, "source": "long_noise", "sample_bits": 4, "gain": 0.6, "wavetable": []},
+        {
+          "number": 4, "source": "wave", "sample_bits": 4, "gain": 1.0,
+          "wavetable": [
+            15, 14, 12, 11, 9, 8, 7, 6, 5, 4, 3, 2, 2, 1, 1, 0,
+            13, 12, 11, 10, 9, 8, 7, 6, 6, 5, 4, 4, 3, 3, 2, 2,
+            14, 13, 12, 10, 9, 8, 7, 6, 5, 4, 3, 3, 2, 2, 1, 1,
+            12, 11, 10, 9, 9, 8, 7, 7, 6, 5, 5, 4, 4, 4, 3, 3
+          ]
+        },
+        {
+          "number": 5, "source": "wave", "sample_bits": 4, "gain": 1.0,
+          "wavetable": [
+            15, 14, 13, 13, 12, 11, 10, 9, 9, 8, 7, 6, 5, 4, 3, 2,
+            14, 14, 13, 12, 11, 11, 10, 9, 9, 8, 7, 6, 5, 4, 3, 2,
+            15, 14, 13, 13, 12, 11, 10, 9, 9, 8, 7, 6, 5, 4, 3, 2,
+            14, 13, 13, 12, 11, 11, 10, 9, 8, 8, 7, 6, 5, 4, 4, 3
+          ]
+        },
+        {"number": 6, "source": "short_noise", "sample_bits": 4, "gain": 1.0, "wavetable": []},
+        {"number": 7, "source": "long_noise", "sample_bits": 4, "gain": 0.6, "wavetable": []}
+      ],
+      "engine": {
+        "mml": {
+          "na": "T600 Q100 @4 V127 @GLI1{*,*} O0 L24 C",
+          "turbo": "T600 Q100 @5 V127 @GLI1{*,*} O0 L24 C"
+        },
+        "ref_rpm": 1962.19,
+        "gain_off": 0.1,
+        "gain_throttle": 0.12,
+        "rev_floor": 0.75
+      },
+      "skid": {
+        "mml": "T600 Q100 @6 V127 O9 L24 Y3600 B",
+        "use_on": 1.06,
+        "use_off": 0.97,
+        "off_ticks": 6,
+        "amount_span": 0.5,
+        "min_speed_m_s": 1.389,
+        "gain": 0.3,
+        "gain_floor": 0.25,
+        "from_cents": -300,
+        "span_cents": 500
+      },
+      "rough": {
+        "mml": "T600 Q100 @7 V127 O7 L24 C",
+        "wheels": 2,
+        "min_speed_m_s": 2.0,
+        "full_speed_m_s": 30.0,
+        "gain": 0.12
+      },
+      "kerb": {
+        "mml": "T600 Q60 @1 V90 O1 L32 [C R]8",
+        "wheels": 1,
+        "min_speed_m_s": 2.0,
+        "gain": 0.2
+      },
+      "effects": {
+        "gain": 0.2,
+        "gain_floor": 0.4,
+        "shift": {
+          "mml": "T120 Q100 @2 V100 @ENV1{127,4,0} O4 L32 G @1 V80 @ENV2{100,8,0} O2 L16 C",
+          "ticks": 12
+        },
+        "contact": {
+          "mml": "T120 Q100 @7 V127 @ENV1{127,8,40,16,0} O5 L16 C @0 @ENV2{120,24,0} O1 L8 G",
+          "ticks": 23
+        }
+      },
+      "contact": {
+        "min_speed_m_s": 0.5,
+        "full_speed_m_s": 15.0,
+        "gap_ticks": 10
+      }
+    }
+  ]
+}

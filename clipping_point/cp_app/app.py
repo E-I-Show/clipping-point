@@ -16,6 +16,11 @@ Pyxelの描画関数を呼ぶ所は、3つに分ける。背景と3Dは cp_app/r
 実描画1回が描いたものは、1つの値（Picture。更新の数、画面の表示用の値、2Dの描画命令、視点、車の id、姿勢、見た目）にまとめて、覚えておく。
 ファイルを読むときは、必ず Path(__file__) を基準にする（pyxel.init が作業ディレクトリを変える）。
 
+音。更新のたびに、画面の状態を進めた後で、世界の値から音の要求を作り（cp_core/audio_model.py の AudioModel）、音源へ反映する（cp_app/audio.py の AudioPlayer）。
+更新1回の時間を測る、内側で行う。デスクトップ版の速い経路でも、同じ道を通す（音は実時間で進むので、速い経路では、聞こえる長さは合わない）。
+世界を進めなかった更新では、音なし（None）を渡す。世界へは、何も戻さない。結果の audio は、鳴らした数（AudioPlayer.report()）。
+ブラウザ版では、タブが隠れた合図（cp_app/web_bridge.py の HiddenTab）の中で音を止め、次の更新の頭で、走行中ならポーズを開く。
+
 3Dの場面（cp_app/render.py の Scene）は、main() が作って、アプリと、巡回の口へ渡す。Pyxelの物は、Pyxelを始めた後に、Scene.build() で組む
 （パレットを当てる、色見本の絵、背景、コースと車のノード）。描くのは、世界の車の姿勢（cp_core/camera.py の CarPose）と、車の見た目（舵、車輪の回転、
 ブレーキランプ、車体の揺れ。cp_core/car_shape.py の CarLook）。どちらの値も、描くたびに、世界から作る。3Dの描画は、世界へ、何も戻さない。
@@ -93,9 +98,9 @@ from dataclasses import dataclass
 
 import pyxel
 
-from cp_core import camera, car_shape, input_script, profile
+from cp_core import audio_model, camera, car_shape, input_script, profile
 from cp_core.fixed_loop import TICK_HZ, RenderGate
-from cp_core.flow import SCREEN_DEBUG, SCREEN_RACE, Flow, default_start
+from cp_core.flow import GEAR_EVENTS, SCREEN_DEBUG, SCREEN_RACE, Flow, default_start
 from cp_core.input_frame import NEUTRAL, InputFrame, quantize
 from cp_core.options import PEDALS_TRIGGER, StartSpec, start_from_value
 from cp_core.storage import SaveStore
@@ -104,6 +109,7 @@ from cp_ui.canvas import SCREEN_H, SCREEN_W, Canvas
 from cp_ui.screens import SCREENS, TITLE
 
 from . import data_files, render, storage_select, tour, web_bridge
+from .audio import AudioPlayer
 from .canvas_pyxel import execute
 from .input_pyxel import PyxelInput
 from .input_trace import InputTrace
@@ -226,6 +232,12 @@ class App:
         pyxel.integer_scale(True)  # 拡大は整数倍にする
         self.adapter = PyxelInput(pyxel)  # 入力アダプタ。割り当ての表の名前を、ここ（起動時）で全部引く
         self.triggers = TriggerReader(js)  # 直読み。デスクトップ版では、いつも None を返す
+        # 音。要求を作る側と、鳴らす側（チャンネルと音色の準備と、MMLの解析は、ここで済む）。音量は、保存した設定から。
+        audio_entry = data.entry("audio", audio_model.DEFAULT_SET)
+        self.audio_model = audio_model.AudioModel(audio_model.values_from_entry(audio_entry))
+        self.audio = AudioPlayer(pyxel, audio_entry, loaded.settings.sfx_volume)
+        self.tab = web_bridge.HiddenTab(self.audio.stop_all)  # タブが隠れた合図。その場で、音を止める
+        self.tab.watch(js)
         self.gate = RenderGate()
         # 3Dの場面を組む（パレットを当てる、色見本の絵、背景、コースと車のノード）。Pyxelを始めた後に。
         # 判定用の柱と印は、検証の口があるときにだけ作る。時計は、ここから渡す（組むのにかかった時間を、結果に出すため）。
@@ -283,6 +295,17 @@ class App:
             "recoveries": None if session is None else session.recoveries,
         }
 
+    # --- 音 ---
+    def heard(self, held_before: int) -> audio_model.Heard | None:
+        """直近の更新の、音に要る値。世界を進めなかった更新（held_ticks が、更新の前の held_before から増えた）なら None（音なし）。
+
+        画面の名では決めない（ポーズを閉じた更新は、画面は走行でも、世界は進まない。前の接触の速さが残っているので、鳴り直す）。
+        出来事のうち、渡すのは、変速だけ（周回の出来事も、同じ並びに入っている）。
+        """
+        if self.flow.held_ticks != held_before:
+            return None
+        return audio_model.heard_from(self.flow.session, tuple(event for event in self.flow.events if event.kind in GEAR_EVENTS))
+
     # --- 保存 ---
     def storage_report(self) -> dict:
         """結果に足す、保存先の名、保存の往復の結果、知らせの1行。
@@ -309,9 +332,11 @@ class App:
         started_s = time.perf_counter()
         if self.boot_s is None and self.boot_started_s is not None:
             self.boot_s = started_s - self.boot_started_s  # 起動にかかった時間。最初の更新で決まる。表示と報告にだけ使う
-        frame = self.read_frame()
+        frame = self.tab.frame_for(self.flow, self.read_frame())  # タブが隠れていたら、ここでポーズを開く
         self.frame = frame
+        held_ticks = self.flow.held_ticks
         self.flow.step(frame)
+        self.audio.step(self.audio_model.step(self.heard(held_ticks)))
         if self.trace is not None:
             self.trace.on_tick(self.ticks, quantize(frame))
         self.gate.on_tick()
@@ -447,6 +472,7 @@ class App:
             "screen_diff": screen_diff,
             "perf": self.meter.report(),
             "driver": self.loop,  # 指定された経路ではなく、実際に入ったループ
+            "audio": self.audio.report(),
             **self.input_report(),
             "storage": self.storage_report(),
             "data": self.data_report(),
@@ -476,6 +502,7 @@ class App:
             "scene_stats": self.scene_stats(),
             "warmup_ticks": self.probe.warmup_ticks,
             "perf": self.meter.report(),
+            "audio": self.audio.report(),
             **self.input_report(),
             "storage": self.storage_report(),
             "data": self.data_report(),

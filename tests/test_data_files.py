@@ -16,16 +16,18 @@ from cp_app import data_files
 from cp_app.data_files import PACK_ENV, load, read_pack, read_sources
 from cp_core import datadefs
 from cp_core.datadefs import DataError
-from test_datadefs import real_assist, real_camera, real_car, real_loop, real_palette
+from test_datadefs import real_assist, real_audio, real_camera, real_car, real_loop, real_palette
 from test_screens import APP_PY, app_method, is_attribute_of, is_self_attribute, self_attribute_values
 
 # 一時の置き場に置く項目。実物の項目を読んで作る（鍵が増えても、見本が、足りない鍵の問題を出さない）。
-CAR, TRACK, ASSIST, CAMERA, PALETTE = real_car(), real_loop(), real_assist(), real_camera(), real_palette()
+CAR, TRACK, ASSIST, CAMERA, PALETTE, AUDIO = real_car(), real_loop(), real_assist(), real_camera(), real_palette(), real_audio()
 PACKS = ROOT / "testpacks"
-ONE_OF_EACH = {"cars": 1, "tracks": 1, "assists": 1, "cameras": 1, "palettes": 1}  # 一時の置き場（good_data）の、表ごとの件数
+ONE_OF_EACH = {"cars": 1, "tracks": 1, "assists": 1, "cameras": 1, "palettes": 1, "audio": 1}  # 一時の置き場（good_data）の、表ごとの件数
 SHIPPED = {**ONE_OF_EACH, "cars": 4, "tracks": 2, "cameras": 2}  # 出荷するデータの、表ごとの件数（車は4台。コースは、アカネ・ショートと、仮の周回路。視点は2つ）
 # 表のファイルが1つも無いときに並ぶ行（表の定義の順）。
-ALL_MISSING = ["cars.json: missing file", "tracks/: no entry files", "assists.json: missing file", "cameras.json: missing file", "palettes.json: missing file"]
+ALL_MISSING = [
+    "cars.json: missing file", "tracks/: no entry files", "assists.json: missing file", "cameras.json: missing file", "palettes.json: missing file", "audio.json: missing file",
+]
 
 
 def write(path, value) -> None:
@@ -45,6 +47,7 @@ def good_data(tmp_path):
     write(data / "assists.json", {"assists": [ASSIST]})
     write(data / "cameras.json", {"cameras": [CAMERA]})
     write(data / "palettes.json", {"palettes": [PALETTE]})
+    write(data / "audio.json", {"audio": [AUDIO]})
     return data
 
 
@@ -59,9 +62,9 @@ def good_pack(tmp_path, name: str = "extreme"):
 def test_data_files_reads_every_file_under_the_directory_by_its_relative_name(tmp_path):
     data = good_data(tmp_path)
     sources = read_sources(data)
-    assert list(sources) == ["assists.json", "cameras.json", "cars.json", "palettes.json", "tracks/test_loop.json"]  # 名は / 区切りで、整列した順
+    assert list(sources) == ["assists.json", "audio.json", "cameras.json", "cars.json", "palettes.json", "tracks/test_loop.json"]  # 名は / 区切りで、整列した順
     assert json.loads(sources["cars.json"]) == {"cars": [CAR]} and json.loads(sources["tracks/test_loop.json"]) == TRACK
-    assert json.loads(sources["assists.json"]) == {"assists": [ASSIST]}
+    assert json.loads(sources["assists.json"]) == {"assists": [ASSIST]} and json.loads(sources["audio.json"]) == {"audio": [AUDIO]}
     assert json.loads(sources["cameras.json"]) == {"cameras": [CAMERA]} and json.loads(sources["palettes.json"]) == {"palettes": [PALETTE]}
     assert read_sources(str(data)) == sources  # 文字列のパスでも、同じ
 
@@ -73,7 +76,7 @@ def test_data_files_names_the_files_that_fit_neither_shape_too(tmp_path):
         write(data / name, "x")
     sources = read_sources(data)
     assert list(sources) == sorted([
-        ".hidden", "assists.json", "cameras.json", "cars.json", "notes.txt", "palettes.json", "sounds.json",
+        ".hidden", "assists.json", "audio.json", "cameras.json", "cars.json", "notes.txt", "palettes.json", "sounds.json",
         "tracks/deep/x.json", "tracks/readme.md", "tracks/test_loop.json", "zz/a/b/c.json",
     ])
     with pytest.raises(DataError) as info:

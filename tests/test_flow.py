@@ -525,7 +525,7 @@ def test_flow_request_pause_opens_the_pause_at_once_and_only_in_the_race():
         if screen == "pause":
             tap(made, "down")
         before, tick = made.view(), made.session.tick if made.session else None
-        made.request_pause()
+        assert made.request_pause() is (screen == "race")  # 開いたかを、返す
         if screen == "race":
             assert made.screen == "pause" and cursor(made) == "resume" and made.session.tick == tick
         else:

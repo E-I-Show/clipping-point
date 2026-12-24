@@ -1,15 +1,19 @@
 """ブラウザ連携（cp_app.web_bridge）のテスト。ブラウザの機能（js）の代わりに、偽の実装を渡す。
 
-実物のブラウザで値が渡ることは、道具 web-smoke（`python3 tools/web_smoke.py`）の筋書き probe が見る。
+実物のブラウザで値が渡ることは、道具 web-smoke（`python3 tools/web_smoke.py`）の筋書き probe が、タブが隠れた合図は、筋書き tab が見る。
 """
 import json
 import sys
+import types
 
 import pytest
 
+import input_reference
 from cp_app import web_bridge
+from cp_core.flow import Flow
 from cp_core.input_frame import NEUTRAL, InputFrame
 from cp_core.options import StartSpec
+from cp_core.profile import Settings
 
 JS_NULL = object()  # JavaScriptの null の代わり。Pyodideでは None と別の物になる
 
@@ -232,6 +236,126 @@ def test_web_bridge_page_time_that_cannot_be_read_is_not_measured_and_does_not_s
     # 時計が無い、数にならない、負。どれも「測れていない」。起動を、表示のための値で止めない。
     assert web_bridge.page_elapsed_s(FakeJs(performance=FakePerformance(value))) is None
     assert web_bridge.page_elapsed_s(FakeJs()) is None  # performance そのものが無い
+
+
+# --- タブが隠れた合図 ---
+class FakeTarget:
+    """document か window の代わり。渡された合図の関数を覚え、投げる。"""
+
+    def __init__(self) -> None:
+        self.hidden = False
+        self.listeners = {}
+
+    def addEventListener(self, name, listener) -> None:  # noqa: N802 - ブラウザの口と同じ名
+        self.listeners.setdefault(name, []).append(listener)
+
+    def dispatch(self, name) -> None:
+        for listener in self.listeners.get(name, []):
+            listener(object())
+
+
+class FakeProxy:
+    """pyodide.ffi.create_proxy の代わり。持ち続けている間だけ、呼べる。"""
+
+    def __init__(self, function) -> None:
+        self.function = function
+
+    def __call__(self, event) -> None:
+        self.function(event)
+
+
+class Browser:
+    """偽の js と、タブの合図の控えと、画面の状態。音を止めた回数を数える。"""
+
+    def __init__(self, monkeypatch, start=None) -> None:
+        monkeypatch.setitem(sys.modules, "pyodide", types.ModuleType("pyodide"))
+        ffi = types.ModuleType("pyodide.ffi")
+        ffi.create_proxy = FakeProxy
+        monkeypatch.setitem(sys.modules, "pyodide.ffi", ffi)
+        self.document, self.window, self.stops = FakeTarget(), FakeTarget(), 0
+        self.tab = web_bridge.HiddenTab(self.stop)
+        self.tab.watch(FakeJs(document=self.document, window=self.window))
+        self.flow = Flow(input_reference.load_data(), Settings(), "", start)
+
+    def stop(self) -> None:
+        self.stops += 1
+
+    def hide(self) -> None:
+        self.document.hidden = True
+        self.document.dispatch("visibilitychange")
+
+    def show(self) -> None:
+        self.document.hidden = False
+        self.document.dispatch("visibilitychange")
+
+    def update(self, *pressed: str) -> str:
+        """更新1回（アプリと同じ順）。pressed は、押した瞬間のボタン。返すのは、その後の画面の名。"""
+        buttons = frozenset(pressed)
+        self.flow.step(self.tab.frame_for(self.flow, InputFrame(held=buttons, pressed=buttons)))
+        return self.flow.screen
+
+
+def test_web_bridge_hiding_the_tab_stops_the_sound_inside_the_event(monkeypatch):
+    browser = Browser(monkeypatch)
+    assert {name: len(rows) for name, rows in browser.document.listeners.items()} == {"visibilitychange": 1}
+    assert {name: len(rows) for name, rows in browser.window.listeners.items()} == {"pagehide": 1}
+    assert all(isinstance(rows[0], FakeProxy) for target in (browser.document, browser.window) for rows in target.listeners.values())
+    browser.hide()
+    assert browser.stops == 1  # 更新を待たずに、その場で
+    browser.show()
+    assert browser.stops == 1  # 見えるようになった合図では、止めない
+    browser.window.dispatch("pagehide")
+    assert browser.stops == 2
+
+
+def test_web_bridge_hiding_during_the_race_opens_the_pause_and_it_stays(monkeypatch):
+    # 走行中に隠れて、戻った最初の更新で、決定を押していても、ポーズのまま（押した瞬間を、空にする）。その後の決定は、効く。
+    browser = Browser(monkeypatch, input_reference.tool_start())
+    assert browser.update() == "race" and browser.flow.session.tick == 1
+    browser.hide()
+    browser.window.dispatch("pagehide")  # 2つの合図が続けて来ても、同じ
+    browser.show()
+    assert browser.update("confirm") == "pause" and browser.flow.session.tick == 1 and browser.flow.held_ticks == 1
+    assert [browser.update() for _ in range(3)] == ["pause"] * 3 and browser.flow.session.tick == 1
+    assert browser.update("confirm") == "race"
+    assert browser.update() == "race" and browser.flow.session.tick == 2  # 旗は下りている
+
+
+def test_web_bridge_hiding_on_a_menu_does_not_pause_the_next_race(monkeypatch):
+    # タイトルで隠れて戻る。旗は、そこで下りる（下ろし忘れると、次の走行で、覚えの無いポーズが開く）。メニューの操作は、消えない。
+    browser = Browser(monkeypatch)
+    browser.hide()
+    browser.show()
+    assert browser.update("confirm") == "select" and browser.update("confirm") == "race"
+    assert [browser.update() for _ in range(3)] == ["race"] * 3 and browser.flow.session.tick == 3
+
+
+def test_web_bridge_hiding_during_the_pause_keeps_the_cursor(monkeypatch):
+    browser = Browser(monkeypatch, input_reference.tool_start())
+    browser.update("pause")
+    browser.update("down")
+    browser.update("down")
+    before = browser.flow.view()[-1]
+    assert before[0] == "pause" and before[1].cursor == "restart"
+    browser.hide()
+    browser.show()
+    assert browser.update() == "pause" and browser.flow.view()[-1] == before
+
+
+def test_web_bridge_frames_pass_unchanged_when_nothing_was_hidden(monkeypatch):
+    browser, frame = Browser(monkeypatch, input_reference.tool_start()), InputFrame(steer_analog=0.5, held=frozenset({"view"}), pressed=frozenset({"view"}))
+    assert browser.tab.frame_for(browser.flow, frame) is frame
+    browser.hide()
+    changed = browser.tab.frame_for(browser.flow, frame)
+    assert changed == InputFrame(steer_analog=0.5, held=frozenset({"view"}))  # 空にするのは、押した瞬間だけ
+    assert browser.tab.frame_for(browser.flow, frame) is frame
+
+
+def test_web_bridge_desktop_has_no_signals():
+    # デスクトップ版では、js が無い。何も受けず、Pyodideのモジュールも読み込まない。
+    tab = web_bridge.HiddenTab(lambda: pytest.fail("音を止めた"))
+    tab.watch(None)
+    assert tab.frame_for(None, NEUTRAL) is NEUTRAL and "pyodide.ffi" not in sys.modules
 
 
 def test_web_bridge_names_are_plain_ascii_words():

@@ -22,13 +22,14 @@ INPUT = "操作補正と入力"
 RENDER = "描画"
 FLOW = "カメラと画面の状態"
 UI = "画面（2D）"
+AUDIO = "音"
 WEB = "ブラウザ連携"
 LOOP = "メインループと世界の状態"
 RECORDS = "件数の下限とふるまいの写し"
 TOOLS_AREA = "検証の道具と検査の決まり"
 FULL_STEPS = [
     "check", "test", "selftest-plants", "fingerprint", "screen-check", "run", "run-default", "run-realtime", "run-pack", "run-drive", "run-akane", "run-wall",
-    "run-flow-drive", "run-flow-menu", "drive", "tour", "export", "web-smoke",
+    "run-flow-drive", "run-flow-menu", "drive", "audio", "tour", "export", "web-smoke",
 ]
 UI_WORDS = "canvas or screens or ui_check or fixtures or tour or digits"
 FLOW_WORDS = "camera or flow or views or options or fixtures or screens or fingerprint"
@@ -136,7 +137,21 @@ def test_verify_palette_mesh_and_car_shape_files_map_to_the_render_area():
     for path in ("tools/scene_reference.py", "tests/test_scene_reference.py", "tools/claude/make_palette.py"):
         assert names_of(path) == [TOOLS_AREA], path
     # 並びは、計画の表の順。
-    assert [a.name for a in verify.AREAS] == [VEHICLE, TRACK, INPUT, RACE, RENDER, FLOW, UI, WEB, LOOP, RECORDS, TOOLS_AREA]
+    assert [a.name for a in verify.AREAS] == [VEHICLE, TRACK, INPUT, RACE, RENDER, FLOW, UI, AUDIO, WEB, LOOP, RECORDS, TOOLS_AREA]
+
+
+def test_verify_audio_files_map_to_the_audio_area():
+    # 計画の表の「音」：テストの絞りは、音、データ。足す手順は run、音の回帰、web-smoke。変速、接触、芝、ポーズを通る run の手順を、足してある。
+    for path in ("clipping_point/cp_core/audio_model.py", "clipping_point/cp_app/audio.py", "tests/test_audio_model.py", "tests/test_audio.py"):
+        assert names_of(path) == [AUDIO], path
+    plan, kind, not_yet = verify.plan_for([area(AUDIO)], [], focused=True)
+    assert kind == "focused" and not_yet == [] and "audio" not in verify.NOT_YET
+    assert step_names(plan) == ["check", "test", "run", "run-drive", "run-akane", "run-wall", "run-flow-menu", "audio", "web-smoke"]
+    assert plan[1][1][-2:] == ["-k", "audio or datadefs or data_files"] and area(AUDIO).selftest is False
+    # 値（実物の定義データ）は、全部を回す分野。道具 audio、参照、差し込むスクリプトは、道具の分野。
+    assert names_of("clipping_point/data/audio.json") == [LOOP]
+    for path in ("tools/audio_check.py", "tools/audio_reference.py", "tests/test_audio_tool.py", "tools/web/capture_audio.js", "tools/web/hide_tab.js"):
+        assert names_of(path) == [TOOLS_AREA], path
 
 
 def readers_of(needle: str) -> list:
@@ -480,7 +495,7 @@ def test_verify_screen_check_and_tour_are_no_longer_waiting_to_be_built():
     assert "screen-check" in verify.STEPS and "tour" in verify.STEPS
     assert "screen-check" not in verify.NOT_YET and "tour" not in verify.NOT_YET
     # 全体の検証での順：check → test → selftest-plants → fingerprint → screen-check → run → run-default → run-realtime → run-pack
-    # → run-drive → run-akane → run-wall → run-flow-drive → run-flow-menu → drive → tour → export → web-smoke。
+    # → run-drive → run-akane → run-wall → run-flow-drive → run-flow-menu → drive → audio → tour → export → web-smoke。
     assert list(verify.STEPS) == FULL_STEPS
 
 

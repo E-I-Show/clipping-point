@@ -60,7 +60,7 @@ Pyxel 3.0の3D機能（Pyxel Cube）で作る、初代PS時代風ローポリゴ
 
 | すること | コマンド |
 | --- | --- |
-| 全体の検証（約3分。check → test → selftest-break --plant-only → fingerprint → screen-check → run → run --app-default → run --realtime → run --pack extreme → run --scenario（drive_900 → akane_2400 → wall_780 → flow_drive → flow_menu）→ drive → tour → export → web-smoke。`--selftest` を付けると約1時間） | `python3 tools/verify.py --all [--selftest]` |
+| 全体の検証（約3分。check → test → selftest-break --plant-only → fingerprint → screen-check → run → run --app-default → run --realtime → run --pack extreme → run --scenario（drive_900 → akane_2400 → wall_780 → flow_drive → flow_menu）→ drive → audio → tour → export → web-smoke。`--selftest` を付けると約1時間） | `python3 tools/verify.py --all [--selftest]` |
 | 変更したファイルから触れた分野を引いて回す（基点の既定は、直近の区切りのコミット） | `python3 tools/verify.py --touched [--base REV]` |
 | 名を挙げた手順だけを回す（途中の確かめ用。区切りの検証には使わない） | `python3 tools/verify.py --steps 名,名` |
 | 分野ごとの組の表を出す | `python3 tools/verify.py --list` |
@@ -74,7 +74,8 @@ Pyxel 3.0の3D機能（Pyxel Cube）で作る、初代PS時代風ローポリゴ
 | 車が走る筋書きと、画面を進める筋書きを、アプリに通す（全体の検証の run-drive、run-akane、run-wall、run-flow-drive、run-flow-menu。台本、tick数、車、コースは筋書きから引く。前の3つは、指紋の写しと走行の下限、後の2つは、タイトルから始めて、終わりの画面と回数を照らす） | `python3 tools/run.py --scenario drive_900\|akane_2400\|wall_780\|flow_drive\|flow_menu [--pack 名]` |
 | 運転役に周回させて、事故とラップを数える（短い回は約6秒。`--long` は段1の通過条件で、約35秒。引数で絞った回は、測れても2） | `python3 tools/drive.py [--long] [--car ID] [--input analog\|digital] [--seed N] [--laps N] [--grip X] [--set 鍵=値]` |
 | 配布物のHTMLを作って検査する | `python3 tools/export.py` |
-| ブラウザ版の煙テスト（約80秒。`drive` は、走行の場面。`play` は、キーで、タイトルから走行まで。画面の絵は `out/web_smoke/` の `drive.png` と `play_….png`） | `python3 tools/web_smoke.py [--only shipped\|probe\|script\|gamepad\|storage_blocked\|drive\|play]` |
+| 音の回帰（約15秒。決めた音の要求を、実時間で鳴らして録り、高さ、大きさ、ポーズ中の無音、頭打ちを見る。録れていなければ2。音の良し悪しは見ない） | `python3 tools/audio_check.py` |
+| ブラウザ版の煙テスト（約80秒。`drive` は、走行の場面。`play` は、キーで、タイトルから走行まで。`tab` は、走行中にタブが隠れて戻る形。画面の絵は `out/web_smoke/` の `drive.png` と `play_….png`） | `python3 tools/web_smoke.py [--only shipped\|probe\|script\|gamepad\|storage_blocked\|drive\|play\|tab]` |
 | 道具をわざと壊して確かめる（約1時間。時間に頼らない件は、同時に4件ずつ回す） | `python3 tools/selftest_break.py [--only 名前の頭] [--jobs N]` |
 | 壊す件の、壊す所が当たるかだけを見る（数秒。全体の検証の selftest-plants） | `python3 tools/selftest_break.py --plant-only [--only 名前の頭]` |
 | 環境のセットアップ（新しいコンテナで1度。環境に登録してある） | `bash tools/setup_env.sh` |
@@ -193,3 +194,4 @@ Pyxel 3.0の3D機能（Pyxel Cube）で作る、初代PS時代風ローポリゴ
 | `.claude/rules/render.md` | 3Dの場面、座標の変換、描く口（`cp_app/render.py`）、車の姿勢、視点とカメラ（`cp_core/camera.py`、`data/cameras.json`）、色の役割とパレット（`cp_core/palette.py`、`data/palettes.json`）、メッシュ用の数値の型と面の向き（`cp_core/mesh.py`）、パレットを作る補助（`tools/claude/make_palette.py`）、そのテスト |
 | `.claude/rules/car-look.md` | 車の見た目：断面の表から作る形、色、灯火、舵と車輪の回転、車体の揺れ、影（`cp_core/car_shape.py`、`data/cars.json` の `shape`）、そのテスト |
 | `.claude/rules/scene-judge.md` | 3Dの絵の判定：柱と印、判定用の実描画（`cp_app/render.py`）、道具の確かめと下限（`tools/scene_reference.py`）、そのテスト |
+| `.claude/rules/audio.md` | 走行音：音の要求（`cp_core/audio_model.py`、`data/audio.json`）、鳴らす側（`cp_app/audio.py`）、道具 audio と参照（`tools/audio_check.py`、`audio_reference.py`）、タブが隠れた形（`tools/web/hide_tab.js`、`capture_audio.js`）、そのテスト |

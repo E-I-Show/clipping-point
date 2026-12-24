@@ -110,14 +110,22 @@ def make_sim(seed: int = 0, pack=None, start: StartSpec = tool_start()) -> Sim:
     return Sim(seed, load_data(pack), start.car, start.track, start.options)
 
 
-def sim_summary(script, ticks: int, seed: int = 0, pack=None, start: StartSpec = tool_start(), first: int = 0) -> dict:
+def advance(sim: Sim, frame, listener=None) -> None:
+    """世界を1 tick進める。listener（tools/audio_reference.py の Listener）を渡せば、音の要求も数えさせる。"""
+    gear = sim.car.gear
+    sim.step(frame)
+    if listener is not None:
+        listener.hear(sim, gear)
+
+
+def sim_summary(script, ticks: int, seed: int = 0, pack=None, start: StartSpec = tool_start(), first: int = 0, listener=None) -> dict:
     """世界に、台本の入力フレームを、first 番目から ticks 番目の手前まで、順に流したときの、世界の要約。pack は、重ねる試験用データの名。
 
-    first は、世界が進み始めるまでの、更新の数（タイトルから始める回。開始の指定を渡す回は、0）。
+    first は、世界が進み始めるまでの、更新の数（タイトルから始める回。開始の指定を渡す回は、0）。listener は、advance() の注。
     """
     sim = make_sim(seed, pack, start)
     for tick in range(first, ticks):
-        sim.step(frame_at(script, tick))
+        advance(sim, frame_at(script, tick), listener)
     return sim.summary()
 
 

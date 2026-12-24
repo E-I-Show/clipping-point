@@ -3,7 +3,7 @@
   python3 tools/verify.py --all [--selftest]                 全体の検証（check → test → selftest-break --plant-only → fingerprint
                                                              → screen-check → run → run --app-default → run --realtime
                                                              → run --pack extreme → run --scenario（drive_900、akane_2400、wall_780、
-                                                             flow_drive、flow_menu）→ drive → tour → export → web-smoke）
+                                                             flow_drive、flow_menu）→ drive → audio → tour → export → web-smoke）
   python3 tools/verify.py --touched [--base REV] [--selftest] 変更したファイルから触れた分野を引いて回す
   python3 tools/verify.py --steps 名,名                      名を挙げた手順だけを、全体の検証の順に回す（名は STEPS の鍵。知らない名は2）
   python3 tools/verify.py --list                             分野ごとの組の表を出す
@@ -71,6 +71,9 @@ STEPS = {
     # 運転役に、アカネ・ショートを周回させる（短い回。4車種 × アナログとデジタル × 発進の周と1周）。事故が無く、周回を数え、ラップが線の内。
     # 長い回（--long。計画の通過条件。約35秒）は、走りか周回か、コースのファイル（data/tracks/）に触れた区切りの最後に、手で回す。
     "drive": [PY, TOOLS / "drive.py"],
+    # 音の回帰。決めた音の要求を、実時間で鳴らして録り、高さ、大きさ、無音、頭打ちを見る（録る約12.6秒は、縮められない）。どの音を、いつ要求するかは、
+    # テスト（tests/test_audio_model.py）と、run の各手順（鳴らした数を、参照と照らす）で見る。
+    "audio": [PY, TOOLS / "audio_check.py"],
     "tour": [PY, TOOLS / "tour.py"],
     "export": [PY, TOOLS / "export.py"],
     "web-smoke": [PY, TOOLS / "web_smoke.py"],
@@ -78,7 +81,7 @@ STEPS = {
 SELFTEST = "selftest-break"
 SELFTEST_CMD = [PY, TOOLS / "selftest_break.py"]
 ALWAYS = ("check", "test")  # どの組でも、頭に回す手順
-NOT_YET = ("race-sim", "audio")  # 後の区切りで足す手順。いまは回さない
+NOT_YET = ("race-sim",)  # 後の区切りで足す手順。いまは回さない
 # --touched の基点を選ぶときの、区切りのコミットの題の頭（根の CLAUDE.md の「gitの決まり」）。
 STEP_COMMIT = re.compile(r"段\d+ 区切り\d+：")
 MIDWAY_MARK = "（途中）"  # 区切りの途中のコミットの題にある印
@@ -213,6 +216,17 @@ AREAS = (
         ("run", "run-flow-drive", "run-flow-menu", "screen-check", "tour"),
     ),
     Area(
+        # 計画の表の「音」（段1 区切り9）。音の要求を作る側（cp_core/audio_model.py）と、鳴らす側（cp_app/audio.py）。値（clipping_point/data/audio.json）は、下の
+        # 「メインループと世界の状態」に並べてある（全部を回す）。道具 audio とそのテストは、下の「検証の道具と検査の決まり」。
+        "音",
+        ("clipping_point/cp_core/audio_model.py", "clipping_point/cp_app/audio.py", "tests/test_audio_model.py", "tests/test_audio.py"),
+        # 計画の表のテストの絞りは「音、データ」。
+        "audio or datadefs or data_files",
+        # 計画の表は run、音の回帰、web-smoke。run-drive（芝）、run-akane（変速とスキール）、run-wall（接触）、run-flow-menu（ポーズと始め直し）を足した。
+        # 既定の run では、鳴るのは、エンジンだけ。
+        ("run", "run-drive", "run-akane", "run-wall", "run-flow-menu", "audio", "web-smoke"),
+    ),
+    Area(
         "ブラウザ連携",
         # 直読み（input_web）と、localStorage の保存先（storage_web）、保存先を選ぶ所（storage_select。ブラウザ版の試し書きと
         # 切り替えを持つ）は、計画の表の「ブラウザ連携（入力の直読み、保存先、ファイルの受け渡し）」に入る。
@@ -232,7 +246,7 @@ AREAS = (
         # 計画の表の「データの検査」に当たるファイル（段0 区切り8）は、読み込み検査と重ね方（cp_core/datadefs.py）、ファイルを読む所（cp_app/data_files.py）、
         # 実物の定義データ（clipping_point/data/ の下。1つずつ並べる）、試験用データ（testpacks/。出荷物の外なので、まとめて当てる）。
         # 実物の定義データは、中身が車の値、コースの形、操作補正の値、カメラの値、パレットでも、ここに並べる（上の「車両」「コース」
-        # 「操作補正と入力」「描画」「カメラと画面の状態」には並べない。値を変えたら、全部を回す）。計画の表の「音」の行のテストの絞りにある「データ」は、その分野の最初のファイルを作る区切りで、行ごと足す。
+        # 「操作補正と入力」「描画」「カメラと画面の状態」「音」には並べない。値を変えたら、全部を回す）。
         "メインループと世界の状態",
         (
             "clipping_point/main.py", "clipping_point/cp_app/__init__.py", "clipping_point/cp_app/app.py",
@@ -241,7 +255,7 @@ AREAS = (
             "clipping_point/cp_core/profile.py", "clipping_point/cp_app/storage_file.py",
             "clipping_point/cp_core/datadefs.py", "clipping_point/cp_app/data_files.py",
             "clipping_point/data/cars.json", "clipping_point/data/tracks/akane_short.json", "clipping_point/data/tracks/test_loop.json",
-            "clipping_point/data/assists.json", "clipping_point/data/cameras.json", "clipping_point/data/palettes.json", "testpacks/**",
+            "clipping_point/data/assists.json", "clipping_point/data/cameras.json", "clipping_point/data/palettes.json", "clipping_point/data/audio.json", "testpacks/**",
             "tests/test_fixed_loop.py", "tests/test_sim.py", "tests/test_perf.py", "tests/test_rng.py", "tests/test_storage.py",
             "tests/test_profile.py", "tests/test_storage_file.py", "tests/test_fingerprint.py",
             "tests/test_datadefs.py", "tests/test_data_files.py",
@@ -268,7 +282,7 @@ AREAS = (
         # （tests/test_data_reference.py）、3Dの絵の判定の関数のテスト（tests/test_scene_reference.py）、毎秒の回数の判定のテスト
         # （tests/test_frame_rate.py）、道具 test の、組の分け方とまとめ方のテスト（tests/test_test_tool.py）、運転役と、道具 drive のテスト
         # （tests/test_driver.py、test_drive_tool.py）、筋書きの台本を作る所のテスト（tests/test_scripted.py）、画面を進める筋書きのテスト
-        # （tests/test_flow_scenarios.py）は、道具の側なので、ここに並べる。
+        # （tests/test_flow_scenarios.py）、道具 audio と、音の要求の参照のテスト（tests/test_audio_tool.py）は、道具の側なので、ここに並べる。
         # 実物の定義データと試験用データ（中身の値）は、ここには並べない（値を合わせるたびに selftest-break を回さない）。
         # selftest-break の壊す件は、実物の定義データの文字を壊す所に使う。id と表示名を変えたら、壊す件も確かめる（.claude/rules/data.md）。
         "検証の道具と検査の決まり",
@@ -278,7 +292,7 @@ AREAS = (
             "tests/test_web_smoke.py", "tests/test_claude_tools.py", "tests/test_screen_tools.py", "tests/test_fingerprint.py",
             "tests/test_run_tool.py", "tests/test_check_tool.py", "tests/test_data_reference.py", "tests/test_selftest_tool.py",
             "tests/test_scene_reference.py", "tests/test_frame_rate.py", "tests/test_test_tool.py", "tests/test_driver.py", "tests/test_drive_tool.py",
-            "tests/test_scripted.py", "tests/test_flow_scenarios.py",
+            "tests/test_scripted.py", "tests/test_flow_scenarios.py", "tests/test_audio_tool.py",
             "clipping_point/cp_ui/check.py", "clipping_point/cp_ui/fixtures.py", "tests/test_ui_check.py", "tests/test_fixtures.py",
             "clipping_point/cp_core/datadefs.py", "tests/test_datadefs.py",
             "pytest.ini", "requirements-dev.txt",

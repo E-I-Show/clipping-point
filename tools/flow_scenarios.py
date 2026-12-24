@@ -8,12 +8,13 @@
   flow_menu   タイトル → 選択（既定のまま）→ 走行 → ポーズ → FINISH → リザルト → AGAIN → 走行 → ポーズ → RESTART → 走行 → ポーズ（ポーズのボタンで開いて、
               閉じる。アクセルは踏んだまま）→ 視点を替える、で終わる。バンパー。
               見るもの：画面の移り変わり、RESTART が新しい世界で始まる、ポーズが世界を止める、視点の切り替え。AGAIN の世界は、RESTART で消えるので、
-              ここでは見えない（tests/test_flow.py が見る）。
+              世界の要約では見えない（鳴らした音の数には入る。中身は tests/test_flow.py が見る）。
 1本にまとめない。まとめると、最後の RESTART で世界が新しくなり、変速と戻した回数が0に戻って、途中の誤りが見えない。バンパーは、車を描かないので、
 選んだ車が3Dに出ているかも見えない。
 期待する値は、アプリと同じ画面の状態（cp_core/flow.py の Flow）を通さずに作る（同じ誤りを、写さないため）：
   終わりの画面、世界を進めなかった更新の数、世界のtick、戻した回数、変速の回数、視点、開始の指定は、下の表に、数で書く。
   世界の要約は、世界を直に回して作る（reference()）。どの更新で世界が進み、どこまで離すまで0が掛かり、どこで中央へ戻すかは、表の parts に、更新の番号で書く。
+  音の数え（アプリの結果の audio の参照）は、手放した世界の分も要るので、終わりより前の世界の進み方も、同じ形で、表の earlier に書く。
 番号は、台本を、1つずつ数えて書いた。台本を変えたら、数え直す（テスト tests/test_flow_scenarios.py が、台本の区間と照らす）。
 """
 from dataclasses import dataclass, replace
@@ -37,7 +38,7 @@ class FlowScenario:
     start: StartSpec  # 終わりの世界が、使っているはずの、車、コース、走らせ方（アプリへは、渡さない）
     # 終わりの世界が、どう進むか。(始めの更新, 次の更新（入らない）, 離すまで0が終わる更新) と RETURN の並び。離すまで0の間は、アクセルのデジタル値を0とみなす
     parts: tuple
-    held_ticks: int  # 世界を進めなかった、更新の数
+    held_ticks: int  # 世界を進めなかった、更新の数（どの世界でも。タイトルからの全部）
     sim_ticks: int  # 終わりの世界のtick
     recoveries: int  # コース中央へ戻した回数
     shifts: int  # 変速の回数
@@ -45,6 +46,8 @@ class FlowScenario:
     # 走行の下限と同じ形（tools/fingerprint.py の floor_problems() が読む）
     floors: tuple = ()
     screen: str = "race"  # 終わりの画面
+    # 終わりより前の世界（手放した世界）の進み方。世界ごとに、parts と同じ形。音の数え（tools/audio_reference.py）は、アプリが鳴らした全部の世界の分なので、要る
+    earlier: tuple = ()
 
 
 # 選んだ値：3台目の車（シロガネ）、MT、アシストOFF。
@@ -68,6 +71,8 @@ SCENARIOS = (
         # 138 で RESTART を選んで、新しい世界。181 でポーズ、204 で閉じる（この間も、アクセルは踏んだまま）。217 で視点を替える（世界は進む）。
         ((139, 181, 139), (205, 270, 205)),
         held_ticks=79, sim_ticks=107, recoveries=0, shifts=0, view=camera.BUMPER,
+        # 11 で選択を決めて、1つ目の世界。64 でポーズ、81 で FINISH。92 で AGAIN を決めて、2つ目の世界。125 でポーズ。
+        earlier=(((12, 64, 12),), ((93, 125, 93),)),
     ),
 )
 
@@ -77,15 +82,23 @@ def scenario_named(name: str):
     return next((scenario for scenario in SCENARIOS if scenario.name == name), None)
 
 
-def reference(scenario: FlowScenario, script, pack=None) -> dict:
-    """終わりの世界の要約の、参照。画面の状態を通さずに、世界を直に回す。script は、検査済みの台本。pack は、重ねる試験用データの名。"""
-    sim = input_reference.make_sim(0, pack, scenario.start)
-    for part in scenario.parts:
-        if part == RETURN:
-            sim.return_to_center()
-            continue
-        first, end, free = part
-        for tick in range(first, end):
-            frame = script.frame_at(tick)
-            sim.step(replace(frame, throttle_digital=0) if tick < free else frame)
+def reference(scenario: FlowScenario, script, pack=None, listener=None) -> dict:
+    """終わりの世界の要約の、参照。画面の状態を通さずに、世界を直に回す。script は、検査済みの台本。pack は、重ねる試験用データの名。
+
+    listener（tools/audio_reference.py の Listener）を渡せば、前の世界も含めて、更新の順に、音の要求を数えさせる（世界を進めなかった更新は、音なし）。
+    """
+    done = 0  # ここまでの更新は、済んだ
+    for parts in (*scenario.earlier, scenario.parts):
+        sim = input_reference.make_sim(0, pack, scenario.start)
+        for part in parts:
+            if part == RETURN:
+                sim.return_to_center()
+                continue
+            first, end, free = part
+            if listener is not None:
+                listener.skip(first - done)
+            for tick in range(first, end):
+                frame = script.frame_at(tick)
+                input_reference.advance(sim, replace(frame, throttle_digital=0) if tick < free else frame, listener)
+            done = end
     return sim.summary()

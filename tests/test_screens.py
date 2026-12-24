@@ -772,8 +772,8 @@ def test_screens_app_shows_the_input_frame_it_gave_to_the_screens():
     # この配線を通らない）。見るのは、ソースの上のつながりだけ。
     update = app_method("update")
     # (1) update() が、このtickの入力フレームを1度だけ読み、同じ名のまま、self.frame に残し、画面の状態へ渡し、入力の跡に入れる
-    # （どれも、離すまで0を掛ける前のもの。掛けるのは、画面の状態の中）。
-    assert [ast.unparse(node.value) for node in assigned_once(update, "frame")] == ["self.read_frame()"]
+    # （どれも、離すまで0を掛ける前のもの。掛けるのは、画面の状態の中）。タブが隠れた後の1回だけ、押した瞬間が空になる（tests/test_web_bridge.py）。
+    assert [ast.unparse(node.value) for node in assigned_once(update, "frame")] == ["self.tab.frame_for(self.flow, self.read_frame())"]
     assert [ast.unparse(value) for value in self_attribute_values(update, "frame")] == ["frame"]
     assert values_given_to(update, "self.flow.step") == {0: "frame"} and values_given_to(update, "quantize") == {0: "frame"}
     # (2) debug の値の、入力フレームに、self.frame を入れる。
@@ -814,6 +814,24 @@ def self_attribute_values(function: ast.FunctionDef, name: str) -> list:
         for node in ast.walk(function)
         if isinstance(node, ast.Assign) and any(is_self_attribute(target, name) for target in node.targets)
     ]
+
+
+def test_screens_app_asks_for_the_sound_after_every_step_and_listens_to_the_tab():
+    # 守りのテスト。音の配線。数は、道具 run が参照と照らすが、時間を測る内側にあること、音量が保存した設定から来ること、タブの合図がつながっていることは、
+    # デスクトップ版の道具では見えない（合図は、web-smoke の筋書き tab）。
+    update, init = app_method("update"), app_method("__init__")
+    order = [ast.unparse(node) for node in update.body]
+    at = order.index("self.flow.step(frame)")
+    assert order[at - 1:at + 2] == ["held_ticks = self.flow.held_ticks", "self.flow.step(frame)", "self.audio.step(self.audio_model.step(self.heard(held_ticks)))"]
+    assert order.index("started_s = time.perf_counter()") < at + 1 < order.index("ended_s = time.perf_counter()")
+    given = values_given_to(init, "AudioPlayer")
+    assert given == {0: "pyxel", 1: "audio_entry", 2: "loaded.settings.sfx_volume"}
+    starts = [call for call in ast.walk(init) if isinstance(call, ast.Call) and is_attribute_of(call.func, "pyxel", "init")]
+    assert self_attribute_values(init, "audio")[0].lineno > starts[0].lineno  # チャンネルと音色は、Pyxelを始めた後にしか、足せない
+    assert [ast.unparse(value) for value in self_attribute_values(init, "tab")] == ["web_bridge.HiddenTab(self.audio.stop_all)"]
+    assert values_given_to(init, "self.tab.watch") == {0: "js"}
+    for name in ("finish_run", "finish_probe"):
+        assert ast.unparse(app_method(name)).count("'audio': self.audio.report()") == 1, name
 
 
 def is_attribute_of(node, owner: str, name: str) -> bool:

@@ -233,6 +233,20 @@ def slide(
     return Slide(peak > SPIN_DEG, peak, back, phase > 0, steer, turned, limited, widened, back_at, max(last_second))
 
 
+# --- 走行音（tests/test_audio_model.py）：同じ操作を続ける。スピンしても、打ち切らない ---
+def keep_going(car_id: str, options, kmh: float, plan, ticks: int = 420):
+    """時速 kmh の直進から、入力 plan(rig) -> InputFrame を、ticks 続ける。1 tick進めるごとに、Rig を渡す（車も、指令も、進めた後のもの）。止めるのは、呼ぶ側。"""
+    rig = Rig(car_id, options, kmh)
+    for _ in range(ticks):
+        rig.step(plan(rig))
+        yield rig
+
+
+def full_steer_and_throttle(way: int = 1):
+    """場面1の操作（舵いっぱい、全開）。keep_going() の plan。way が 1 なら左、−1 なら右。"""
+    return lambda rig: InputFrame(steer_analog=rig.stick(float(way)), throttle_analog=rig.pedal(1.0))
+
+
 # --- 場面4：円から、アクセルを踏みすぎて、逆へ切る ---
 class PowerSlide(NamedTuple):
     peak: float  # 流れた側の、最大の滑り角（度）

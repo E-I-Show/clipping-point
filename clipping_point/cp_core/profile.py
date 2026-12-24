@@ -46,8 +46,8 @@ MIGRATIONS = {}
 # 保存しない項目。{"クラス.項目": "理由"}。ここに無い項目は、全部保存する。いまは、保存しない項目が無い。
 NOT_SAVED = {}
 SELFCHECK_NAMESPACE = "selfcheck"  # 検証の口で、保存の往復を回す名前空間。ふつうの保存（main）には触れない
-# 仮の値：設定の項目、範囲、既定値は、設計の「保存するもの」の表から置いた（音量は0〜10の11段階で、既定は真ん中）。
-# 音量の既定は段1の「走行音」の区切り、ほかは設定の画面を作る「操作設定」の区切りで合わせる。既定値を定義データへ移すかも、その区切りで決める。
+# 仮の値：設定の項目、範囲、既定値は、設計の「保存するもの」の表から置いた（音量は0〜10の11段階。10が、定義データの大きさのまま）。音量の既定は、段1の「走行音」の
+# 区切りで、真ん中の5から8に変えた（5だと小さい）。どれも、設定の画面を作る「操作設定」の区切りで合わせる。既定値を定義データへ移すかも、その区切りで決める。
 VOLUME_MIN, VOLUME_MAX = 0, 10
 VIEWS = ("chase", "bumper")  # 視点。後方追従と、バンパー
 
@@ -75,8 +75,8 @@ def _one_of(name: str, value, allowed: tuple) -> None:
 class Settings:
     """設定。作るときに、型と範囲を検査する。bool を整数の項目に、整数を bool の項目に受けない（JSONの true と 1 を取り違えない）。"""
 
-    sfx_volume: int = 5  # 効果音の音量。0〜10
-    bgm_volume: int = 5  # BGMの音量。0〜10
+    sfx_volume: int = 8  # 効果音の音量（走行音も）。0〜10。0は無音
+    bgm_volume: int = 8  # BGMの音量。0〜10
     transmission: str = "AT"  # 変速。"AT" か "MT"
     assist: bool = True  # アシスト。ON が真
     view: str = "chase"  # 視点。"chase"（後方追従）か "bumper"（バンパー）
@@ -94,7 +94,7 @@ class Settings:
 
 SAVED_CLASSES = (Settings,)  # 保存する項目を持つ型。保存する項目の一覧（schema）は、ここから作る
 # 往復の見本。全部の項目が、既定値と違う設定。アプリの保存の往復（selfcheck）、テストの往復、道具が使う。
-SELFCHECK_SETTINGS = Settings(sfx_volume=3, bgm_volume=8, transmission="MT", assist=False, view="bumper", race_serial=12)
+SELFCHECK_SETTINGS = Settings(sfx_volume=3, bgm_volume=6, transmission="MT", assist=False, view="bumper", race_serial=12)
 
 
 @dataclass(frozen=True)

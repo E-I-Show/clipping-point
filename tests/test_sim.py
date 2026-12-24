@@ -710,6 +710,34 @@ def test_sim_wall_stops_the_car_and_counts_the_hit_once():
     assert sim.summary()["surface"] == "grass"
 
 
+def test_sim_impact_is_the_speed_into_the_wall_only_on_the_tick_of_the_hit():
+    # 音が読む、当たり始めの速さ。当たった回数を数えるtickだけ、壁へ向かう速さ（m/s）。押し付けている間も、離れている間も、0。要約には入れない。
+    sim = make()
+    place(sim, 100.0, 6.0, turn=math.pi / 2.0, speed=10.0)
+    assert sim.impact == 0.0
+    rows = []
+    for _ in range(400):
+        before, speed = sim.wall_hits, sim.car.speed
+        sim.step(GAS)
+        rows.append((sim.wall_hits > before, sim.impact, speed, sim.on_wall))
+    hits = [row for row in rows if row[0]]
+    assert hits and all(impact == 0.0 for hit, impact, _, _ in rows if not hit)
+    assert sum(on_wall for *_, on_wall in rows) > len(hits) + 100  # 押し付けている間がある（場面が、ぬるくなっていない）
+    first = hits[0]
+    assert first[1] == pytest.approx(first[2], abs=0.5) and first[1] > 9.0  # 正面からなので、ほぼ、その時の速さ
+    assert "impact" not in sim.summary()
+
+
+def test_sim_impact_is_cleared_when_the_car_is_put_back():
+    sim = make()
+    place(sim, 100.0, 9.0, turn=math.pi / 2.0, speed=10.0)
+    while sim.impact == 0.0:
+        assert sim.tick < 100
+        sim.step(NEUTRAL)
+    sim.return_to_center()
+    assert sim.impact == 0.0
+
+
 def test_sim_car_pressed_against_the_wall_does_not_count_a_hit_on_every_tick():
     sim = make()
     place(sim, 100.0, 9.0, turn=math.pi / 2.0, speed=5.0)

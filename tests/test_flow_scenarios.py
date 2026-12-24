@@ -10,11 +10,13 @@ from dataclasses import replace
 
 import pytest
 
+import audio_reference
 import fingerprint
 import flow_scenarios
 import input_reference
 from conftest import ROOT
-from cp_core.flow import FLOW_SCREENS, Flow
+from cp_core.audio_model import AudioModel, heard_from
+from cp_core.flow import FLOW_SCREENS, GEAR_EVENTS, Flow
 from cp_core.input_frame import NEUTRAL
 from cp_core.profile import Settings
 
@@ -59,9 +61,13 @@ def test_flow_scenarios_numbers_and_the_reference_agree_with_the_flow(scenario):
 @EACH
 def test_flow_scenarios_parts_are_cut_where_the_script_presses_the_buttons(scenario):
     # 世界が進む所の境目は、台本のボタンの、押した瞬間のtick。始めは、決定か、ポーズを閉じるボタンの次。終わりは、ポーズを開くボタンか、台本の終わり。
+    # 終わりより前の世界（earlier）も、同じ。残りの更新は、どの世界も進めていない（held_ticks）。
     script = script_of(scenario)
     runs = [part for part in scenario.parts if part != flow_scenarios.RETURN]
     assert sum(end - first for first, end, _ in runs) == scenario.sim_ticks and runs[-1][1] == script.total_ticks
+    runs = [part for parts in scenario.earlier for part in parts if part != flow_scenarios.RETURN] + runs
+    assert script.total_ticks - sum(end - first for first, end, _ in runs) == scenario.held_ticks
+    assert all(earlier[1] < later[0] for earlier, later in zip(runs, runs[1:]))  # 更新の順で、間に、進めない更新がある
     for first, end, free in runs:
         assert script.frame_at(first - 1).pressed & {"confirm", "pause"}
         assert end == script.total_ticks or "pause" in script.frame_at(end).pressed
@@ -69,6 +75,27 @@ def test_flow_scenarios_parts_are_cut_where_the_script_presses_the_buttons(scena
         # 離すまで0が掛かっている間は、決定とアクセルのデジタル値が、両方立ったまま。終わりは、離したtick。
         assert all(frame.throttle_digital == 1 and "confirm" in frame.held for frame in map(script.frame_at, range(first, free)))
         assert script.frame_at(free).throttle_digital == 0
+
+
+@EACH
+def test_flow_scenarios_the_sounds_are_counted_over_every_world(scenario):
+    # 鳴らす音の数の参照（道具 run の確かめ audio）。画面の状態を通した、アプリと同じ流し方（世界を進めなかった更新は None）と、同じ数になる。
+    flow, script, model, want = Flow(input_reference.load_data(), Settings(), "", None), script_of(scenario), AudioModel(audio_reference.audio_values()), []
+    for tick in range(script.total_ticks):
+        held = flow.held_ticks
+        flow.step(script.frame_at(tick))
+        shifts = tuple(event for event in flow.events if event.kind in GEAR_EVENTS)
+        want.append(model.step(None if flow.held_ticks != held else heard_from(flow.session, shifts)))
+    listener = audio_reference.Listener()
+    flow_scenarios.reference(scenario, script, None, listener)
+    report = listener.report()
+    assert report["engine"] == sum(frame.engine is not None for frame in want) == script.total_ticks - scenario.held_ticks
+    assert report["effects"] == {name: sum(frame.effect is not None and frame.effect.name == name for frame in want) for name in ("shift", "contact")}
+    assert report["skid"] == sum(frame.tyre is not None and frame.tyre.kind == "skid" for frame in want) and report["stops"] == 0
+    # 前の世界を数え忘れると、数が違う（flow_menu だけが、始め直しを通る）。
+    last_only = audio_reference.Listener()
+    flow_scenarios.reference(replace(scenario, earlier=()), script, None, last_only)
+    assert (last_only.report()["engine"] < report["engine"]) is bool(scenario.earlier) is (scenario is MENU)
 
 
 def test_flow_scenarios_drive_chooses_the_car_the_transmission_and_the_assist():
