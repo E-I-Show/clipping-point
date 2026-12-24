@@ -111,9 +111,9 @@ AREAS = (
         # 車の項目の固定の写し（tests/reference_cars.py）は、参照値のテストが使う（下の「コース」にも並べてある）。
         # 場面を回す部品（tests/control_rig.py）は、円に乗せる運転を、ここの場面のテストと、下の「操作補正と入力」の場面のテストが使う。
         ("clipping_point/cp_core/vehicle.py", "tests/test_vehicle.py", "tests/test_vehicle_handling.py", "tests/reference_cars.py", "tests/control_rig.py"),
-        # 計画の表のテストの絞りは「車両、世界、指紋、セッティングの順」。セッティングの順は、まだテストが無い。段1の「セッティングの対応」の区切りで足す。
+        # 計画の表のテストの絞りは「車両、世界、指紋、セッティングの順」。セッティングの順（setup）は、段1 区切り10で足した。
         # 操作補正の場面（control_scenes）を足した。車両の式を変えると、その合格の線も動く。
-        "vehicle or sim or fingerprint or control_scenes",
+        "vehicle or sim or fingerprint or control_scenes or setup",
         # 計画の表は run、drive。計画の表に無い run-drive と run-wall（段0 区切り9）、run-akane（ターボの車。段1 区切り4）を足した。
         # 既定の run（世界用の台本）では、車が、ほとんど動かない。アプリを通して、車が長く走るのは、この3つの回（画面を進める筋書き run-flow-drive も、
         # 短く走る。見るのは、画面を進める道なので、ここには足さない）。
@@ -145,13 +145,24 @@ AREAS = (
         ),
         # 計画の表のテストの絞りは「操作補正、保存する項目、セッティングの順」。保存する項目（profile）は、段0 区切り7で足した。
         # 操作補正の式（controls）と、挙動の場面（control_scenes）は、段1 区切り3で、本体にした。アシスト（assist）の式のテストは、controls の中。
-        # セッティングの順は、まだテストが無い（段1の「セッティングの対応」の区切り）。
+        # セッティングの順（setup）は、操作補正を通して測るので、ここでも回す（段1 区切り10で足した）。
         # 走らせ方と開始の指定（options）は、段1 区切り3で足した。
-        "input_frame or input_script or input_pyxel or input_trace or controls or control_scenes or options or profile",
+        "input_frame or input_script or input_pyxel or input_trace or controls or control_scenes or options or profile or setup",
         # 計画の表は run、drive、web-smoke。run-drive、run-akane、run-wall を足した（上の「車両」と同じ理由。
         # 操作補正の、舵の上限と、後退の出入りを、アプリを通して通すのは、この3つの回）。run-default は、アプリの既定の走らせ方を通す。
         # run-flow-drive は、アプリを通して MT で走る、ただ1つの回（段1 区切り7）。
         ("run", "run-default", "run-drive", "run-akane", "run-wall", "run-flow-drive", "drive", "web-smoke"),
+    ),
+    Area(
+        # 計画の表の「セッティングの対応」（段1 区切り10）。段階から、車の値と、切る速さの倍率への対応（cp_core/setup.py）。段階の値（clipping_point/data/cars.json）は、
+        # 下の「メインループと世界の状態」に並べてある（全部を回す）。
+        "セッティングの対応",
+        # 場面を回す部品（tests/control_rig.py）と、グラベルからの脱出（tests/test_vehicle_handling.py）は、上の2つに並べてある。どちらの絞りも、setup を含む。
+        ("clipping_point/cp_core/setup.py", "tests/test_setup.py"),
+        # 計画の表のテストの絞りは「セッティングの順、世界、指紋、走らせ方、データ」。標準の組が、いまの走りを動かさないことは、指紋が見る。
+        "setup or sim or fingerprint or options or datadefs or data_files",
+        # 計画の表は run、run-drive、run-wall、drive。上の「車両」と同じ理由で run-akane を足した。アプリの既定が、標準の組で走ることは、run-default。
+        ("run", "run-default", "run-drive", "run-akane", "run-wall", "drive"),
     ),
     Area(
         # 計画の表の「レース進行」。いまは、周回判定とラップ（cp_core/race.py。段1の「コースデータと照会」）だけ。順位は、段3の「レース進行」の区切りで足す。

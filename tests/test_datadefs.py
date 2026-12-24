@@ -26,6 +26,7 @@ import pytest
 import input_reference
 from conftest import ROOT
 from cp_core import audio_model, camera, car_shape, controls, datadefs, palette, profile, scenery, storage, track, vehicle
+from cp_core import setup as car_setup
 from cp_core.datadefs import (
     ONE_ENTRY,
     ONE_TABLE,
@@ -283,7 +284,14 @@ def test_datadefs_real_table_definitions_are_cars_tracks_assists_cameras_palette
         assert table.fields["name"].max_len == datadefs.NAME_MAX == 14  # 車名もコース名も、14字まで
         assert type(table.fields["data_version"]) is Int
         assert (table.fields["data_version"].low, table.fields["data_version"].high) == (1, None)  # データの版は、1以上の整数
-    assert list(TABLES["cars"].fields)[3:] == ["body", "steering", "engine", "drivetrain", "lsd", "pace", "tires", "suspension", "brakes", "aero", "rest", "outputs", "shape"]
+    assert list(TABLES["cars"].fields)[3:] == [
+        "body", "steering", "engine", "drivetrain", "lsd", "pace", "tires", "suspension", "brakes", "aero", "rest", "outputs", "setup", "shape",
+    ]
+    # セッティングの段階の値。項目の並びは cp_core/setup.py と同じ。どの並びも、段階の数ちょうど（ステアリングは3、ほかは5）で、中は数。省ける鍵は、無い。
+    levels = TABLES["cars"].fields["setup"].fields
+    assert tuple(levels) == car_setup.ITEMS and [tuple(item.fields) for item in levels.values()] == [tuple(key for key, *_ in car_setup.RULES[name]) for name in car_setup.ITEMS]
+    for name, count in zip(car_setup.ITEMS, (5, 5, 5, 5, 5, 3), strict=True):
+        assert all(type(rule) is ListOf and (rule.min_len, rule.max_len) == (count, count) and type(rule.item) is Num for rule in levels[name].fields.values()), name
     assert list(TABLES["tracks"].fields)[3:] == [
         "layout", "table", "surfaces", "wall", "line", "grid", "checkpoints_s_m", "sides_default", "sides", "corners", "mesh", "scenery", "ideal", "control_points",
     ]
@@ -363,6 +371,12 @@ def test_datadefs_real_table_definitions_are_cars_tracks_assists_cameras_palette
     assert datadefs.car_problems(entry) == vehicle.spec_problems(entry) + car_shape.shape_problems(entry)
     assert [path for path, _ in datadefs.car_problems(entry)] == [("drivetrain", "gears", 1), ("shape", "height_m")]
     assert datadefs.car_problems(real_car()) == []
+    # セッティングの段階の値（setup）は、その2つの問題が1件も無いときだけ見る。
+    entry["setup"]["steering"]["rate_k"][1] = 1.1
+    assert [path for path, _ in datadefs.car_problems(entry)] == [("drivetrain", "gears", 1), ("shape", "height_m")]
+    entry = real_car()
+    entry["setup"]["steering"]["rate_k"][1] = 1.1
+    assert [path for path, _ in datadefs.car_problems(entry)] == [("setup", "steering", "rate_k", 1)]
     course = real_akane()
     course["scenery"][0]["lateral_m"] = 0.0
     assert datadefs.track_problems(course) == scenery.scenery_problems(course, track.build_track(course)) and len(datadefs.track_problems(course)) == 1
@@ -387,9 +401,13 @@ def test_datadefs_values_that_would_divide_by_zero_cannot_be_zero():
         ("tires", ("mu", "peak_slip_rad", "curve_c", "low_speed_reg_m_s")),
         ("suspension", ("load_transfer_s",)),
         ("outputs", ("slip_speed_floor_m_s",)),
+        ("lsd", ("drive_use_k",)),
     ):
         for key in keys:
             assert zero_is_outside(car[group].fields[key]), (group, key)
+    # セッティングの段階の値：掛ける値と、渡す強さの計算で割るロック率。
+    levels = car["setup"].fields
+    assert all(zero_is_outside(rule.item) for item in levels.values() for key, rule in item.fields.items() if key.endswith("_k") or key in ("lock", "load_transfer_s"))
     turbo = car["engine"].fields["turbo"].fields
     assert zero_is_outside(turbo["base"]) and turbo["base"].high == 1.0
     assert all(turbo[key].low > 1.0 / 60.0 for key in ("lag_up_s", "lag_down_s"))  # 1 tickより短い遅れだと、過給が行き過ぎる
@@ -454,6 +472,11 @@ def assist_at(*path, **values):
 def car_group(group: str, **values):
     """実物の車の、入れ子の項目（body、engine など）の中の値を、書き換えたもの。"""
     return edited(CARS, lambda doc: doc["cars"][0][group].update(values))
+
+
+def car_setup_levels(item: str, **values):
+    """実物の車の、セッティングの項目 item の、段階の値の並びを、書き換えたもの。"""
+    return edited(CARS, lambda doc: doc["cars"][0]["setup"][item].update(values))
 
 
 def car_section(index: int, **values):
@@ -652,6 +675,43 @@ BROKEN = {
     "cars torque points that do not rise": (
         "cars", "engine.torque_curve.rpm", edited(CARS, lambda doc: doc["cars"][0]["engine"]["torque_curve"][3].update(rpm=4500.0)),
         ["cars.json:cars[0].engine.torque_curve[3].rpm: rpm 4500.0 is not above the point before it (4500.0)"],
+    ),
+    # セッティングの段階の値。段階の数、数でない値、標準の段階が元の値を変える（掛ける値、足す値、置き換える値）、当てた後の値が範囲の外。
+    "cars setup with four levels": (
+        "cars", "setup.wing.lift_area_k", car_setup_levels("wing", lift_area_k=[0.4, 0.7, 1.0, 1.6]), ["cars.json:cars[0].setup.wing.lift_area_k: expected a list of 5..5 items, got 4"],
+    ),
+    "cars setup with five steering levels": (
+        "cars", "setup.steering.rate_k", car_setup_levels("steering", rate_k=[0.6, 0.8, 1.0, 1.2, 1.4]), ["cars.json:cars[0].setup.steering.rate_k: expected a list of 3..3 items, got 5"],
+    ),
+    "cars setup level that is not a number": (
+        "cars", "setup.traction.lock", car_setup_levels("traction", lock=[0.1, 0.25, 0.4, None, 0.8]), ["cars.json:cars[0].setup.traction.lock[3]: expected a number, got NoneType"],
+    ),
+    "cars setup standard level that multiplies": (
+        "cars", "setup.gear_ratio.final_gear_k", car_setup_levels("gear_ratio", final_gear_k=[1.12, 1.06, 1.01, 0.95, 0.91]),
+        ["cars.json:cars[0].setup.gear_ratio.final_gear_k[2]: 1.01 at the standard level changes the car (must be 1)"],
+    ),
+    "cars setup standard level that adds": (
+        "cars", "setup.brake_balance.front_share_add", car_setup_levels("brake_balance", front_share_add=[0.06, 0.03, 0.01, -0.03, -0.06]),
+        ["cars.json:cars[0].setup.brake_balance.front_share_add[2]: 0.01 at the standard level changes the car (must be 0)"],
+    ),
+    "cars setup standard level that replaces": (
+        "cars", "setup.suspension.load_transfer_s", car_setup_levels("suspension", load_transfer_s=[0.2, 0.17, 0.15, 0.11, 0.08]),
+        ["cars.json:cars[0].setup.suspension.load_transfer_s[2]: 0.15 at the standard level changes the car (must be 0.14)"],
+    ),
+    "cars setup standard level of the steering": (
+        "cars", "setup.steering.rate_k", car_setup_levels("steering", rate_k=[0.7, 1.1, 1.4]), ["cars.json:cars[0].setup.steering.rate_k[1]: 1.1 at the standard level changes the car (must be 1)"],
+    ),
+    "cars setup level that takes a value out of its range": (
+        "cars", "setup.gear_ratio.efficiency_k", car_setup_levels("gear_ratio", efficiency_k=[1.2, 1.03, 1.0, 0.99, 0.98]),
+        ["cars.json:cars[0].setup.gear_ratio.efficiency_k[0]: level 1 makes drivetrain.efficiency wrong: 1.08 is outside 0.1..1.0"],
+    ),
+    "cars setup level that adds a value out of its range": (
+        "cars", "setup.wing.drag_area_add_m2", car_setup_levels("wing", drag_area_add_m2=[-0.7, -0.06, 0.0, 0.06, 0.12]),
+        ["cars.json:cars[0].setup.wing.drag_area_add_m2[0]: level 1 makes aero.drag_area_m2 wrong: -0.07999999999999996 is outside 0.0..5.0"],
+    ),
+    "cars setup level that hands over more than the range": (
+        "cars", "setup.traction.transfer_k", car_setup_levels("traction", transfer_k=[2.1, 0.88, 1.0, 0.95, 0.9]),
+        ["cars.json:cars[0].setup.traction.transfer_k[0]: level 1 makes lsd.ramp wrong: 2.1 is outside 0.0..2.0"],
     ),
     "tracks loop that is not closed": (
         "tracks", "control_points", edited(LOOP, lambda doc: doc.update(control_points=doc["control_points"][:40])),
@@ -1215,6 +1275,9 @@ def test_datadefs_strange_values_anywhere_never_raise_anything_but_data_error():
             assist_at("presets", analog=value), assist_at("presets", "digital", counter=value), assist_at("fixed", slip_from=value),
             with_text(ASSISTS, json.dumps({"assists": [{**real_assist(), "reverse": {"stop_speed_m_s": value}}]})),
             # 描画の値。車の形と、メッシュの寸法（項目をまたぐ検査と、表を作る計算が読む鍵）、カメラ、パレット。
+            with_text(CARS, json.dumps({"cars": [{**ENTRY, "setup": value}]})),
+            with_text(CARS, json.dumps({"cars": [{**ENTRY, "setup": {**ENTRY["setup"], "traction": value}}]})),
+            with_text(CARS, json.dumps({"cars": [{**ENTRY, "setup": {**ENTRY["setup"], "traction": {**ENTRY["setup"]["traction"], "lock": [value] * 5}}}]})),
             with_text(CARS, json.dumps({"cars": [{**ENTRY, "shape": value}]})),
             with_text(CARS, json.dumps({"cars": [{**ENTRY, "shape": {**ENTRY["shape"], "sections": value}}]})),
             with_text(CARS, json.dumps({"cars": [{**ENTRY, "shape": {**ENTRY["shape"], "sections": [value] * 9}}]})),
@@ -1804,9 +1867,13 @@ def test_datadefs_generated_broken_cases_are_built_from_the_key_paths_and_fixed_
     # コーナー2、メッシュ16（路面を割る数は、整数。遠い版と法面と地面の7を含む）、景観物3、理想ライン1、制御点5。
     # 区切り8で、車に1（上げ時の合図 shift_cue_k）、メッシュに3（路面の印の、間隔、長さ、幅。横の位置は、並び）を足した。
     # 区切り9で、音の20（音色の大きさ1、エンジン4、スキール6、走行音3、縁石2、効果音2、接触2。番号、長さ、輪の数、高さは、整数）を足した。
-    assert len(numbers) == 79 + 59 + 42 + 8 + 20
-    # 段階の値の並び（調整項目の17）は、並びとして壊す（中の値の件は、上の BROKEN に、手で書いてある）。
-    assert len([path for path in key_paths(TABLES["assists"].fields) if type(rules_along(TABLES["assists"].fields, path)[-1][1]) is ListOf]) == 17
+    # 区切り10で、車に1（駆動の許容の倍率 lsd.drive_use_k）を足した。
+    assert len(numbers) == 80 + 59 + 42 + 8 + 20
+    # 段階の値の並び（調整項目の17と、セッティングの14）は、並びとして壊す（中の値の件は、上の BROKEN に、手で書いてある）。
+    lists = {table: [path for path in key_paths(TABLES[table].fields) if type(rules_along(TABLES[table].fields, path)[-1][1]) is ListOf] for table in ("assists", "cars")}
+    assert len(lists["assists"]) == 17 and len([path for path in lists["cars"] if path.startswith("setup.")]) == 14
+    assert GENERATED["cars setup.wing.lift_area_k empty"][3] == ["cars.json:cars[0].setup.wing.lift_area_k: expected a list of 5..5 items, got 0"]
+    assert GENERATED["cars setup.traction missing"][3] == ["cars.json:cars[0].setup.traction: missing"]
 
 
 # --- 項目をまたぐ検査の口（TableDef.check）。作り物の表の定義で、呼ばれる条件と、問題の行の形を見る ---
@@ -2026,7 +2093,16 @@ def test_datadefs_broken_case_guard_collects_the_key_paths_down_to_the_nested_ke
         "reverse", "reverse.stop_speed_m_s", "reverse.brake_hold_s", "reverse.pedal_press_min",
     ]
     car_paths = key_paths(TABLES["cars"].fields)
-    assert car_paths[:5] == ["id", "name", "data_version", "body", "body.mass_kg"] and len(car_paths) == 72 + 18 + 4 + 6 + 1 + 1  # 車の形（shape）と、その11の鍵と、断面の中の6つ。目標速度の限界（pace）と、その3つ。ターボと、その5つ。荒れで下がる割合。上げ時の合図
+    # 車の形（shape）と、その11の鍵と、断面の中の6つ。目標速度の限界（pace）と、その3つ。ターボと、その5つ。荒れで下がる割合。上げ時の合図。駆動の許容の倍率。
+    # セッティング（setup）と、6項目と、14の並び。
+    assert car_paths[:5] == ["id", "name", "data_version", "body", "body.mass_kg"] and len(car_paths) == 72 + 18 + 4 + 6 + 1 + 1 + 1 + 21
+    assert [path for path in car_paths if path.startswith("setup")] == [
+        "setup", "setup.gear_ratio", "setup.gear_ratio.final_gear_k", "setup.gear_ratio.efficiency_k",
+        "setup.wing", "setup.wing.lift_area_k", "setup.wing.drag_area_add_m2", "setup.wing.front_share_add",
+        "setup.suspension", "setup.suspension.load_transfer_s", "setup.suspension.peak_slip_k", "setup.suspension.mu_k", "setup.suspension.bump_loss",
+        "setup.brake_balance", "setup.brake_balance.front_share_add", "setup.traction", "setup.traction.lock", "setup.traction.transfer_k", "setup.traction.drive_use_k",
+        "setup.steering", "setup.steering.rate_k",
+    ]
     assert [path for path in car_paths if path.startswith("engine.turbo")] == ["engine.turbo", *(f"engine.turbo.{key}" for key in ("base", "lag_up_s", "lag_down_s", "spool_low_rpm", "spool_high_rpm"))]
     assert "suspension.bump_loss" in car_paths and "drivetrain.shift_ticks" in car_paths
     assert [path for path in car_paths if path.startswith("pace")] == ["pace", "pace.lateral_g", "pace.brake_g", "pace.traction_g"]

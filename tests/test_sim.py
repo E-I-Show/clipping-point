@@ -655,9 +655,9 @@ def test_sim_controls_get_the_surface_grip_too(monkeypatch):
     seen = []
     step = controls.step
 
-    def recording(params, state, frame, car, spec, surface_mu):
+    def recording(params, state, frame, car, spec, surface_mu, steer_scale):
         seen.append((params, state, car, spec, car.speed, surface_mu))
-        return step(params, state, frame, car, spec, surface_mu)
+        return step(params, state, frame, car, spec, surface_mu, steer_scale)
 
     monkeypatch.setattr(controls, "step", recording)
     sim = make()

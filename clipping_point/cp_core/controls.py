@@ -438,7 +438,7 @@ def step(params: ControlParams, state: ControlState, frame: InputFrame, car: Car
     """操作補正を 1 tick 進める。state を書き換え、車両モデルへ渡す値を返す。
 
     car は、前のtickを終えた車（読むだけ）。spec は、車の値。surface_mu は、路面の摩擦係数（4輪の平均）。
-    steer_scale は、切る速さに掛ける倍率（セッティングの「ステアリング」。渡すのは、段1の「セッティングの対応」の区切りから）。
+    steer_scale は、切る速さに掛ける倍率（セッティングの「ステアリング」。cp_core/setup.py の steer_scale()。渡すのは、世界と、場面の部品）。
     """
     counter = _step_steer(params, state, frame, car, spec, surface_mu, steer_scale)
     # --- ペダル。遊びの除去 → 応答カーブ → 踏む速さ ---

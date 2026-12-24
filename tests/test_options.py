@@ -14,20 +14,22 @@ from cp_core import controls, options, profile
 from cp_core.flow import CAR_ID, TRACK_ID, WORLD_SEED, default_start
 from cp_core.options import PEDALS, TRANSMISSIONS, RunOptions, StartSpec, start_from_value
 from cp_core.profile import Settings
+from cp_core.setup import STANDARD
 from test_screens import APP_PY, app_method, assigned_once, self_attribute_values
 
 ANALOG, DIGITAL = (1, 2, 3, 4, 5, 1, 2, 3), (5, 4, 3, 2, 1, 5, 4, 3)
-OPTIONS = RunOptions(assist=False, analog_levels=ANALOG, digital_levels=DIGITAL, pedals="r_stick", transmission="MT")
+SETUP = (1, 2, 4, 5, 3, 1)  # セッティングの段階（標準でない組）
+OPTIONS = RunOptions(assist=False, analog_levels=ANALOG, digital_levels=DIGITAL, pedals="r_stick", transmission="MT", setup=SETUP)
 START = StartSpec("shirogane", "akane_short", OPTIONS)
 VALUE = {
     "car": "shirogane", "track": "akane_short",
-    "options": {"assist": False, "analog": list(ANALOG), "digital": list(DIGITAL), "pedals": "r_stick", "transmission": "MT"},
+    "options": {"assist": False, "analog": list(ANALOG), "digital": list(DIGITAL), "pedals": "r_stick", "transmission": "MT", "setup": list(SETUP)},
 }
 
 
 # --- 走らせ方 ---
 def test_options_have_no_defaults_and_cannot_be_changed():
-    assert [field.name for field in dataclasses.fields(RunOptions)] == ["assist", "analog_levels", "digital_levels", "pedals", "transmission"]
+    assert [field.name for field in dataclasses.fields(RunOptions)] == ["assist", "analog_levels", "digital_levels", "pedals", "transmission", "setup"]
     assert all(field.default is field.default_factory is dataclasses.MISSING for field in (*dataclasses.fields(RunOptions), *dataclasses.fields(StartSpec)))
     with pytest.raises(TypeError):
         RunOptions()  # 黙って、既定で走らない
@@ -49,6 +51,9 @@ def test_options_have_no_defaults_and_cannot_be_changed():
     ({"analog_levels": (True, *ANALOG[1:])}, "analog_levels"), ({"digital_levels": (3.0, *DIGITAL[1:])}, "digital_levels"), ({"digital_levels": ("3", *DIGITAL[1:])}, "digital_levels"),
     ({"pedals": "TRIGGER"}, "pedals"), ({"pedals": ""}, "pedals"), ({"pedals": None}, "pedals"), ({"pedals": ["trigger"]}, "pedals"),
     ({"transmission": "mt"}, "transmission"), ({"transmission": ""}, "transmission"), ({"transmission": None}, "transmission"), ({"transmission": True}, "transmission"),
+    ({"setup": SETUP[:5]}, "setup"), ({"setup": (*SETUP, 2)}, "setup"), ({"setup": list(SETUP)}, "setup"), ({"setup": None}, "setup"), ({"setup": ()}, "setup"),
+    ({"setup": (0, *SETUP[1:])}, "gear_ratio"), ({"setup": (3, 6, 3, 3, 3, 2)}, "wing"), ({"setup": (3, 3, 3.0, 3, 3, 2)}, "suspension"),
+    ({"setup": (3, 3, 3, True, 3, 2)}, "brake_balance"), ({"setup": (3, 3, 3, 3, "3", 2)}, "traction"), ({"setup": (3, 3, 3, 3, 3, 4)}, "steering"),  # ステアリングは、3段階
 ])
 def test_options_wrong_values_are_value_errors_that_name_the_field(changes, word):
     with pytest.raises(ValueError, match=word):
@@ -70,7 +75,10 @@ def test_options_start_goes_to_a_json_value_and_back():
     ({**VALUE, "seed": 0}, "seed"), ({key: VALUE[key] for key in ("car", "track")}, "options"), ({key: VALUE[key] for key in ("car", "options")}, "track"),
     ({**VALUE, "car": None}, "car"), ({**VALUE, "car": ""}, "car"), ({**VALUE, "track": 3}, "track"),
     ({**VALUE, "options": None}, "options"), ({**VALUE, "options": [1]}, "options"),
-    ({**VALUE, "options": {**VALUE["options"], "setup": [3]}}, "setup"),  # 知らない鍵
+    ({**VALUE, "options": {**VALUE["options"], "tune": [3]}}, "tune"),  # 知らない鍵
+    ({**VALUE, "options": {key: value for key, value in VALUE["options"].items() if key != "setup"}}, "setup"),
+    ({**VALUE, "options": {**VALUE["options"], "setup": [3]}}, "setup"), ({**VALUE, "options": {**VALUE["options"], "setup": "333332"}}, "setup"),
+    ({**VALUE, "options": {**VALUE["options"], "setup": [3, 3, 3, 3, 3, 5]}}, "steering"),
     ({**VALUE, "screen": "title"}, "screen"), ({**VALUE, "options": {**VALUE["options"], "view": "chase"}}, "view"),  # 画面の名と視点は、入れない
     ({**VALUE, "options": {key: value for key, value in VALUE["options"].items() if key != "transmission"}}, "transmission"),
     ({**VALUE, "options": {**VALUE["options"], "transmission": "CVT"}}, "transmission"),
@@ -114,6 +122,9 @@ def test_options_of_the_tools_are_the_presets_with_the_curves_and_the_dead_zone_
     assert input_reference.tool_start() == StartSpec("kazane", "test_loop", made)
     manual = dataclasses.replace(made, transmission="MT")  # MT は、頼んだときだけ
     assert input_reference.tool_options(transmission="MT") == manual and input_reference.tool_start(transmission="MT") == StartSpec("kazane", "test_loop", manual)
+    # セッティングは、道具もアプリも、標準の組。ほかの段階は、頼んだときだけ。
+    assert made.setup == (3, 3, 3, 3, 3, 2) == STANDARD == input_reference.APP_SETUP == input_reference.app_start().options.setup
+    assert input_reference.tool_options(setup=SETUP) == dataclasses.replace(made, setup=SETUP)
     # アプリの既定と、違う走らせ方（渡した走らせ方を捨てて、既定で走ると、道具 run の sim_ids が落ちる）。
     assert made != input_reference.app_start().options
 
@@ -127,7 +138,7 @@ def test_options_app_default_start_comes_from_the_constants_the_saved_settings_a
     assert made.options.assist is assist and made.options.transmission == transmission
     # アナログの組と、デジタルの組を、取り違えない。
     assert (made.options.analog_levels, made.options.digital_levels) == shipped_presets() == ((3, 3, 3, 3, 2, 2, 3, 3), (4, 3, 4, 3, 3, 3, 3, 3))
-    assert made.options.pedals == "trigger" and WORLD_SEED == 0
+    assert made.options.pedals == "trigger" and WORLD_SEED == 0 and made.options.setup == (3, 3, 3, 3, 3, 2)  # セッティングは、選ぶ画面ができるまで、標準
     # 道具の側に書いた、アプリの既定（設定が保存されていないので、アシストはON、変速は AT）と同じ。
     want = dataclasses.replace(input_reference.app_start().options, assist=assist, transmission=transmission)
     assert made == dataclasses.replace(input_reference.app_start(), options=want) and default_start(input_reference.load_data(), Settings()) == input_reference.app_start()

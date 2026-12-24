@@ -16,7 +16,7 @@
   例外：JSONでない文、重複した鍵、NaN と Infinity のあるファイルは、項目を検査へ渡さない（並ぶのは、そのファイルの問題の行だけ）。
   項目をまたぐ検査（車の値の矛盾、コースの形の誤り）。表の定義が、関数（項目 → [(鍵の道, 問題の文)]）として持つ（TableDef.check）。
   呼ぶのは、鍵ごとの規則を全部通った項目だけ。関数が、計算の例外（0で割る、など）を出したら、その項目の問題の行に直す。
-  車の検査は cp_core/vehicle.py と cp_core/car_shape.py（車の形の寸法）、コースの検査は cp_core/track.py、操作補正の検査は
+  車の検査は cp_core/vehicle.py と cp_core/car_shape.py（車の形の寸法）と cp_core/setup.py（セッティングの段階の値）、コースの検査は cp_core/track.py、操作補正の検査は
   cp_core/controls.py、カメラの検査は cp_core/camera.py、音の検査は cp_core/audio_model.py に置く（そちらからは、ここを読み込まない）。
 問題の行の形：「cars.json:cars[0].name: …」「tracks/test_loop.json:name: …」。試験用データの中の問題は、頭に testpacks/<名>/ が付く。
 警告：参照される側の表で、どこからも参照されていない定義。出荷するデータは0件（テストと道具 check が見張る）。
@@ -35,6 +35,7 @@ import math
 from dataclasses import dataclass
 
 from cp_core import audio_model, camera, car_shape, controls, options, palette, scenery, storage, track, vehicle
+from cp_core import setup as car_setup
 from cp_core.input_frame import MASK_32
 
 NAME_MAX = 14  # 表示名（車名、コース名）の字数の上限。変えるときは、画面と一緒に変える
@@ -207,6 +208,7 @@ class TableDef:
 
 
 # 車の項目の鍵。鍵の名の終わりは単位。意味は cp_core/vehicle.py の CarSpec。0で割ることになる値は、範囲で0を外す。
+SETUP_K = Num(0.1, 10.0)  # セッティングの段階の、元の値に掛ける値
 CAR_FIELDS = {
     ID_KEY: Ident(), "name": Label(NAME_MAX), "data_version": Int(1),
     "body": Obj({
@@ -230,7 +232,10 @@ CAR_FIELDS = {
         "shift_down_k": Num(0.1, 0.95), "shift_down_first_k": Num(0.1, 0.95), "shift_ticks": Int(1, 60),
         "shift_cue_k": Num(0.01, 1.0),  # HUDの、上げ時の合図の回転数（shift_up_rpm に掛ける）。表示用で、走りには効かない
     }),
-    "lsd": Obj({"lock": Num(0.0, 1.0), "coupling_n_s_per_m": Num(0.0, 100000.0), "preload_n": Num(0.0, 10000.0), "ramp": Num(0.0, 2.0)}),
+    # drive_use_k は、駆動の絞り（アシスト）の、許容の倍率。許容で割るので、0を外す。
+    "lsd": Obj({
+        "lock": Num(0.0, 1.0), "coupling_n_s_per_m": Num(0.0, 100000.0), "preload_n": Num(0.0, 10000.0), "ramp": Num(0.0, 2.0), "drive_use_k": Num(0.1, 3.0),
+    }),
     # 目標速度と理想のラップの計算（cp_core/ideal_line.py）に使う、車の限界（重力加速度の倍数）。車の動きには効かない。
     "pace": Obj({"lateral_g": Num(0.1, 3.0), "brake_g": Num(0.1, 3.0), "traction_g": Num(0.05, 3.0)}),
     "tires": Obj({
@@ -246,6 +251,18 @@ CAR_FIELDS = {
     "outputs": Obj({
         "slip_min_speed_m_s": Num(0.0, 10.0), "slip_speed_floor_m_s": Num(0.01, 10.0),
         "limit_min_speed_m_s": Num(0.0, 10.0), "yaw_ref_min_speed_m_s": Num(0.0, 50.0),
+    }),
+    # セッティングの段階の値。意味と当て方は cp_core/setup.py。並びは、左の段階から（ステアリングは3段階、ほかは5段階）。標準の段階が、元の値を変えないことと、
+    # 当てた後の値が、上の範囲の内であることは、項目をまたぐ検査（setup.setup_problems）。lock は、渡す強さの計算で割るので、0を外す。
+    "setup": Obj({
+        "gear_ratio": Obj({"final_gear_k": ListOf(SETUP_K, 5, 5), "efficiency_k": ListOf(SETUP_K, 5, 5)}),
+        "wing": Obj({"lift_area_k": ListOf(SETUP_K, 5, 5), "drag_area_add_m2": ListOf(Num(-5.0, 5.0), 5, 5), "front_share_add": ListOf(Num(-1.0, 1.0), 5, 5)}),
+        "suspension": Obj({
+            "load_transfer_s": ListOf(Num(0.005, 2.0), 5, 5), "peak_slip_k": ListOf(SETUP_K, 5, 5), "mu_k": ListOf(SETUP_K, 5, 5), "bump_loss": ListOf(Num(0.0, 0.9), 5, 5),
+        }),
+        "brake_balance": Obj({"front_share_add": ListOf(Num(-1.0, 1.0), 5, 5)}),
+        "traction": Obj({"lock": ListOf(Num(0.01, 1.0), 5, 5), "transfer_k": ListOf(SETUP_K, 5, 5), "drive_use_k": ListOf(Num(0.1, 3.0), 5, 5)}),
+        "steering": Obj({"rate_k": ListOf(SETUP_K, 3, 3)}),
     }),
     # 車の形と、車体の揺れ（描画用。走りには効かない）。意味は cp_core/car_shape.py。寸法どうしの矛盾は、項目をまたぐ検査（car_shape.shape_problems）。
     # 断面の数は固定（面の名の表が、断面の間の数で決まる）。揺れの上限の範囲は、広めに取ってある
@@ -402,8 +419,14 @@ AUDIO_FIELDS = {
 
 
 def car_problems(entry: dict) -> list:
-    """車の項目をまたぐ検査。車の値の矛盾（cp_core/vehicle.py）と、車の形の寸法の矛盾（cp_core/car_shape.py）を、続けて並べる。"""
-    return vehicle.spec_problems(entry) + car_shape.shape_problems(entry)
+    """車の項目をまたぐ検査。車の値の矛盾（cp_core/vehicle.py）と、車の形の寸法の矛盾（cp_core/car_shape.py）を、続けて並べる。
+
+    セッティングの段階の値（cp_core/setup.py）は、その2つの問題が1件も無いときだけ見る（コースの景観物と同じ形。矛盾のある車に当てて、計算の例外で、
+    出ていた行が消えるのを避ける）。当てた後の値の範囲は、上の CAR_FIELDS の、その鍵の規則で見る。
+    """
+    return vehicle.spec_problems(entry) + car_shape.shape_problems(entry) or car_setup.setup_problems(
+        entry, lambda group, key, value: CAR_FIELDS[group].fields[key].check(value),
+    )
 
 
 def track_problems(entry: dict) -> list:

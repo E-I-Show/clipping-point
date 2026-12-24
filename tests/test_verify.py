@@ -34,8 +34,9 @@ FULL_STEPS = [
 UI_WORDS = "canvas or screens or ui_check or fixtures or tour or digits"
 FLOW_WORDS = "camera or flow or views or options or fixtures or screens or fingerprint"
 RENDER_WORDS = "palette or mesh or car_shape or scenery or camera or render or canvas or screens or ui_check or fixtures or tour or digits"
-INPUT_WORDS = "input_frame or input_script or input_pyxel or input_trace or controls or control_scenes or options or profile"
-VEHICLE_WORDS = "vehicle or sim or fingerprint or control_scenes"
+INPUT_WORDS = "input_frame or input_script or input_pyxel or input_trace or controls or control_scenes or options or profile or setup"
+VEHICLE_WORDS = "vehicle or sim or fingerprint or control_scenes or setup"
+SETUP, SETUP_WORDS = "セッティングの対応", "setup or sim or fingerprint or options or datadefs or data_files"
 TRACK_WORDS = "track or scenery or ideal_line or sim or fingerprint or datadefs or data_files"
 RACE, RACE_WORDS = "レース進行", "test_race or sim or fingerprint"
 WEB_WORDS = "web_bridge or input_web or storage or profile"
@@ -137,7 +138,7 @@ def test_verify_palette_mesh_and_car_shape_files_map_to_the_render_area():
     for path in ("tools/scene_reference.py", "tests/test_scene_reference.py", "tools/claude/make_palette.py"):
         assert names_of(path) == [TOOLS_AREA], path
     # 並びは、計画の表の順。
-    assert [a.name for a in verify.AREAS] == [VEHICLE, TRACK, INPUT, RACE, RENDER, FLOW, UI, AUDIO, WEB, LOOP, RECORDS, TOOLS_AREA]
+    assert [a.name for a in verify.AREAS] == [VEHICLE, TRACK, INPUT, SETUP, RACE, RENDER, FLOW, UI, AUDIO, WEB, LOOP, RECORDS, TOOLS_AREA]
 
 
 def test_verify_audio_files_map_to_the_audio_area():
@@ -226,13 +227,13 @@ def test_verify_focused_plan_for_the_input_area_follows_the_plan_table():
     plan, kind, not_yet = verify.plan_for([area(INPUT)], [], focused=True)
     assert kind == "focused"
     assert step_names(plan) == ["check", "test", "run", "run-default", "run-drive", "run-akane", "run-wall", "run-flow-drive", "drive", "web-smoke"]
-    # 計画の表の「操作補正、保存する項目、セッティングの順」のうち、操作補正（controls）と、保存する項目（profile）まで入っている。
+    # 計画の表の「操作補正、保存する項目、セッティングの順」：操作補正（controls）、保存する項目（profile）、セッティングの順（setup）。
     assert plan[1][1][-2:] == ["-k", INPUT_WORDS]
     assert not_yet == []
 
 
 def test_verify_vehicle_and_track_files_map_to_their_areas_and_follow_the_plan_table():
-    # 計画の表の「車両」：テストの絞りは、車両、世界、指紋（セッティングの順は、まだ無い）。足す手順は run、drive。
+    # 計画の表の「車両」：テストの絞りは、車両、世界、指紋、セッティングの順（setup）。足す手順は run、drive。
     # 計画の表に無い run-drive、run-akane、run-wall（車が走る筋書きを、アプリに通す回）を足してある。既定の run では、車が、ほとんど動かない。
     for path in ("clipping_point/cp_core/vehicle.py", "tests/test_vehicle.py", "tests/test_vehicle_handling.py"):
         assert names_of(path) == [VEHICLE], path
@@ -241,6 +242,14 @@ def test_verify_vehicle_and_track_files_map_to_their_areas_and_follow_the_plan_t
     plan, kind, not_yet = verify.plan_for([area(VEHICLE)], [], focused=True)
     assert kind == "focused" and step_names(plan) == ["check", "test", "run", "run-drive", "run-akane", "run-wall", "drive"] and not_yet == []
     assert plan[1][1][-2:] == ["-k", VEHICLE_WORDS]
+    # 計画の表の「セッティングの対応」：テストの絞りは、セッティングの順、世界、指紋、走らせ方、データ。足す手順は、車両と同じ回に、アプリの既定（標準の組）で走る回（run-default）。
+    for path in ("clipping_point/cp_core/setup.py", "tests/test_setup.py"):
+        assert names_of(path) == [SETUP], path
+    plan, kind, not_yet = verify.plan_for([area(SETUP)], [], focused=True)
+    assert kind == "focused" and step_names(plan) == ["check", "test", "run", "run-default", "run-drive", "run-akane", "run-wall", "drive"] and not_yet == []
+    assert plan[1][1][-2:] == ["-k", SETUP_WORDS]
+    # セッティングの順は、車両、操作補正のどちらに触れても回す（操作補正を通して測る分を含むため）。
+    assert all("setup" in area(name).tests.split(" or ") for name in (VEHICLE, INPUT))
     # 計画の表の「コース」：テストの絞りは、コース（景観物の置き場所も。コースの表の高さと壁を使う）、世界、指紋、データ。足す手順は run、tour、drive（と、run-drive、run-akane、run-wall）。
     for path in ("clipping_point/cp_core/track.py", "tests/test_track.py", "clipping_point/cp_core/ideal_line.py", "tests/test_ideal_line.py"):
         assert names_of(path) == [TRACK], path

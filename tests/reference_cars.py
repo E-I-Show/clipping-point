@@ -31,7 +31,7 @@ KAZANE = {
         "shift_down_k": 0.75, "shift_down_first_k": 0.55, "shift_ticks": 13,  # 試作の0.2秒は、残りを小数で減らすので、13 tickかかる
         "shift_cue_k": 0.93,  # 表示だけの値（走りの式は読まない）
     },
-    "lsd": {"lock": 0.4, "coupling_n_s_per_m": 4000.0, "preload_n": 300.0, "ramp": 0.25},
+    "lsd": {"lock": 0.4, "coupling_n_s_per_m": 4000.0, "preload_n": 300.0, "ramp": 0.25, "drive_use_k": 1.0},  # 倍率が1なら、アシストの許容は変わらない
     "pace": {"lateral_g": 0.91, "brake_g": 0.92, "traction_g": 0.5},
     "tires": {
         "mu": 1.0, "grip_front": 1.0, "grip_rear": 1.0, "peak_slip_rad": 0.1308996938995747,
@@ -43,6 +43,18 @@ KAZANE = {
     "aero": {"drag_area_m2": 0.62, "lift_area_m2": 0.3, "front_share": 0.42},
     "rest": {"speed_m_s": 0.01, "yaw_rate_rad_s": 0.01},
     "outputs": {"slip_min_speed_m_s": 0.3, "slip_speed_floor_m_s": 1.0, "limit_min_speed_m_s": 1.0, "yaw_ref_min_speed_m_s": 3.0},
+    # セッティングの段階の値。実物のカザネと同じ値（標準の組では、読まれない。写しの車は、いつも標準で走る）。
+    "setup": {
+        "gear_ratio": {"final_gear_k": [1.12, 1.06, 1.0, 0.95, 0.91], "efficiency_k": [1.06, 1.03, 1.0, 0.99, 0.98]},
+        "wing": {"lift_area_k": [0.4, 0.7, 1.0, 1.6, 2.4], "drag_area_add_m2": [-0.12, -0.06, 0.0, 0.06, 0.12], "front_share_add": [0.06, 0.03, 0.0, -0.03, -0.06]},
+        "suspension": {
+            "load_transfer_s": [0.2, 0.17, 0.14, 0.11, 0.08], "peak_slip_k": [1.12, 1.06, 1.0, 0.94, 0.88],
+            "mu_k": [0.98, 0.99, 1.0, 1.01, 1.02], "bump_loss": [0.1, 0.15, 0.2, 0.22, 0.24],
+        },
+        "brake_balance": {"front_share_add": [0.06, 0.03, 0.0, -0.03, -0.06]},
+        "traction": {"lock": [0.1, 0.25, 0.4, 0.6, 0.8], "transfer_k": [0.75, 0.88, 1.0, 0.95, 0.9], "drive_use_k": [0.86, 0.93, 1.0, 1.0, 1.05]},
+        "steering": {"rate_k": [0.7, 1.0, 1.4]},
+    },
     # 形と、見た目の揺れの値（描画用）。実物のカザネと同じ値。シロガネとアラシの写しも、これを持つ（どれも、走りの式は読まない）。
     "shape": {
         "height_m": 1.24, "ground_clearance_m": 0.17, "sill_y_m": 0.4, "tire_width_m": 0.22, "paint": "red", "wing": False,

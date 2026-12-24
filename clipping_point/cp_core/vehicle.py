@@ -22,8 +22,9 @@
   (c) step() は、刻みの長さを受けない（いつも 1 tick）。変速の長さは、残りの tick数で持つ
   (d) アクセルとブレーキが範囲の外なら ValueError（黙って丸めない）
   (e) 輪ごとの路面、荒れ、路面の抵抗、傾き、後輪ブレーキの倍率、空気抵抗の倍率を受ける（試作は、平地で、4輪とも同じ路面だけ）
-入れていないもの：セッティングの対応（標準の値だけを、車の値として持つ）は、段1の「セッティングの対応」の区切り。MTの上げ下げを
-受けるか断るか（変速の口だけは、ここにある）は、操作補正（cp_core/controls.py）が決める。空気抵抗の倍率（前走車の真後ろ）を渡すのは、段3の「車同士の接触」の区切り。
+セッティングの段階は、ここでは見ない。段階を当てた後の車の項目（cp_core/setup.py の apply_setup）から、同じ spec_from_entry() で、車の値を作る。
+入れていないもの：空気抵抗の倍率（前走車の真後ろ）を渡すのは、段3の「車同士の接触」の区切り。MTの上げ下げを受けるか断るか（変速の口だけは、ここにある）は、
+操作補正（cp_core/controls.py）が決める。
 後輪ブレーキの倍率は、アシスト（cp_core/assist.py）が決め、世界が渡す。
 出す量（操作補正の、カウンターの緩和と、アシストが読む）：輪ごとの前後の使用率（wheel_util）、輪ごとの横の使用率（wheel_sy）、
 車体の滑り角（body_slip）、ヨーレートの差（yaw_err）。
@@ -125,6 +126,7 @@ class CarSpec:
     lsd_coupling: float  # 左右の車輪の速さの差に対する、力の移し方（N ÷ (m/s)）
     lsd_preload: float  # LSDのプリロード（N）
     lsd_ramp: float  # 駆動力が大きいほど、移せる力が増える割合
+    drive_use_k: float  # 走り出した後の、駆動の許容の倍率（標準は1.0）。使うのは、アシスト（cp_core/assist.py）だけ。車の動きの式には、使わない
     rest_speed_sq: float  # 静止への吸い付き。速さの2乗が、これ未満で（m²/s²）
     rest_yaw_rate: float  # 同じく、ヨーレートの大きさが、これ未満なら（rad/s）、アクセルを離していれば、止める
     slip_min_speed: float  # 出す量：滑り角を出す、速さの下限（m/s）。これ以下は0
@@ -299,6 +301,7 @@ def spec_from_entry(entry: dict) -> CarSpec:
         lsd_coupling=lsd["coupling_n_s_per_m"],
         lsd_preload=lsd["preload_n"],
         lsd_ramp=lsd["ramp"],
+        drive_use_k=lsd["drive_use_k"],
         rest_speed_sq=rest["speed_m_s"] * rest["speed_m_s"],
         rest_yaw_rate=rest["yaw_rate_rad_s"],
         slip_min_speed=outputs["slip_min_speed_m_s"],

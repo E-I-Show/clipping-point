@@ -150,6 +150,10 @@ def escape(car_id: str, options, s: float, forward: bool, limit_s: float = 15.0)
     return math.inf
 
 
+# グラベルの中央からの脱出を見る所の全部：(s, 前へか)。下の2つのテストの場所と同じ。セッティングの両端の車でも回す（tests/test_setup.py と、表）。
+GRAVEL_MIDDLES = ((130.0, True), (140.0, False), (200.0, True), (200.0, False), (584.0, False))
+
+
 # 手前の平らな所は、幅が最後まで開いていて、平らな所が、s＝130〜140 の約10 m だけ（その手前は、グラベルの幅が狭くなって、壁が寄る。先は、バンクが
 # 変わり始める）。前へは130から、後ろへは140から始めて、同じ10 m を通る。
 @BOTH_OPTIONS

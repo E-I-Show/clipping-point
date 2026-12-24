@@ -187,6 +187,7 @@ Pyxel 3.0の3D機能（Pyxel Cube）で作る、初代PS時代風ローポリゴ
 | `.claude/rules/data.md` | 定義データの読み込み検査（`cp_core/datadefs.py`）、ファイルを読む所（`cp_app/data_files.py`）、実物の定義データ（`clipping_point/data/`）、そのテスト |
 | `.claude/rules/packs.md` | 試験用データ（`testpacks/`）と、重ね方（`cp_core/datadefs.py`、`cp_app/data_files.py`） |
 | `.claude/rules/vehicle.md` | 車両モデル（`cp_core/vehicle.py`）、車の定義データ（`data/cars.json`）、そのテスト |
+| `.claude/rules/setup.md` | セッティングの対応：段階から、車の値と、切る速さの倍率へ（`cp_core/setup.py`、`data/cars.json` の `setup`）、段階の順と両端を測る表（`tests/control_rig.py --setup`）、そのテスト |
 | `.claude/rules/track.md` | コースの表、照会、壁の押し戻し（`cp_core/track.py`）、そのテスト |
 | `.claude/rules/track-mesh.md` | コースのメッシュ用の数値：断面、帯、法面、近い版と遠い版、遠い地面の高さ（`cp_core/track.py`）、景観物の形（`cp_core/scenery.py`）、そのテスト |
 | `.claude/rules/track-data.md` | コースの定義データ（`data/tracks/`）と形の検査（`cp_core/track.py`）、景観物の置き場所の検査（`cp_core/scenery.py`）、理想ライン、コースのファイルを作る補助（`tools/claude/make_akane.py`、`make_test_loop.py` など）、そのテスト |

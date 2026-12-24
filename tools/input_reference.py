@@ -41,6 +41,7 @@ from cp_core.flow import Flow  # noqa: E402
 from cp_core.input_frame import DIGEST_START, NEUTRAL, fold, quantize  # noqa: E402
 from cp_core.options import LEVEL_MIN, PEDALS_TRIGGER, TRANSMISSION_AT, RunOptions, StartSpec  # noqa: E402
 from cp_core.profile import Settings  # noqa: E402
+from cp_core.setup import STANDARD  # noqa: E402
 from cp_core.sim import Sim  # noqa: E402
 
 SMOKE_SCRIPT = TOOLS / "input_script_smoke.json"  # 入力の跡の確かめ用の台本（10個のボタンの全部）
@@ -60,14 +61,18 @@ APP_TRACK_ID = "akane_short"
 # アナログとデジタルの組を取り違えたことを、同じ間違いを写さずに拾うため）。presets を変えたら、ここも変える（tests/test_options.py が照らす）。
 PRESET_ANALOG = (3, 3, 3, 3, 2, 2, 3, 3)
 PRESET_DIGITAL = (4, 3, 4, 3, 3, 3, 3, 3)
+APP_SETUP = (3, 3, 3, 3, 3, 2)  # アプリの既定のセッティングの段階（標準の組。cp_core/setup.py の STANDARD と同じはずの値）。並びは setup.ITEMS
 # 道具の走らせ方で、アナログ操作の組の、段階1にする調整項目（応答カーブが直線、遊びが、いちばん小さい）。
 STRAIGHT_ITEMS = ("steer_curve", "throttle_curve", "brake_curve", "dead_zone")
 
 
-def tool_options(assist: bool = True, transmission: str = TRANSMISSION_AT) -> RunOptions:
-    """道具（指紋、参照、煙テスト、テスト）が世界を回すときの、走らせ方。変速は、既定では AT（MT は、MT の手順と、MT の場面のテストだけ）。"""
+def tool_options(assist: bool = True, transmission: str = TRANSMISSION_AT, setup: tuple = STANDARD) -> RunOptions:
+    """道具（指紋、参照、煙テスト、テスト）が世界を回すときの、走らせ方。変速は、既定では AT（MT は、MT の手順と、MT の場面のテストだけ）。
+
+    セッティングは、既定では標準（ほかの段階は、セッティングのテストと、tests/control_rig.py の表だけ）。
+    """
     analog = tuple(LEVEL_MIN if name in STRAIGHT_ITEMS else level for name, level in zip(controls.ITEMS, PRESET_ANALOG, strict=True))
-    return RunOptions(assist=assist, analog_levels=analog, digital_levels=PRESET_DIGITAL, pedals=PEDALS_TRIGGER, transmission=transmission)
+    return RunOptions(assist=assist, analog_levels=analog, digital_levels=PRESET_DIGITAL, pedals=PEDALS_TRIGGER, transmission=transmission, setup=setup)
 
 
 def tool_start(car_id: str = CAR_ID, track_id: str = TRACK_ID, transmission: str = TRANSMISSION_AT) -> StartSpec:
@@ -76,8 +81,10 @@ def tool_start(car_id: str = CAR_ID, track_id: str = TRACK_ID, transmission: str
 
 
 def app_start() -> StartSpec:
-    """開始の指定を渡さないときに、アプリが使うはずの値（アプリの既定。設定が、まだ保存されていないので、アシストはON、変速は AT）。"""
-    options = RunOptions(assist=True, analog_levels=PRESET_ANALOG, digital_levels=PRESET_DIGITAL, pedals=PEDALS_TRIGGER, transmission=TRANSMISSION_AT)
+    """開始の指定を渡さないときに、アプリが使うはずの値（アプリの既定。設定が、まだ保存されていないので、アシストはON、変速は AT。セッティングは標準）。"""
+    options = RunOptions(
+        assist=True, analog_levels=PRESET_ANALOG, digital_levels=PRESET_DIGITAL, pedals=PEDALS_TRIGGER, transmission=TRANSMISSION_AT, setup=APP_SETUP,
+    )
     return StartSpec(APP_CAR_ID, APP_TRACK_ID, options)
 
 

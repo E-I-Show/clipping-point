@@ -51,9 +51,9 @@ def spec(car_id: str = "kazane") -> vehicle.CarSpec:
     return vehicle.spec_from_entry(game_data().entry("cars", car_id))
 
 
-def moving(speed: float, gear: int = 1, car_id: str = "kazane", **values) -> Car:
-    """まっすぐ進んでいる車。滑っておらず、輪の使用率は、どれも0。values で、出す量を置き換える（車を回さずに、1つの式だけを見る）。"""
-    car = Car(spec(car_id))
+def moving(speed: float, gear: int = 1, car_id: str = "kazane", made: vehicle.CarSpec | None = None, **values) -> Car:
+    """まっすぐ進んでいる車。滑っておらず、輪の使用率は、どれも0。values で、出す量を置き換える（車を回さずに、1つの式だけを見る）。made は、車の値（省くと、実物の car_id）。"""
+    car = Car(made or spec(car_id))
     car.reset(0.0, 0.0, 0.0, speed)
     car.gear = gear
     for name, value in values.items():
@@ -63,9 +63,10 @@ def moving(speed: float, gear: int = 1, car_id: str = "kazane", **values) -> Car
 
 
 def run(
-    state: ControlState, frame: InputFrame, speed: float = 0.0, gear: int = 1, surface_mu: float = 1.0, values: ControlParams | None = None, car_id: str = "kazane", **outputs,
+    state: ControlState, frame: InputFrame, speed: float = 0.0, gear: int = 1, surface_mu: float = 1.0, values: ControlParams | None = None, car_id: str = "kazane",
+    made: vehicle.CarSpec | None = None, **outputs,
 ) -> Command:
-    return controls.step(values or params(), state, frame, moving(speed, gear, car_id, **outputs), spec(car_id), surface_mu)
+    return controls.step(values or params(), state, frame, moving(speed, gear, car_id, made, **outputs), made or spec(car_id), surface_mu)
 
 
 def limit_of(kind: str, speed: float, surface_mu: float = 1.0) -> float:
@@ -736,6 +737,51 @@ def test_controls_assist_does_not_lower_the_drive_share_near_a_stop_or_while_mov
         state.brake = 1.0  # 後退の駆動は、ブレーキのペダル
         command = run(state, FULL_BRAKE, abs(forward), REVERSE, vx=forward, wheel_util=[0.0, 0.0, -2.0, -2.0], wheel_sy=side)
         assert command.throttle == pytest.approx(want / 2.0), forward
+
+
+@pytest.mark.parametrize("car_id, used, side", [
+    ("kazane", (0.0, 0.0, 2.0, 2.0), (0.0, 0.0, 1.05, 1.05)), ("tsubame", (2.0, 2.0, 0.0, 0.0), (1.05, 1.05, 0.0, 0.0)),
+], ids=["rear", "front"])
+def test_controls_assist_scales_the_straight_drive_share_by_the_value_of_the_car_only_once_it_is_moving(car_id, used, side):
+    # 車の値 drive_use_k（セッティングのトラクション）。直進の許容（1.0）に掛ける。速さで効き始める（毎秒1〜4 m）：止まりかけでは、掛けない。
+    low, straight = (0.30 if car_id == "kazane" else 0.55), (0.0,) * 4
+    for k, half, whole in ((0.8, 0.9, 0.8), (1.0, 1.0, 1.0), (1.1, 1.05, 1.1)):
+        made = dataclasses.replace(spec(car_id), drive_use_k=k)
+        for forward, want in ((0.0, 1.0), (0.9, 1.0), (2.5, half), (4.0, whole), (30.0, whole)):
+            command = run(settled(throttle=1.0), FULL_GAS, forward, car_id=car_id, made=made, wheel_util=list(used), wheel_sy=list(straight))
+            assert command.throttle == pytest.approx(want / 2.0) and command.tcs_active, (k, forward)
+        # 横に使い切ったときの下端の値は、変えない。間は、直線。
+        for forward, want in ((0.9, 1.0), (2.5, 0.5 * (half + low)), (4.0, low)):
+            command = run(settled(throttle=1.0), FULL_GAS, forward, car_id=car_id, made=made, wheel_util=list(used), wheel_sy=list(side))
+            assert command.throttle == pytest.approx(want / 2.0), (k, forward)
+        # 後退も、ギアの向きの速さで、同じ。
+        for forward, want in ((-0.9, 1.0), (-4.0, whole)):
+            state = settled(throttle=1.0)
+            state.brake = 1.0  # 後退の駆動は、ブレーキのペダル
+            command = run(state, FULL_BRAKE, abs(forward), REVERSE, car_id=car_id, made=made, vx=forward, wheel_util=[-value for value in used], wheel_sy=list(straight))
+            assert command.throttle == pytest.approx(want / 2.0), (k, forward)
+
+
+@pytest.mark.parametrize("car_id", ["kazane", "tsubame", "shirogane", "arashi"])
+def test_controls_assist_with_the_standard_scale_is_the_formula_without_it_to_the_last_digit(car_id):
+    # 倍率が1.0なら、倍率の無い式と、浮動小数の最後の桁まで同じ（標準の車の走りを、1つも動かさない）。右辺は、倍率を足す前の式を、手で書いたもの。
+    values, made = params(), spec(car_id)
+    assert made.drive_use_k == 1.0
+    full, tried = values.drive_target, 0
+    for forward in (0.0, 0.7, 1.3, 2.0, 2.7, 3.1, 3.9, 4.0, 17.3):
+        for side in (0.0, 0.6, 0.77, 0.91, 1.3):
+            for use in (1.03, 1.37, 2.9):
+                part, slid = assist.ramp(forward, values.drive_side_from_m_s, values.drive_side_to_m_s), assist.ramp(side, values.slip_from, values.slip_to)
+                overs = []
+                if made.front_drive > 0.0:
+                    overs.append(use / (full - (full - values.drive_target_low_front) * slid * part))
+                if made.front_drive < 1.0:
+                    overs.append(use / (full - (full - values.drive_target_low_rear) * slid * part))
+                state = settled(throttle=1.0)
+                run(state, FULL_GAS, forward, car_id=car_id, wheel_util=[use] * 4, wheel_sy=[side] * 4)
+                assert state.throttle_cap == 1.0 / max(overs), (forward, side, use)
+                tried += 1
+    assert tried == 135
 
 
 def test_controls_assist_reads_the_sign_of_the_use_from_the_gear_and_from_the_way_the_car_moves():

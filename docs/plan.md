@@ -294,6 +294,7 @@ game-dev-pilotの初日のチェックリストは、次のように区切りへ
 | 車両 | 車両、世界、指紋、セッティングの順 | run、run-drive、run-wall、drive |
 | コース | コース、世界、指紋、データ | run、run-drive、run-wall、tour、drive |
 | 操作補正と入力 | 操作補正、保存する項目、セッティングの順 | run、run-drive、run-wall、drive、web-smoke |
+| セッティングの対応 | セッティングの順、世界、指紋、走らせ方、データ | run、run-drive、run-wall、drive |
 | AI | AI、世界、指紋、乱数 | run、race-sim |
 | レース進行 | レース、世界、指紋 | run、screen-check、race-sim |
 | 描画 | 画面、3Dの場面、色の役割、メッシュ用の数値、車の形 | run、tour、web-smoke |

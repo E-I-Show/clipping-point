@@ -146,7 +146,9 @@ def test_web_bridge_wrong_script_or_trace_limit_is_an_error(extra):
 # --- 開始の指定 ---
 START = {
     "car": "kazane", "track": "test_loop",
-    "options": {"assist": False, "analog": [1, 2, 3, 4, 5, 1, 2, 3], "digital": [5, 4, 3, 2, 1, 5, 4, 3], "pedals": "r_stick", "transmission": "MT"},
+    "options": {
+        "assist": False, "analog": [1, 2, 3, 4, 5, 1, 2, 3], "digital": [5, 4, 3, 2, 1, 5, 4, 3], "pedals": "r_stick", "transmission": "MT", "setup": [1, 2, 4, 5, 3, 1],
+    },
 }
 
 
@@ -161,6 +163,7 @@ def test_web_bridge_reads_the_start_and_defaults_to_none():
     {}, [], "kazane", 1, {**START, "seed": 0}, {"car": "kazane", "track": "test_loop"}, {**START, "options": {**START["options"], "pedals": "TRIGGER"}},
     {**START, "options": {**START["options"], "analog": [1, 2, 3]}}, {**START, "options": {**START["options"], "assist": 1}},
     {**START, "options": {key: value for key, value in START["options"].items() if key != "transmission"}},  # 変速の方式の無い、前の形
+    {**START, "options": {key: value for key, value in START["options"].items() if key != "setup"}},  # セッティングの段階の無い、前の形
 ])
 def test_web_bridge_wrong_start_is_an_error_that_names_it(start):
     # 黙って、省いたことにしない（タイトルのまま、世界が無いまま回る）。

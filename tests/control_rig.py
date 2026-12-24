@@ -2,8 +2,12 @@
 
   python3 tests/control_rig.py                                 測った値の表を出す（場面ごとの値と、COUNTER の5段階 × 24組 × 4車種 × 2操作。約1分）
   python3 tests/control_rig.py --random 組の数 [--first 番号] [--off]   場面17（無作為の雑な操作）だけを、番号を続けて回して、数える
+  python3 tests/control_rig.py --setup order|edges|quick|escape|wild   セッティングの表を1つ（段階の順、両端の組の場面、ステアリング3、グラベルからの脱出、
+                                                               場面17。順に、約15秒、1分半、40秒、2分半、15秒）
 
 場面は、段1の設計（docs/design/stage1.md の「合格の線（区切り3）」）の17個。線は、tests/test_control_scenes.py が持つ。
+車の値と、切る速さの倍率は、走らせ方のセッティングの段階から、世界と同じ2つ（cp_core.setup）で引く。セッティングの段階の順を測る関数と、両端の組も、ここに
+ある（線は tests/test_setup.py）。
 平地で、操作補正（cp_core.controls の step）と、車両モデル（cp_core.vehicle の Car）を、直につないで回す（世界は通さない）。入力は、
 必ず入力フレームで渡す（舵角や、ペダルの量を、車へ直に渡さない）。決めた舵角や量で走らせる所は、操作補正の式（上限、遊び）から逆算した入力にする
 （応答カーブは直線。道具の走らせ方の段階1）。場面13〜17は、逆算をせず、人が触る段階（アプリの既定の走らせ方。APP）で回す。
@@ -28,8 +32,10 @@ if __name__ == "__main__":  # pytest からは、tests/conftest.py が、同じ�
 import input_reference  # noqa: E402
 from cp_app import data_files  # noqa: E402
 from cp_core import controls, vehicle  # noqa: E402
+from cp_core import setup as car_setup  # noqa: E402
 from cp_core.input_frame import NEUTRAL, InputFrame  # noqa: E402
 from cp_core.options import TRANSMISSION_AT, TRANSMISSION_MT  # noqa: E402
+from cp_core.setup import STANDARD  # noqa: E402
 from cp_core.vehicle import DT, GRAVITY, REVERSE, Car  # noqa: E402
 
 CAR_IDS = ("kazane", "tsubame", "shirogane", "arashi")
@@ -58,8 +64,20 @@ def game_data():
 
 
 @functools.cache
-def spec(car_id: str) -> vehicle.CarSpec:
-    return vehicle.spec_from_entry(game_data().entry("cars", car_id))
+def spec(car_id: str, setup: tuple = STANDARD) -> vehicle.CarSpec:
+    """車の値。setup は、セッティングの段階（省くと標準）。世界と同じ道（apply_setup）で作る。"""
+    return vehicle.spec_from_entry(car_setup.apply_setup(game_data().entry("cars", car_id), setup))
+
+
+@functools.cache
+def steer_scale(car_id: str, setup: tuple = STANDARD) -> float:
+    """切る速さの倍率（セッティングのステアリング）。世界と同じ道で引く。"""
+    return car_setup.steer_scale(game_data().entry("cars", car_id), setup)
+
+
+def with_setup(options, setup: tuple):
+    """セッティングだけを替えた走らせ方。"""
+    return dataclasses.replace(options, setup=setup)
 
 
 @functools.cache
@@ -75,7 +93,12 @@ def without_slide_help(options) -> controls.ControlParams:
 
 def with_counter(options, level: int):
     """COUNTER の段階を、2つの組とも level にした走らせ方。"""
-    at = controls.ITEMS.index("counter")
+    return with_item(options, "counter", level)
+
+
+def with_item(options, item: str, level: int):
+    """調整項目 item の段階を、2つの組とも level にした走らせ方。"""
+    at = controls.ITEMS.index(item)
 
     def changed(levels: tuple) -> tuple:
         return (*levels[:at], level, *levels[at + 1:])
@@ -123,14 +146,16 @@ class Rig:
     def __init__(
         self, car_id: str, options=ON, kmh: float = 0.0, circle: Circle | None = None, made: vehicle.CarSpec | None = None, values: controls.ControlParams | None = None,
     ) -> None:
-        """values を渡すと、走らせ方から引いた値の代わりに、それを使う。"""
-        self.spec = made or spec(car_id)
+        """車の値と、切る速さの倍率は、走らせ方のセッティングの段階から引く（世界と同じ2つ）。values を渡すと、走らせ方から引いた操作補正の値の代わりに、それを使う。"""
+        self.spec = made or spec(car_id, options.setup)
+        self.steer_scale = steer_scale(car_id, options.setup)
         self.params, self.state, self.command = values or params(options), controls.ControlState(), controls.IDLE
         self.straight = self.params.analog_curve_k == self.params.throttle_curve_k == self.params.brake_curve_k == 0.0  # 逆算は、曲線が直線の前提
         if circle is None:
             self.car = Car(self.spec)
             self.car.reset(0.0, 0.0, 0.0, kmh / KMH)  # ギアは、MT でも、その速さで AT が選ぶ段
         else:  # 円に乗った車を引き継ぐ。操作補正の状態は、車の今の値から始める
+            assert circle.car.spec == self.spec, f"{car_id}: the car on the circle is not the car of the options"  # 円に、別のセッティングの車を乗せていない
             self.car = circle.car
             self.state.steer, self.state.throttle, self.state.throttle_sent = circle.steer, circle.throttle, circle.throttle
         self.car.auto = options.transmission == TRANSMISSION_AT  # 世界と同じ
@@ -138,7 +163,7 @@ class Rig:
     def step(self, frame: InputFrame, wheel_mu=None, wheel_bump=None, mu: float = 1.0, roll_extra: float = 0.0) -> controls.Command:
         """1 tick 進める。wheel_mu を渡せば、操作補正と、ヨーレートの目標には、4輪の平均を渡す（世界と同じ）。"""
         car, mean = self.car, mu if wheel_mu is None else sum(wheel_mu) / 4.0
-        command = controls.step(self.params, self.state, frame, car, self.spec, mean)
+        command = controls.step(self.params, self.state, frame, car, self.spec, mean, self.steer_scale)
         controls.apply_shift(car, command.shift)
         car.step(command.steer, command.throttle, command.brake, mean, wheel_mu=wheel_mu, wheel_bump=wheel_bump, roll_extra=roll_extra, rear_brake_scale=command.rear_brake)
         self.command = command
@@ -262,7 +287,7 @@ def power_slide(car_id: str, options, by_key: bool) -> PowerSlide:
     戻る速さが毎秒8度を超えるか、増えが3度未満になったら、中央へ。もう一度流れ出したら（6度）、また逆へ切る。
     逆へ切る大きさは、スティックなら、増えに比例（12度で、いっぱい）。キーなら、押す。
     """
-    circle = on_the_circle(spec(car_id), 30.0, 0.75)
+    circle = on_the_circle(spec(car_id, options.setup), 30.0, 0.75)
     rig = Rig(car_id, options, circle=circle)
     car, delay = rig.car, 9
     steady = before = slip_deg(car)
@@ -320,7 +345,7 @@ def slalom(car_id: str, kmh: float, amplitude: float = 0.7) -> tuple:
 # --- 場面7：旋回中の全力ブレーキ ---
 def brake_in_a_turn(car_id: str, options) -> tuple:
     """半径60 m・0.85 G の円から、舵はその円の舵角のまま、全力ブレーキ。2秒。返すのは (最大の滑り角（度）, 落ちた速さ km/h, ブレーキを絞ったtickの数)。"""
-    circle = on_the_circle(spec(car_id), 60.0, 0.85)
+    circle = on_the_circle(spec(car_id, options.setup), 60.0, 0.85)
     rig = Rig(car_id, options, circle=circle)
     began, peak, limited = rig.car.speed, 0.0, 0
     for _ in range(120):
@@ -343,9 +368,9 @@ def stop_from_100(car_id: str, options, mu: float) -> tuple:
 
 
 # --- 場面9：高速の直線で、キーを短く押す ---
-def tap_at_180(car_id: str, ticks: int) -> tuple:
+def tap_at_180(car_id: str, ticks: int, options=ON) -> tuple:
     """時速180 kmの直線で、左のキーを ticks 押す。返すのは (押し始めから3秒で、横へ動いた m, 最大の舵角（度）, 最大の滑り角（度）)。"""
-    rig = Rig(car_id, ON, 180.0)
+    rig = Rig(car_id, options, 180.0)
     car, throttle = rig.car, 0.3
     side = steer = peak = 0.0
     for tick in range(-30, 180):
@@ -473,12 +498,12 @@ def light_braking_and_steering(car_id: str, kmh: float, way: int = 1, values=Non
     )
 
 
-def one_rear_wheel_on_grass(car_id: str, kmh: float, braking: bool, values=None) -> Hard:
+def one_rear_wheel_on_grass(car_id: str, kmh: float, braking: bool, values=None, options=APP) -> Hard:
     """場面15：左の後輪だけが芝。アクセルを離して、始めから舵いっぱい（左）か、ブレーキ0.3のまま、0.3秒後から舵いっぱい（左）。6秒。"""
     def plan(t: float) -> InputFrame:
         return InputFrame(steer_analog=1.0 if t >= 0.3 else 0.0, brake_analog=0.3) if braking else InputFrame(steer_analog=1.0)
 
-    return hard(car_id, kmh, plan, values, LEFT_REAR_ON_GRASS, limit_s=6.0)
+    return hard(car_id, kmh, plan, values, LEFT_REAR_ON_GRASS, limit_s=6.0, options=options)
 
 
 def letting_the_brake_go(car_id: str, kmh: float, by_key: bool = False, way: int = 1, values=None, options=APP) -> Hard:
@@ -502,7 +527,7 @@ class Wild(NamedTuple):
     log: tuple  # 引き直した操作。(秒, 舵, アクセル, ブレーキ, そのときの時速) の並び
 
 
-def wild(number: int, values=None) -> Wild:
+def wild(number: int, values=None, options=APP) -> Wild:
     """組1つ。番号だけで決まる：車、始めの速さ（時速60〜180 km）、スティックかキー（4割）、0.2〜1.2秒ごとに引き直す、舵（±1と0が多め）と、
     アクセルかブレーキ（どちらか、両方離す、まれに両方）。半分の組は、途中の0.3〜1.5秒だけ、1輪、片側の2輪、4輪のどれかが、芝か縁石。8秒。
 
@@ -514,7 +539,7 @@ def wild(number: int, values=None) -> Wild:
         begin = draw.uniform(0.3, 3.0)
         end, surface = begin + draw.uniform(0.3, 1.5), draw.choice((GRASS, GRASS, KERB))
         patch = (begin, end, surface["mu"], surface["bump"], draw.choice(((0, 2), (1, 3), (2,), (3,), (0,), (1,), (0, 1, 2, 3))))
-    rig = Rig(car_id, APP, kmh, values=values)
+    rig = Rig(car_id, options, kmh, values=values)
     peak = next_draw = steer = throttle = brake = 0.0
     log, tick = [], 0
     for tick in range(480):
@@ -566,7 +591,7 @@ def outside_wheels_drop(car_id: str, options) -> tuple:
 
     返すのは (最大の滑り角（度）, 絞ったtickの数, 速さの変わった km/h)。
     """
-    circle = on_the_circle(spec(car_id), 50.0, 0.7)
+    circle = on_the_circle(spec(car_id, options.setup), 50.0, 0.7)
     rig = Rig(car_id, options, circle=circle)
     began = rig.car.speed
     road = {"wheel_mu": (1.0, GRASS["mu"]) * 2, "wheel_bump": (0.0, GRASS["bump"]) * 2, "roll_extra": GRASS["roll_extra"] * 0.5}
@@ -577,19 +602,136 @@ def outside_wheels_drop(car_id: str, options) -> tuple:
     return peak, limited, (rig.car.speed - began) * KMH
 
 
-# --- 駆動の絞りの比べ：コーナーの出口（設計の「アシスト」。LSDのロック率ごと） ---
-def corner_exit_gain(car_id: str, lock: float, options=ON) -> tuple:
-    """半径30 m・0.75 G の円から、舵はそのまま、全開で3秒。LSDのロック率は lock。返すのは (速度の伸び km/h, 最大の滑り角（度）)。"""
-    entry = game_data().entry("cars", car_id)
-    entry["lsd"]["lock"] = lock
-    made = vehicle.spec_from_entry(entry)
+# --- コーナーの出口：駆動の絞りの比べ（設計の「アシスト」。LSDのロック率ごと）と、セッティングのトラクションの段階の順 ---
+def corner_exit_gain(car_id: str, options=ON, pedal: float = 1.0, lock: float | None = None) -> tuple:
+    """半径30 m・0.75 G の円から、舵はそのまま、アクセル pedal の一定で3秒。返すのは (速度の伸び km/h, 最大の滑り角（度）)。
+
+    車の値は、走らせ方のセッティングの段階から。lock を渡すと、段階を当てずに、LSDのロック率だけを替えた車で回す。
+    """
+    made = spec(car_id, options.setup)
+    if lock is not None:
+        entry = game_data().entry("cars", car_id)
+        entry["lsd"]["lock"] = lock
+        made = vehicle.spec_from_entry(entry)
     circle = on_the_circle(made, 30.0, 0.75)
     rig = Rig(car_id, options, circle=circle, made=made)
     began, peak = rig.car.speed, 0.0
     for _ in range(180):
-        rig.step(InputFrame(steer_analog=rig.stick_for(circle.steer), throttle_analog=1.0))
+        rig.step(InputFrame(steer_analog=rig.stick_for(circle.steer), throttle_analog=1.0 if pedal == 1.0 else rig.pedal(pedal)))
         peak = max(peak, abs(slip_deg(rig.car)))
     return (rig.car.speed - began) * KMH, peak
+
+
+# --- セッティングの段階の順（tests/test_setup.py と、下の order_table()）。どの量も、測った条件は、この関数の注のとおり ---
+def level_setup(item: str, level: int) -> tuple:
+    """項目 item だけを、段階 level にした、段階の組。"""
+    return tuple(level if name == item else step for name, step in zip(car_setup.ITEMS, STANDARD))
+
+
+def reach_in_six_seconds(car_id: str, setup: tuple) -> float:
+    """アシストON。時速40、50、…、100 kmの直進から、全開で360 tick。進んだ距離（m）の、7通りの平均。"""
+    total = 0.0
+    for kmh in range(40, 101, 10):
+        rig = Rig(car_id, with_setup(ON, setup), float(kmh))
+        for _ in range(360):
+            rig.step(InputFrame(throttle_analog=1.0))
+        total += rig.car.x
+    return total / 7.0
+
+
+def flat_out(car_id: str, setup: tuple, goal_kmh: float = 0.0, seconds: float = 60.0) -> tuple:
+    """アシストON。時速100 kmから、全開。返すのは (時速 goal_kmh に達するまでの秒数（達しなければ無限大）, 終わりの速さ（時速 km）)。goal_kmh があれば、達した所で止める。"""
+    rig = Rig(car_id, with_setup(ON, setup), 100.0)
+    for tick in range(round(seconds / DT)):
+        rig.step(InputFrame(throttle_analog=1.0))
+        if goal_kmh and rig.car.speed * KMH >= goal_kmh:
+            return (tick + 1) * DT, rig.car.speed * KMH
+    return math.inf, rig.car.speed * KMH
+
+
+def downforce_at_150(car_id: str, setup: tuple) -> float:
+    """時速150 kmでの、ダウンフォース（N。式の値）。"""
+    return spec(car_id, setup).lift_k * (150.0 / KMH) ** 2
+
+
+def most_side_g(car_id: str, setup: tuple, bump: float = 0.0) -> float:
+    """最大横加速度（g）。アシストOFF、時速80 km。スティックを、7秒かけて上限の0から1まで切り、8秒見る。アクセルは、時速80 kmを保つ。
+
+    bump は、4輪の荒れ。始めの1秒を除いた、ならした横加速度の、大きさの最大。滑り角が20度を超えたら、打ち切る。
+    """
+    rig = Rig(car_id, with_setup(OFF, setup), 80.0)
+    most, throttle = 0.0, 0.2
+    for tick in range(480):
+        throttle = max(0.0, min(0.8, throttle + 0.05 * (80.0 / KMH - rig.car.speed)))
+        rig.step(InputFrame(steer_analog=rig.stick(tick / 420.0), throttle_analog=rig.pedal(throttle)), wheel_bump=(bump,) * 4)
+        if tick > 60:
+            most = max(most, abs(rig.car.ayf) / GRAVITY)
+        if abs(slip_deg(rig.car)) > 20.0:
+            break
+    return most
+
+
+def turn_in_under_braking(car_id: str, setup: tuple) -> float:
+    """旋回中の制動の曲がり込み。アシストOFF。半径60 m・0.7 G の円から、舵はその円の舵角、アクセル0。60 tickの、ヨーレートの合計の、ブレーキ0.3と0の比。"""
+    options, sums = with_setup(OFF, setup), []
+    for brake in (0.3, 0.0):
+        circle = on_the_circle(spec(car_id, setup), 60.0, 0.7)
+        rig, total = Rig(car_id, options, circle=circle), 0.0
+        for _ in range(60):
+            rig.step(InputFrame(steer_analog=rig.stick_for(circle.steer), brake_analog=rig.pedal(brake)))
+            total += rig.car.yaw_rate
+        sums.append(total)
+    return sums[0] / sums[1]
+
+
+def ticks_to_the_lock(car_id: str, setup: tuple, kmh: float, by_key: bool) -> int:
+    """直進から、アクセル0.3で、舵が、いまの車速での上限（steer_limit()）の95%に達するまでの tick。スティックの全倒しか、キー。"""
+    rig = Rig(car_id, with_setup(ON, setup), kmh)
+    values = rig.params
+    ka, km = (values.digital_ka, values.digital_km) if by_key else (values.analog_ka, values.analog_km)
+    wheel = {"steer_digital": 1} if by_key else {"steer_analog": 1.0}
+    for tick in range(120):
+        rig.step(InputFrame(**wheel, throttle_analog=rig.pedal(0.3)))
+        if rig.car.steer >= 0.95 * controls.steer_limit(ka, km, values, rig.car.speed, rig.spec, 1.0):
+            return tick + 1
+    raise AssertionError(f"{car_id}: the steer never reached its limit")
+
+
+def turned_on_lift(car_id: str, setup: tuple) -> float:
+    """曲がり始め。アシストON、スティック。時速100 kmの直進から、アクセル0、舵を上限いっぱい、90 tickの、向きの変わり（度）。"""
+    rig = Rig(car_id, with_setup(ON, setup), 100.0)
+    total = 0.0
+    for _ in range(90):
+        rig.step(InputFrame(steer_analog=1.0))
+        total += rig.car.yaw_rate * DT
+    return math.degrees(total)
+
+
+EXIT_PEDALS = {"kazane": 0.7, "tsubame": 0.8, "shirogane": 0.6, "arashi": 1.0}  # コーナーの出口を、アシストOFFで測るときの、一定の踏み量（スピンしない量）
+
+
+# --- セッティングの両端の組 ---
+def edge_setups() -> dict:
+    """両端の組。{名: 段階の組}。6項目を1つずつ両端へ振った12組と、崩れやすい4組（UNSTABLE）。"""
+    found = {}
+    for item, count in zip(car_setup.ITEMS, car_setup.LEVEL_COUNTS):
+        found.update({f"{item}{level}": level_setup(item, level) for level in (1, count)})
+    return {**found, **UNSTABLE}
+
+
+# 崩れやすい側をそろえた組：ウイング1、ブレーキバランス5、ステアリング3に、サスペンション1か5 × トラクション1か5。
+UNSTABLE = {f"unstable_susp{susp}_trac{trac}": (3, 1, susp, 5, trac, 3) for susp in (1, 5) for trac in (1, 5)}
+
+
+def random_setup(number: int) -> tuple:
+    """場面17（無作為の、雑な操作）の、番号 number の組に当てる、6項目の段階。場面の乱数とは、別の乱数で引く（番号と、操作の組の対応を変えない）。"""
+    draw = random.Random(f"setup:{number}")
+    return tuple(draw.randint(1, count) for count in car_setup.LEVEL_COUNTS)
+
+
+def wild_with_setup(number: int) -> Wild:
+    """場面17の番号 number の組を、乱数で引いたセッティングで回す。"""
+    return wild(number, options=with_setup(APP, random_setup(number)))
 
 
 # --- 表 ---
@@ -612,14 +754,14 @@ def counter_table(levels=(1, 2, 3, 4, 5), counters=ALL_COUNTERS) -> None:
                 )
 
 
-HARD_SCENES = (  # (場面の番号, 名, 走らせ方(車, 時速, 値) -> Hard)
-    (13, "全力ブレーキ中に舵0.6秒、スティック", lambda car_id, kmh, values: braking_and_steering(car_id, kmh, False, 1, values)),
-    (13, "全力ブレーキ中に舵0.6秒、キー", lambda car_id, kmh, values: braking_and_steering(car_id, kmh, True, 1, values)),
-    (14, "ブレーキ0.3のまま舵いっぱい", lambda car_id, kmh, values: light_braking_and_steering(car_id, kmh, 1, values)),
-    (15, "左後輪が芝、離して舵いっぱい", lambda car_id, kmh, values: one_rear_wheel_on_grass(car_id, kmh, False, values)),
-    (15, "左後輪が芝、ブレーキ0.3で舵いっぱい", lambda car_id, kmh, values: one_rear_wheel_on_grass(car_id, kmh, True, values)),
-    (16, "ブレーキを1秒で離す、スティック", lambda car_id, kmh, values: letting_the_brake_go(car_id, kmh, False, 1, values)),
-    (16, "ブレーキを1秒で離す、キー", lambda car_id, kmh, values: letting_the_brake_go(car_id, kmh, True, 1, values)),
+HARD_SCENES = (  # (場面の番号, 名, 走らせ方(車, 時速, 値, 走らせ方の指定) -> Hard)
+    (13, "全力ブレーキ中に舵0.6秒、スティック", lambda car_id, kmh, values, options=APP: braking_and_steering(car_id, kmh, False, 1, values, options)),
+    (13, "全力ブレーキ中に舵0.6秒、キー", lambda car_id, kmh, values, options=APP: braking_and_steering(car_id, kmh, True, 1, values, options)),
+    (14, "ブレーキ0.3のまま舵いっぱい", lambda car_id, kmh, values, options=APP: light_braking_and_steering(car_id, kmh, 1, values, options)),
+    (15, "左後輪が芝、離して舵いっぱい", lambda car_id, kmh, values, options=APP: one_rear_wheel_on_grass(car_id, kmh, False, values, options)),
+    (15, "左後輪が芝、ブレーキ0.3で舵いっぱい", lambda car_id, kmh, values, options=APP: one_rear_wheel_on_grass(car_id, kmh, True, values, options)),
+    (16, "ブレーキを1秒で離す、スティック", lambda car_id, kmh, values, options=APP: letting_the_brake_go(car_id, kmh, False, 1, values, options)),
+    (16, "ブレーキを1秒で離す、キー", lambda car_id, kmh, values, options=APP: letting_the_brake_go(car_id, kmh, True, 1, values, options)),
 )
 HARD_KMH = (80, 110, 140, 170)
 MANUAL_SCENES = (  # MT でも回す場面。(場面の番号, 操作, 走らせ方(車, 時速, 向き, 走らせ方の指定) -> Hard)
@@ -665,12 +807,128 @@ def wild_table(count: int, first: int, off: bool) -> None:
         print(f"   {row.number} {row.car_id} 始め時速{row.kmh:.0f} {'キー' if row.by_key else 'スティック'} {row.ticks / 60:.1f}秒でスピン 路面{row.patch} 操作の終わり{row.log[-4:]}")
 
 
+# --- セッティングの表（--setup）。1つのプロセスで回す ---
+def setup_order_table() -> None:
+    """段階の順（項目 × 車種 × 段階）。測った条件は、それぞれの関数の注。"""
+    def row(item: str, word: str, measure, digits: int = 2) -> None:
+        count = car_setup.LEVEL_COUNTS[car_setup.ITEMS.index(item)]
+        for car_id in CAR_IDS:
+            values = [measure(car_id, level_setup(item, level)) for level in range(1, count + 1)]
+            way = "増" if all(a < b for a, b in zip(values, values[1:])) else "減" if all(a > b for a, b in zip(values, values[1:])) else "順でない"
+            print(f"{word} {car_id:9s} " + "  ".join(f"{value:.{digits}f}" for value in values) + f"  {way}", flush=True)
+
+    row("gear_ratio", "ギア比：6秒に進む距離（m）", reach_in_six_seconds)
+    row("gear_ratio", "ギア比：最高速（時速 km）", lambda car_id, setup: flat_out(car_id, setup)[1])
+    row("wing", "ウイング：時速150 kmのダウンフォース（N）", downforce_at_150, 1)
+    row("wing", "ウイング：時速100〜180 km（秒）", lambda car_id, setup: flat_out(car_id, setup, 180.0)[0])
+    row("suspension", "サスペンション：最大横加速度、平滑路（g）", most_side_g, 4)
+    row("suspension", "サスペンション：最大横加速度、荒れ0.5（g）", lambda car_id, setup: most_side_g(car_id, setup, 0.5), 4)
+    row("brake_balance", "ブレーキバランス：制動距離（m）", lambda car_id, setup: stop_from_100(car_id, with_setup(OFF, setup), 1.0)[0])
+    row("brake_balance", "ブレーキバランス：旋回中の曲がり込み（倍）", turn_in_under_braking, 3)
+    row("traction", "トラクション：出口の伸び、ON 全開（時速 km）", lambda car_id, setup: corner_exit_gain(car_id, with_setup(ON, setup))[0])
+    row("traction", "トラクション：出口の伸び、OFF 一定（時速 km）", lambda car_id, setup: corner_exit_gain(car_id, with_setup(OFF, setup), EXIT_PEDALS[car_id])[0])
+    row("traction", "トラクション：曲がり始め（度）", turned_on_lift)
+    for by_key in (False, True):
+        for kmh in (60, 100, 140):
+            word = f"ステアリング：舵が上限の95%に達する、{'キー' if by_key else 'スティック'}、時速{kmh} km（tick）"
+            row("steering", word, lambda car_id, setup, kmh=kmh, by_key=by_key: ticks_to_the_lock(car_id, setup, float(kmh), by_key), 0)
+
+
+def worst_of(rows) -> str:
+    """(値, 所) の並びの、いちばん大きい値と、その所。"""
+    value, where = max(rows)
+    return f"{'スピン' if value > SPIN_DEG else f'{value:.2f}'}（{where}）"
+
+
+def setup_edge_table() -> None:
+    """両端の組と標準の、場面ごとの、いちばん悪い値（滑り角は度、場面10は秒）。崩れやすい4組は、2つの働きを切った値でも回す。"""
+    for name, setup in {"standard": STANDARD, **edge_setups()}.items():
+        on, app = with_setup(ON, setup), with_setup(APP, setup)
+        turns = [
+            (slide(car_id, kmh, on, by_key, keys_only=by_key, way=way).peak, f"{car_id} {kmh} {'key' if by_key else 'stick'} {way}")
+            for car_id in CAR_IDS for kmh, way in ((50, 1), (60, 1), (70, 1), (80, 1), (100, 1), (120, 1), (70, -1)) for by_key in (False, True)
+        ]
+        found = [f"1と2 {worst_of(turns)}"]
+        for word, surface in (("グラベル", GRAVEL), ("芝", GRASS), ("mu 0.5", SLIPPERY)):
+            found.append(f"10 {word} " + worst_of([
+                (pull_away(car_id, surface, share, forward, on)[0], f"{car_id} {'前' if forward else '後'} 舵{share}") for car_id in CAR_IDS for forward in (True, False) for share in (0.0, 0.5)
+            ]))
+        for number, word, play in HARD_SCENES:
+            found.append(f"{number} {word} " + worst_of([(play(car_id, kmh, None, app).peak, f"{car_id} {kmh}") for car_id in CAR_IDS for kmh in HARD_KMH]))
+        print(f"{name} {setup}\n   " + "\n   ".join(found), flush=True)
+    plain = without_slide_help(APP)
+    for name, setup in {"standard": STANDARD, **UNSTABLE}.items():
+        app = with_setup(APP, setup)
+        for car_id in CAR_IDS:
+            print(
+                f"2つの働きを切った値 {name} {car_id:9s} 13（170）{braking_and_steering(car_id, 170, values=plain, options=app).peak:.1f}"
+                f"  14（170）{light_braking_and_steering(car_id, 170, values=plain, options=app).peak:.1f}  15（離して110）{one_rear_wheel_on_grass(car_id, 110, False, plain, app).peak:.1f}"
+                f"  16（170）{letting_the_brake_go(car_id, 170, values=plain, options=app).peak:.1f}", flush=True,
+            )
+
+
+def setup_quick_table() -> None:
+    """ステアリング3の車：場面9（STEER SPEED の段階3と5）、段階5を重ねた、場面1と2、場面5（キー）。標準の車も並べる。"""
+    quick = {"standard": STANDARD, "steering3": level_setup("steering", 3), **UNSTABLE}
+    for name, setup in quick.items():
+        found = []
+        for level in (3, 5):
+            options = with_item(with_setup(ON, setup), "steer_speed", level)
+            taps = {ticks: [(*tap_at_180(car_id, ticks, options)[::2], car_id) for car_id in CAR_IDS] for ticks in (6, 12)}
+            found.append(f"9 STEER SPEED {level}：0.1秒 {max(taps[6])[0]:.3f} m（{max(taps[6])[2]}）、0.2秒 {max(taps[12])[0]:.3f} m（{max(taps[12])[2]}）、滑り角 {max(row[1] for row in taps[12]):.2f}度")
+        options = with_item(with_setup(ON, setup), "steer_speed", 5)
+        app = with_item(with_setup(APP, setup), "steer_speed", 5)
+        found.append("1と2 STEER SPEED 5 " + worst_of([
+            (slide(car_id, kmh, made, by_key, keys_only=by_key).peak, f"{word} {car_id} {kmh} {'key' if by_key else 'stick'}")
+            for car_id in CAR_IDS for kmh in (50, 60, 70, 80, 100, 120) for word, made, by_key in (("ON", options, False), ("ON", options, True), ("APP", app, True))
+        ]))
+        for car_id in CAR_IDS:
+            rows = {}
+            for level in (3, 1):
+                made = with_counter(with_item(with_setup(OFF, setup), "steer_speed", 5), level)
+                rows[level] = [slide(car_id, kmh, made, True, react, late, start) for react, late, start, kmh in ALL_COUNTERS]
+            live = [index for index in range(len(ALL_COUNTERS)) if rows[3][index].started or rows[1][index].started]
+            both = [index for index in live if not rows[3][index].spun and not rows[1][index].spun]
+            found.append(
+                f"5 キー {car_id:9s} 始まった組 {len(live)}  スピン {sum(rows[3][index].spun for index in live)}（OFF {sum(rows[1][index].spun for index in live)}）"
+                f"  OFF との差の最大 {max((rows[3][index].peak - rows[1][index].peak for index in both), default=-math.inf):.1f}度"
+            )
+        print(f"{name} {setup}\n   " + "\n   ".join(found), flush=True)
+
+
+def setup_escape_table() -> None:
+    """グラベルの中央と、壁ぎわからの脱出（世界で回す。tests/test_vehicle_handling.py の運転）。両端の組と標準、アシストONとOFF、4車種。約2分半。"""
+    import test_vehicle_handling as handling  # 場面のテストが、この部品を読み込むので、ここで読む
+
+    for name, setup in {"standard": STANDARD, **edge_setups()}.items():
+        for word, base in (("ON", ON), ("OFF", OFF)):
+            options, middle, wall = with_setup(base, setup), [], []
+            for car_id in CAR_IDS:
+                for s, forward in handling.GRAVEL_MIDDLES:
+                    middle.append((handling.escape(car_id, options, s, forward), f"{car_id} {s:.0f} {'前' if forward else '後'}"))
+                wall += [(seconds, f"{car_id} {where}") for where, seconds in handling.escapes_from_the_wall(car_id, options)[0].items()]
+            print(f"{name} {word}  中央 {max(middle)[0]:.2f}秒（{max(middle)[1]}）  壁ぎわ {max(wall)[0]:.2f}秒（{max(wall)[1]}）", flush=True)
+
+
+def setup_wild_table(count: int, first: int = 0) -> None:
+    """場面17を、セッティングも乱数で引いた組で、番号 first から count 組。"""
+    rows = sorted((wild_with_setup(number) for number in range(first, first + count)), key=lambda row: -row.peak)
+    print(f"17 セッティングも乱数、番号{first}〜{first + count - 1}：スピン {sum(row.peak > SPIN_DEG for row in rows)}/{count}  20度超 {sum(row.peak > 20.0 for row in rows)}  最大 {rows[0].peak:.1f}度")
+    for row in rows[:8]:
+        print(f"   {row.number} {row.car_id} {random_setup(row.number)} {row.peak:.1f}度 始め時速{row.kmh:.0f} {'キー' if row.by_key else 'スティック'}")
+
+
 def main() -> None:
-    ask = argparse.ArgumentParser(description="操作補正とアシストの場面を回して、測った値の表を出す（合否は、tests/test_control_scenes.py）")
+    ask = argparse.ArgumentParser(description="操作補正とアシストの場面を回して、測った値の表を出す（合否は、tests/test_control_scenes.py と tests/test_setup.py）")
     ask.add_argument("--random", type=int, metavar="組の数", help="場面17（無作為の雑な操作）だけを、この数だけ回す")
     ask.add_argument("--first", type=int, default=0, metavar="番号", help="場面17の、始めの組の番号")
     ask.add_argument("--off", action="store_true", help="場面17を、「前輪の制動を抜かない」と「横滑り防止」を切った値で回す")
+    ask.add_argument("--setup", choices=("order", "edges", "quick", "escape", "wild"), help="セッティングの表を1つだけ出す：段階の順、両端の組の場面、ステアリング3、グラベルからの脱出、場面17（--random の数。省くと400）")
     args = ask.parse_args()
+    if args.setup == "wild":
+        return setup_wild_table(400 if args.random is None else args.random, args.first)
+    if args.setup is not None:
+        return {"order": setup_order_table, "edges": setup_edge_table, "quick": setup_quick_table, "escape": setup_escape_table}[args.setup]()
     if args.random is not None:
         return wild_table(args.random, args.first, args.off)
     for number, by_key in ((1, False), (2, True)):
@@ -695,7 +953,7 @@ def main() -> None:
         print(f"12 {car_id:9s} ON {reverse_then_stop(car_id)}  OFF {reverse_then_stop(car_id, OFF)}")
         print(f"外側の2輪だけ芝 {car_id:9s} ON {outside_wheels_drop(car_id, ON)}  OFF {outside_wheels_drop(car_id, OFF)}")
         print(f"制動しながら舵 {car_id:9s} ON {steer_while_braking(car_id, ON)}  OFF {steer_while_braking(car_id, OFF)}")
-        print(f"出口 {car_id:9s} LSD 0.10、0.40、0.80：" + "  ".join(f"{corner_exit_gain(car_id, lock)}" for lock in (0.10, 0.40, 0.80)))
+        print(f"出口 {car_id:9s} LSD 0.10、0.40、0.80：" + "  ".join(f"{corner_exit_gain(car_id, lock=lock)}" for lock in (0.10, 0.40, 0.80)))
     hard_table()
     manual_table()
     counter_table()

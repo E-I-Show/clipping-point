@@ -4,6 +4,7 @@
 周回とラップを数える（ほかの車と一緒に走るのは、段3）。
 作るとき：種、読み込んだ定義（cp_core.datadefs の GameData）、車の id、コースの id、走らせ方（cp_core.options の RunOptions）を受ける
   （既定の値は、置かない。決めるのは、アプリと道具）。走らせ方は、操作補正の値（control_params）に引き直し、options にも持つ（書き換えられない）。
+  セッティングの段階（options.setup）は、車の値（spec）と、切る速さの倍率（steer_scale）に直す（cp_core.setup）。
   定義は、ここで1度だけ引く（車の項目、コースの項目、操作補正の項目）。毎tickは引かない。無い id は、分かる文の ValueError。
   車は、コースのスタート位置に、止まった状態で置く。
 1 tickの順（step）：
@@ -33,6 +34,7 @@
 from math import atan, cos, pi, sin
 
 from cp_core import controls, race, track, vehicle
+from cp_core import setup as car_setup
 from cp_core.datadefs import GameData
 from cp_core.input_frame import DIGEST_START, InputFrame, fold, quantize
 from cp_core.options import TRANSMISSION_AT, RunOptions
@@ -115,11 +117,15 @@ class Sim:
         self.seed = self.rng.seed  # 世界の種
         if not isinstance(data, GameData):
             raise TypeError(f"Sim takes the loaded data (GameData), got {type(data).__name__}")
+        if type(options) is not RunOptions:
+            raise TypeError(f"Sim takes RunOptions, got {type(options).__name__}")
         # 定義は、ここで1度だけ引く（引くたびに、奥まで複製される。毎tick引かない）。
-        self.spec = vehicle.spec_from_entry(_entry(data, "cars", car_id, "car"))  # 車の値
+        entry = _entry(data, "cars", car_id, "car")
+        self.spec = vehicle.spec_from_entry(car_setup.apply_setup(entry, options.setup))  # 車の値（セッティングの段階を当てたもの）
+        self.steer_scale = car_setup.steer_scale(entry, options.setup)  # 切る速さの倍率（セッティングのステアリング）。操作補正へ、毎tick渡す
         self.track = track.build_track(_entry(data, "tracks", track_id, "track"))  # コースの表
         self.control_params = controls.resolve(_entry(data, "assists", controls.DEFAULT_SET, "assist set"), options)  # 操作補正の値
-        self.options = options  # 走らせ方（アシスト、調整項目の段階、ペダルの割り当て、変速の方式）。要約には入れない
+        self.options = options  # 走らせ方（アシスト、調整項目の段階、ペダルの割り当て、変速の方式、セッティングの段階）。要約には入れない
         self.car_id = self.spec.car_id  # 車の id（要約の car）
         self.track_id = self.track.track_id  # コースの id（要約の track）
         self.car = vehicle.Car(self.spec)  # 車（状態を持つ）
@@ -236,7 +242,7 @@ class Sim:
         mu = self.mu  # 前のtickの照会の、路面の摩擦係数（4輪の平均）
         gear_before = car.gear
         # --- 操作補正。入力フレームから、舵角の指令、アクセル、ブレーキ、変速の指示を作る ---
-        command = controls.step(self.control_params, self.control, frame, car, spec, mu)
+        command = controls.step(self.control_params, self.control, frame, car, spec, mu, self.steer_scale)
         self.command = command
         controls.apply_shift(car, command.shift)
         if car.gear == vehicle.REVERSE != gear_before:  # 車が受けたときだけ、後退に入った（1速でない、変速中は、受けない。指示は、次のtickにも出る）

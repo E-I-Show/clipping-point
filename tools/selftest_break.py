@@ -870,7 +870,7 @@ CAR_BURIES = "            if not section[key] < outer:\n"  # 断面の半幅が�
 CAR_LAMP = "brake=sim.command.brake > BRAKE_LAMP_FROM"  # 世界から、ブレーキランプの値を作る所
 CAR_SPIN = "spin=(sim.laps.progress / shape.wheel_radius) % TWO_PI"  # 同じく、車輪の回転
 CAR_SWAY_PITCH, CAR_SWAY_ROLL = "_limited(sway.pitch_per_g * car.axf", "_limited(sway.roll_per_g * car.ayf"  # 同じく、車体の揺れ（前後、左右）
-CAR_CHECKS = "    return vehicle.spec_problems(entry) + car_shape.shape_problems(entry)\n"  # 読み込み検査が、車の項目をまたぐ検査を、2つ続けて呼ぶ所
+CAR_CHECKS = "    return vehicle.spec_problems(entry) + car_shape.shape_problems(entry) or car_setup.setup_problems(\n"  # 読み込み検査が、車の項目をまたぐ検査を、続けて呼ぶ所
 RING_RATE = "        return (self.count - 1) / span_s if span_s > 0 else None\n"  # 処理時間の輪が、区間が0以下なら「測れていない」を返す所
 CAP_TENTHS = "    if value * 10 >= top:  # 無限大も、ここで頭打ちになる（丸める前に比べる。無限大は、整数に丸められない）\n        return top\n"  # 表示の桁の頭打ち
 # 3Dの絵の判定（tools/scene_reference.py）。柱と印が、写るはずの側にあるかを決める行、空の画素の下限、パレットの照らし。
@@ -1114,6 +1114,60 @@ STEPS_AROUND_TEST = ("check", "test", "fingerprint")
 STEPS_AROUND_RUN = ("screen-check", "run", "run-default", "run-realtime", "run-pack", "run-drive", "run-akane", "run-wall", "tour")
 STEPS_AROUND_SCREENS = ("fingerprint", "screen-check", "run", "tour", "export")
 STEPS_AROUND_FINGERPRINT = ("check", "fingerprint", "screen-check", "run", "run-pack", "run-drive", "run-akane", "run-wall", "export")
+
+# --- セッティングの対応（段1 区切り10） ---
+SETUP_PY = "clipping_point/cp_core/setup.py"
+CONTROL_RIG_PY = "tests/control_rig.py"
+SETUP_GROUP = '"setup": {'  # 実物の車の、セッティングの段階の値の頭
+SETUP_STANDARD = "    if level == STANDARD[ITEMS.index(item)]:\n        return []\n"  # 標準の段階の項目を、計算せずに、そのまま返す所
+SETUP_UNDO_LOCK = '            amount = amount * entry["lsd"]["lock"] / table["lock"][level - 1]\n'  # 渡す強さから、ロック率の違いを打ち消す所
+SETUP_IDENTITY = "            if value != want:\n"  # 読み込み検査が、標準の段階が元の値を変えないことを見る所
+SETUP_RANGE = "                if message is not None:\n"  # 読み込み検査が、当てた後の値の範囲を見る所
+SIM_SETUP = "car_setup.apply_setup(entry, options.setup)"  # 世界が、段階を当てた車の項目を作る所
+SIM_STEER_SCALE = "frame, car, spec, mu, self.steer_scale)"  # 世界が、切る速さの倍率を、操作補正へ渡す所
+RIG_STEER_SCALE = "frame, car, self.spec, mean, self.steer_scale)"  # 場面の部品が、同じく渡す所
+RIG_SPEC = "        self.spec = made or spec(car_id, options.setup)\n"  # 場面の部品が、段階を当てた車の値を引く所
+RIG_CIRCLE = "    circle = on_the_circle(spec(car_id, options.setup), 60.0, 0.85)\n"  # 場面7が、円に車を乗せる所
+DRIVE_USE_FULL = "    full = params.drive_target * (1.0 - (1.0 - car.spec.drive_use_k) * moving)\n"  # アシストが、駆動の直進の許容に、車の値の倍率を掛ける所
+
+
+def kazane_levels(item: str, key: str, change) -> list:
+    """実物の車（カザネ）の、セッティングの段階の値の並び1つ（setup の item の key）を、change(並び) に替える。作れなければ、置けない壊し方。
+
+    4台の並びは、同じ文字のことが多いので、カザネの塊（setup の頭から、後ろの全高の行まで）を、まるごと置き換える。
+    """
+    try:
+        text = (ROOT / CARS_JSON).read_text(encoding="utf-8")
+    except OSError:
+        return [rep(CARS_JSON, NO_SUCH_TEXT, "")]
+    end = text.find(KAZANE_HEIGHT)
+    start = text.rfind(SETUP_GROUP, 0, max(end, 0))
+    group = text.find(f'"{item}": {{', max(start, 0))
+    left = text.find(f'"{key}": [', max(group, 0))
+    right = text.find("]", max(left, 0))
+    if not 0 <= start < group < left < right < end:
+        return [rep(CARS_JSON, NO_SUCH_TEXT, "")]
+    left += len(f'"{key}": ')
+    changed = json.dumps(change(json.loads(text[left:right + 1])))
+    whole = text[start:end + len(KAZANE_HEIGHT)]
+    return [rep(CARS_JSON, whole, text[start:left] + changed + text[right + 1:end + len(KAZANE_HEIGHT)])]
+
+
+def reversed_levels(item: str, key: str) -> list:
+    """カザネの段階の値の並びを、左右逆にする。標準は真ん中なので、読み込み検査は通る。"""
+    return kazane_levels(item, key, lambda levels: levels[::-1])
+
+
+# 段階の値の並びの全部（14。ステアリングの切る速さは、別の件）。鍵ごとに、逆にして、手で書いた数と照らすテストが落ちることを見る。
+SETUP_KEYS = (
+    ("gear_ratio", "final_gear_k"), ("gear_ratio", "efficiency_k"), ("wing", "lift_area_k"), ("wing", "drag_area_add_m2"), ("wing", "front_share_add"),
+    ("suspension", "load_transfer_s"), ("suspension", "peak_slip_k"), ("suspension", "mu_k"), ("suspension", "bump_loss"), ("brake_balance", "front_share_add"),
+    ("traction", "lock"), ("traction", "transfer_k"), ("traction", "drive_use_k"),
+)
+# 段階の順のテストが、逆の並びで落ちることを見る件（項目ごとに1つ。走りの量で見える鍵）。
+SETUP_ORDERS = (
+    ("gear_ratio", "final_gear_k"), ("wing", "drag_area_add_m2"), ("suspension", "mu_k"), ("brake_balance", "front_share_add"), ("traction", "drive_use_k"), ("steering", "rate_k"),
+)
 
 # (名前, 壊し方の並び, 回す道具, 期待する終了コード, 最後の1行にあるはずの語)
 CASES = [
@@ -2757,7 +2811,7 @@ CASES = [
     ("test_car_look_nose_rises_under_braking", [rep(CAR_SHAPE_PY, CAR_SWAY_PITCH, CAR_SWAY_PITCH.replace("(sway", "(-sway"))], tool("test", "-k", "car_look and sinks_the_nose"), {1}, "reason=failed"),
     ("test_car_look_leans_into_the_turn", [rep(CAR_SHAPE_PY, CAR_SWAY_ROLL, CAR_SWAY_ROLL.replace("(sway", "(-sway"))], tool("test", "-k", "car_look and leans_out"), {1}, "reason=failed"),
     # 読み込み検査が、車の形の、寸法の矛盾の検査を呼ばない。
-    ("test_data_car_shape_check_is_not_called", [rep(DATADEFS_PY, CAR_CHECKS, "    return vehicle.spec_problems(entry)\n")], tool("test", "-k", "datadefs and broken_shipped"), {1}, "reason=failed"),
+    ("test_data_car_shape_check_is_not_called", [rep(DATADEFS_PY, CAR_CHECKS, CAR_CHECKS.replace(" + car_shape.shape_problems(entry)", ""))], tool("test", "-k", "datadefs and broken_shipped"), {1}, "reason=failed"),
     # 処理時間の輪が、区間が0のとき（始まりの時刻が、全部同じ）に、0で割る。
     ("test_perf_ring_divides_by_a_span_of_zero", [rep(PERF_PY, RING_RATE, "        return (self.count - 1) / span_s\n")], tool("test", "-k", "perf and ring"), {1}, "reason=failed"),
     # 表示の桁を超えた値を、頭打ちにしない。
@@ -3228,6 +3282,54 @@ CASES = [
     ("web_tab_frames_go_on", [rep(HIDE_TAB_JS, "        stopped = true;\n", "")], WEB_TAB, {1}, "failed=tab.frozen"),
     ("web_tab_sound_is_not_captured", [rep(CAPTURE_AUDIO_JS, "          note(event.outputBuffer.getChannelData(0));\n", "")], WEB_TAB, {2}, "incomplete=tab.no_sound_recorded"),
     ("web_tab_hide_script_is_missing", [rm(HIDE_TAB_JS)], WEB_TAB, {2}, "scenarios=0 reason=no_hide_tab"),
+    # --- セッティングの対応：test、check --only data ---
+    # 段階の並びが、左右逆（鍵ごとに1つ）。手で書いた数と照らすテストが拾う（空力の前の配分、荷重移動の時間、滑り角は、走りの量の線には掛からない）。
+    *(
+        (f"test_setup_{item}_{key}_is_reversed", reversed_levels(item, key), tool("test", "-k", f"setup and nothing_else and kazane and {item}"), {1}, "passed=0 failed=1 ")
+        for item, key in SETUP_KEYS
+    ),
+    ("test_setup_steering_rate_k_is_reversed", reversed_levels("steering", "rate_k"), tool("test", "-k", "setup and only_scales_the_speed"), {1}, "passed=3 failed=1 "),
+    # 段階の順のテストも、逆の並びで落ちる（項目ごとに1つ）。
+    *(
+        (f"test_setup_order_of_the_{item}_is_reversed", reversed_levels(item, key), tool("test", "-k", f"setup and order_of_the_{item} and kazane"), {1}, "passed=0 failed=1 ")
+        for item, key in SETUP_ORDERS
+    ),
+    # 標準の組が、恒等でない：データ（掛ける値、足す値、置き換える値）と、標準の段階でも計算する対応と、それを見ない検査。
+    ("check_data_setup_standard_multiplies", kazane_levels("wing", "lift_area_k", lambda levels: [*levels[:2], 1.05, *levels[3:]]), CHECK_DATA, {1}, "check: FAILED data=2 problems=1 failed=data"),
+    ("check_data_setup_standard_adds", kazane_levels("wing", "front_share_add", lambda levels: [*levels[:2], 0.01, *levels[3:]]), CHECK_DATA, {1}, "check: FAILED data=2 problems=1 failed=data"),
+    ("check_data_setup_standard_replaces", kazane_levels("traction", "lock", lambda levels: [*levels[:2], 0.45, *levels[3:]]), CHECK_DATA, {1}, "check: FAILED data=2 problems=1 failed=data"),
+    ("test_setup_standard_is_calculated", [rep(SETUP_PY, SETUP_STANDARD, "")], tool("test", "-k", "setup and very_same_values"), {1}, "passed=0 failed=4 "),
+    ("test_setup_standard_is_not_checked", [rep(SETUP_PY, SETUP_IDENTITY, "            if False:\n")], tool("test", "-k", "setup and leaves_the_car_alone"), {1}, "passed=0 failed=10 "),
+    # 段階の数が足りない。当てた後の値が、範囲の外（効率が1を超える）。それを見ない検査。
+    ("check_data_setup_level_is_missing", kazane_levels("steering", "rate_k", lambda levels: levels[:2]), CHECK_DATA, {1}, "check: FAILED data=2 problems=1 failed=data"),
+    ("check_data_setup_level_out_of_range", kazane_levels("gear_ratio", "efficiency_k", lambda levels: [1.2, *levels[1:]]), CHECK_DATA, {1}, "check: FAILED data=2 problems=1 failed=data"),
+    ("test_setup_range_is_not_checked", [rep(SETUP_PY, SETUP_RANGE, "                if False:\n")], tool("test", "-k", "setup and out_of_the_range_of_its_key"), {1}, "passed=0 failed=1 "),
+    # 段階の値の検査を、ほかの矛盾のある車にも回す（矛盾のある車の計算の例外で、出ていた行が消える）。
+    (
+        "test_data_setup_check_runs_on_a_broken_car", [rep(DATADEFS_PY, CAR_CHECKS, CAR_CHECKS.replace(" or car_setup", " + car_setup"))],
+        tool("test", "-k", "datadefs and real_table_definitions"), {1}, "passed=0 failed=1 ",
+    ),
+    # 渡す強さから、ロック率の違いを打ち消さない（左端が、標準の約5分の1しか渡さない）。
+    ("test_setup_lock_is_not_undone", [rep(SETUP_PY, SETUP_UNDO_LOCK, "            pass\n")], tool("test", "-k", "setup and nothing_else and traction"), {1}, "passed=0 failed=4 "),
+    # 世界が、段階を当てない。切る速さの倍率を渡さない（世界と、場面の部品）。場面の部品が、段階を当てない車で走る。円に、標準の車を乗せる。
+    ("test_setup_world_ignores_the_levels", [rep(SIM_PY, SIM_SETUP, "entry")], tool("test", "-k", "setup and world_drives"), {1}, "passed=0 failed=4 "),
+    ("test_setup_world_keeps_the_steer_scale", [rep(SIM_PY, SIM_STEER_SCALE, "frame, car, spec, mu)")], tool("test", "-k", "setup and moves_faster_at_every_level"), {1}, "passed=0 failed=1 "),
+    ("test_setup_scenes_keep_the_steer_scale", [rep(CONTROL_RIG_PY, RIG_STEER_SCALE, "frame, car, self.spec, mean)")], tool("test", "-k", "setup and moves_faster_at_every_level"), {1}, "passed=0 failed=1 "),
+    ("test_setup_scenes_ignore_the_levels", [rep(CONTROL_RIG_PY, RIG_SPEC, "        self.spec = made or spec(car_id)\n")], tool("test", "-k", "setup and world_drives"), {1}, "passed=0 failed=4 "),
+    ("test_setup_circle_has_the_standard_car", [rep(CONTROL_RIG_PY, RIG_CIRCLE, RIG_CIRCLE.replace(", options.setup", ""))], tool("test", "-k", "setup and start_on_a_circle"), {1}, "passed=0 failed=1 "),
+    # 駆動の許容の倍率を、止まりかけにも掛ける（左端の車が、グラベルから出るのが遅くなる）。アシストが、倍率を読まない。項目から、車の値へ渡さない。
+    ("test_controls_drive_use_works_near_a_stop", [rep(ASSIST_PY, DRIVE_USE_FULL, "    full = params.drive_target * car.spec.drive_use_k\n")], tool("test", "-k", "controls and only_once_it_is_moving"), {1}, "passed=0 failed=2 "),
+    ("test_controls_drive_use_is_not_read", [rep(ASSIST_PY, DRIVE_USE_FULL, "    full = params.drive_target\n")], tool("test", "-k", "controls and only_once_it_is_moving"), {1}, "passed=0 failed=2 "),
+    ("test_setup_drive_use_is_lost_on_the_way", [rep(VEHICLE_PY, 'drive_use_k=lsd["drive_use_k"]', "drive_use_k=1.0")], tool("test", "-k", "setup and order_of_the_traction"), {1}, "passed=0 failed=4 "),
+    # 開始の指定から、段階が落ちる：書き出さない、足りない鍵を黙って標準で埋める。走らせ方が、段階の範囲を見ない。
+    ("test_options_setup_is_not_written", [rep(OPTIONS_PY, ', "setup": list(options.setup),', ",")], tool("test", "-k", "options and json_value_and_back"), {1}, "passed=0 failed=1 "),
+    ("run_setup_is_not_written", [rep(OPTIONS_PY, ', "setup": list(options.setup),', ",")], RUN, {1}, "reason=app_exit_code"),
+    (
+        "test_options_missing_setup_becomes_the_standard",
+        [rep(OPTIONS_PY, '_fields_of("start.options", options, OPTION_KEYS)', '_fields_of("start.options", {"setup": [3, 3, 3, 3, 3, 2], **options}, OPTION_KEYS)')],
+        tool("test", "-k", "options and another_shape"), {1}, "reason=failed",
+    ),
+    ("test_options_setup_range_is_not_checked", [rep(OPTIONS_PY, "        car_setup.check_levels(self.setup)\n", "")], tool("test", "-k", "options and wrong_values"), {1}, "reason=failed"),
 ]
 
 

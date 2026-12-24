@@ -21,7 +21,9 @@
 止まりかけでも走り出せること：駆動の許容を、横の使用率で下げる分は、ギアの向きの速さが上がるまで（drive_side_from_m_s 〜 drive_side_to_m_s）、
 効かせない。直進の許容（drive_target）での絞りは、いつも効かせる（空転させると、駆動が落ちて、グラベルや坂で、かえって進めない）。
 駆動の絞りが見るのは、軸の2輪の、使用率の大きいほう（荷重の抜けた内輪のことが多い）。荷重の大きい輪で見る形も比べたが、後輪駆動の2台が、
-コーナーの出口の全開で、スピンに戻った（段1 区切り3。どちらの形でも、LSDが強いほど、出口の伸びは大きくならない）。
+コーナーの出口の全開で、スピンに戻った（段1 区切り3。どちらの形でも、LSDのロック率だけを強めると、出口の伸びは大きくならない）。
+駆動の許容の倍率（車の値 drive_use_k）：直進の許容（drive_target）に掛ける。セッティングのトラクションが、立ち上がりの伸びを、段階の順に並べるための値で、
+標準は1.0（cp_core/setup.py）。速さで効き始める（moving）。止まりかけにも掛けると、左端の車が、グラベルから出るのが遅くなる。
 値は、操作補正の値（cp_core.controls の ControlParams）。状態（上限3つと、前のtickに出した量）は、操作補正の状態（ControlState）が持つ。
 """
 from cp_core.fixed_loop import TICK_HZ
@@ -98,7 +100,9 @@ def limit_pedals(params, state, car, throttle: float, brake: float) -> tuple:
     # --- 駆動の絞り。駆動の使用率は、ギアの向きが正 ---
     backwards = car.gear == REVERSE
     moving = ramp(-forward if backwards else forward, params.drive_side_from_m_s, params.drive_side_to_m_s)
-    front_drive, over, full = car.spec.front_drive, 0.0, params.drive_target
+    # 走り出した後（moving）だけ、直進の許容に、車の値の倍率を掛ける（セッティングのトラクション。標準は1.0で、ちょうど元の値になる）。下端の値は、変えない。
+    front_drive, over = car.spec.front_drive, 0.0
+    full = params.drive_target * (1.0 - (1.0 - car.spec.drive_use_k) * moving)
     if front_drive > 0.0:
         slip_front = ramp(side_front, params.slip_from, params.slip_to)
         over = (-front_low if backwards else front_high) / (full - (full - params.drive_target_low_front) * slip_front * moving)

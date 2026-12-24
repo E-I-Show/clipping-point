@@ -321,6 +321,7 @@ def test_input_reference_start_problem_compares_what_the_world_used_with_the_exp
         {**value, "options": {**options, "analog": options["digital"], "digital": options["analog"]}},  # 組の取り違え
         {**value, "options": {**options, "pedals": "button"}}, {**value, "options": {**options, "transmission": "MT"}},
         {**value, "options": {key: item for key, item in options.items() if key != "transmission"}},
+        {**value, "options": {**options, "setup": [3, 3, 3, 3, 3, 3]}}, {**value, "options": {key: item for key, item in options.items() if key != "setup"}},
         {**value, "options": {**options, "assist": 1}}, {**value, "options": {**options, "analog": [float(level) for level in options["analog"]]}},  # 型の違い
         input_reference.app_start().as_value(),  # 渡した走らせ方を捨てて、アプリの既定で回った
     ):

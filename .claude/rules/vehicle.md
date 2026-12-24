@@ -22,13 +22,13 @@ paths:
 - 角度は rad、左が正（舵角、ヨーレート、車体座標の横の速度）。座標と単位は、根の `CLAUDE.md` の「土台の方針」。
 - 車は4台。頭は `kazane` のまま（壊す件とテストが、頭の1台を読む）。鍵の順は、4台で同じ。
 - 車の値と式の値（タイヤの式、LSD、ATの変速点、変速の長さ、エンジンブレーキ、過給）は、全部、定義データの車の項目に置く。`vehicle.py` に置く数は、物理の定数、単位の換算、`SUBSTEPS`、0で割らないための守り、傾きの上限、最高段の検査の幅だけ。
-- 車の項目は、入れ子（`body`、`steering`、`engine`、`drivetrain`、`lsd`、`pace`、`tires`、`suspension`、`brakes`、`aero`、`rest`、`outputs`）。鍵の名の終わりに単位を付ける（`_kg`、`_m`、`_rad`、`_s`、`_ticks`、`_rpm`、`_ps`、`_n`、`_m_s`、`_m2`）。
+- 車の項目は、入れ子（`body`、`steering`、`engine`、`drivetrain`、`lsd`、`pace`、`tires`、`suspension`、`brakes`、`aero`、`rest`、`outputs`、`setup`）。鍵の名の終わりに単位を付ける（`_kg`、`_m`、`_rad`、`_s`、`_ticks`、`_rpm`、`_ps`、`_n`、`_m_s`、`_m2`）。
 - `pace`（横、制動、駆動の限界）は、目標速度の計算だけが使う（`race.md`）。車の挙動の式では読まない。
 - 0で割ることになる値（質量、重量配分、ホイールベース、タイヤの半径など）は、表の定義の範囲で0を外す。
 - 車の値（`CarSpec`）は書き換えられない。項目から作るのは `spec_from_entry()`。車（`Car`）は、車の値を受けて作る。
 - 位置と速度を外から置くときは `Car.relocate()`（車体座標の速度も置き直す）か `Car.reset()`。属性を直に書かない（次のtickの駆動系が、1 tick古い速度を読む）。
 - 車の値の矛盾の検査（`spec_problems`）は、`vehicle.py` に置き、`datadefs.py` が読み込む。`vehicle.py` からは `datadefs` を読み込まない。
-- 入れていないものと、足す区切り：`vehicle.py` の頭の注。
+- セッティングの段階は、見ない。段階を当てた項目から、車の値を作る（`setup.md`）。
 
 ## 値を読む口
 
@@ -43,15 +43,15 @@ paths:
 ## Xを足したらYも
 
 - 車の項目に鍵を足したら、`CAR_FIELDS`、`CarSpec`、`spec_from_entry()`、実物の `cars.json`（`_notes` に「仮の値：」）、`testpacks/extreme/cars.json` の2台、固定の写し（`tests/reference_cars.py`）に足す。壊した場合は、`tests/test_datadefs.py` が鍵の道から作る。
-- 車の項目の `shape`（車の形と揺れ。描画用で、走りに効かない）は、`CarSpec` に入れない。読むのは `cp_core/car_shape.py`（`car-look.md`）。車の項目をまたぐ検査は、`datadefs.car_problems()` が、車の値の矛盾と、車の形の矛盾を、続けて呼ぶ。
+- 車の項目の `shape`（車の形と揺れ。描画用で、走りに効かない）は、`CarSpec` に入れない。読むのは `cp_core/car_shape.py`（`car-look.md`）。車の項目をまたぐ検査は、`datadefs.car_problems()` が、車の値、車の形、段階の値（前の2つに問題が無いとき）の順に呼ぶ。
 - 式を変えたら、`tests/test_vehicle.py` の参照値（`MIXED`）を置き直し、指紋の写しを取り直す（単独のコミット）。`STRAIGHT`（カザネ）、`TURBO_STRAIGHT`（シロガネ）、`TURN_4WD`（アラシ。踏んでいる3区間）は、試作の値。どれも固定の写し（`tests/reference_cars.py`）で回すので、変わるのは、式を変えたときだけ。
-- 車の値を変えたら、設計の表の値（0-100 km/h、最高速、制動距離、最大横加速度）と、挙動の場面のテストを見る。`pace` の横の値を、測り直して置く。`testpacks/extreme/cars.json` の2台も、カザネと同じ値にする。データの版の扱いは `data.md`。
+- 車の値を変えたら、設計の表の値（0-100 km/h、最高速、制動距離、最大横加速度）と、挙動の場面のテストを見る。`pace` の横の値を、測り直して置く。`testpacks/extreme/cars.json` の2台も、カザネと同じ値にする。
 - 矛盾の検査を足したら、`tests/test_vehicle.py`、`tests/test_datadefs.py` の `BROKEN`、`tools/selftest_break.py` に足す。
 
 ## テストと道具
 
 - テスト `tests/test_vehicle.py`：性質（設計の表との近さ、止まること、運動エネルギーが増えない、AT、後退）は4台で、参照値は固定の写しで見る。過給、路面と傾きの口、範囲の外、矛盾の検査。
-- テスト `tests/test_vehicle_handling.py`：挙動の場面（段1の設計の「挙動の課題」）と、グラベルからの脱出（詰み。アシストONとOFF）。線を緩めて通さない。
+- テスト `tests/test_vehicle_handling.py`：挙動の場面（段1の設計の「挙動の課題」）と、グラベルからの脱出（詰み）。線を緩めない。
 - 道具 selftest-break の `test_vehicle_` で始まる件。
 - 道具 `python3 tools/check.py --only data`：車の値の矛盾（`check_data_car_` で始まる壊す件）。
 

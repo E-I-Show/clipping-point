@@ -39,6 +39,7 @@ from cp_core.input_frame import InputFrame
 from cp_core.options import PEDALS_TRIGGER, TRANSMISSIONS, RunOptions, StartSpec
 from cp_core.profile import VIEWS, Settings
 from cp_core.race import EVENT_LAP, EVENT_RESYNC, EVENT_VOID_LAP
+from cp_core.setup import STANDARD
 from cp_core.sim import Sim
 from cp_core.vehicle import REVERSE
 from cp_core.views import (
@@ -71,10 +72,11 @@ def default_start(data, settings: Settings) -> StartSpec:
     """開始の指定が渡されていないときの、アプリの既定。data は、読み込んだ定義。settings は、保存した設定。
 
     割り切り：アシストと変速の方式のほかは、いつも同じ値。調整項目の段階とペダルの割り当ては、まだ保存する項目に無い（段1の「操作設定」の区切りで見直す）。
+    割り切り：セッティングは、いつも標準（STANDARD）。選ぶ画面と、保存が、まだ無い。見直す時は、段3の「セッティング画面」の区切り。
     """
     analog, digital = controls.preset_levels(data.entry("assists", controls.DEFAULT_SET))
     options = RunOptions(
-        assist=settings.assist, analog_levels=analog, digital_levels=digital, pedals=PEDALS_TRIGGER, transmission=settings.transmission,
+        assist=settings.assist, analog_levels=analog, digital_levels=digital, pedals=PEDALS_TRIGGER, transmission=settings.transmission, setup=STANDARD,
     )
     return StartSpec(CAR_ID, TRACK_ID, options)
 
