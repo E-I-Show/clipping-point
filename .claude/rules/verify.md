@@ -18,7 +18,7 @@ paths:
 
 ## Xを足したらYも
 
-- 壊す件を足すときは、`-k` で、狙ったテストに絞る（テストのファイルの名か、名の一部）。全部のテストを回す `TEST` を使うのは、道具 test 自身の数え方を見る件だけ。絞らない件は、1件で約50秒かかり、別のテストが落ちても合格になる。足した件は、`--only` で1度は回す（`--plant-only` は、壊す所が当たるかしか見ない。語の打ち間違いだけは、`tests/test_selftest_tool.py` が、テストの文に無い語として拾う）。場合の名（`[…]` の中）の空白は、下線に直さない。
+- 壊す件を足すときは、`-k` で、狙ったテストに絞る（テストのファイルの名か、名の一部）。全部のテストを回す `TEST` を使うのは、道具 test 自身の数え方を見る件だけ。絞らない件は、1件で約80秒かかり（いつも1件ずつ回す）、別のテストが落ちても合格になる。足した件は、`--only` で1度は回す（`--plant-only` は、壊す所が当たるかしか見ない。語の打ち間違いだけは、`tests/test_selftest_tool.py` が、テストの文に無い語として拾う）。場合の名（`[…]` の中）の空白は、下線に直さない。
 - 出荷するコードかテストのファイルを足したら、`tools/verify.py` の `AREAS` に足す（足さないと check の areas が落ちる）。ファイルは1つずつ並べ、`**` でまとめない。
 - 根の直下に、道具やアプリが読む置き場を足したら（`testpacks/` など）、`tools/selftest_break.py` の `COPY_ITEMS` に足す（足さないと、複製の中で、規則ファイルの当て先が空振りする）。
 - 道具 run の確かめを足したら、`tools/selftest_break.py` の `CHECKS_PACK` などを直す（ほかの件数は、道具の側から数える）。
@@ -35,7 +35,7 @@ paths:
 - 守りのテスト `tests/test_verify.py`：ファイルから分野を引く所、表の手順とテストの語が実在すること、回す手順の決め方、落ちた手順の数え方、基点の選び方、変更したファイルをgitから読む所（一時のリポジトリで回す）。
 - 道具 verify（`python3 tools/verify.py --all [--selftest]`、`--touched [--base REV]`）：`--touched` の基点の既定は、直近の区切りのコミット（題が「段N 区切りM：」で始まり「（途中）」を含まない）。
 - 道具 verify の `--steps 名,名`：名を挙げた手順だけを回す。途中の確かめと、壊す件で使う。区切りの検証には使わない。
-- 道具 selftest-break（`python3 tools/selftest_break.py [--only 名前の頭] [--jobs N]`）：時間に頼る件（web-smoke、`--realtime`、audio、verify。`is_timed()`）は1件ずつ、ほかは同時に `selftest_jobs` 件。分け方と順は `tests/test_selftest_tool.py`。道具か検査の決まりに触れた区切りで回す。壊す件が1つでも落ちなければ不合格。古い結果ファイルを読んで合格にしないことも、ここで見る。
+- 道具 selftest-break（`python3 tools/selftest_break.py [--only 名前の頭] [--jobs N]`）：時間に頼る件（web-smoke、`--realtime`、audio、verify、`-k` で絞らない test。`is_timed()`）は1件ずつ、ほかは同時に `selftest_jobs` 件。分け方と順は `tests/test_selftest_tool.py`。道具か検査の決まりに触れた区切りで回す。壊す件が1つでも落ちなければ不合格。古い結果ファイルを読んで合格にしないことも、ここで見る。
 
 ## 落とし穴
 

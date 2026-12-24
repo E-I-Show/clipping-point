@@ -5,9 +5,10 @@
 
 件ごとに、要るファイルだけを out/selftest/ の下へ一時に複製し、複製の上で1か所壊し、
 複製の中の道具を1本回して、終了コードと最後の1行の語を期待と比べる。作業ツリーは書き換えない。
-時間に頼らない件（test、check、画面なしの run、tour、export など）は、同時に N 件ずつ回す（既定は tools/budgets.json の selftest_jobs）。
-時間に頼る件（ブラウザ版の煙テスト、本番と同じ経路の run、音の回帰、全体の検証。is_timed()）は、その後に、1件ずつ回す
-（並列に回すと、毎秒の回数や、処理時間の線や、録れる音が揺れる）。件は、どれも自分の複製の中だけを書くので、同時に回しても、取り合わない。
+時間に頼らない件（絞った test、check、画面なしの run、tour、export など）は、同時に N 件ずつ回す（既定は tools/budgets.json の selftest_jobs）。
+時間に頼る件（ブラウザ版の煙テスト、本番と同じ経路の run、音の回帰、全体の検証、全部のテスト。is_timed()）は、その後に、1件ずつ回す
+（並列に回すと、毎秒の回数や、処理時間の線や、録れる音が揺れ、全部のテストは時間切れになる）。件は、どれも自分の複製の中だけを書くので、
+同時に回しても、取り合わない。
 壊したのに落ちない件（終了コードが違う、落ちた理由が違う）が1つでもあれば1。
 壊さない件（control）は0で通ること。何でも落とす道具になっていないことの確かめ。
 終了コード：0＝全件が期待どおり、1＝期待と違う件がある、2＝壊す所が見つからず回せない件がある・件が0。
@@ -414,6 +415,7 @@ TEST_TOOL_PY = "tools/test.py"
 TEST_SELFTEST_TOOL = tool("test", "-k", "selftest_tool")
 PLANT_ONLY = tool("selftest_break", "--plant-only")  # 壊す所が当たるかだけを、全部の件について見る（複製の中で、もう1度複製する）
 SELFTEST_IS_TIMED = '    return any(name in words for name in ("web_smoke.py", "audio_check.py", "verify.py")) or "--realtime" in words\n'
+SELFTEST_WHOLE_TEST = '    if "test.py" in words and "-k" not in words:\n        return True\n'
 SELFTEST_SPLIT = "    return [case for case in cases if not is_timed(case[2])], [case for case in cases if is_timed(case[2])]\n"
 SELFTEST_KEPT_LINE = '        "last_line": line[:300] if verdict == VERDICT_OK else line,\n'
 SELFTEST_SHOWN_LINE = '    line = row["last_line"][:150] if row["verdict"] == VERDICT_OK else row["last_line"]\n'
@@ -2623,6 +2625,8 @@ CASES = [
     # --- この道具の、件の回し方（時間に頼る件は、1件ずつ。tests/test_selftest_tool.py） ---
     # 時間に頼る件の判定が、いつも「頼らない」と答える。ブラウザ版の煙テストや全体の検証が、並列に回ってしまう。
     ("test_selftest_timed_cases_are_not_told_apart", [rep(SELFTEST_PY, SELFTEST_IS_TIMED, "    return False\n")], TEST_SELFTEST_TOOL, {1}, "reason=failed"),
+    # 全部のテストを回す件が、並列の組へ戻る（4件並ぶと、時間切れになる）。
+    ("test_selftest_whole_test_runs_beside_the_others", [rep(SELFTEST_PY, SELFTEST_WHOLE_TEST, "")], TEST_SELFTEST_TOOL, {1}, "reason=failed"),
     # 時間に頼る件を、並列の件と一緒に、まとめて回す（1件ずつにしない）。
     ("test_selftest_timed_cases_run_in_the_pool", [rep(SELFTEST_PY, SELFTEST_SPLIT, "    return cases, []\n")], TEST_SELFTEST_TOOL, {1}, "reason=failed"),
     # 壊す所の文字列の定数と、同じ名の定数を、もう1つ足す（前の定数を使う件が、別の所を壊すか、壊す所を見つけられなくなる）。
@@ -3541,11 +3545,15 @@ VERDICT_PLANT_ERROR = "COULD NOT PLANT"
 
 
 def is_timed(cmd) -> bool:
-    """時間に頼る件か。ブラウザ版の煙テスト、本番と同じ経路の run（--realtime）、音の回帰（実時間で鳴らして録る）、全体の検証（どれも含む）。
+    """時間に頼る件か。ブラウザ版の煙テスト、本番と同じ経路の run（--realtime）、音の回帰（実時間で鳴らして録る）、全体の検証（どれも含む）、
+    全部のテスト（-k で絞らない test）。
 
-    時間に頼る件は、1件ずつ回す。並列に回すと、毎秒の回数や、処理時間の線が揺れて、壊さない件が落ちる。
+    時間に頼る件は、1件ずつ回す。並列に回すと、毎秒の回数や、処理時間の線が揺れて、壊さない件が落ちる。全部のテストは、それだけでCPUを使い切る
+    （組に分けて同時に回す）ので、4件並べると、1件で約80秒のものが約300秒になり、時間切れになる（2026-12-24 の全件で2件）。
     """
     words = [Path(str(word)).name for word in cmd]
+    if "test.py" in words and "-k" not in words:
+        return True
     return any(name in words for name in ("web_smoke.py", "audio_check.py", "verify.py")) or "--realtime" in words
 
 

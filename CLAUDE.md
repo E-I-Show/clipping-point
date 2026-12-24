@@ -51,8 +51,7 @@ Pyxel 3.0の3D機能（Pyxel Cube）で作る、初代PS時代風ローポリゴ
 
 ## ツールチェーン
 
-- Python 3.13（開発環境）。ブラウザ版はPyodideのPython 3.14で動く。Pyxel 3.0.1（版を固定）。
-- Node.js 22とPlaywright（ブラウザ版の検証道具）。Chromiumは環境に入っているものを使う。OSはLinux（クラウドのコンテナ）。コンテナは一時的で、残るのはpushしたgitだけ。
+- Python 3.13（開発環境）。ブラウザ版はPyodideのPython 3.14で動く。Pyxel 3.0.1（版を固定）。Node.js 22とPlaywright（ブラウザ版の検証道具）。Chromiumは環境に入っているものを使う。OSはLinux（クラウドのコンテナ）。コンテナは一時的で、残るのはpushしたgitだけ。
 
 ## コマンド
 

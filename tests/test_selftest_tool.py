@@ -1,6 +1,6 @@
 """道具 selftest-break（tools/selftest_break.py）の、件の回し方のテスト。件そのものは回さない（偽の回し役を渡す）。Pyxelは使わない。
 
-見るのは、時間に頼る件（ブラウザ版の煙テスト、本番と同じ経路の run、音の回帰、全体の検証）と、頼らない件の分け方と、回す順：
+見るのは、時間に頼る件（ブラウザ版の煙テスト、本番と同じ経路の run、音の回帰、全体の検証、全部のテスト）と、頼らない件の分け方と、回す順：
 頼らない件は、同時に何件かずつ。頼る件は、頼らない件が全部終わった後に、1件ずつ（並列に回すと、毎秒の回数や、処理時間の線が揺れる）。
 壊す所が当たるかだけを見る形（--plant-only）は、小さな複製（tmp_path）に、見本の件を当てて見る。期待の語の中の件数の組み立てと、
 期待と違った件の1行を切らないことも、ここ。
@@ -35,8 +35,15 @@ def test_selftest_tool_web_smoke_realtime_run_audio_and_verify_are_timed():
     assert selftest.is_timed([PY, "tools/verify.py", "--all"]) is True  # ブラウザ版の煙テストと、本番と同じ経路の run を含む
 
 
+def test_selftest_tool_the_whole_test_is_timed_and_a_narrowed_one_is_not():
+    # 全部のテストは、それだけでCPUを使い切る。4件並べると、時間切れになる。
+    assert selftest.is_timed([PY, "tools/test.py"]) is True
+    assert selftest.is_timed([PY, "tools/test.py", "--update-floor"]) is True
+    assert selftest.is_timed([PY, "tools/test.py", "-k", "fingerprint"]) is False
+
+
 def test_selftest_tool_the_other_tools_are_not_timed():
-    for cmd in (["tools/check.py"], ["tools/test.py"], ["tools/test.py", "-k", "fingerprint"], ["tools/run.py"], ["tools/run.py", "--pack", "extreme"],
+    for cmd in (["tools/check.py"], ["tools/run.py"], ["tools/run.py", "--pack", "extreme"],
                 ["tools/tour.py"], ["tools/export.py"], ["tools/screen_check.py"], ["tools/fingerprint.py"]):
         assert selftest.is_timed([PY, *cmd]) is False, cmd
 
@@ -47,6 +54,7 @@ def test_selftest_tool_every_real_case_with_a_timed_tool_is_run_one_by_one():
     for _, _, cmd, _, _ in free:
         words = [str(word) for word in cmd]
         assert not any(word.endswith(("web_smoke.py", "audio_check.py", "verify.py")) for word in words) and "--realtime" not in words, words
+        assert "-k" in words or not any(word.endswith("/test.py") for word in words), words
     # 並びは、どちらも、元の順のまま。
     order = {entry[0]: index for index, entry in enumerate(selftest.CASES)}
     assert [order[entry[0]] for entry in free] == sorted(order[entry[0]] for entry in free)
