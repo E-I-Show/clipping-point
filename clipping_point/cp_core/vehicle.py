@@ -368,9 +368,10 @@ def _make_tire(spec: CarSpec):
             fy = lim
         if vlat > 0.0:
             fy = -fy
-        if locked > 1.0 and fbrk > 0.0:
+        if locked > 1.0 and fbrk > 0.0 and fxc * vlong < 0.0:
             # 深くロックした輪（制動の要求が、滑り切る所を、さらに超えた）。輪は回らず、引きずられるので、力は、輪の向きでなく、滑っている向きの逆へ働く。
             # 舗装では、ほとんど起きない。芝とグラベルで、前後ばかりが止まり、横滑りだけが残るのを防ぐ。ロックの深さで、上の力から、少しずつ移す。
+            # 差し引きの要求が、進む向きに逆らうときだけ。駆動で空転している輪は、ブレーキに軽く触れていても、ロックではない（前へ押し続ける）。
             share = locked - 1.0 if locked < 2.0 else 1.0
             slide = sqrt(vlong * vlong + vlat * vlat)
             if slide > low_speed_reg:

@@ -76,7 +76,7 @@ def test_scenes_3_steering_into_the_slide_brings_the_car_back_without_the_assist
 @pytest.mark.parametrize("car_id", FR_CARS)
 def test_scenes_4_a_power_slide_out_of_a_corner_is_caught_within_two_seconds(car_id, by_key):
     run = rig.power_slide(car_id, OFF, by_key)
-    assert run.peak <= 20.0 and run.back <= 10.0 and run.recovered_s is not None and run.recovered_s <= 2.0, run  # 実測は 8.5〜10.3度、0.6度まで、0.7秒まで
+    assert run.peak <= 20.0 and run.back <= 10.0 and run.recovered_s is not None and run.recovered_s <= 2.0, run  # 実測は 5.5〜8.2度、0.6度まで、0.6秒まで
     assert run.seen_s is not None and run.peak > 4.0 and run.counter > 2.0, run  # 流れて、逆へ切った
 
 
@@ -121,8 +121,9 @@ def test_scenes_6_a_slalom_without_a_slide_never_counts_as_a_counter(car_id, kmh
 @pytest.mark.parametrize("car_id", CAR_IDS)
 def test_scenes_7_full_braking_in_a_turn_keeps_the_rear_in_line_and_still_slows_the_car(car_id):
     (peak, fell, limited), (_, fell_off, _) = rig.brake_in_a_turn(car_id, ON), rig.brake_in_a_turn(car_id, OFF)
-    assert peak <= 5.0  # 実測は 2.2〜4.4度
-    assert fell >= 0.5 * fell_off and fell >= 32.0 and limited > 60, (fell, fell_off)  # 実測は 時速43〜47 km（OFFの67〜71%）
+    assert peak <= 5.0  # 実測は 1.7〜3.2度
+    # 実測は 時速56〜67 km（OFFの69〜79%）。下限は、グリップを上げる前の線（32。実測の最小43の約4分の3）と、同じきつさ。
+    assert fell >= 0.5 * fell_off and fell >= 42.0 and limited > 60, (fell, fell_off)
 
 
 @pytest.mark.parametrize("car_id", CAR_IDS)
@@ -157,10 +158,10 @@ def test_scenes_10_every_car_pulls_away_on_a_loose_surface_with_the_assist(car_i
 def test_scenes_the_sand_trap_stops_the_car_whichever_way_it_slides(car_id):
     # 時速90 kmで、4輪ともグラベルの上。車体が、進む向きから 0、30、60、90度、横を向いている。
     for options in (ON, OFF):
-        # 踏めば、どの向きでも、同じくらいの所で止まる。実測は 32〜37 m（前は、まっすぐが約55 m、60度が、アシストOFFで約80 m）。
+        # 踏めば、どの向きでも、同じくらいの所で止まる。実測は 32〜37 m（前は、まっすぐが53〜60 m、60度が、アシストOFFで92〜118 m）。
         stops = [rig.sand_trap(car_id, slip, InputFrame(brake_analog=1.0), options)[0] for slip in (0.0, 30.0, 60.0, 90.0)]
         assert max(stops) <= 42.0 and max(stops) <= 1.25 * min(stops), (options.assist, stops)
-        # 何も踏まなくても、止まる。横を向いているほど、早い。実測は 61〜63 m と 35〜47 m（前は、15秒たっても止まらないか、70〜113 m）。
+        # 何も踏まなくても、止まる。横を向いているほど、早い。実測は 61〜63 m と 35〜47 m（前は、まっすぐが177〜197 m、横を向くと68〜113 m）。
         coasts = [rig.sand_trap(car_id, slip, NEUTRAL, options)[0] for slip in (0.0, 60.0, 90.0)]
         assert max(coasts) <= 70.0 and max(coasts[1:]) <= 52.0, (options.assist, coasts)
     # 踏み続けても、速くはならない：6秒後から先は、時速50 kmまで（実測は 時速25〜47 km。前は、時速100 kmを超えて、加速し続けた）。

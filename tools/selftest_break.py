@@ -581,7 +581,7 @@ RESIST_LEFT_OVER = "            if against > 0.0:\n                lim = lim - a
 DRAG_CAP = "                    slow = grip if grip < stop_body else stop_body\n"  # 路面の抵抗を、いまの速さを止める分までで切る所
 DRAG_SIDE = "                    force_y -= slow * uy\n"  # 路面の抵抗が、横の動きを止める所
 DRAG_SPIN = "                    moment -= (slow if slow < stop_yaw else stop_yaw) * turn\n"  # 路面の抵抗が、向きの変わりを止める所
-LOCKED_WHEEL = "        if locked > 1.0 and fbrk > 0.0:\n"  # 深くロックした輪の力を、滑っている向きの逆へ移す所
+LOCKED_WHEEL = "        if locked > 1.0 and fbrk > 0.0 and fxc * vlong < 0.0:\n"  # 深くロックした輪の力を、滑っている向きの逆へ移す所
 GROUND_DRAG = "        self.roll_extra = slow + (fast - slow) * min(1.0, self.car.speed / track.ROLL_FAST_M_S)\n"  # 世界が、路面の抵抗を、速さで強める所
 REST_KEEPS_THE_PLACE = "            if self.wvx == 0.0 and self.wvz == 0.0 and self.yaw_rate == 0.0:"  # 止まっている間は、位置と向きも戻す所
 BOOST_LAG = "        boost += (target - boost) * DT * (spec.boost_up_inv if target > boost else spec.boost_down_inv)\n"  # 過給が、目標へ遅れて近づく所
@@ -1917,7 +1917,9 @@ CASES = [
     ),
     # 画面に出す項目に、替えても何も変わらない項目を入れる。選んでいる値を、色だけで示す。ポーズの囲みが低く、いちばん下の行の帯が、案内の字にかかる。
     ("test_controls_an_item_that_changes_nothing_is_shown", [rep(CONTROLS_PY, ANALOG_ITEMS_LINE, "ANALOG_ITEMS = ITEMS\n")], tool("test", "-k", "controls and items_of_each_handling"), {1}, "passed=0 failed=1 "),
-    ("test_screens_options_mark_the_choice_by_its_color_only", [rep(SCREENS_PY, UNDERLINE, "            pass\n")], tool("test", "-k", "screens_options and mark_the_chosen"), {1}, "passed=0 failed=4 "),
+    ("test_screens_options_mark_the_choice_by_its_color_only", [rep(SCREENS_PY, UNDERLINE, "            pass\n")], tool("test", "-k", "screens_options and mark_the_chosen"), {1}, "passed=0 failed=6 "),
+    # DRIFT CAM の、選んでいる値の印が、逆（入れているのに、OFF に付く）。
+    ("test_screens_options_drift_camera_is_marked_the_wrong_way", [rep(SCREENS_PY, "ASSIST_TEXTS[view.drift_camera]", "ASSIST_TEXTS[not view.drift_camera]")], tool("test", "-k", "screens_options and mark_the_chosen"), {1}, "passed=4 failed=2 "),
     ("test_screens_pause_box_is_too_low_for_six_items", [rep(SCREENS_PY, "PAUSE_BOX = (96, 52, 128, 117)", "PAUSE_BOX = (96, 52, 128, 104)")], tool("test", "-k", "screens and sits_in_the_middle"), {1}, "passed=0 failed=6 "),
     # 段階の行の、右の言葉を、数にかかる所まで寄せる（字数の上限いっぱいの、極端な値でだけ、重なる）。
     ("screen_options_words_run_into_the_number", [rep(SCREENS_PY, "LEVEL_HIGH_AT = 158, 164, 218", "LEVEL_HIGH_AT = 158, 164, 232")], SCREEN, {1}, "text_overlap"),
@@ -2154,7 +2156,7 @@ CASES = [
     # エンジンブレーキの間の、デフの左右の移しを消す（段0の形。限界の近くでアクセルを離すと、後ろが出る）。軸ごとに、1つずつ。
     ("test_vehicle_front_differential_is_off_while_coasting", [rep(VEHICLE_PY, COASTING_DIFF_FRONT, "            elif False:\n")], tool("test", "-k", "vehicle and slows_the_outer_driven"), {1}, "reason=failed"),
     ("test_vehicle_rear_differential_is_off_while_coasting", [rep(VEHICLE_PY, COASTING_DIFF_REAR, "            elif False:\n")], tool("test", "-k", "vehicle and slows_the_outer_driven"), {1}, "reason=failed"),
-    # 同じ崩れを、挙動の場面（半径60 m・0.85 G から、アクセルを離す）でも拾うこと。
+    # 同じ崩れを、挙動の場面（半径60 m・1.06 G から、アクセルを離す）でも拾うこと。
     ("test_vehicle_handling_without_the_rear_differential", [rep(VEHICLE_PY, COASTING_DIFF_REAR, "            elif False:\n")], tool("test", "-k", "handling_b1"), {1}, "reason=failed"),
     # カザネの後輪のグリップの倍率を、試作の値へ戻す。挙動の場面が、車の値の後戻りを拾うこと。
     ("test_vehicle_handling_kazane_rear_grip_of_the_prototype", [rep(CARS_JSON, '"grip_rear": 1.065,', '"grip_rear": 1.0,')], tool("test", "-k", "handling_c_kazane"), {1}, "reason=failed"),
@@ -2168,6 +2170,8 @@ CASES = [
     ("test_vehicle_ground_drag_leaves_the_side_speed", [rep(VEHICLE_PY, DRAG_SIDE, "")], tool("test", "-k", "vehicle and against_the_motion"), {1}, "passed=0 failed=4 "),
     ("test_vehicle_ground_drag_leaves_the_spin", [rep(VEHICLE_PY, DRAG_SPIN, "")], tool("test", "-k", "vehicle and against_the_motion"), {1}, "passed=0 failed=4 "),
     ("test_vehicle_locked_wheels_pull_along_the_wheel", [rep(VEHICLE_PY, LOCKED_WHEEL, "        if False:\n")], tool("test", "-k", "vehicle and locked_deep"), {1}, "passed=0 failed=4 "),
+    # 空転している輪を、ロックとみる（全開のままブレーキに触れると、駆動の力が、制動に裏返る。グラベルで、進めなくなる）。
+    ("test_vehicle_spinning_wheel_counts_as_locked", [rep(VEHICLE_PY, " and fxc * vlong < 0.0:\n", ":\n")], tool("test", "-k", "vehicle and spinning_wheels_keep"), {1}, "passed=0 failed=4 "),
     ("test_sim_ground_drag_does_not_grow_with_speed", [rep(SIM_PY, GROUND_DRAG, "        self.roll_extra = slow\n")], tool("test", "-k", "sim_the_drag_of_the_ground"), {1}, "passed=0 failed=1 "),
     ("test_control_scenes_sand_trap_leaves_the_side_speed", [rep(VEHICLE_PY, DRAG_SIDE, "")], tool("test", "-k", "control_scenes and sand_trap"), {1}, "passed=0 failed=4 "),
     # 傾きの、重力の分の符号を、逆にする（坂を登るほうへ引かれる。左右も）。

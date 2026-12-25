@@ -43,7 +43,8 @@ FOR_EVERY_CAR = {
     "steering": {},
 }
 EFFICIENCY = {**dict.fromkeys(CAR_IDS, (1.06, 1.03, 1.0, 0.99, 0.98)), "arashi": (1.06, 1.03, 1.0, 0.98, 0.97)}
-# 渡す強さの倍率 f と、走り出した後の駆動の許容の倍率 k。シロガネの f の段階1だけ、始めの決め（0.75）から動かした（OFF の出口の伸びの、段階1から2への下がりが0.54で、線の0.5を超えたため）。
+# 渡す強さの倍率 f と、走り出した後の駆動の許容の倍率 k。シロガネの f の段階1だけ、始めの決め（0.75）から動かした（OFF の出口の伸びの、段階1から2への下がりが0.54で、線の0.5を超えたため、0.76へ。
+# グリップを1.25倍に上げた後、同じ理由で、0.80へ）。
 TRANSFER = {
     "kazane": (0.75, 0.88, 1.0, 0.95, 0.90), "tsubame": (0.75, 0.88, 1.0, 1.05, 1.10), "shirogane": (0.8, 0.88, 1.0, 0.93, 0.86), "arashi": (0.75, 0.88, 1.0, 1.05, 1.10),
 }
@@ -232,7 +233,7 @@ def test_setup_the_steer_moves_faster_at_every_level_in_the_world_and_in_the_sce
 
 def test_setup_the_scenes_that_start_on_a_circle_put_the_car_of_the_levels_on_it():
     # 円に乗せる車と、その後を走る車が違えば、部品（Rig）が止める。ここでは、標準の車と違う結果になることも見る。
-    levels = (1, 5, 5, 5, 1, 1)  # サスペンション1の車は、0.85 G の円（場面7）に乗れない
+    levels = (1, 5, 5, 5, 1, 1)  # サスペンション1の車は、1.06 G の円（場面7。control_rig の TURN_G）に乗れない
     for play in (
         lambda options: rig.power_slide("kazane", options, False), lambda options: rig.brake_in_a_turn("kazane", options),
         lambda options: rig.outside_wheels_drop("kazane", options), lambda options: rig.corner_exit_gain("kazane", options),
@@ -269,7 +270,7 @@ def test_setup_order_of_the_wing_from_straight_line_speed_to_downforce(car_id):
 @CARS
 def test_setup_order_of_the_suspension_from_rough_to_smooth_roads(car_id):
     smooth = [rig.most_side_g(car_id, level_setup("suspension", level)) for level in FIVE]
-    assert rising(smooth) and smooth[0] > 0.8, smooth
+    assert rising(smooth) and smooth[0] > 1.0, smooth  # 実測の最小は、ツバメの 1.05 g
     # 荒れた路面では、左端が、標準より大きい（右は、平滑路のグリップの分で、わずかに戻る。順は見ない）。
     assert rig.most_side_g(car_id, level_setup("suspension", 1), 0.5) > rig.most_side_g(car_id, STANDARD, 0.5)
 
@@ -287,7 +288,7 @@ def test_setup_order_of_the_traction_from_turning_in_to_driving_out(car_id):
     # アシストONの、全開の立ち上がりは、順に増える（同じ値は、時速0.1 kmまで許す。実測の、いちばん小さい差は、シロガネの段階2から3の、時速0.02 km）。
     assisted = [rig.corner_exit_gain(car_id, with_setup(ON, each))[0] for each in levels]
     assert all(b > a - 0.1 for a, b in zip(assisted, assisted[1:])) and assisted[4] > assisted[2] > assisted[0], assisted
-    # OFF（車ごとの、一定の踏み量）では、逆の並びが、1段で時速0.5 km以内。右端が、左端と標準より速い（実測の、いちばん大きい下がりは、シロガネの段階1から2の、時速0.46 km）。
+    # OFF（車ごとの、一定の踏み量）では、逆の並びが、1段で時速0.5 km以内。右端が、左端と標準より速い（実測の、いちばん大きい下がりは、シロガネの段階2から3の、時速0.49 km。1から2は、0.40）。
     plain = [rig.corner_exit_gain(car_id, with_setup(OFF, each), rig.EXIT_PEDALS[car_id]) for each in levels]
     gains = [gain for gain, _ in plain]
     assert all(b >= a - 0.5 for a, b in zip(gains, gains[1:])) and gains[4] > max(gains[0], gains[2]), gains
@@ -330,7 +331,7 @@ def test_setup_edges_steering_into_the_slide_without_the_assist_never_spins_the_
 
 @CARS
 def test_setup_edges_pull_away_on_the_gravel_within_8_seconds(car_id):
-    # 場面10。実測の最長は、ギア比1とサスペンション5の、カザネの、舵を半分切った後退で 7.88秒（標準の車は 7.83秒）。
+    # 場面10。実測の最長は、サスペンション5の、カザネの、舵を半分切った後退で 7.02秒（標準の車は 6.97秒）。
     for levels in (level_setup("gear_ratio", 1), level_setup("suspension", 5), UNSTABLE["unstable_susp5_trac5"]):
         for forward in (True, False):
             seconds, _ = rig.pull_away(car_id, rig.GRAVEL, 0.5, forward, with_setup(ON, levels))
@@ -396,7 +397,7 @@ def quick(options, name: str, level: int):
 
 
 @CARS
-def test_setup_quick_a_short_tap_of_a_key_stays_within_the_line_of_the_standard_car(car_id):
+def test_setup_quick_a_short_tap_of_a_key_stays_within_the_line_of_the_quick_steering(car_id):
     # 場面9の線（0.1秒で1.0 m、0.2秒で4.0 m）。標準の車は、いまも内（tests/test_control_scenes.py）。両端の車は、0.2秒の線だけ、5.0 m にする：横へ動く量は、
     # 舵の上限の式を通して、グリップに比例し、グリップを1.25倍に上げたため。STEER SPEED が既定の段階3。実測の最大は、シロガネの 0.79 m、4.69 m。
     assert input_reference.PRESET_DIGITAL[controls.ITEMS.index("steer_speed")] == 3
@@ -412,14 +413,14 @@ def test_setup_quick_with_the_fastest_steer_speed_is_still_a_car_to_drive(car_id
     for ticks, most in ((6, 2.0), (12, 9.4)):
         moved, _, slip = rig.tap_at_180(car_id, ticks, quick(ON, name, 5))
         assert 0.1 < moved <= most and slip < 3.0, (ticks, moved, slip)
-    # 場面1と2。実測の最大は、シロガネの 6.3度。
-    for kmh, by_key in ((70, True), (120, False)):
+    # 場面1と2。実測の最大は、シロガネの、時速135 kmの 5.9度（いちばん悪い速さ。90、110、120では、4.9〜5.6度）。
+    for kmh, by_key in ((70, True), (135, False)):
         assert rig.slide(car_id, kmh, quick(ON, "unstable_susp1_trac5", 5), by_key, keys_only=by_key).peak <= 15.0, (kmh, by_key)
 
 
 @CARS
 def test_setup_quick_the_counter_with_the_keys_is_not_worse_than_off_at_the_fastest_steer_speed(car_id):
-    # 場面5（キー）。COUNTER の段階3と、OFF（段階1）を比べる。反応0.25秒と戻しの遅れ0.15秒の6組。全部の24組は表で、4組 × 4車種のスピンは 4と52。
+    # 場面5（キー）。COUNTER の段階3と、OFF（段階1）を比べる。反応0.25秒と戻しの遅れ0.15秒の6組。全部の24組は表で、この組の4車種のスピンは、合わせて 2と52。
     groups = {level: rig.with_counter(quick(OFF, "unstable_susp1_trac5", 5), level) for level in (3, 1)}
     runs, plain = ([rig.slide(car_id, kmh, options, True, react, late, start) for react, late, start, kmh in rig.FEW_COUNTERS] for options in groups.values())
     live = [index for index in range(len(runs)) if runs[index].started or plain[index].started]

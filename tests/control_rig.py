@@ -914,7 +914,7 @@ def setup_quick_table() -> None:
         app = with_item(with_setup(APP, setup), "steer_speed", 5)
         found.append("1と2 STEER SPEED 5 " + worst_of([
             (slide(car_id, kmh, made, by_key, keys_only=by_key).peak, f"{word} {car_id} {kmh} {'key' if by_key else 'stick'}")
-            for car_id in CAR_IDS for kmh in (50, 60, 70, 80, 100, 120) for word, made, by_key in (("ON", options, False), ("ON", options, True), ("APP", app, True))
+            for car_id in CAR_IDS for kmh in FULL_STEER_KMH for word, made, by_key in (("ON", options, False), ("ON", options, True), ("APP", app, True))
         ]))
         for car_id in CAR_IDS:
             rows = {}

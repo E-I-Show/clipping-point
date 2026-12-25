@@ -881,6 +881,22 @@ def test_vehicle_wheels_locked_deep_drag_against_the_slide_and_not_along_the_whe
 
 
 @pytest.mark.parametrize("car_id", CAR_IDS)
+def test_vehicle_spinning_wheels_keep_pushing_when_the_brake_is_only_touched(car_id):
+    # グラベルで全開にして、駆動輪が空転しているまま、ブレーキにわずかに触れる（踏み替えの間に起きる）。空転は、ロックではない：力は、進む向きのまま。
+    # ロックとみて、滑っている向きの逆へ働かせると、後輪駆動の2台は、時速1.7 kmから進めなくなる（段1の依頼のレビューで見つかった。詰み）。後退でも同じ。
+    ground = {"wheel_mu": (0.45,) * 4, "wheel_bump": (0.5,) * 4, "roll_extra": 0.1}
+    for forward in (True, False):
+        reached = []
+        for brake in (0.0, 0.02):
+            car = new_car(0.0, car_id=car_id)
+            assert forward or car.shift_to_reverse()
+            for _ in range(300):
+                car.step(0.0, 1.0, brake, 0.45, **ground)
+            reached.append(car.speed if (car.vx > 0.0) == forward else -car.speed)
+        assert reached[0] > 2.0 and reached[1] > 0.7 * reached[0], (forward, reached)
+
+
+@pytest.mark.parametrize("car_id", CAR_IDS)
 def test_vehicle_braking_to_a_stop_on_the_gravel_ends_at_rest_and_not_in_a_shiver(car_id):
     # 制動と路面の抵抗が、別々に「車体を分割1回で止める力」まで出ると、合わせて行き過ぎ、前後に震えたまま、速さが0にならない（段1 区切り2の
     # レビューで見つかった）。止まり際の速さは、いろいろに散らばるので、始まりの速さを変えて回す。後ろ向きでも同じ。

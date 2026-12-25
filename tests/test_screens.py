@@ -725,6 +725,7 @@ def test_screens_options_show_each_level_as_cells_a_number_and_the_words_of_the_
 @pytest.mark.parametrize("change, row, texts, picked", [
     ({}, "control", ["ANALOG", "DIGITAL"], "ANALOG"), ({"pedals": "trigger"}, "pedals", ["TRIGGER", "BUTTON", "R-STICK"], "TRIGGER"),
     ({"pedals": "button"}, "pedals", ["TRIGGER", "BUTTON", "R-STICK"], "BUTTON"), ({"pedals": "r_stick"}, "pedals", ["TRIGGER", "BUTTON", "R-STICK"], "R-STICK"),
+    ({"drift_camera": True}, "drift_camera", ["ON", "OFF"], "ON"), ({"drift_camera": False}, "drift_camera", ["ON", "OFF"], "OFF"),
 ])
 def test_screens_options_mark_the_chosen_value_with_its_color_and_a_line_under_it(change, row, texts, picked):
     # 選べる値は、並べて出す。選んでいる値は、黄色の字と、その下の線（色だけに頼らない）。

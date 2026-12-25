@@ -394,7 +394,10 @@ def test_profile_the_settings_of_the_html_handed_over_before_are_read_with_the_d
     before = dict(backend.items)
     assert load_settings(SaveStore(backend)) == Loaded(dataclasses.replace(SELFCHECK_SETTINGS, drift_camera=True), "", True)
     assert backend.items == before  # 書き直しも、退避も、しない（次の保存で、いまの形になる）
-    # 1の形なのに、足した項目がある値も、辞書でない値も、起動を止めない。
+    # 1の形なのに、足した項目がある値（配ったHTMLは書かない）：1には無かった項目なので、値を信じず、既定（ON）を入れる。ほかの値は残る。
+    backend.items[MAIN_KEY] = raw({**old, "drift_camera": False}, 1)
+    assert load_settings(SaveStore(backend)) == Loaded(dataclasses.replace(SELFCHECK_SETTINGS, drift_camera=True), "", True)
+    # 範囲の外の値も、辞書でない値も、起動を止めない。
     for broken in ({**old, "sfx_volume": 11}, [old], None):
         backend.items[MAIN_KEY] = raw(broken, 1)
         assert load_settings(SaveStore(backend)).value == DEFAULTS

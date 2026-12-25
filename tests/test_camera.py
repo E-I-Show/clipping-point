@@ -578,7 +578,7 @@ def test_camera_pillar_boards_stand_on_the_ground_and_face_the_camera(heading):
 
 
 def test_camera_pillars_stand_at_the_height_of_the_road_under_the_car():
-    # 柱は、カメラと同じ高さに上がる（画面の中の位置が、どこでも同じ）。路面の傾きでは、傾かない。
+    # 柱は、カメラと同じ高さに上がる（カメラが車の真後ろにいる間、画面の中の位置が、どこでも同じ）。路面の傾きでは、傾かない。
     low, high = camera.pillar_parts(level(CAR_X, CAR_Z, 0.7)), camera.pillar_parts(CarPose(CAR_X, 5.0, CAR_Z, 0.7, 0.1, 0.1))
     for before, after in zip(low, high):
         assert [vertex[1] for vertex in after.vertices] == [vertex[1] + 5.0 for vertex in before.vertices]
