@@ -119,12 +119,16 @@ MESH_SEAM_LIFT_M = 0.01  # 同じく、路面の継ぎ目と印（スタート�
 MESH_SLOPE_SINK_M = 0.02  # 法面の下端を、遠い地面の板より下へ伸ばす深さ（m）。板との境に、すき間を作らない
 
 
+ROLL_FAST_M_S = 25.0  # 路面の抵抗の、速いときの値（Surface の roll_fast）の、基準の速さ（m/s。時速90 km）。合わせる値ではなく、roll_fast の意味の決め
+
+
 class Surface(NamedTuple):
     """路面の種類1つの値。コースの項目の surfaces から作る。引くのは Track.surface()。"""
 
     name: str  # 路面の種類（SURFACES のどれか）
     mu: float  # 摩擦係数
-    roll_extra: float  # 抵抗。転がり抵抗に足す係数（輪の荷重に掛ける）
+    roll_extra: float  # 抵抗。止まりかけの値（輪の荷重に掛ける係数。動いている向きの逆へ働く）
+    roll_fast: float  # 抵抗。ROLL_FAST_M_S 以上の速さでの値（間は、速さに比例してつなぐ）
     bump: float  # 荒れ（0〜1）
 
 

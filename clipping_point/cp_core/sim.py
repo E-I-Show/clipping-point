@@ -158,7 +158,7 @@ class Sim:
         self.wheel_mu = (0.0,) * 4  # 輪ごとの、路面の摩擦係数
         self.wheel_bump = (0.0,) * 4  # 輪ごとの、路面の荒れ（0〜1）
         self.mu = 0.0  # 路面の摩擦係数の、4輪の平均
-        self.roll_extra = 0.0  # 路面の抵抗の、4輪の平均
+        self.roll_extra = 0.0  # 路面の抵抗（4輪の平均。いまの速さでの値）
         self.slope_long = 0.0  # 車の向きから見た、前後の傾き（前が高いとき正。±vehicle.SLOPE_MAX で切った値）
         self.slope_lat = 0.0  # 同じく、左右の傾き（左が高いとき正）
         # --- 描画と音が読む値（同じ照会から） ---
@@ -205,7 +205,10 @@ class Sim:
         self.wheel_bump = (a.bump, b.bump, c.bump, d.bump)
         # 平均は、2つずつ足す（4輪とも同じ路面なら、平均が、その路面の値と、ちょうど同じになる）。
         self.mu = ((a.mu + b.mu) + (c.mu + d.mu)) * 0.25
-        self.roll_extra = ((a.roll_extra + b.roll_extra) + (c.roll_extra + d.roll_extra)) * 0.25
+        # 路面の抵抗は、速いほど強い（止まりかけの値から、基準の速さでの値まで、速さに比例してつなぐ）。止まりかけを弱く保つのは、グラベルから出られるように。
+        slow = ((a.roll_extra + b.roll_extra) + (c.roll_extra + d.roll_extra)) * 0.25
+        fast = ((a.roll_fast + b.roll_fast) + (c.roll_fast + d.roll_fast)) * 0.25
+        self.roll_extra = slow + (fast - slow) * min(1.0, self.car.speed / track.ROLL_FAST_M_S)
         slope_long, slope_lat = course.slopes(query, self.car.heading)
         limit = vehicle.SLOPE_MAX
         self.slope_long = max(-limit, min(limit, slope_long))

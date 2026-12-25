@@ -20,12 +20,12 @@
   },
   "tracks": {
     "akane_short": {
-      "data_version": 1,
-      "digest": "5cf16752430d5ab9"
+      "data_version": 2,
+      "digest": "747c7c116a1ea4a0"
     },
     "test_loop": {
-      "data_version": 1,
-      "digest": "c430c2978feead9b"
+      "data_version": 2,
+      "digest": "8b171e888c316487"
     }
   }
 }

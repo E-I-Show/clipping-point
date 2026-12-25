@@ -577,7 +577,12 @@ COASTING_DIFF_FRONT = "            elif engine_front > 0.0:\n"  # エンジン�
 COASTING_DIFF_REAR = "            elif engine_rear > 0.0:\n"
 SLOPE_LONG_PULL = "        gravity_x = GRAVITY * slope_long"  # 傾きの、重力の分（前後、左右）
 SLOPE_LAT_PULL = "        gravity_y = GRAVITY * slope_lat"
-RESIST_LEFT_OVER = "            if against > 0.0:\n                lim = lim - against if lim > against else 0.0\n"  # 抵抗の頭打ちから、タイヤの力が、もう止めている分を除く所
+RESIST_LEFT_OVER = "            if against > 0.0:\n                lim = lim - against if lim > against else 0.0\n"  # 転がり抵抗の頭打ちから、タイヤの力が、もう止めている分を除く所
+DRAG_CAP = "                    slow = grip if grip < stop_body else stop_body\n"  # 路面の抵抗を、いまの速さを止める分までで切る所
+DRAG_SIDE = "                    force_y -= slow * uy\n"  # 路面の抵抗が、横の動きを止める所
+DRAG_SPIN = "                    moment -= (slow if slow < stop_yaw else stop_yaw) * turn\n"  # 路面の抵抗が、向きの変わりを止める所
+LOCKED_WHEEL = "        if locked > 1.0 and fbrk > 0.0:\n"  # 深くロックした輪の力を、滑っている向きの逆へ移す所
+GROUND_DRAG = "        self.roll_extra = slow + (fast - slow) * min(1.0, self.car.speed / track.ROLL_FAST_M_S)\n"  # 世界が、路面の抵抗を、速さで強める所
 REST_KEEPS_THE_PLACE = "            if self.wvx == 0.0 and self.wvz == 0.0 and self.yaw_rate == 0.0:"  # 止まっている間は、位置と向きも戻す所
 BOOST_LAG = "        boost += (target - boost) * DT * (spec.boost_up_inv if target > boost else spec.boost_down_inv)\n"  # 過給が、目標へ遅れて近づく所
 TOP_GEAR_CHECK = "        if not TOP_GEAR_MIN <= share <= TOP_GEAR_MAX:\n"  # 車の値の矛盾の検査が、最高段を見る所
@@ -2155,8 +2160,16 @@ CASES = [
     ("test_vehicle_handling_kazane_rear_grip_of_the_prototype", [rep(CARS_JSON, '"grip_rear": 1.065,', '"grip_rear": 1.0,')], tool("test", "-k", "handling_c_kazane"), {1}, "reason=failed"),
     # グラベルの抵抗を、重くする（後輪駆動の車の、空転しているときの駆動は、重さの約0.21倍。壁へ向いて止まると、抜け出せない）。
     ("test_vehicle_handling_gravel_too_heavy_to_leave", [rep(AKANE_JSON, '"gravel": {"mu": 0.45, "roll_extra": 0.1,', '"gravel": {"mu": 0.45, "roll_extra": 0.24,')], tool("test", "-k", "handling and faces_the_wall"), {1}, "reason=failed"),
-    # 抵抗と制動が、別々に、車体を止める力まで出る（合わせて行き過ぎ、グラベルの上で、震えたまま止まらない）。
-    ("test_vehicle_shivers_when_braking_on_the_gravel", [rep(VEHICLE_PY, RESIST_LEFT_OVER, "")], tool("test", "-k", "vehicle and not_in_a_shiver"), {1}, "reason=failed"),
+    # 転がり抵抗と制動が、別々に、車体を止める力まで出る（合わせて行き過ぎ、制動の終わりに、後ろへ動く）。
+    ("test_vehicle_rolls_back_at_the_end_of_braking", [rep(VEHICLE_PY, RESIST_LEFT_OVER, "")], tool("test", "-k", "vehicle and without_rolling_back"), {1}, "reason=failed"),
+    # 路面の抵抗が、いまの速さを止める分を超えて出る（行き過ぎて、グラベルの上で、震えたまま止まらない）。抵抗が、前後にしか掛からない（横を向いて滑る車の、横の
+    # 慣性が残る）。向きの変わりを止めない。深くロックした輪の力が、輪の向きのまま（制動しながら滑ると、横の慣性が残る）。グラベルの抵抗が、速さで強まらない。
+    ("test_vehicle_ground_drag_never_lets_the_car_rest", [rep(VEHICLE_PY, DRAG_CAP, "                    slow = grip\n")], tool("test", "-k", "vehicle and against_the_motion"), {1}, "passed=0 failed=4 "),
+    ("test_vehicle_ground_drag_leaves_the_side_speed", [rep(VEHICLE_PY, DRAG_SIDE, "")], tool("test", "-k", "vehicle and against_the_motion"), {1}, "passed=0 failed=4 "),
+    ("test_vehicle_ground_drag_leaves_the_spin", [rep(VEHICLE_PY, DRAG_SPIN, "")], tool("test", "-k", "vehicle and against_the_motion"), {1}, "passed=0 failed=4 "),
+    ("test_vehicle_locked_wheels_pull_along_the_wheel", [rep(VEHICLE_PY, LOCKED_WHEEL, "        if False:\n")], tool("test", "-k", "vehicle and locked_deep"), {1}, "passed=0 failed=4 "),
+    ("test_sim_ground_drag_does_not_grow_with_speed", [rep(SIM_PY, GROUND_DRAG, "        self.roll_extra = slow\n")], tool("test", "-k", "sim_the_drag_of_the_ground"), {1}, "passed=0 failed=1 "),
+    ("test_control_scenes_sand_trap_leaves_the_side_speed", [rep(VEHICLE_PY, DRAG_SIDE, "")], tool("test", "-k", "control_scenes and sand_trap"), {1}, "passed=0 failed=4 "),
     # 傾きの、重力の分の符号を、逆にする（坂を登るほうへ引かれる。左右も）。
     ("test_vehicle_slope_pulls_uphill", [rep(VEHICLE_PY, SLOPE_LONG_PULL, SLOPE_LONG_PULL.replace("= G", "= -G"))], tool("test", "-k", "vehicle and slopes_pull"), {1}, "reason=failed"),
     ("test_vehicle_bank_pulls_uphill", [rep(VEHICLE_PY, SLOPE_LAT_PULL, SLOPE_LAT_PULL.replace("= G", "= -G"))], tool("test", "-k", "vehicle and slopes_pull"), {1}, "reason=failed"),

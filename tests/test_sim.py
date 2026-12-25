@@ -594,7 +594,8 @@ def test_sim_wall_script_hits_the_wall_backs_up_and_drives_forwards_again():
 
 
 # --- 路面と傾き。輪ごとに引いて、前のtickの照会の値を、車両モデルへ渡す ---
-SURFACE_VALUES = {"asphalt": (1.0, 0.0, 0.0), "kerb": (0.92, 0.5, 0.0), "grass": (0.55, 0.3, 0.03), "gravel": (0.45, 0.5, 0.1)}  # 実物の (mu, bump, roll_extra)
+# 実物の (mu, bump, roll_extra, roll_fast)
+SURFACE_VALUES = {"asphalt": (1.0, 0.0, 0.0, 0.0), "kerb": (0.92, 0.5, 0.0, 0.0), "grass": (0.55, 0.3, 0.03, 0.12), "gravel": (0.45, 0.5, 0.1, 0.7)}
 WHEEL_PLACES = ((1, 1), (1, -1), (-1, 1), (-1, -1))  # 輪の並び（vehicle.WHEELS）の、前後（前が1）と左右（左が1）
 
 
@@ -609,10 +610,14 @@ def wheel_names(sim: Sim, hint=None) -> tuple:
     return tuple(names)
 
 
-def ground_of(names) -> tuple:
-    """4輪の路面の種類から、世界が車両モデルへ渡すはずの (摩擦係数の平均, 輪ごとの摩擦係数, 輪ごとの荒れ, 抵抗の平均)。"""
+def ground_of(names, speed: float) -> tuple:
+    """4輪の路面の種類と、速さから、世界が車両モデルへ渡すはずの (摩擦係数の平均, 輪ごとの摩擦係数, 輪ごとの荒れ, 抵抗の平均)。
+
+    抵抗は、止まりかけの値から、毎秒25 mでの値まで、速さに比例して増え、その上は変わらない。
+    """
     rows = [SURFACE_VALUES[name] for name in names]
-    return (pytest.approx(sum(row[0] for row in rows) / 4.0), tuple(row[0] for row in rows), tuple(row[1] for row in rows), pytest.approx(sum(row[2] for row in rows) / 4.0))
+    drag = sum(row[2] + (row[3] - row[2]) * min(speed, 25.0) / 25.0 for row in rows) / 4.0
+    return (pytest.approx(sum(row[0] for row in rows) / 4.0), tuple(row[0] for row in rows), tuple(row[1] for row in rows), pytest.approx(drag))
 
 
 def test_sim_surface_grip_follows_the_surface_one_tick_later(monkeypatch):
@@ -629,18 +634,29 @@ def test_sim_surface_grip_follows_the_surface_one_tick_later(monkeypatch):
     sim = make()
     place(sim, 100.0, 4.0, turn=math.pi / 2.0, speed=8.0)  # 中心線の左4 m。左（芝のほう）を向いて、毎秒8 m
     assert (sim.surface, sim.mu, sim.wheel_surfaces) == ("asphalt", ASPHALT_MU, ("asphalt",) * 4)
-    wheels, surfaces = [("asphalt",) * 4], []
+    wheels, surfaces, speeds = [("asphalt",) * 4], [], [sim.car.speed]
     for _ in range(40):
         sim.step(NEUTRAL)
         assert sim.wheel_surfaces == wheel_names(sim)
         wheels.append(sim.wheel_surfaces)
         surfaces.append(sim.surface)
+        speeds.append(sim.car.speed)
     # tick n の車両モデルは、tick n−1 の終わりの路面の値を受ける（始まりは、置いた所の照会。芝へ入ったtickは、まだ舗装の値）。
-    assert given == [ground_of(names) for names in wheels[:-1]]
+    assert given == [ground_of(names, speed) for names, speed in zip(wheels[:-1], speeds)]
     front, rear = wheels.index(("grass", "grass", "asphalt", "asphalt")), wheels.index(("grass",) * 4)
     assert 3 < front < 1 + surfaces.index("grass") < rear < 35 and set(wheels[rear:]) == {("grass",) * 4}  # 前の2輪、車の中心、後ろの2輪の順
     assert given[front - 1][0] == ASPHALT_MU and given[front][0] == pytest.approx(0.5 * (ASPHALT_MU + GRASS_MU)) and given[rear][0] == GRASS_MU
-    assert sim.mu == GRASS_MU == sim.track.surface("grass").mu and sim.roll_extra == 0.03  # 4輪とも同じ路面なら、平均は、ちょうどその値
+    assert sim.mu == GRASS_MU == sim.track.surface("grass").mu  # 4輪とも同じ路面なら、平均は、ちょうどその値
+
+
+def test_sim_the_drag_of_the_ground_grows_with_speed_up_to_ninety_kmh():
+    # 止まりかけは弱く（グラベルから出られる）、速いほど強く、時速90 km（毎秒25 m）で、いっぱい。舗装と縁石には、いつも無い。
+    sim = Sim(0, game_data(), CAR_ID, "akane_short", OPTIONS)
+    kerb, grass, _ = sim.track.side_at(280.0, "L")  # T1の外側
+    for lateral, name, drags in ((grass + 3.0, "gravel", (0.1, 0.4, 0.7, 0.7)), (0.0, "asphalt", (0.0,) * 4)):
+        for speed, want in zip((0.0, 12.5, 25.0, 50.0), drags):
+            place(sim, 280.0, lateral, speed=speed)
+            assert (sim.surface, sim.roll_extra) == (name, pytest.approx(want)), (name, speed)
 
 
 def test_sim_wheels_on_the_two_sides_of_an_edge_get_their_own_surface():
@@ -652,7 +668,7 @@ def test_sim_wheels_on_the_two_sides_of_an_edge_get_their_own_surface():
     ):
         place(sim, 100.0, lateral, turn=turn)
         assert sim.wheel_surfaces == want == wheel_names(sim), (lateral, turn)
-        assert (sim.mu, sim.wheel_mu, sim.wheel_bump, sim.roll_extra) == ground_of(want)
+        assert (sim.mu, sim.wheel_mu, sim.wheel_bump, sim.roll_extra) == ground_of(want, 0.0)
     # 左の輪だけを芝に乗せて、ブレーキを踏む。右の輪のほうが強く止まり、車の向きは、右（負）へ回る。アシストOFF（ONは、芝の輪に合わせて
     # ブレーキを絞るので、左右の差が小さく、ほとんど回らない。その線は tests/test_control_scenes.py）。
     sim = Sim(0, game_data(), CAR_ID, TRACK_ID, input_reference.tool_options(assist=False))
@@ -950,9 +966,9 @@ def test_sim_on_the_real_course_starts_in_the_first_grid_slot_and_takes_the_grip
         place(sim, 280.0, lateral)
         for _ in range(2):  # 置いた直後も、1 tick 進めた後も
             assert (sim.surface, sim.wheel_surfaces) == (name, (left, right, left, right)) and sim.wheel_surfaces == wheel_names(sim)
-            assert (sim.mu, sim.wheel_mu, sim.wheel_bump, sim.roll_extra) == ground_of(sim.wheel_surfaces)
+            assert (sim.mu, sim.wheel_mu, sim.wheel_bump, sim.roll_extra) == ground_of(sim.wheel_surfaces, sim.car.speed)
             sim.step(NEUTRAL)
-    assert {name: tuple(course.surface(name))[1:] for name in track.SURFACES} == {name: (mu, extra, bump) for name, (mu, bump, extra) in SURFACE_VALUES.items()}
+    assert {name: tuple(course.surface(name))[1:] for name in track.SURFACES} == {name: (mu, extra, fast, bump) for name, (mu, bump, extra, fast) in SURFACE_VALUES.items()}
 
 
 # --- 周回（周回判定の決まりそのものは tests/test_race.py） ---

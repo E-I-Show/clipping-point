@@ -153,9 +153,9 @@ def test_datadefs_shipped_data_loads_with_no_warnings():
     car, loop, assist = data.entry("cars", "kazane"), data.entry("tracks", "test_loop"), data.entry("assists", "default")
     chase, evening = data.entry("cameras", "chase"), data.entry("palettes", "evening")
     assert (car["id"], car["name"], car["data_version"]) == ("kazane", "KAZANE", 2)
-    assert (loop["id"], loop["name"], loop["data_version"]) == ("test_loop", "TEST LOOP", 1)
+    assert (loop["id"], loop["name"], loop["data_version"]) == ("test_loop", "TEST LOOP", 2)
     akane = data.entry("tracks", "akane_short")
-    assert (akane["id"], akane["name"], akane["data_version"]) == ("akane_short", "AKANE SHORT", 1)
+    assert (akane["id"], akane["name"], akane["data_version"]) == ("akane_short", "AKANE SHORT", 2)
     # 読み込んだ項目は、ファイルの項目と同じ（注の鍵のほかは、何も落とさず、何も足さない）。
     assert car == real_car() and loop == real_loop() and assist == real_assist() and chase == real_camera() and evening == real_palette()
     assert akane == real_akane() and list(akane) == list(TABLES["tracks"].fields)
@@ -168,7 +168,7 @@ def test_datadefs_shipped_data_loads_with_no_warnings():
     assert [len(akane[key]) for key in ("control_points", "sides", "corners", "checkpoints_s_m")] == [135, 28, 9, 3] and len(akane["ideal"]["offsets_m"]) == 450
     # 2つのコースで、路面の種類の値、壁、表の刻み、メッシュの寸法は、同じ。
     assert all(loop[key] == akane[key] for key in ("layout", "table", "surfaces", "wall", "mesh"))
-    assert loop["surfaces"]["gravel"] == {"mu": 0.45, "roll_extra": 0.1, "bump": 0.5} and loop["layout"] == "forward"
+    assert loop["surfaces"]["gravel"] == {"mu": 0.45, "roll_extra": 0.1, "roll_fast": 0.7, "bump": 0.5} and loop["layout"] == "forward"
     assert assist["reverse"] == {"stop_speed_m_s": 0.5, "brake_hold_s": 0.5, "pedal_press_min": 0.1}
     assert assist["touch"] == {"full_px": 70.0, "release_ticks": 3}
     # 描画の値（車の形、メッシュの寸法、カメラ、パレット）も、数字で固定する。
@@ -1889,7 +1889,8 @@ def test_datadefs_generated_broken_cases_are_built_from_the_key_paths_and_fixed_
     # 区切り9で、音の20（音色の大きさ1、エンジン4、スキール6、走行音3、縁石2、効果音2、接触2。番号、長さ、輪の数、高さは、整数）を足した。
     # 区切り10で、車に1（駆動の許容の倍率 lsd.drive_use_k）、スワイプの舵で、操作補正の項目に1（指の動き。離した後の長さは、整数）を足した。
     # 段1の2回目の試走の後に、カメラに4（滑りに合わせて回す値 slip_…）を足した。
-    assert len(numbers) == 80 + 59 + 42 + 8 + 20 + 1 + 4
+    # 続けて、コースに4（路面の種類ごとの、速いときの抵抗 roll_fast）を足した。
+    assert len(numbers) == 80 + 59 + 42 + 8 + 20 + 1 + 4 + 4
     # 段階の値の並び（調整項目の17と、セッティングの14）は、並びとして壊す（中の値の件は、上の BROKEN に、手で書いてある）。
     lists = {table: [path for path in key_paths(TABLES[table].fields) if type(rules_along(TABLES[table].fields, path)[-1][1]) is ListOf] for table in ("assists", "cars")}
     assert len(lists["assists"]) == 17 and len([path for path in lists["cars"] if path.startswith("setup.")]) == 14
@@ -2069,7 +2070,7 @@ def test_datadefs_broken_case_guard_collects_the_key_paths_down_to_the_nested_ke
     # 実物。入れ子の項目と、並びの中の項目の鍵まで、開く。
     assert key_paths(TABLES["tracks"].fields) == [
         "id", "name", "data_version", "layout", "table", "table.sample_step_m", "table.dense_step_m", "table.wall_slope_max",
-        "surfaces", *(f"surfaces.{name}{key}" for name in ("asphalt", "kerb", "grass", "gravel") for key in ("", ".mu", ".roll_extra", ".bump")),
+        "surfaces", *(f"surfaces.{name}{key}" for name in ("asphalt", "kerb", "grass", "gravel") for key in ("", ".mu", ".roll_extra", ".roll_fast", ".bump")),
         "wall", "wall.restitution", "wall.friction", "line", "line.s_m",
         "grid", "grid.slots", "grid.first_gap_m", "grid.slot_gap_m", "grid.lateral_m", "grid.pole_side", "checkpoints_s_m",
         "sides_default", "sides_default.kerb_m", "sides_default.grass_m", "sides_default.gravel_m",

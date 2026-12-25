@@ -22,6 +22,8 @@
   (c) step() は、刻みの長さを受けない（いつも 1 tick）。変速の長さは、残りの tick数で持つ
   (d) アクセルとブレーキが範囲の外なら ValueError（黙って丸めない）
   (e) 輪ごとの路面、荒れ、路面の抵抗、傾き、後輪ブレーキの倍率、空気抵抗の倍率を受ける（試作は、平地で、4輪とも同じ路面だけ）
+  (f) 路面の抵抗は、動いている向きの逆へ働く（前後だけでなく、横滑りも、向きの変わりも止める）。深くロックした輪の力は、輪の向きでなく、滑っている向きの
+      逆へ働く（人の試走のご意見：コースアウトすると、前後ばかりが止まり、横の慣性だけが残る。段1の依頼）。どちらも、舗装のふつうの走りは変えない
 セッティングの段階は、ここでは見ない。段階を当てた後の車の項目（cp_core/setup.py の apply_setup）から、同じ spec_from_entry() で、車の値を作る。
 入れていないもの：空気抵抗の倍率（前走車の真後ろ）を渡すのは、段3の「車同士の接触」の区切り。MTの上げ下げを受けるか断るか（変速の口だけは、ここにある）は、
 操作補正（cp_core/controls.py）が決める。
@@ -77,7 +79,9 @@ class CarSpec:
     load_blend: float  # 分割1回で、ならした車体加速度を、いまの加速度へ寄せる割合（0〜1）
     stop_front: float  # 前の1輪を、分割1回で止める力（N ÷ (m/s)）。止める力の頭打ち
     stop_rear: float  # 後ろの1輪の分
-    stop_body: float  # 車体を、分割1回で止める力（N ÷ (m/s)）。転がり抵抗の頭打ち
+    stop_body: float  # 車体を、分割1回で止める力（N ÷ (m/s)）。転がり抵抗と、路面の抵抗の頭打ち
+    stop_yaw: float  # 車体の回転を、分割1回で止めるモーメント（N·m ÷ (rad/s)）。路面の抵抗の頭打ち
+    drag_arm: float  # 車体の中心から輪までの、平均の遠さ（m）。路面の抵抗が、回転を止める腕の長さ
     rolling_force: float  # 転がり抵抗（N）
     drag_k: float  # 空気抵抗（N ÷ (m/s)²）
     lift_k: float  # ダウンフォース（N ÷ (m/s)²）
@@ -253,6 +257,8 @@ def spec_from_entry(entry: dict) -> CarSpec:
         stop_front=mass * cg_to_rear / wheelbase * 0.5 / SUBSTEP_S,
         stop_rear=mass * cg_to_front / wheelbase * 0.5 / SUBSTEP_S,
         stop_body=mass / SUBSTEP_S,
+        stop_yaw=mass * cg_to_front * cg_to_rear * body["yaw_inertia_k"] / SUBSTEP_S,
+        drag_arm=0.5 * sqrt(wheelbase * wheelbase + track * track),
         rolling_force=tires["rolling_resistance"] * mass * GRAVITY,
         drag_k=0.5 * AIR_DENSITY * aero["drag_area_m2"],
         lift_k=0.5 * AIR_DENSITY * aero["lift_area_m2"],
@@ -341,12 +347,13 @@ def _make_tire(spec: CarSpec):
             fxc = fdrv
         u = fxc / fmax
         au = u if u >= 0.0 else -u
+        locked = 0.0  # ロックの深さ。1で、滑り切る（slide_force まで落ちる）
         if au <= 1.0:
             fx = fxc
             ky = sqrt(1.0 - ellipse_k * au * au)
         else:
             over = au - 1.0
-            drop = over * slide_full_inv
+            drop = locked = over * slide_full_inv
             if drop > 1.0:
                 drop = 1.0
             fx = fmax * (1.0 - slide_drop * drop)
@@ -361,6 +368,15 @@ def _make_tire(spec: CarSpec):
             fy = lim
         if vlat > 0.0:
             fy = -fy
+        if locked > 1.0 and fbrk > 0.0:
+            # 深くロックした輪（制動の要求が、滑り切る所を、さらに超えた）。輪は回らず、引きずられるので、力は、輪の向きでなく、滑っている向きの逆へ働く。
+            # 舗装では、ほとんど起きない。芝とグラベルで、前後ばかりが止まり、横滑りだけが残るのを防ぐ。ロックの深さで、上の力から、少しずつ移す。
+            share = locked - 1.0 if locked < 2.0 else 1.0
+            slide = sqrt(vlong * vlong + vlat * vlat)
+            if slide > low_speed_reg:
+                force = fmax * (1.0 - slide_drop) / slide
+                fx += (-force * vlong - fx) * share
+                fy += (-force * vlat - fy) * share
         return fx, fy, sy, u
 
     return tire
@@ -503,7 +519,7 @@ class Car:
         名を付けて渡す引数（渡さなければ、平らで、荒れの無い、4輪とも同じ路面。範囲の外と NaN は、どれも ValueError）：
           wheel_mu          輪ごとの、路面の摩擦係数（4つ。0以上。並びは WHEELS）
           wheel_bump        輪ごとの、路面の荒れ（4つ。0〜1。並びは WHEELS）。グリップが、荒れ × 車の値 bump_loss の割合だけ下がる
-          roll_extra        路面の抵抗（0〜1。4輪の平均）。4輪の荷重の合計に掛けて、転がり抵抗に足す
+          roll_extra        路面の抵抗（0〜1。4輪の平均）。4輪の荷重の合計に掛けた力が、動いている向きの逆へ働く（前後、横、向きの変わり）
           slope_long        前後の傾き（±0.5。前が高いとき正）。重力の分を、車体の加速度に足す（荷重移動には入れない）
           slope_lat         左右の傾き（±0.5。左が高いとき正）。同じ
           rear_brake_scale  後輪ブレーキの倍率（0〜1）。ペダルの制動の、後ろの分だけに掛ける（エンジンブレーキには掛けない）
@@ -644,6 +660,8 @@ class Car:
         stop_front = spec.stop_front
         stop_rear = spec.stop_rear
         stop_body = spec.stop_body
+        stop_yaw = spec.stop_yaw
+        drag_arm = spec.drag_arm
         drag_k = spec.drag_k * drag_scale
         lift_k = spec.lift_k
         aero_front = spec.aero_front
@@ -774,7 +792,7 @@ class Car:
             moment = cg_to_front * (by0 + by1) - cg_to_rear * (fy2 + fy3) + half_track * (bx1 - bx0 + fx3 - fx2)
             # --- 車体の抵抗。空気抵抗と転がり抵抗（転がり抵抗は、車を逆向きに動かさない。タイヤの力が、もう止めている分は、除く） ---
             avx = vx if vx >= 0.0 else -vx
-            resist = rolling_force + roll_extra * (f0 + f1 + f2 + f3)
+            resist = rolling_force
             lim = stop_body * avx
             against = -force_x if vx > 0.0 else force_x  # タイヤの力のうち、進む向きに逆らう分
             if against > 0.0:
@@ -786,6 +804,21 @@ class Car:
                 force_x -= resist
             else:
                 force_x += resist
+            # --- 路面の抵抗（芝とグラベル）。タイヤが食い込んだ土や砂が、動いている向きの逆へ押す。前後だけでなく、横滑りも、向きの変わりも止める。
+            # ほかの力で動いた後の、いまの分割の終わりの速さに掛け、それを0より先へは減らさない（逆向きに動かさず、極低速で震えない） ---
+            if roll_extra > 0.0:
+                ux = vx + force_x / stop_body
+                uy = vy + force_y / stop_body
+                turn = r + moment / stop_yaw
+                ur = turn * drag_arm  # 向きの変わりで、輪が動く速さ
+                moving = sqrt(ux * ux + uy * uy + ur * ur)
+                if moving > 0.0:
+                    grip = roll_extra * (f0 + f1 + f2 + f3) / moving  # 抵抗の大きさ ÷ 動く速さ（N ÷ (m/s)）
+                    slow = grip if grip < stop_body else stop_body
+                    force_x -= slow * ux
+                    force_y -= slow * uy
+                    slow = grip * drag_arm * drag_arm
+                    moment -= (slow if slow < stop_yaw else stop_yaw) * turn
             ax = force_x / mass  # 車体座標の加速度（タイヤと空気の力の分。出す量も、荷重移動も、この値）
             ay = force_y / mass
             axf += (ax - axf) * load_blend

@@ -220,18 +220,20 @@ def test_track_shape_check_and_the_later_build_share_one_table(monkeypatch):
 def test_track_surface_values_come_from_the_entry():
     course = loop()
     assert track.SURFACES == (SURFACE_ASPHALT, SURFACE_KERB, SURFACE_GRASS, SURFACE_GRAVEL) == ("asphalt", "kerb", "grass", "gravel")
-    # 種類、摩擦係数、抵抗、荒れ。グラベルの抵抗は、0.10 より大きくしない（グラベルで止まった車が、抜け出せなくなる）。
-    values_of = {"asphalt": (1.0, 0.0, 0.0), "kerb": (0.92, 0.0, 0.5), "grass": (0.55, 0.03, 0.3), "gravel": (0.45, 0.1, 0.5)}
+    # 種類、摩擦係数、抵抗（止まりかけと、時速90 kmから上）、荒れ。グラベルの、止まりかけの抵抗は、0.10 より大きくしない（グラベルで止まった車が、
+    # 抜け出せなくなる）。舗装と縁石には、抵抗が無い。
+    values_of = {"asphalt": (1.0, 0.0, 0.0, 0.0), "kerb": (0.92, 0.0, 0.0, 0.5), "grass": (0.55, 0.03, 0.12, 0.3), "gravel": (0.45, 0.1, 0.7, 0.5)}
+    assert track.ROLL_FAST_M_S == 25.0
     for made in (course, akane()):
         for name, want in values_of.items():
             surface = made.surface(name)
-            assert type(surface) is track.Surface and surface == (name, *want) and (surface.mu, surface.roll_extra, surface.bump) == want
+            assert type(surface) is track.Surface and surface == (name, *want) and (surface.mu, surface.roll_extra, surface.roll_fast, surface.bump) == want
     assert course.surface("grass") is course.surface("grass")  # 毎tick引いても、作り直さない
     for name in ("sand", "", None, 0):
         with pytest.raises(KeyError):
             course.surface(name)
-    slippery = changed(surfaces={**loop_entry()["surfaces"], "kerb": {"mu": 0.3, "roll_extra": 0.2, "bump": 0.1}})
-    assert track.build_track(slippery).surface("kerb") == ("kerb", 0.3, 0.2, 0.1)
+    slippery = changed(surfaces={**loop_entry()["surfaces"], "kerb": {"mu": 0.3, "roll_extra": 0.2, "roll_fast": 0.4, "bump": 0.1}})
+    assert track.build_track(slippery).surface("kerb") == ("kerb", 0.3, 0.2, 0.4, 0.1)
     assert (course.wall_restitution, course.wall_friction) == (0.15, 0.35)
 
 

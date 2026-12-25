@@ -17,6 +17,7 @@ import pytest
 import control_rig as rig
 from control_rig import CAR_IDS, FULL_STEER_KMH, OFF, ON, game_data
 from control_rig import HARD_KMH as SCENE_KMH
+from cp_core.input_frame import NEUTRAL, InputFrame
 
 RIGHT_TURN = (70, -1)  # 右へ切る件（時速、向き）。左右の取り違えを見るだけなので、場面1〜3に、1つずつ足す（全部の速さは、左だけ）
 FR_CARS = ("kazane", "shirogane")
@@ -147,8 +148,24 @@ def test_scenes_10_every_car_pulls_away_on_a_loose_surface_with_the_assist(car_i
     for forward in (True, False):
         for share in (0.0, 0.5):
             seconds, limited = rig.pull_away(car_id, surface, share, forward)
-            assert seconds <= within_s, (forward, share, seconds)  # 実測の最長は、グラベルの、カザネの、舵を半分切った後退で 7.83秒
+            assert seconds <= within_s, (forward, share, seconds)  # 実測の最長は、グラベルの、カザネの、舵を半分切った後退で 6.97秒
             assert seconds > 1.0 and limited > 30, (forward, share, limited)  # 絞りが働いていて、それでも進む
+
+
+# --- グラベルが、車を止める（設計の線は無い。人の試走のご意見：コースアウトすると、前後ばかりが止まり、横の慣性だけが残る） ---
+@pytest.mark.parametrize("car_id", CAR_IDS)
+def test_scenes_the_sand_trap_stops_the_car_whichever_way_it_slides(car_id):
+    # 時速90 kmで、4輪ともグラベルの上。車体が、進む向きから 0、30、60、90度、横を向いている。
+    for options in (ON, OFF):
+        # 踏めば、どの向きでも、同じくらいの所で止まる。実測は 32〜37 m（前は、まっすぐが約55 m、60度が、アシストOFFで約80 m）。
+        stops = [rig.sand_trap(car_id, slip, InputFrame(brake_analog=1.0), options)[0] for slip in (0.0, 30.0, 60.0, 90.0)]
+        assert max(stops) <= 42.0 and max(stops) <= 1.25 * min(stops), (options.assist, stops)
+        # 何も踏まなくても、止まる。横を向いているほど、早い。実測は 61〜63 m と 35〜47 m（前は、15秒たっても止まらないか、70〜113 m）。
+        coasts = [rig.sand_trap(car_id, slip, NEUTRAL, options)[0] for slip in (0.0, 60.0, 90.0)]
+        assert max(coasts) <= 70.0 and max(coasts[1:]) <= 52.0, (options.assist, coasts)
+    # 踏み続けても、速くはならない：6秒後から先は、時速50 kmまで（実測は 時速25〜47 km。前は、時速100 kmを超えて、加速し続けた）。
+    for slip in (0.0, 60.0):
+        assert 5.0 < rig.sand_trap(car_id, slip, InputFrame(throttle_analog=1.0), ON)[1] <= 50.0, slip
 
 
 # --- 11：右の2輪だけ、芝 ---

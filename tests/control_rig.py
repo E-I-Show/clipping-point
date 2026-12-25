@@ -31,7 +31,7 @@ if __name__ == "__main__":  # pytest からは、tests/conftest.py が、同じ�
 
 import input_reference  # noqa: E402
 from cp_app import data_files  # noqa: E402
-from cp_core import controls, vehicle  # noqa: E402
+from cp_core import controls, track, vehicle  # noqa: E402
 from cp_core import setup as car_setup  # noqa: E402
 from cp_core.input_frame import NEUTRAL, InputFrame  # noqa: E402
 from cp_core.options import TRANSMISSION_AT, TRANSMISSION_MT  # noqa: E402
@@ -48,9 +48,9 @@ APP = input_reference.app_start().options  # アプリの既定の走らせ方�
 # 同じ走らせ方の、MT。場面1〜3は、始めのギア（その速さで AT が選ぶ段）のまま回す。場面13、14、16は、下げられるtickに、必ず下げる（hard()）。
 MANUAL_ON, MANUAL_OFF, MANUAL_APP = (dataclasses.replace(options, transmission=TRANSMISSION_MT) for options in (ON, OFF, APP))
 DOWN_BUTTON = frozenset({controls.BUTTON_DOWN})
-GRAVEL = {"mu": 0.45, "roll_extra": 0.1, "bump": 0.5}  # 路面の種類の値（実物のコースのファイルと同じ。tests/test_control_scenes.py が照らす）
-GRASS = {"mu": 0.55, "roll_extra": 0.03, "bump": 0.3}
-KERB = {"mu": 0.92, "roll_extra": 0.0, "bump": 0.5}
+GRAVEL = {"mu": 0.45, "roll_extra": 0.1, "roll_fast": 0.7, "bump": 0.5}  # 路面の種類の値（実物のコースのファイルと同じ。tests/test_control_scenes.py が照らす）
+GRASS = {"mu": 0.55, "roll_extra": 0.03, "roll_fast": 0.12, "bump": 0.3}
+KERB = {"mu": 0.92, "roll_extra": 0.0, "roll_fast": 0.0, "bump": 0.5}
 SLIPPERY = {"mu": 0.5}  # 平らで、滑りやすい路面
 # 場面のきつさ。グリップを1.25倍に上げたとき（2回目の試走の後）、円の横加速度を1.25倍、始めの速さを約1.12倍（√1.25）にした。同じ値のままだと、場面が
 # ぬるくなり、「切ると滑る場面」が滑らない（限界に対する割合が、前と同じになる値）。止まる距離、高速の短い押し、走り出し、段階の順を測る速さは、前のまま。
@@ -166,9 +166,14 @@ class Rig:
             self.state.steer, self.state.throttle, self.state.throttle_sent = circle.steer, circle.throttle, circle.throttle
         self.car.auto = options.transmission == TRANSMISSION_AT  # 世界と同じ
 
-    def step(self, frame: InputFrame, wheel_mu=None, wheel_bump=None, mu: float = 1.0, roll_extra: float = 0.0) -> controls.Command:
-        """1 tick 進める。wheel_mu を渡せば、操作補正と、ヨーレートの目標には、4輪の平均を渡す（世界と同じ）。"""
+    def step(self, frame: InputFrame, wheel_mu=None, wheel_bump=None, mu: float = 1.0, roll_extra: float = 0.0, roll_fast: float | None = None) -> controls.Command:
+        """1 tick 進める。wheel_mu を渡せば、操作補正と、ヨーレートの目標には、4輪の平均を渡す（世界と同じ）。
+
+        roll_extra と roll_fast は、路面の抵抗の、止まりかけの値と、基準の速さでの値（4輪の平均。roll_fast を渡さなければ、速さによらない）。
+        """
         car, mean = self.car, mu if wheel_mu is None else sum(wheel_mu) / 4.0
+        if roll_fast is not None:
+            roll_extra += (roll_fast - roll_extra) * min(1.0, car.speed / track.ROLL_FAST_M_S)
         command = controls.step(self.params, self.state, frame, car, self.spec, mean, self.steer_scale)
         controls.apply_shift(car, command.shift)
         car.step(command.steer, command.throttle, command.brake, mean, wheel_mu=wheel_mu, wheel_bump=wheel_bump, roll_extra=roll_extra, rear_brake_scale=command.rear_brake)
@@ -395,7 +400,7 @@ def pull_away(car_id: str, surface: dict, share: float, forward: bool, options=O
     進んだ長さは、通った道のり。後退は、ブレーキのキー（後退へ入るまでの、約0.5秒も含む）。
     """
     rig = Rig(car_id, options)
-    road = {"wheel_mu": (surface["mu"],) * 4, "wheel_bump": (surface.get("bump", 0.0),) * 4, "roll_extra": surface.get("roll_extra", 0.0)}
+    road = {"wheel_mu": (surface["mu"],) * 4, "wheel_bump": (surface.get("bump", 0.0),) * 4, "roll_extra": surface.get("roll_extra", 0.0), "roll_fast": surface.get("roll_fast")}
     way, limited = 0.0, 0
     for tick in range(round(limit_s / DT)):
         pedal = {"throttle_digital": 1} if forward else {"brake_digital": 1}
@@ -407,6 +412,26 @@ def pull_away(car_id: str, surface: dict, share: float, forward: bool, options=O
     return math.inf, limited
 
 
+# --- グラベルへ、横を向いて飛び込む ---
+def sand_trap(car_id: str, slip_deg: float, frame: InputFrame, options=ON, kmh: float = 90.0) -> tuple:
+    """4輪ともグラベルの上で、+x へ kmh で進む車。車体は、進む向きから、右へ slip_deg 度だけ横を向いている。同じ操作 frame を、15秒まで続ける。
+
+    返すのは (止まるまでの、始めからの遠さ（m。止まらなければ、無限大）, 6秒後から先の、いちばん速い速さ（km/h。それまでに止まれば0）)。
+    """
+    rig = Rig(car_id, options, kmh)
+    rig.car.reset(0.0, 0.0, -math.radians(slip_deg), kmh / KMH)
+    rig.car.relocate(0.0, 0.0, kmh / KMH, 0.0)
+    road = {"wheel_mu": (GRAVEL["mu"],) * 4, "wheel_bump": (GRAVEL["bump"],) * 4, "roll_extra": GRAVEL["roll_extra"], "roll_fast": GRAVEL["roll_fast"]}
+    fastest = 0.0
+    for tick in range(round(15.0 / DT)):
+        rig.step(frame, **road)
+        if rig.car.speed < 0.5:
+            return math.hypot(rig.car.x, rig.car.z), fastest
+        if tick * DT >= 6.0:
+            fastest = max(fastest, rig.car.speed * KMH)
+    return math.inf, fastest
+
+
 # --- 場面11：右の2輪だけ、芝 ---
 def two_wheels_on_grass(car_id: str, kmh: float, braking: bool, options=ON) -> tuple:
     """右の2輪だけ芝の直線で、舵0。braking なら全力ブレーキで、止まるまで。でなければ、全開で3秒。
@@ -414,7 +439,7 @@ def two_wheels_on_grass(car_id: str, kmh: float, braking: bool, options=ON) -> t
     返すのは (最大の滑り角（度）, 速さの変わった km/h, 絞ったtickの数)。
     """
     rig = Rig(car_id, options, kmh)
-    road = {"wheel_mu": (1.0, GRASS["mu"]) * 2, "wheel_bump": (0.0, GRASS["bump"]) * 2, "roll_extra": GRASS["roll_extra"] * 0.5}
+    road = {"wheel_mu": (1.0, GRASS["mu"]) * 2, "wheel_bump": (0.0, GRASS["bump"]) * 2, "roll_extra": GRASS["roll_extra"] * 0.5, "roll_fast": GRASS["roll_fast"] * 0.5}
     frame = InputFrame(brake_analog=1.0) if braking else InputFrame(throttle_analog=1.0)
     peak, limited = 0.0, 0
     for _ in range(600 if braking else 180):
@@ -600,7 +625,7 @@ def outside_wheels_drop(car_id: str, options) -> tuple:
     circle = on_the_circle(spec(car_id, options.setup), 50.0, GRASS_G)
     rig = Rig(car_id, options, circle=circle)
     began = rig.car.speed
-    road = {"wheel_mu": (1.0, GRASS["mu"]) * 2, "wheel_bump": (0.0, GRASS["bump"]) * 2, "roll_extra": GRASS["roll_extra"] * 0.5}
+    road = {"wheel_mu": (1.0, GRASS["mu"]) * 2, "wheel_bump": (0.0, GRASS["bump"]) * 2, "roll_extra": GRASS["roll_extra"] * 0.5, "roll_fast": GRASS["roll_fast"] * 0.5}
     peak, limited = 0.0, 0
     for _ in range(120):
         limited += rig.step(InputFrame(steer_analog=rig.stick_for(circle.steer, sum(road["wheel_mu"]) / 4.0), throttle_analog=1.0), **road).tcs_active

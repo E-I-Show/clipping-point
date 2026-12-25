@@ -25,7 +25,7 @@ paths:
 
 - 照会の結果の項目（`s`、`lateral`、`surface`、`height`、`grade`、`bank_slope`、`to_wall_left`、`index`、`requeried` など）：`TrackQuery` の注
 - 位置を引く口（照会の逆）：`Track.pose_at(s, lateral)`。高さ：`height_at(s, lateral)`。路肩の境：`side_at(s, "L"か"R")`。スタートの枠：`slot_pose(番号)`、`start_pose()`（枠0）
-- 車輪ごとに、路面の種類を安く引く口：`Track.surface_at(s, lateral)`。種類の値（`mu`、`roll_extra`、`bump`）：`Track.surface(名)`。名は `SURFACES`
+- 車輪ごとに、路面の種類を安く引く口：`Track.surface_at(s, lateral)`。種類の値（`mu`、`roll_extra`、`roll_fast`、`bump`）：`Track.surface(名)`。名は `SURFACES`
 - 車の向きから見た傾き：`Track.slopes(照会の結果, 向き)`。前が高い、左が高い、が正
 - 壁へのめり込み：`Track.wall_contact()`。壁の反発と摩擦は、コースの項目の `wall`。車体の半長と半幅は、車の値
 - 表の全長、点の数、刻み、1周の向きの変化：`Track.length`、`n`、`ds`、`turning`。点1つは `Track.sample(番号)`。スタートラインと通過点：`line_s`、`checkpoints`
