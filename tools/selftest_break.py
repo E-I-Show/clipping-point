@@ -2663,7 +2663,8 @@ CASES = [
     # 離すまで0が、アプリで効かない（決定の Z を押し続けている間も、進む）。
     ("run_flow_drive_held_throttle_goes_through", [rep(FLOW_PY, FLOW_WAIT, "        self._waiting = ()\n")], RUN_FLOW_DRIVE, {1}, "problems=2 failed=sim,audio fingerprint=skipped"),
     # ポーズが、世界を止めない。ブラウザ版の筋書き script でも落ちる（デスクトップ版も、参照も、同じ誤りなので、道具の側に書いた数で拾う）。
-    ("run_flow_menu_world_moves_while_paused", [WORLD_MOVES_WHILE_PAUSED], RUN_FLOW_MENU, {1}, "problems=3 failed=sim_tick,sim,audio fingerprint=skipped"),
+    # 止まるはずの間も加速するので、筋書きの終わりまでに、変速も1回起きる（グリップを上げてから。shifts）。
+    ("run_flow_menu_world_moves_while_paused", [WORLD_MOVES_WHILE_PAUSED], RUN_FLOW_MENU, {1}, "problems=4 failed=sim_tick,shifts,sim,audio fingerprint=skipped"),
     ("web_script_world_moves_while_paused", [WORLD_MOVES_WHILE_PAUSED], WEB_SCRIPT, {1}, "problems=1 failed=script.end_sim_tick"),
     # 画面の進み方が違う：RESTART が、走行へ戻らない（ポーズのまま。後の操作が、別の画面で効く。終わりの画面は、走行に戻るので、止まった更新の数で拾う）。
     # 視点のボタンが、効かない。AGAIN が、前の走行の世界を使う誤りは、後の RESTART が新しい世界を作るので、この筋書きでは見えない（拾うのは、tests/test_flow.py）。
