@@ -1729,7 +1729,7 @@ CASES = [
         tool("test", "-k", "screens and every_view_of_the_flow"), {1}, "reason=failed",
     ),
     # 画面の組み立て：選んでいる行の印を出さない（色だけになる）。無効の周のタイムの色を変えない。VOID の代わりに、時刻を出す。秒の頭の0を落とす。
-    ("test_screens_picked_row_has_no_sign", [rep(SCREENS_PY, "                canvas.text(left + 4, y + 3, PICK_MARK, COL_TEXT)\n", "")], tool("test", "-k", "screens and picked_row"), {1}, "passed=0 failed=24 "),
+    ("test_screens_picked_row_has_no_sign", [rep(SCREENS_PY, "                canvas.text(left + 4, y + 3, PICK_MARK, COL_TEXT)\n", "")], tool("test", "-k", "screens and picked_row"), {1}, "passed=0 failed=25 "),
     ("test_screens_voided_lap_keeps_its_colour", [rep(SCREENS_PY, "TIME_VOID: COL_VOID", "TIME_VOID: COL_TEXT")], tool("test", "-k", "screens and colour_of_its_kind"), {1}, "passed=4 failed=1 "),
     ("test_screens_result_shows_the_time_of_a_void_lap", [rep(SCREENS_PY, "time_text(row.time_ms) if row.valid else VOID", "time_text(row.time_ms)")], tool("test", "-k", "screens and marks_the_void"), {1}, "reason=failed"),
     ("test_screens_time_text_drops_the_leading_zero", [rep(SCREENS_PY, "{value // 1000 % 60:02d}", "{value // 1000 % 60}")], tool("test", "-k", "screens and time_text"), {1}, "reason=failed"),
