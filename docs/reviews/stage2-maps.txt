@@ -1,0 +1,1178 @@
+段2の設計の前に作った、領域の地図（読み手8体。2026-12-26。行の番号は、`2b4ed90` のもの）
+リポジトリの根からの相対パスで書く（長い道の名は、core/ ＝ clipping_point/cp_core/、app/ ＝ clipping_point/cp_app/ のように略した役がある）。設計は docs/design/stage2.md。食い違えば、設計が優先。
+
+######## state：記録する値と、世界の状態
+
+== 読んだ範囲
+   以下のパスは、すべて  の下。略号：core/ = clipping_point/cp_core/、app/ = clipping_point/cp_app/、data/ = clipping_point/data/。
+   
+   全文：core/sim.py、vehicle.py、camera.py、car_shape.py、race.py、track.py、rng.py、flow.py、audio_model.py、views.py、tests/snapshots/fingerprint.json、spikes/replay/replay.py、spikes/replay/RESULT.json、.claude/rules/ の race.md、car-look.md、fingerprint.md（sim-core、vehicle、render、track、track-mesh、track-data、flow、audio、scene-judge、data、tools、controls は、自動で差し込まれた文を読んだ）。
+   行の範囲：docs/plan.md 140-278、docs/design/overview.md 106-155、378-427、525-554、555-892、960-1020、docs/canon/planning.md 155-224、docs/design/stage1.md 800-844、app/render.py 100-160 と 440-739、app/app.py 255-494、core/controls.py 425-533、data/tracks/akane_short.json の1-116行と制御点の全行、tests/test_track.py 1615-1674、tests/test_camera.py 236-280、tests/test_car_shape.py 370-479、tools/arch_check.py 1-60。
+   Grepだけ：docs/glossary.md、docs/worklog.md、docs/handoff.md、CLAUDE.md、data/cars.json、audio.json、cameras.json、tracks/test_loop.json、core/datadefs.py、core/setup.py、tools/budgets.json、tools/drive.py、tools/scripted.py、tests/ の関数名。
+   道具もテストも回していない。数字のうち「計算」と書いたものは、読んだ値からの手計算。
+
+== 食い違い（設計の文 → いまの事実 → 直す案）
+■ state-m1 [大] docs/design/overview.md 658-668 の14バイトの表、docs/canon/planning.md 178-187（正本の表）
+   設計：位置 x・y・z 各16ビット、ヨー16、ピッチとロール各8、舵角、回転数、ギアと旗（ギア3、灯1、路面2、接触1、補間しない印1）、補助（滑り4、アクセル4）
+   事実：車の絵は、傾きを2組受ける。路面の傾きは CarPose.pitch/roll（core/camera.py 124-138。車の根に掛かる。app/render.py 120-128）、車体の揺れは CarLook.pitch/roll（core/car_shape.py 129-140。車体だけ。render.py 131-137）。前の組と高さ y は、位置と向きとコースの表だけで決まる（camera.py 150-157。世界の姿勢と同じ値になることを tests/test_camera.py 254-264 が見ている）。揺れは位置から作れない。路面2ビットは車の中心の1種類（Sim.surface）で、音が要る4輪（Sim.wheel_surfaces、sim.py 200-203）は作れない
+   案：y（2バイト）、路面の傾き、路面2ビット、接触1ビットを外し、空いた所へ、ならした車体加速度2つ、速さ、カメラを回す角を入れる（decisions の1番目）。合計は14バイトのまま。正本の表の中身が変わるので、改訂案が要る
+■ state-m2 [大] docs/design/overview.md 714（直近5周の保持は、常時約105 KB以下）
+   設計：周回が終わるたびに、6周前より古い分を削る。それで上限が決まる
+   事実：削るきっかけが周の完了だけなので、周が終わらない走りでは増え続ける。逆走で半周戻ると、ライン待ちのまま周が始まらない（race.py 97-99、138-143）。止まったままでも、世界は進む。1台で毎秒280バイト、1時間で約1 MB（計算）。105 KBは1周61.5秒の合成走行の値（RESULT.json 74、225）。いまの車では、理想67.4秒 × 約1.24倍で1周約84秒、6周ぶんで約140 KB（計算）
+   案：輪の上限を「直近5周」と「長さ（例：10分＝12,000回分、1台168 KB）」の2本にする。設計の数字も置き直す
+■ state-m3 [中] docs/design/overview.md 693、docs/glossary.md 239 の出来事の一覧
+   設計：スタート、ラップ完了（有効か無効か）、順位の変化、接触、コースアウト、コース中央へ戻した、フィニッシュ
+   事実：世界にあるのは LapEvent の5種 start、gate、lap、void_lap、resync（race.py 28-33）と、Sim.impact（sim.py 155、287）、Sim.recoveries（148、238）だけ。ライン待ちに戻した（resync）は設計の一覧に無いが、HUDのタイムを消すきっかけ（flow.py 306-307）なので、無いと再生のHUDが違う。LapEvent にはラップのミリ秒が無く、history の末尾にある（race.py 129、flow.py 305）。コースアウトの出来事は無い。順位とフィニッシュは段3
+   案：段2の表は、start、lap、void_lap、resync、contact、recover の6種。コースアウトは入れず、要るときに位置から引き直す。順位とフィニッシュは、段3で種類を足す
+■ state-m4 [中] docs/design/overview.md 670（車輪の回転は、再生時に位置から求める）
+   設計：位置と出来事の表から求める
+   事実：いまの回転は、折り返さない進行距離 ÷ 半径（car_shape.py 161）。位置から引けるのは、1周で折り返した s だけ。前後の回分から s の差を取れば、続きは作れる。位相は、周の数を足さないと、ラインで1度飛ぶ。コースと逆を向いて前進すると、逆に回る割り切りがあり、見直す時は段2の「TVカメラとヘリ」（car_shape.py 157-158）
+   案：回転は記録しない。補間した s ＋ 周の数 × 全長 から、状態を持たない式で作る。角度どうしを補間しない（高速では1回分の間に1回転を超える）。逆向きの直しは区切り4で、走行と再生の両方が使う1つの式で行う
+■ state-m5 [中] spikes/replay/replay.py 28-30 のimport
+   設計：試作は operator の sub を使う（設計は、試作で動かした形を引き継ぐ）
+   事実：cp_core で使ってよい標準ライブラリに operator は無い（tools/arch_check.py 18-21）。struct、zlib、base64、bisect、itertools、json はある。time と datetime も使えない（35-36）
+   案：差分は内包表記で書く。保存日時は cp_app から引数で渡す
+■ state-m6 [中] spikes/replay/replay.py 17、RESULT.json 106 のギアの符号と範囲
+   設計：3ビットで 0=後退、1=ニュートラル、2〜7=1〜6速。舵は±0.635 rad、回転数は40 rpm刻み
+   事実：ニュートラルは無い（views.py 111-114 がギア0を例外にする）。実物は4台とも5速。ただし定義データの範囲は前進8速まで、最大舵角1.2 rad、上限20,000 rpm まで通す（datadefs.py 218-231）。後退と前進8速は3ビットに入らない
+   案：0=後退、1〜7=1〜7速にし、表の定義の上限を7速にする。舵と回転数の刻みは、車の値から決めてヘッダに書く。記録できない車は、テストで落とす
+■ state-m7 [小] docs/design/overview.md 609（車体の揺れ）
+   設計：1 gあたり前後1.5度、左右2度（上限は2度と3度）
+   事実：左右は1 gあたり5.0度、上限6.5度（data/cars.json 142-145。ほかの3台も同じ。注は20行）
+   案：文を直す。揺れの刻みは、左右6.5度までを前提に決める
+■ state-m8 [小] docs/design/overview.md 666（回転数は対数で256段）と試作
+   設計：600〜8,400 rpmの対数
+   事実：試作のコードは40 rpmの等間隔（replay.py 106-107、163）。等間隔だと、アイドリング付近で約±38セント（RESULT.json 248）
+   案：設計の対数を採る。いまの車は850〜8,200 rpm（cars.json）で、範囲に入る。試作の量子化は写さない
+■ state-m9 [小] RESULT.json 115（姿勢の計算は加減乗除と sqrt だけ。ブラウザ版とビット単位で一致）
+   設計：補間した姿勢の小数まで、2つの環境で一致する
+   事実：路面の傾きを引き直すと、cos、sin、atan を通る（track.py 658-668、camera.py 157）。最下位ビットは環境で違いうる（overview.md 24）
+   案：完全一致で比べるのは、記録した整数と内容のチェックサムだけ。引き直した姿勢は許容差つきにする
+■ state-m10 [小] 頼みの文の(1)にある「後退灯」
+   設計：後退灯も、いまの車の絵に入っている
+   事実：コードにも文書にも無い（「後退灯」「バックランプ」「reverse lamp」などのGrepで0件）。灯火は、尾灯の点灯と消灯だけ（car_shape.py 33、162、render.py 668）
+   案：記録は要らない。足すことになっても、ギアの符号（後退）から作れる
+
+== 決めないと作れない所
+● state-d1 [区切り1] (2) 1台・1回分の並びを、どうするか
+   選べるもの：A: 企画書の並びのまま（y と傾き1組を持つ）。揺れか路面の傾きの、どちらかが欠ける。B: 最小の12バイト（x、z、向き、加速度2つ、舵、回転数、旗、補助）。C: Bに速さとカメラを回す角を足した14バイト。D: 全部を持つ18バイト前後
+   推奨：C。並び（リトルエンディアン）：x u16、z u16、向き u16、前後のならした加速度 i8、左右の同じ値 i8、舵角 i8、回転数 u8（対数）、旗 u8（ギア3、尾灯1、補間しない印1、ABS・TCS・カウンター各1）、補助 u8（スキールの使用率4、アクセル4）、速さ u8、カメラを回す角 i8。理由：(ア) y、路面の傾き、4輪の路面は、位置と向きからコースの表で引ける。描いた路面も同じ高さの式なので、車が浮かず、高さだけが変わった古いコースの版でも路面に乗る。(イ) 加速度は、位置の差からは作れない（刻み約10 mm・50 ms間隔の2階差分は、最悪で約0.8 g、ロール約4度の雑音。計算）。揺れの角度でなく加速度（car.axf、ayf）を録れば、car_look_of と同じ式を通せる。揺れは1.3 g前後で頭打ちなので、0.0125 g刻みで足りる。(ウ) 速さは、位置の差からだと最大2.57 km/hずれる（RESULT.json 215）。1 km/h刻みの u8 は、シロガネの最高速256 km/h（overview.md 399）で溢れるので、0.3 m/s刻み（275 km/hまで）。(エ) カメラを回す角は、前のtickの値を持つ式（camera.py 192-198）で、任意の時刻へ飛ぶと作れない。設定がOFFでも Flow が数えている（flow.py 311）。段3の6台でも毎秒1,680バイトで、設計の大きさの表は変わらない
+● state-d2 [区切り1] 正本（企画書の14バイトの表）を変える手続き
+   選べるもの：改訂案を出して伺う／実装設計だけを変える
+   推奨：改訂案を出す。合計14バイト、毎秒20回、大きさの見込みは変わらず、表の中身だけが変わる。正本の変更は、伺う対象（glossary.md 65）
+● state-d3 [区切り1] (3) 記録を足す所と、持ち主
+   選べるもの：A: Sim.step() の終わり（sim.py 315の後）で、世界が持つ。B: Flow._step_world() の終わり（flow.py 311の後）で、画面の状態が持つ。C: アプリの update()
+   推奨：B。録る部品は core/replay.py に置き、世界と回す角を引数で受けて読むだけにする。理由：録ったものは次のtickを決めない。世界に入れると、要約に足す決まり（sim-core.md）に掛かり、指紋や drive の道具でも毎回録る。Flow は、HUDのために世界の外で値を持つ前例があり（flow.py 34-42）、中央へ戻す、やり直し、終了を全部知っている。FINISH で世界は手放される（417）ので、世界の中に置くと消える。録るのは tick が3の倍数のとき。0 tick目は _make_world()（268-274）で1つ録る
+● state-d4 [区切り1] 輪の中身：最初のラインより前、走りかけの周、長さの上限
+   選べるもの：助走を捨てる（試作の形）／残す。走りかけの周を、入れる／捨てる。長さの上限を、置く／置かない
+   推奨：どちらも残し、長さの上限を置く。1周も終えずに FINISH しても、リプレイが空にならない。スタートはラインの6 m手前（akane_short.json 25）なので、助走は短い。無効の周も1周と数える（race.py の history と同じ数え方で、リザルトの5行と中身が揃う）。FINISH では、最後の状態を次の3の倍数へ1つ足す（足さないと、直前にラインを越えたラップの出来事が、記録の終わりより後ろになる）
+● state-d5 [区切り1] (4) 中央へ戻す、ポーズ、途中でやめる、コースアウト、無効の周の扱い
+   選べるもの：出来事にする／旗にする／録らない
+   推奨：中央へ戻す：出来事 recover と、次の1回分の「補間しない印」。tick が進まないまま車が跳ぶ（sim.py 229-238）ので、印が無いと滑って見える。置く所は _forget_the_run()（flow.py 276-278。世界を作ったときと戻したときの両方が呼ぶ）。Flow.events は世界を進めたtickにしか入らないので、そこからは拾えない。ポーズと操作設定：録らない（世界が進まず、時間の穴もできない）。FINISH：そこで終わり、リザルトへ渡す。TITLE、やり直し、AGAIN：捨てる。コースアウト：録らない。数えるなら4輪の脱輪（tools/drive.py 15、121-126 と同じ）とし、位置から引き直す。周は有効のまま（race.py 16-17）。無効の周：出来事 void_lap にラップを付け、ゴーストとベストからは外す
+● state-d6 [区切り1] 出来事の時刻の単位
+   選べるもの：tick の整数（試作の形）／ミリ秒の整数
+   推奨：ミリ秒。周の始まりは tick の中を補間した秒（race.py 93、41）で、HUDのいまの周のタイムは、そこから測る（views.py 506）。tick だけだと最大17 msずれる。録る間隔が50 msなので、輪の頭を削っても整数で引ける。ラップは、時刻の差から作らず、history の値をそのまま持つ（丸めで1 msずれうる）
+● state-d7 [区切り1] (5) 位置の範囲を、どこから引くか
+   選べるもの：A: 制御点か中心線の外接箱に、25 mの余白（試作）。B: 壁の外接箱に、小さい余白。C: どのコースも固定の10 mm刻み
+   推奨：B。Track に外接箱の口は無いので、読むだけの bounds() を track.py に足す。材料は公開の Track.sample(i)（493-498。位置、向き、左右の壁）で足り、壁の点の式は _crossing()（1118-1122）と同じ。車の中心は壁の内に押し戻されるので、余白は2 mほどでよい。アカネ・ショートは、中心線が x −201.988〜434.652、z −284.632〜0、壁までは最大18.25 m。刻みは x 約10.3 mm、z 約5.0 mm（計算）。Cだと655 mまでしか入らず、壁を含む x の幅（約670 m）が溢れる。原点（mm）と刻み（µm）は整数でヘッダに書き、読む側はコースの表に頼らない。高さの範囲は、yを録らないので要らない
+● state-d8 [区切り2] 引き直しの照会に、前回の区間を渡すか
+   選べるもの：毎回、全部を探す／続きのときだけ前回の区間を渡す／区間の番号も録る
+   推奨：続きのときだけ渡し、飛んだとき、補間しない印、車の切り替えでは渡さない。1台1描画につき照会は1回にし、姿勢、4輪の路面、回転、略図、TVカメラの区間へ、同じ結果を回す。いまの car_pose_at() は毎回全部を探すので、前回の区間を受ける口と、4輪の路面の関数（いまは Sim._take_ground の中、sim.py 194-201）の切り出しが要る。先に、壁の内の全部で「前回の区間なし」が同じ道を答えるかを測る。違う所があれば、区間の番号も録る
+● state-d9 [区切り9] ゴーストのための、ベストの周の持ち方
+   選べるもの：輪から毎回切り出す／ベスト更新時に写しを取る
+   推奨：写しを取る（輪が6周目で古いベストを捨てるため）。ラインを越えた2回分後に取る（RESULT.json 74：越えた時に取ると、末尾で1.78 mずれた）。その前に FINISH されたら、終える処理で取り切る。区切り1の輪に、範囲を切り出す口だけを用意しておく
+
+== 危ない所
+- state-r1 飛んだ直後に、隣の道へ乗る。前回の区間なしの照会は、いちばん近い中心線を答える（track.py 574、792-796の注）。テストが保証しているのは舗装の上だけ（tests/test_track.py 1640-1644）。路肩を走っている時刻へ飛ぶと、高さ、傾き、路面の音、TVカメラの区間がまとめて違う道の値になりうる。逆に、古い区間を渡したまま飛ぶと、その道の上の答えが返る（track.py 20-21）。
+- state-r2 周が終わらない走りで、輪が増え続ける（mismatches の2番目）。長さの上限のテストは、逆走、止まったまま、ライン待ちの3つで書く。
+- state-r3 壁にこすり続けると、当たり始めが何度も起き、接触の出来事が増えうる（on_wall が外れるたびに数える。sim.py 287-296。頻度は測っていない）。音は10 tick空ける（audio.json 91）ので、録る側も同じ間隔と下限で間引かないと、出来事の表が膨らむ。
+- state-r4 補間しない印は、次に録る回分まで保持する。中央へ戻した後、録る前にもう1度ポーズして戻す、または FINISH する順でも落とさない。戻した瞬間は、同じtickに2つの状態がある。
+- state-r5 指紋の写しは、案B（Flow が持つ）なら動かない。動くとすれば、4輪の路面の関数を Sim._take_ground から切り出すとき。足す順を変えると、小数の最後の桁が動く（sim.py 206の注）。切り出しは単独で行い、指紋が同じことを見る。
+- state-r6 回転の式を直す（区切り4）と、tests/test_car_shape.py 459 の test_car_look_spin_follows_… と、壊す件 test_car_look_ が動く。CarPose と CarLook に欄を足すと、欄の数を見るテスト（test_camera.py 243）、REST、巡回の SCENE_LOOKS も動く。
+- state-r7 見た目の渡し間違い（尾灯、舵、揺れ）は、道具 run、tour、web-smoke では落ちない（car-look.md の落とし穴）。再生では、録った世界の CarPose と CarLook を、再生が作った値と直に比べるテストが唯一の見張りになる。走る台本は tools/scripted.py の組が使える（壁、MT、後退の組もある）。
+- state-r8 誤差と圧縮率は、全部が合成走行の値（RESULT.json 245）。車体の揺れは、試作では時定数0.1秒の仮定。いまの車は0.14秒で、セッティングにより0.08〜0.20秒（cars.json 101、128）。通過条件の誤差の線は、実際の車で測ってから置く。
+- state-r9 処理時間は、録る側は小さい（試作で、6台・録るtickがブラウザ版17µs。RESULT.json 175）。気を付けるのは再生側。全部を探す照会は、デスクトップ版で1回約124µs（RESULT.json 77）。6台で毎回行うと、実描画1回につき1 ms前後、ブラウザ版はその数倍（推測）。
+- state-r10 再生のHUDは、輪の頭より前の値が要る。ベストと前周との差は、捨てた周の結果に頼る（views.py 509-512、530）。輪の頭の時点の、周の番号、ベスト、直近の有効な周をヘッダに入れないと、6周以上走った回で、HUDが走行中と違う。
+- state-r11 大きいコースでは刻みが粗くなる。全長の上限は20 km（track.py 84）で、外接箱に上限が無い。1辺が約1.3 kmを超えると20 mmを超える（計算）。コースを足すときに落ちる検査が要る。
+- state-r12 ゴーストは、同じ車種が2台並ぶことがある。場面は車の id ごとに1台ぶんしか持たず、見せるのも1台だけ（render.py 559-572）。区切り9で場面の作りに触れる。
+
+== 地図
+- 【(1) 絵に要る値】位置 x、z：記録（u16。刻み約10 mmと5 mm、誤差は半分）。出どころ Car.x、Car.z（壁の押し戻しの後の値）。向き：記録（u16。0.0055度刻み。最短回りで補間）。Car.heading
+- 【(1)】路面の高さ、前後と左右の傾き：引き直せる。Track.query(x, z, hint=None)（core/track.py 562）→ height、Track.slopes(query, heading)（658）→ atan。同じ計算が camera.car_pose_at(course, x, z, heading)（core/camera.py 150）。位置の誤差5 mmで、高さの誤差は1 mm未満（勾配の上限0.12から計算）
+- 【(1)】影：値は要らない。車の根の変換に従う貼り絵（car_shape.py 82-85、render.py 583-584）
+- 【(1)】車体の揺れの前後と左右：記録（Car.axf、Car.ayf。各 i8）。式は car_shape.car_look_of()（150-165）の sway。0.0125 g刻みで、前後約0.02度、左右約0.06度の段
+- 【(1)】前輪の舵：記録（Car.steer。i8）。実物の最大は4台とも0.55 rad。0.005 rad刻みで、誤差は最大0.14度
+- 【(1)】車輪4つの回転：引き直せる（s、周の数、タイヤの半径）。位置の誤差10 mmは、回転の約2度。車輪の中心と半径は車の形（CarShape）から
+- 【(1)】尾灯：記録（1ビット）。Sim.command.brake > BRAKE_LAMP_FROM（car_shape.py 81、162）。アシストが足したブレーキでも点くので、減速からは作れない。録る間隔の分、点く時刻が最大2 tickずれる。後退灯は無い
+- 【(1)】車種、色、羽根：1回分には要らない。ヘッダの車の id から。カメラを回す角（CarPose.view_turn）：車の絵には効かず、後方追従だけが読む。記録（i8）
+- 【(1)の隣：HUDと音に要る値】回転数 Car.rpm、ギア Car.gear（変速は13 tickに1度なので、3 tickごとの差から変速の出来事を作れる）、アクセル Sim.command.throttle（変速中は0とみなす。audio_model.py 250）、スキールの使用率 audio_model.slip_use(car, surfaces)（218）、速さ Car.speed、作動の印3つ Command.abs_active、tcs_active、counter（core/controls.py 158-169）
+- 【4輪の路面】Track.surface_at(s, lateral)（track.py 639）で引き直せる。輪の横のずれの式は Sim._take_ground()（sim.py 194-201。CarSpec の cg_to_front、cg_to_rear、track を使う）
+- 【入口：録る】Flow._step_world(frame)（core/flow.py 293-311）の終わり。世界を作る所 _make_world(start)（268）、続きでない所へ置いた印 _forget_the_run()（276）、終了と中央へ戻す _step_pause(item)（414-430）
+- 【世界の1 tick】Sim.step(frame)（core/sim.py 257-315）。順：操作補正 → 車 → 照会 → 押し戻し → 数え → _take_ground → tick+1 → LapCounter.update。録ってよいのは、この後だけ
+- 【出来事の出どころ】Sim.lap_events（LapEvent(kind, number, time_s)。race.py 36-41）、ラップと有効か：Sim.laps.history[-1]（129）、壁：Sim.impact（m/s。当たり始めのtickだけ。壁へ向かう速さが無ければ、当たり始めでも0）、中央へ戻した回数：Sim.recoveries、変速：flow.gear_events(before, after)（117）
+- 【入口：描く】App.picture()（app/app.py 419-430）。いまは SCREEN_RACE と session があるときだけ Shot を作る。再生は、ここへ CarPose と CarLook を渡す。描く口は Scene.draw(target, view, car, look, layers=None)（app/render.py 673）で、世界を知らないので、このまま使える
+- 【入口：音】App.heard(held_before)（app.py 311-319）。世界が進まない更新は音なしになるので、再生には別の道が要る。AudioModel.step(heard)（audio_model.py 240）は、Car の属性（speed、rpm、shift_left、wheel_sy、wheel_util）を直に読む
+- 【コースの表の口】Track.sample(index)（493。x、z、向き、曲率、幅の半分、左右の壁）、n、ds、length、line_s、height_at(s, lateral)（645）、pose_at(s, lateral)（670）、mesh_ground_y()（774。いちばん低い所）。外接箱の口は無い。いまは views.CourseMap（views.py 461-469）が、中心線の最小と最大を自分で取っている
+- 【新しく置く所】core/replay.py（overview.md 76 の割り当て）。規則ファイル .claude/rules/replay.md は、計画（plan.md 363）にあるが、まだ無い。用語は「リプレイを録る」（glossary.md 12、27）
+- 【関わるテスト】tests/test_sim.py（1037-1068 中央へ戻す、838-856 impact、680 輪の路面、703 高さと傾き）、test_race.py、test_camera.py 242-264、test_car_shape.py 386-477、test_render.py 1105、1178、1576、1584、test_track.py 1627-1674、test_flow.py、test_audio_model.py、test_arch_guard.py
+- 【関わる道具】tools/fingerprint.py（写しの要約は30項目。録るための値は足さない）、run.py、drive.py、flow_scenarios.py、scripted.py（走る台本）、selftest_break.py、arch_check.py（importの一覧）、verify.py（AREAS に新しいファイルを足す）
+- 【定義データと検査】data/cars.json（shape の揺れ4つ、gears、redline_rpm、max_steer_rad、wheel_radius_m、data_version）、data/tracks/（制御点、sides、line、grid、data_version。アカネ・ショートは2）、data/cameras.json（slip_…）、data/audio.json（スキールの線1.06と0.97、幅0.5）。範囲は core/datadefs.py 213-315
+- 【画面】録ることだけなら、画面は変わらない。再生の画面を足す区切り3で、FLOW_SCREENS（flow.py 78）、cp_ui/screens.py の SCREENS、cp_ui/fixtures.py、巡回、はみ出しの検査が動く
+- 【規則ファイル】sim-core.md、race.md、vehicle.md、car-look.md、render.md、track.md、track-data.md、flow.md、audio.md、fingerprint.md、controls.md、tools.md
+- 【乱数】core/rng.py は、録ることにも再生にも要らない。いま引く所は無い（sim.py 119）。状態記録なので、種も入力の要約値も記録しなくてよい
+
+== 見られなかった所
+- アカネ・ショートの壁の内で、前回の区間なしの照会が別の道を答える所が、実際にあるか。計算を回していないので分からない（テストは舗装の上だけ）。
+- 実際の車両モデルでの、位置、向き、加速度の補間の誤差と、新しい並びでの圧縮率。試作の値は、合成走行と、別の並びのもの。
+- 壁と制御点の外接箱の正確な値。制御点と路肩の幅からの手計算で、スプラインの膨らみ（わずか）と、壁の寄り方の上限で狭まる分は入れていない。
+- 壁にこすったときの、当たり始めの回数。コードの形から増えうると読んだだけで、測っていない。
+- 4ビットのスキールの使用率で、鳴り始めと鳴り止みが、走行中とどれだけずれるか。0.97から幅0.5を15段に割ると、1.06の線は約3段目に当たる（計算）が、聞こえ方は分からない。
+- 車両データの版が違う古いリプレイで、車の寸法（輪の位置、半径）が変わったときの扱い。文書に書かれていない。
+- core/assist.py、input_frame.py、profile.py、storage.py、cp_ui/、tools/ の中身は、Grepか未読。保存、画面、TVカメラ、書き出しの側は、この領域では見ていない。
+
+######## sound：再生中の音
+
+== 読んだ範囲
+   根は （根）。以下の項目では、ファイル名だけで書く。
+   
+   【全文を読んだもの】
+   - 出荷するコード（clipping_point/ の下）：cp_core/audio_model.py、cp_core/sim.py、cp_core/vehicle.py、cp_core/flow.py、cp_app/audio.py、cp_app/app.py、data/audio.json
+   - 道具：tools/audio_check.py、tools/audio_reference.py
+   - テスト：tests/test_audio_model.py
+   - 規則：.claude/rules/audio.md（関わる規則ファイルも、読み込みに付いてきた分は見た）
+   - 試作：spikes/replay/replay.py
+   
+   【行の範囲で読んだもの】
+   - docs/design/overview.md 654〜893、docs/design/stage1.md 743〜903、docs/plan.md 205〜264、docs/canon/planning.md 160〜229、docs/glossary.md 222〜249
+   - cp_core/track.py 562〜757、cp_core/camera.py 1〜200、cp_core/controls.py 156〜175 と 452〜533、cp_core/car_shape.py 128〜169、cp_core/race.py 1〜144、cp_core/setup.py 1〜90、cp_core/datadefs.py 398〜457、cp_app/web_bridge.py 100〜170
+   - tools/input_reference.py 95〜174、tools/flow_scenarios.py 40〜141、tools/verify.py 222〜317、tests/test_audio.py 100〜292
+   
+   【Grep で引いただけのもの】
+   docs/worklog.md（音の行）、tools/selftest_break.py（音の件と、壊す所の文）、tools/run.py、tools/web_smoke.py、tools/budgets.json、tests/test_audio_tool.py、tests/test_sim.py、data/cars.json、cp_core/views.py
+   
+   道具もテストも回していない。数の見積もりのうち「計算」と書いたものは、読んだ値からの手計算。
+
+== 食い違い（設計の文 → いまの事実 → 直す案）
+■ sound-m1 [大] overview.md:694 と 769、glossary.md:116、audio.md:22、audio_model.py:7
+   設計：リプレイの等速の順再生では音を鳴らす（overview.md:694）。いっぽう「世界が進まなかったtickは、音なし」（overview.md:769、glossary.md:116）。
+   事実：App.heard()（app.py:311〜319）は、flow.held_ticks が増えた更新なら None を返す。Flow.step()（flow.py:244〜258）は、走行の画面で世界を進めたとき以外、必ず held_ticks を足す。渡す値は heard_from(self.flow.session, …) で、世界があることが前提。いまの形のままリプレイ画面を足すと、いつも音なしになる。
+   案：決まりを「世界も、等速の順再生も、1 tick進まなかった更新は、音なし」に書き直す（overview.md:769、glossary.md:116、audio.md:22、audio_model.py と app.py の頭の注）。App.heard() は、世界が進んだ → heard_from()、再生が等速で1 tick進んだ → 再生用の値、どちらでもない → None、の順に選ぶ。
+■ sound-m2 [大] overview.md:667〜668 と 672、planning.md:187
+   設計：1台・1回分の14バイトのうち、音に使うのは、回転数8、ギア3、路面2（車の中心の1種類）、接触1、滑りの量4、アクセル開度4。段1で決めた音は、これだけでは作れない（overview.md:672 に、そう書いてある）。
+   事実：AudioModel.step()（audio_model.py:240）が読むのは、車の speed、rpm、shift_left、wheel_sy[4]、wheel_util[4]、車の値の idle_rpm、redline_rpm、boost_base、指令の throttle、輪ごとの路面4つ、impact、変速の出来事。ただし、輪ごとの値が効くのは3つの結論だけ：道の内の輪の使用率の最大（slip_use()、218行）、路外の輪が2つ以上か（255行）、縁石の輪が1つ以上か（249行）。
+   案：生の値でなく、録るときに出した結論を残す。補助の下位4ビットを「タイヤの音」に決め直す：0 = なし、1〜14 = スキールの量0〜1、15 = 芝とグラベルの走行音。路面2ビットは、位置からコースの表で引けるので外し、1ビットを「縁石の音」に使う。接触1ビットは外し、出来事の表の「接触（当たり始めの速さ）」から鳴らす。14バイトに収まり、2ビット余る（計算）。
+■ sound-m3 [大] overview.md:668 と 760（滑りの量と、スキールの線）
+   設計：滑りの量4ビットから、再生時にスキールを作る。
+   事実：スキールは状態を持つ（audio_model.py:261〜267）。1.06以上で鳴り始め、0.97未満が6 tick続いたら止まる。使用率が0.97〜1.06の間は、前のtickを知らないと、鳴っているか決まらない。4ビットに丸めた使用率を毎秒20回で補間し、同じ判定にもう1度通すと、線のすぐ上と下で、元と違う鳴り方になる。途中から始めた再生では、鳴っているはずの所で鳴らない。
+   案：判定は、録るときに1度だけ行い、結果（鳴っているかと、量）を録る。再生では判定し直さない。鳴り始めたら、路外か、遅くなって切れないかぎり、最短6 tick続くので、3 tickごとの記録で抜け落ちない（計算）。ずれるのは、鳴り始めと鳴り止みの、最大2 tick。
+■ sound-m4 [中] overview.md:693〜694（出来事の表と、効果音）
+   設計：効果音は、等速の順再生のときだけ、出来事から鳴らす。出来事の表は、スタート、ラップ完了、順位、接触、コースアウト、コース中央へ戻した、フィニッシュ。
+   事実：変速が、出来事の表に無い。走行中の変速の音は、前後のギアの差から作っている（gear_events()、flow.py:117）。コース中央へ戻すと、Car.reset() がギアを1速へ戻す（vehicle.py:450）が、世界のtickの外なので、走行中は変速の音が鳴らない。
+   案：変速の音は、続く2つの記録のギアの差から作る（出来事は足さない）、と書く。補間しない印（コース中央へ戻した所）をまたぐ差は、鳴らさない。変速は13 tick（cars.json の shift_ticks）の間、次を受けないので、3 tickごとの記録で2つ重なることは無い。遅れは最大2 tick。
+■ sound-m5 [中] overview.md:694（止める音の範囲）
+   設計：スロー、早送り、巻き戻し、一時停止の間は、エンジンとタイヤの音を止める。
+   事実：縁石のループ（チャンネル2）が書かれていない。鳴らす側は、SILENT を受けると、0、1、2の全部を、効果音の途中でも止める（audio.py:101〜106）。
+   案：「全部の音を止める（音なしを渡す）」に直す。止める口は、いまの AudioModel.step(None) → AudioPlayer.step(SILENT) のまま使える。新しい止める口は要らない。
+■ sound-m6 [中] overview.md:718 と 764、glossary.md:241（聞き手はカメラ）
+   設計：リプレイ中の聞き手はカメラ。TVカメラの距離は12〜108 m。自車の音の大きさを距離で変えるかは、書かれていない（書いてあるのは、他車を選ぶ決まりだけ）。
+   事実：要求にも、鳴らす側にも、距離の項が無い。縁石は真偽だけで（AudioFrame.kerb、audio_model.py:178）、大きさは鳴らす側が定義データから持ち（audio.py:51）、書くのは鳴らし始めと、効果音が終わったtickだけ（audio.py:137〜145）。いまの形で距離を掛けられるのは、エンジン、タイヤ、効果音まで。
+   案：変えると決めるなら、縁石の大きさも、音の要求に持たせる。鳴らす側の倍率（_scale）には掛けない：App.follow_volume()（app.py:321〜329）が、_scale から戻した音量の変化を見て、試し鳴らしを鳴らしてしまう。
+■ sound-m7 [中] overview.md:767（音を止めてから重い処理）
+   設計：場面の切り替えでは、音を止めてから重い処理（リプレイの圧縮や読み込み、コースの組み立て）を行い、終わってから次の音を鳴らす。
+   事実：App.update() は、flow.step(frame) の後で audio.step() を呼ぶ（app.py:360〜361）。画面を替える操作の中で重い処理をすると、音が止まるのは処理の後になる。段1で問題が無いのは、リザルトへ行く前に、必ずポーズで音が止まっているから（flow.py:414〜418）。
+   案：リプレイ画面から出る、書き出す、別のリプレイを読む、の操作では、音なしを渡す更新を1回はさみ、次の更新で重い処理をする、と決めて書く。
+■ sound-m8 [中] stage1.md:777、audio.md:33（タブが隠れたとき）
+   設計：隠れたら、合図の中で音を止め、次の更新の頭で、走行中ならポーズを開く。
+   事実：Flow.request_pause()（flow.py:260〜265）が開くのは、走行の画面のときだけ。リプレイ画面では何もせず False を返す。音は stop_all() で止まるが、戻った最初の更新で、再生も音も、ひとりでに続きから始まる。
+   案：リプレイ画面でも、隠れたら一時停止にする、と決めて書く（decisions の7番目）。
+■ sound-m9 [中] tools/run.py:357 と 418、tools/audio_reference.py（鳴らした音の数の照らし）
+   設計：道具 run の確かめ audio は、鳴らした数が、世界を直に回した参照と、1つも違わないことを見る。
+   事実：参照の Listener は、世界を進めた更新（hear）と、進めなかった更新（skip）しか数えない。リプレイを再生した回では、アプリの数だけが増えて、必ず食い違う。再生の音は、元の走行と、鳴り始めと鳴り止みが最大2 tickずれるので、元の数とも一致しない。
+   案：Listener に、記録から作った要求を数える口を足し、再生の分は、記録をアプリの外で直に読んだ参照と、完全一致で照らす。元の走行との近さは、許容差つきの別のテストにする。
+■ sound-m10 [小] overview.md:691、試作 replay.py:660〜661
+   設計：再生位置は1/240秒単位で、1 tickに等速で4進める。
+   事実：試作の SPEEDS は、実描画1回（1/30秒）ごとの量（等速8）。そのまま写すと、2倍の速さで進む。
+   案：設計のほうが正しい。試作の表は使わず、等速4、1/2倍2、1/4倍1、2倍8、4倍16を、更新ごとに足す。
+■ sound-m11 [小] overview.md:752 と 765、plan.md:249
+   設計：リプレイ中は、BGMの旋律とベースの2本を鳴らす。
+   事実：BGMと他車のエンジン音は、段3の区切り9。いまの出荷するコードに、BGMを鳴らす所は無い（チャンネルは8つ用意してあり、使うのは0〜2だけ。audio.py:6、27〜28）。
+   案：段2の設計に「段2のリプレイは、BGMなし」と1行書く。
+
+== 決めないと作れない所
+● sound-d1 [区切り1] タイヤの音（スキールと、芝とグラベルの走行音）を、記録にどう残すか。
+   選べるもの：(a) 録るときの判定の結果を4ビットで残す：0 = なし、1〜14 = スキールの量、15 = 走行音。(b) 使用率を丸めて残し、再生で判定し直す。(c) 輪ごとの路面8ビットと、使用率8ビット以上を足し、15〜16バイトにする。
+   推奨：(a)。14バイトのまま足り、再生に前のtickの状態が要らない（途中から始めても、すぐ正しく鳴る）。量の1段は、高さ約38セント、大きさ約0.017（計算。スキールの幅500セント、大きさ0.30×0.75を、13で割った）。走行音の大きさは速さだけで決まるので、記録の位置の差から出せる。(b) は、線のすぐ上と下で元と違う鳴り方になる。注意：段4で audio.json の線（use_on、amount_span）を変えても、前に録ったリプレイの鳴り方は変わらない。
+● sound-d2 [区切り1] 録るときの判定（スキールの状態）を、どこが持つか。
+   選べるもの：(a) 記録の係が、録る車ごとに、自分の判定を1つ持つ。(b) アプリの AudioModel が作った要求を、記録の係へ渡す。
+   推奨：(a)。アプリの AudioModel は、ポーズで状態が始まりに戻る（audio_model.py:242〜244）ので、(b) だと、ポーズした所でスキールが切れたリプレイになる。段3で6台を録るときも、車ごとの判定が要る。呼ぶ所は Flow._step_world()（flow.py:293）の中、session.step(frame) の後。世界を進めたtickにしか通らないので、ポーズ中に残っている impact を二重に録らない。
+● sound-d3 [区切り1] アクセル4ビットに、何を入れるか。
+   選べるもの：(a) 音で使う値：変速中（shift_left > 0）は0にした、車へ渡した量。(b) 車へ渡した量のまま。
+   推奨：(a)。変速中かどうかを別に録らずに済む。1段は、大きさ0.008（計算：0.12÷15）で、補間もできる。いま、アクセルの量を音のほかで使う表示は、読んだ範囲には無い。
+● sound-d4 [区切り1] 縁石の音を、録るか、位置から引き直すか。
+   選べるもの：(a) 1ビット録る（縁石の輪が1つ以上で、毎秒2 m以上）。(b) 再生のとき、位置と向きから、輪の所の路面を引き直す。
+   推奨：(a)。外した路面2ビットの片方を使えばよい。(b) は、輪の所の横のずれを出す式が Sim._take_ground()（sim.py:187〜203）の中にしか無く、切り出しと、再生中の毎tickの照会1回と surface_at() 4回が要る。古いデータの版のリプレイでは、いまのコースの縁石の位置で鳴る。砂煙など、見た目に路面が要るときは、(b) と同じ引き方を、その区切りで足せる。
+● sound-d5 [区切り1] 接触の音の元を、どう録るか。
+   選べるもの：(a) 出来事の表に、起きたtickと、当たり始めの速さ（1 cm/s 刻みの16ビット整数）。(b) 記録ごとの接触1ビットだけ。(c) 記録ごとに、強さの数ビットを足す。
+   推奨：(a)。overview.md:693 に、もうある欄で、tickが正確。録るのは、音にする条件（毎秒0.5 m以上、前から10 tick以上。audio.json の contact）を通ったものだけにする。壁をこすり続ける走りでも、毎秒6件までに収まる（試作の1件12バイトなら、毎秒72バイト以下。計算）。
+● sound-d6 [区切り2] 記録から、音の要求を作る口の形。
+   選べるもの：(a) AudioModel を2段に割る：生の値から結論を出す所（走行と記録が使う）と、結論から要求を作る所（走行と再生が使う）。(b) 記録から、偽の Heard（車の代わりの値）を作って、いまの step() に流す。(c) 再生用の別のクラスを作る。
+   推奨：(a)。効果音の優先、残りの数え、縁石を効果音の間は替えない決まり（audio_model.py:246〜250、269〜281）は、再生でも要る（守らないと、鳴らす側が、縁石の切り替えで効果音を切る。audio.py:137〜143）。(c) は、これを二重に持つ。(b) は、判定をもう1度通ることになり、量の小さいスキールが鳴り始めない。走行の側の結果は変えない（既存のテストが、そのまま通ること）。
+● sound-d7 [区切り3] 「等速の順再生だけ鳴らす」を、どこで決めるか。
+   選べるもの：(a) 再生の部品が、直近の更新で、等速で、続きとして1 tick進んだときだけ、その1 tick分の値を返し、ほかは None。アプリは、それを渡すだけ。(b) アプリが、画面の名と、速さの設定を見て決める。
+   推奨：(a)。いまの held_ticks と同じ考え方（実際に進んだかで決め、画面の名では決めない）。None にするのは：一時停止、等速でない、巻き戻し、頭出しで跳んだ更新、端に着いて動かなかった更新、画面を開いた更新。次に等速で進んだ更新から鳴り直す。状態は None で始まりに戻るので、ほかに要るものは無い。跳んだ範囲の出来事を、まとめて鳴らさないこと。スローの後は、再生位置が4の倍数とは限らないので、出来事は「前の位置より後、いまの位置まで」で引く。
+● sound-d8 [区切り3] リプレイの再生中にタブが隠れたら、どうするか。
+   選べるもの：(a) 一時停止にする。(b) いまのまま（戻ると、続きから、ひとりでに再生と音が始まる）。
+   推奨：(a)。走行のポーズとそろう。Flow.request_pause() を、リプレイ画面なら一時停止にする形へ広げれば、HiddenTab（web_bridge.py:151〜158）は、そのまま使える。返す真偽の意味（押した瞬間を空にするか）は、同じに保つ。
+● sound-d9 [区切り4] TVカメラとヘリで、音の大きさを距離で変えるか。
+   選べるもの：(a) 変えない。(b) TVとヘリだけ、距離で決まる倍率（1以下。下限つき）を、音の要求の側で掛ける。(c) (b) に、近づくと高く、離れると低くなる高さの変化も足す。
+   推奨：(b)。12〜108 mを同じ大きさで鳴らすと、固定カメラの前を通り過ぎる感じが出ない。倍率は、純Pythonの関数と audio.json の値（いっぱいの距離、下限の距離、下限の倍率。「仮の値」）にする。1以下なので、頭打ちは増えない。後方追従とバンパーは1のまま。縁石は、AudioFrame.kerb を真偽から大きさ（0 = 鳴らさない）へ替えて、同じ倍率を掛ける（鳴っている間の追従は無し、の割り切り）。(c) は、耳で合わせるしかないので、段4へ送る。区切り3までは (a) の形で作れる。
+● sound-d10 [区切り9] ゴーストの車は、音を出すか。（企画書にも設計にも、書かれていない）
+   選べるもの：(a) 出さない。(b) チャンネル3で、エンジンだけ鳴らす。
+   推奨：(a)。チャンネル3は、段3の、最も近い他車のために空けてある。ゴーストは自車と近い所を、近い回転数で走るので、2つのエンジン音がうなって、自分の回転数を聞き取りにくくなる（推測。聴いて確かめてはいない）。出さなければ、走行中の音の数の照らし（道具 run の audio）も動かない。ゴーストのデータは、リプレイと同じ形のまま（音の欄も持つ）にし、使わないだけにする。
+
+== 危ない所
+- sound-r1 【壊す件が当たらなくなる】tools/selftest_break.py の1069〜1098行は、audio_model.py、audio.py、app.py、sim.py の行の文を、そのまま写して壊す所にしている（SHIFTING_THROTTLE、SLIP_SIZE、SKID_STOPS、OFF_ROAD_FIRST、KERB_HOLDS、CONTACT_WAITS、SHIFT_AFTER_CONTACT、HEARD_FROM、IN_AUDIO、HEARD_ONLY_WHEN_MOVED など）。AudioModel を2段に割るか、App.heard() に枝を足すと、多くが「壊す所が0か所」になる。区切り2と3で、直す分として見込む。
+- sound-r2 【二重の写り】heard_from() は、アプリも、道具の参照も使うので、渡し間違いが両方に同じに写る（段1のレビューで出た。worklog.md:1515）。記録へ書く所と読む所も、同じ形になる。世界を直に読んで、手で書いた式の値と、記録から作った要求を、tickごとに照らすテストが要る。元になるのは test_audio_model.py の played() と test_audio_model_hears_the_throttle_and_the_road_of_the_real_world。
+- sound-r3 【偽の変速の音】コース中央へ戻した所では、記録のギアが1速へ跳ぶ。補間しない印を見ずに差を取ると、鳴っていなかった変速の音が鳴る。同じ所で、位置の差から出す速さも、とても大きくなる（走行音の大きさに使う）。印をまたぐ区間は、速さ0、補間なしにする（試作の pose() は、そうしている。replay.py:752〜754）。
+- sound-r4 【回転数の範囲】記録は600〜8,400 rpm。engine_sound() の高さは、回転数の上を切らない（audio_model.py:200）。スピン中に低いギアへ落ち、向きが戻った瞬間などは、上限を超えた回転数になりうる（コードからの推測。測っていない）。量子化で切るので、再生の高さは頭打ちになる。記録の区切りで、筋書きとスピンの場面の最大の回転数を測る。
+- sound-r5 【直近5周の輪】古い周を削るとき、接触の出来事も一緒に削り、tickの基準をずらさないと、違う所で接触の音が鳴る。ゴーストの切り出しと、ベストの写しも同じ。
+- sound-r6 【リザルトの項目】RESULT_ITEMS は (again, title)（views.py:50）。リプレイを先頭に足すと、画面を進める筋書き flow_menu（96で AGAIN を決定）が別の画面へ進み、世界、音の数、held_ticks の参照が全部ずれる。先頭は AGAIN のままにする（始めの項目のまま決定で走行へ進める、という決まりにも合う）。
+- sound-r7 【要求の形を変えたときの波及】AudioFrame に項目を足すか、縁石を大きさに替えると、test_audio.py、test_audio_model.py（kerb is True の比べ）、audio_check.py の parts()、audio_reference.py の counts["kerb"] += frame.kerb が、一緒に変わる。鳴らす側の kerb != self._kerb_on の比べも、「鳴っているか」で比べる形へ直さないと、大きさが動くたびに鳴らし直して、連打になる。
+- sound-r8 【指紋】音のために世界へ足す値は、要約（SUMMARY_FIELDS）に入れない（いまの impact と同じ）。入れると、写しの取り直しになる。Sim._take_ground() から式を切り出す案を採るときは、計算の順を変えない（最後の桁が変わると、指紋が動く）。上の推奨（縁石も録る）なら、sim.py に触れずに済む。
+- sound-r9 【処理時間】段1で音を足した後の、ブラウザ版の更新1回の95%点は、0.6 ms → 0.8〜0.9 ms（worklog.md:1509。線は4 ms、budgets.json の web_update_ms_p95_max）。記録の係が判定をもう1つ持つ分は、走行中の毎tickに足される。大きくはない見込みだが（推測）、煙テストの drive で測る。再生中は物理を回さないので、余裕がある。
+- sound-r10 【大きさ】推奨の形なら14バイトのままで、overview.md:681〜685 の表は動かない。15バイトにすると、生データが約7%増える（計算）。圧縮後の増え方は、測らないと分からない。
+- sound-r11 【詰み】音の口で、詰みは見つからなかった。気を付けるのは、再生の端で「等速で進んだ」とみなし続けると、エンジンの音が鳴りっぱなしになること。位置が動かなかった更新は None、をテストで見る。
+
+== 地図
+- 【入口】clipping_point/cp_app/app.py：App.update() 353行。359で held_ticks を控え、360で flow.step(frame)、361で self.audio.step(self.audio_model.step(self.heard(held_ticks)))、362で follow_volume()。App.heard(held_before) -> Heard | None は311行、follow_volume() は321行。作る所は246〜250行。段2の再生の枝は、heard() に足す。
+- 【要求を作る側】clipping_point/cp_core/audio_model.py：Heard(car, spec, command, surfaces, impact, shifts) 138行。AudioFrame(engine, tyre, effect, kerb) 172行。SILENT 181行。heard_from(sim, shifts) 184行。engine_sound(values, spec, rpm, throttle) 195行。skid_sound(values, amount) 205行。effect_sound(values, name, strength) 213行。slip_use(car, surfaces) 218行。AudioModel.step(heard) 240行、_tyre(car, surfaces) 253行、_effect_of(heard) 269行、_start(name, strength) 279行。
+- 【要求の引数と、記録から作れるか】(1) rpm：8ビットの対数で録る。1段約18セント（計算）。(2) throttle と shift_left：変速中を0にしたアクセル4ビット。(3) spec の idle_rpm、redline_rpm、boost_base：記録せず、ヘッダの車の id から引く（セッティングは、この3つを変えない。setup.py:25〜40）。(4) wheel_sy、wheel_util、路外の輪の数、スキールの状態：タイヤの音4ビット。(5) speed：記録せず、位置の差から出す（使うのは走行音の大きさだけ）。(6) 縁石：1ビット。(7) shifts：ギア3ビットの差。(8) impact：出来事の表（tickと速さ）。音だけのために要るのは、4＋1ビットと、接触の出来事。
+- 【前のtickの状態】AudioModel の持つ状態（231〜238行）：_skidding、_low_ticks（スキール）、_effect、_effect_left（効果音の優先と、縁石を替えない間）、_contact_wait（接触の間隔）、_kerb。step(None) で、全部が始まりに戻る。鳴らす側（audio.py:91〜96）：_on、_kerb_on、_effect_left、_quiet。SILENT か stop_all() で消える。推奨の形なら、再生で要るのは効果音と縁石の分だけで、跳んだ後は始まりの値でよい（跳ぶ直前の効果音の残りは、鳴らさない）。
+- 【鳴らす側】clipping_point/cp_app/audio.py：AudioPlayer(pyxel, entry, volume) 36行。set_volume(volume) 72行。sample(effect) 76行。step(frame) 99行。_hold(number, name, sound) 118行。_short_sounds(kerb, effect) 132行。stop_all() 154行。report() 160行。止める口は、step(SILENT)（ふだん）と stop_all()（タブが隠れた合図）の2つ。
+- 【チャンネル】0 エンジン、1 タイヤ、2 効果音と縁石（audio.py:28）。3〜7 は、用意してあるだけで、どこも使っていない。行き先は決まっている：3 = ほかの車、4〜7 = BGM（どちらも段3）。要求の大きさの合計は、いまの最大で約0.72（計算：0.22＋0.30＋0.20）。
+- 【世界の側の値】clipping_point/cp_core/sim.py：Sim.impact 155行（置くのは287行。当たり始めのtickだけ）、Sim.wheel_surfaces 157行（置くのは203行。そのtickの終わりの位置の値）、Sim.command 138行、Sim._take_ground(query) 187行。clipping_point/cp_core/vehicle.py：Car の rpm、speed、shift_left、wheel_sy、wheel_util（410〜416行）、REVERSE 58行、WHEELS 59行。
+- 【画面の状態】clipping_point/cp_core/flow.py：Flow.step(frame) 244行、request_pause() 260行、_step_world(frame) 293行（記録の係を呼ぶ所の候補）、_step_pause(item) 414行（コース中央へ戻す426行＝補間しない印を立てる所、終えてリザルトへ415行）、gear_events(before, after) 117行、GEAR_EVENTS 87行、events 187行、held_ticks 188行。
+- 【位置から引く口（録らない値のため）】clipping_point/cp_core/track.py：Track.query(x, z, hint) 562行、surface_at(s, lateral) 639行、slopes(query, heading) 658行。clipping_point/cp_core/camera.py：car_pose_at(course, x, z, heading) 150行（前回の区間を受けないので、毎回全部を探す）。輪ごとの路面を、位置と向きから引く、単独の関数は無い。
+- 【タブが隠れたとき】clipping_point/cp_app/web_bridge.py：HiddenTab 116行、hide() 146行、frame_for(flow, frame) 151行。
+- 【定義データと、読み込み検査】clipping_point/data/audio.json（1項目 default）。鍵の規則は clipping_point/cp_core/datadefs.py の AUDIO_FIELDS 406行と TABLES 452行、項目をまたぐ検査は audio_model.audio_problems(entry) 105行、値の型は AudioValues 47行と values_from_entry(entry) 77行。距離の値を足すなら、この4か所と、tests/test_datadefs.py の BROKEN。
+- 【テスト】tests/test_audio_model.py（式、境目のtick、効果音の優先、縁石、世界から渡る値、合格の線 test_audio_model_line_…）、test_audio.py（偽の Pyxel で、呼び方）、test_audio_tool.py（録れた音の調べ方と、参照）、test_sim.py の test_sim_impact_…（838行と856行）、test_web_bridge.py（隠れた合図）、test_flow_scenarios.py。
+- 【道具】tools/audio_check.py（手順 audio。parts() 73行、judge() 188行）、audio_reference.py（Listener 18行、hear() 34行、skip() 29行）、run.py の確かめ audio（418行）と sfx_volume（422行）、flow_scenarios.py（音の数え earlier と samples）、web_smoke.py の筋書き tab（1315〜1360行）、verify.py の分野「音」（229〜239行。リプレイの分野は、まだ無い）、selftest_break.py の音の件（3465〜3591行）。線は budgets.json の audio_ と web_tab_。
+- 【画面】いま音に関わるのは、走行、ポーズ（止まる）、操作設定（SFX VOLUME と、試し鳴らし）。リプレイ画面は、まだ無い。足すと、画面の名の一覧（flow.py:78〜80）、見本データ、はみ出しの検査、巡回の対象になる。
+- 【規則ファイル】.claude/rules/audio.md が主。関わるもの：flow.md（出来事、held_ticks）、sim-core.md（impact、要約の外）、setup.md（エンジンの音の値は、セッティングで変わらない）、web.md（HiddenTab）、verify.md。リプレイの規則ファイル（replay）は、まだ無い。
+
+== 見られなかった所
+- ゴーストが音を出すか、TVカメラとヘリで音の大きさを変えるかは、読んだ範囲の企画書にも設計にも、書かれていない。
+- 音の聞こえ方（段の細かさ、鳴り始めの2 tickのずれ、距離の倍率、ゴーストを重ねたときのうなり）は、コードからは分からない。人が聴いて決める。
+- 実際の走りでの、回転数の最大、接触の出来事の数、4ビットの列の圧縮率は、測っていない（道具を回していない）。
+- ブラウザ版で、リプレイの圧縮や読み込みの間に、音がどれだけ途切れるかは、読んだ範囲に実測が無い。
+- 音の試作（spikes/audio/）は、読む所に挙がっていないので、読んでいない。
+- ヘリの高さと距離は、読んだ範囲に数字が無い。距離の倍率の範囲は、区切り4でカメラの値が決まってから置く。
+- HUDの作動の印（ABS、TCS、CNTR）をリプレイでも出すか、余る2ビットを何に使うかは、この領域の外なので、見ていない。
+- docs/handoff.md、docs/standing-policy.md、段1のレビューの記録（docs/reviews/）は、開いていない。docs/worklog.md は、音の語で引いた行だけを見た（60行で打ち切った）。
+
+######## flow：画面の状態と画面
+
+== 読んだ範囲
+   リポジトリの根は （根）。以下で短く書くファイル名は、次の絶対パスを指す。
+   
+   【全文を読んだ】
+   - clipping_point/cp_core/ の flow.py、views.py、options.py、profile.py、race.py、sim.py、input_frame.py、input_script.py、storage.py、audio_model.py、camera.py
+   - clipping_point/cp_ui/ の screens.py、canvas.py、check.py、fixtures.py、digits.py
+   - clipping_point/cp_app/ の app.py、tour.py、input_pyxel.py、input_touch.py、web_bridge.py
+   - tools/ の flow_scenarios.py、screen_check.py、tour.py
+   - tests/ の test_flow_scenarios.py、test_fixtures.py
+   - docs/ の plan.md、handoff.md、standing-policy.md
+   - .claude/rules/ の flow.md、ui.md、options.md（ほかに、読んだファイルに当たる input、touch、save、audio、render、scene-judge、car-look、race、sim-core、controls、web、web-smoke、verify、tools も出た分は読んだ）
+   
+   【行の範囲か、Grepの当たりだけを読んだ】
+   - docs/design/overview.md：26〜190、600〜1019
+   - docs/design/stage1.md：611〜640、689〜761、812〜921
+   - docs/canon/planning.md：90〜373
+   - docs/glossary.md：227〜328 と、リプレイ・画面の語のGrep
+   - docs/worklog.md：段2・リプレイ・棚の語のGrepだけ
+   - tests/test_flow.py：1〜315、375〜494、690〜959（ほかは題だけ）
+   - tests/test_views.py：1〜160、tests/test_screens.py：380〜1019（ほかは題だけ）
+   - tests/test_tour.py、test_screen_tools.py、test_ui_check.py、test_digits.py、test_web_bridge.py：題とGrepの当たりだけ
+   - tools/run.py：125〜177、195〜464、tools/input_reference.py：60〜228、tools/web_smoke.py：210〜284、tools/selftest_break.py：786〜845、1125〜1184 とGrep
+   - tools/verify.py、arch_check.py、budgets.json：Grep
+   - clipping_point/cp_app/render.py：440〜584、622〜751、cp_core/car_shape.py：92〜171、cp_core/vehicle.py と datadefs.py：Grep
+   
+   spikes/、out/、dist/、.cache/ は読んでいない。道具もテストも回していない。
+
+== 食い違い（設計の文 → いまの事実 → 直す案）
+■ flow-m1 [大] HUDを記録から作り直す所（区切り1〜3）
+   設計：overview.md 658〜670：1台1回14バイト。速度の表示、周回数は記録せず、位置と出来事の表から求める。planning.md 211：再生中にHUDの表示切替。
+   事実：HUDの値 RaceView（views.py 225〜264）は、abs_active、tcs_active、counter を真偽で必須にしている。元は直近の指令 Sim.command（views.py 526、533）。14バイトの表に、この3つは無い。「ギアと旗」の8ビットも、ギア3、ブレーキ灯1、路面2、接触1、補間しない印1で埋まっている。DIFF と BEST は LapCounter の history と best_ms（race.py 67〜68）から作るので、直近5周より前を削ると、切り口より前の周が要る。
+   案：作動の印の3ビットを記録に足す（14バイトの決め直しと一緒に決める）か、リプレイでは印を出さない。記録の頭に、切り口の時点の状態（数えた周、ベスト、直近の周の並び、いまの周の始まりの時刻と有効か）を持つ。作り直せる値と、作り直せない値の一覧は map の「HUDの値の出どころ」。
+■ flow-m2 [大] 3Dの絵を描く条件と、アプリの配線（区切り3）
+   設計：overview.md 790：3Dの絵を描くのは、描く画面の並びに RACE があるとき。786：REPLAY も、コースと車を描く。
+   事実：app.py の picture()（419〜430）は SCREEN_RACE in dict(views) のときだけ Shot を作り、車、姿勢、見た目、視点を flow.session と flow.viewpoint から取る。リプレイ中は世界が無い（flow.py 417 で None にする）。結果を書く scene_report()（458〜477）も、描いた絵に3Dがあれば self.flow.session を読むので、リプレイの画面で検証を終えると、None の属性を読んで落ちる。条件の形は tests/test_screens.py 871〜896 が、ソースの文で固定している。
+   案：Flow に「映すもの」の口を1つ足す（走行なら世界、リプレイなら再生のその時点の値。姿勢、見た目、車の id、カメラを持つ）。picture() と scene_report() は、それだけを読む。リプレイの画面の名は race と別にする（race が並びにあると、世界がある前提と、debug への差し替えが当たる）。守りのテスト 871 と 966 を同じ区切りで直す。
+■ flow-m3 [大] 再生の操作と、メニューの入力の決まり（区切り3）
+   設計：planning.md 205〜212：一時停止、1/2、1/4、2倍、4倍、巻き戻し、周の頭出し、HUDの切替、注目する車、GIF。255：全操作を十字キーと6ボタンに収める。
+   事実：menu_action()（flow.py 125〜135）は、決定 → 戻る → ポーズの順で1つだけ返す。START と Enter は pause と confirm の両方に入る（input_pyxel.py 39、44）ので、この関数のままでは、START が決定と同じになり、メニューを開くボタンに使えない。メニューの画面は shift_up、shift_down、view を見ない（flow.py 14）。押し続けの繰り返しも無い。
+   案：リプレイ専用の、操作1つを選ぶ関数を足す。順は、戻る（Esc は pause と back なので先に見る）→ ポーズ（START、Enter）→ 決定（A、Z だけ）→ 視点 → 上げる → 下げる → 上下 → 左右。割り当ては decisions の区切り3。10個のボタンの名だけで足り、入力フレームに足すものは無い。
+■ flow-m4 [大] リザルトからリプレイへの入口（区切り1、3）
+   設計：overview.md 785：RESULT は、リプレイ、保存、ファイルへの書き出し、もう一度、タイトルへ。planning.md 171：リザルトからそのままリプレイに入れる。
+   事実：RESULT_ITEMS は (again, title) の固定の組（views.py 50）。FINISH は、リザルトの値を作って、すぐ世界を手放す（flow.py 415〜418）。録ったものを持ち続ける所は無い。走行の途中で RESTART、TITLE、RETURN TO TRACK を選んだときも、出来事（events）は空のまま（tests/test_flow.py 934〜945）。
+   案：録る係を Flow が持ち、_step_world()（293〜311）の終わりで足し、_make_world()（268）で新しくする。FINISH の後も、次の世界を作るまで持つ。コース中央へ戻したことは events では渡らないので、_step_pause() の ITEM_RETURN（425〜427）から直に知らせる（その周が無効になる印と、補間しない印の両方）。
+■ flow-m5 [中] 規則「始めの項目のまま決定で走行へ」（区切り3、7）
+   設計：.claude/rules/flow.md と flow.py 16：どの画面でも、始めの項目のまま決定を押せば、走行へ進める。
+   事実：tests/test_flow.py 208〜215 が全部の画面で見ている。リプレイ、シアター、名前変更、確認の窓では成り立たない。
+   案：決まりを「どの画面からも、戻るだけでタイトルか走行へ抜けられる。走行へ向かう道の画面（タイトル、選択、ポーズ、リザルト）では、始めの項目が走行へ進む」に書き直し、テストを2本に分ける。リザルトの先頭は AGAIN のまま、2番目に REPLAY を置く。
+■ flow-m6 [中] view() の「どれを描くか」（区切り3、7）
+   設計：overview.md 790：画面は積み重ねで管理。OPTIONS を開いている間は OPTIONS だけを描く。
+   事実：view() は options だけを名指しで特別扱いし、ほかは積み重ねの全部を描く（flow.py 214〜217）。_view_of() は、どの画面にも、いちばん上の画面のカーソルを当てる（227）。シアターの上に、行のメニューや確認の窓を重ねると、下の一覧の選んでいる行が引けない。
+   案：画面ごとに「覆う」か「重ねる」かの表を持ち、view() は、いちばん上の「覆う」画面から上を返す。カーソルは、積み重ねの画面ごとに持つ（(画面の名, カーソル) の並びにする）。壊す件 FLOW_SHOWN、FLOW_OPEN（selftest_break.py 1156、808）の当て先が動く。
+■ flow-m7 [中] 戻ったときのカーソル（区切り7）
+   設計：overview.md 787：シアターは、一覧から選んで再生し、同じ棚で名前変更、削除を続ける。
+   事実：_open() は、いつもカーソルを0に戻す（flow.py 314〜317）。テスト test_flow_a_screen_opened_again_starts_from_its_first_item（299）が見ている。12本目を観て戻ると、1本目へ飛ぶ。
+   案：シアターだけは、選んでいた行を、番号ではなくリプレイの識別（内容のチェックサム）で覚える。並べ替え、削除、読み込みの後も、その行か、隣の行へ合わせる。ほかの画面は、今のまま始めへ戻す。
+■ flow-m8 [中] タブが隠れたとき（区切り3）
+   設計：overview.md 153：戻ったときに、走行中ならポーズへ、リプレイ中なら一時停止へ入れる。
+   事実：HiddenTab.frame_for()（web_bridge.py 151〜158）は flow.request_pause() を呼び、これは走行の画面だけで働く（flow.py 260〜265）。テスト test_flow.py 894 が、走行のほかでは何も変わらないことを見る。
+   案：request_pause() に、リプレイの画面なら再生を一時停止にする枝を足し、真を返す（その更新の押した瞬間も空になる）。
+■ flow-m9 [中] タイトルの項目の並び（区切り7）
+   設計：overview.md 780：TIME ATTACK、SINGLE RACE、THEATER、OPTIONS の順。
+   事実：今は (time_attack, options)（views.py 45）。「1つ下が OPTIONS」に頼る所が多い：web_smoke.py の OPTIONS_KEYS（262〜265）、tests/test_fixtures.py 74、tests/test_screens.py 676、tests/test_flow.py の 210、414、471、478、697。
+   案：設計の順にするなら、THEATER を足す区切りで、これらを全部直す。頼る側を「OPTIONS の番号を TITLE_ITEMS から引く」形へ先に直しておくと、段3で SINGLE RACE を足すときに動かない。web_smoke のキーの並びも、同じ式で作れる。
+■ flow-m10 [中] 画面を進める筋書きと、道具 run（区切り3、7）
+   設計：plan.md 304：リプレイは run と web-smoke で見る。
+   事実：FlowScenario に終わりの画面 screen の欄がある（flow_scenarios.py 56）が、run.py は 'race' と直に比べる（374）。世界の要約、開始の指定、3Dの絵、場面の id の確かめも、終わりに世界がある前提（366、380、395〜397、413）。残る保存の比べ方は、本体がJSONの前提（164）で、リプレイ本体のバイト列を比べられない。テスト test_flow_scenarios.py 81 は、走行で終わる前提、129 は flow_menu が全部の画面を通る前提。
+   案：段2の始めに、run.py が筋書きの screen を使い、世界の無い終わりでは sim、start、recoveries が null であることを期待する形へ直す。結果に replay（再生位置、速さ、カメラ、録った長さ、内容の要約値）を足す。本体は、長さと要約値で比べる口を足す。129 は「全部の筋書きを合わせて、全部の画面」に替える。
+■ flow-m11 [中] 一覧に出す項目（区切り7）
+   設計：planning.md 220：名前、コース、車、モード、結果、保存日時の6つ。
+   事実：1行に入るのは、行の部品 _rows()（screens.py 175〜189）で左端2、幅316の囲みなら76字（字は左端＋12から。計算値）。名前16、コース名14、車名14（datadefs.py 41 の NAME_MAX）、時刻9（99:59.999）、日時14（26-12-26 21:41）、モード2（TA）で69字、間の空白5つを足して74字。モードを TIME ATTACK と書くか、年を4桁にすると、入らない。
+   案：6項目を1行に出すなら、モードは2字、日時は14字に決める。または、1行は名前、車、結果、日時の4つにし、選んでいる行のコース、モード、大きさを、下の1行に出す（推奨。decisions の区切り7）。
+■ flow-m12 [中] 保存日時（区切り5、6、7）
+   設計：planning.md 220、249：保存日時を、一覧とヘッダに持つ。
+   事実：cp_core と cp_ui は time も datetime も使えない（arch_check.py 18〜36）。Flow へ時刻を渡す口は無い。
+   案：日時は cp_app が読み、保存を頼まれたときに、整数か決まった形の文字列で渡す（Flow には「いまの日時を返す関数」を、keep と同じ形で渡す）。テストと道具は、固定の値を渡す。
+■ flow-m13 [中] 視点とカメラの名（区切り3、4）
+   設計：overview.md 620〜627、planning.md 197〜204：カメラは、TV（既定）、後方追従、バンパー、ヘリの4つ。
+   事実：視点は VIEWS ＝ (chase, bumper) の2つ（profile.py 61、camera.py 31）。Flow.viewpoint は、選択の決定と操作設定を閉じたときに、設定の view として保存される（flow.py 350、398）。リプレイのカメラを viewpoint に入れると、設定の検査（OneOf）が例外を出す。
+   案：リプレイのカメラは、viewpoint とは別の値で持ち、保存しない。初めに TV、区切り3の間（TV が無い間）は後方追従。言葉も分ける（走行中は「視点」、リプレイは「カメラ」。glossary.md の決まりどおり）。
+■ flow-m14 [中] 知らせと、エラーの出し方（区切り5〜8）
+   設計：overview.md 705：ファイルではない、途中で切れている、壊れている、新しい版、ヘッダが不正、知らないコースや車、を区別して出す。725：書き込みに失敗したら、その場で書き出しを案内する。
+   事実：出せるのは知らせの1行（NOTICES。storage.py 33〜38。1度に1つ、78字まで）だけで、Flow は文を1つしか持たない（flow.py 159、407〜412）。確認の窓は無い。
+   案：題、文（1〜3行）、項目の並びを持つ窓を1つ作り、削除の確認、読み込みの結果、保存の失敗と書き出しの案内を、全部これで出す（decisions の区切り7）。文は、NOTICES と同じく1か所の組にし、見本データが、いちばん長い文を引く。
+■ flow-m15 [小] リザルトの項目が固定の組であること（区切り3）
+   設計：stage1.md 706：無い項目を選べる状態を作らない。
+   事実：走行に入ってすぐ FINISH すると、録ったものが0〜1回分になる。項目は固定の組なので、REPLAY を消せない。
+   案：option_rows() と同じ形の result_items(録ったものがあるか, 保存したか) にする。
+■ flow-m16 [小] 「揺れ」と車輪の回転（区切り2）
+   設計：overview.md 664、670：傾きを1つの値にするかは段2で決める。車輪の回転は再生時に求める。
+   事実：見た目 car_look_of()（car_shape.py 150〜165）は、舵、進行距離、ブレーキの指令、ならした加速度を読む。姿勢 car_pose_of()（camera.py 141〜147）は、位置、向き、高さ、路面の傾きを読む。HUDの race_view() も含め、3つとも世界を属性で読むだけで、Sim の型は見ない。
+   案：再生のその時点の値を、世界と同じ名の属性（car、laps、spec、command、tick、height、pitch、roll）を持つ、読むだけの物にすると、race_view()、car_look_of()、car_pose_of() をそのまま使える。二重に式を書かないので、記録時との比べも同じ関数でできる。
+■ flow-m17 [小] debug の切り替え（区切り3）
+   設計：overview.md 802：debug は、走行の画面と差し替える。
+   事実：F2 は、どの画面でも show_debug を切り替えるが、効くのは並びに race があるときだけ（app.py 272〜273、425〜426）。debug の値は世界の tick と路面の種類が要る（442〜447）。
+   案：リプレイでは debug を出さない、と決めて書く。処理時間を実機で見たいなら、段2の終わりの確認で伺う前に、処理時間の2行だけを別に出す形を考える。
+
+== 決めないと作れない所
+● flow-d1 [区切り3] 再生の操作を、十字キーと6ボタンに、どう割り当てるか
+   選べるもの：(a) 全部、押した瞬間だけ：左右＝速さの段を1つ動かす、上下＝前後の周の頭、A＝再生と一時停止、B＝抜ける、X＝HUDの切替、Y＝段3の注目する車に空ける、BACK＝カメラ、START＝操作のメニュー。(b) 左右を押している間だけ、早送りと巻き戻し（held を読む）。(c) 画面の下に操作のボタンを並べ、左右で選んで A で押す
+   推奨：(a)。入力フレームの10個の名に、ちょうど収まる（キーボードは、矢印、Z、X、S、A、C、Enter）。画面の状態の決まり「見るのは、押した瞬間だけ」（flow.py 12）と、台本、画面上パッドで同じに動く。(b) は、離した合図を取りこぼすと、走り続ける。速さの段は、左から 巻き戻し（−2倍）、1/4、1/2、等速、2倍、4倍の6つで、端で止まる。A は、等速で再生中なら一時停止、ほか（一時停止、遅い、速い、巻き戻し中）なら等速の再生。1押しで、いつも普通の再生へ戻れる。
+● flow-d2 [区切り3] START で開く操作のメニューに、何を入れるか
+   選べるもの：(a) RESUME、SAVE、EXPORT、SAVE GIF（区切り10で載せるなら）、EXIT。(b) メニューを作らず、保存と書き出しはリザルトとシアターだけに置く
+   推奨：(a)。設計（overview.md 729）が、リプレイ画面からの書き出しを求めている。ポーズと同じ形（走行の絵に重ねる囲み、開いている間は再生も止まる）なので、PAUSE の部品と検査を、そのまま使える。開いている間は menu_action(…, with_pause=True) でよい。
+● flow-d3 [区切り3] 戻る先（走行の後と、棚から）を、どう持つか
+   選べるもの：(a) 積み重ねで持つ：(result, replay) か (theater, replay)。閉じたら、いちばん上を外す。(b) リプレイが「戻る先の画面の名」を値で持つ
+   推奨：(a)。操作設定が、もうこの形（_open_options は積み重ねの上に足し、閉じると stack[:-1]。flow.py 369〜371、405）。リプレイの上の操作のメニュー、確認の窓、ファイル待ちも、同じ決まりで閉じられる。下の画面に、カーソルを残せる形へ直すことが前提（mismatches）。
+● flow-d4 [区切り3] リプレイの画面のHUDを、どう組み立てるか
+   選べるもの：(a) ReplayView が hud（RaceView か None）を持ち、build_replay が、いまの _hud_lap、_hud_times、_hud_map、_hud_speed を呼ぶ。(b) view() が (race, replay) の2枚を返し、race の画面を下に敷く
+   推奨：(a)。(b) は、並びに race があるだけで、アプリが世界を読み、debug と差し替える（app.py 422〜426）。(a) なら、HUDの切替は None を渡すだけで、見本データも1つで足りる。再生の帯（カメラ、速さ、時刻と全体の長さ、周）は、下の中央の空き（x 76〜230、幅154、38字まで）に置ける。左下の略図は x 74 まで、右下の速度は x 232 から（screens.py 88〜90）。
+● flow-d5 [区切り3] リプレイのHUDで、作動の印（ABS、TCS、CNTR）と WRONG WAY を出すか
+   選べるもの：(a) 印の3ビットを記録に足して出す。(b) 印は、消えた形で出す。(c) 印の行ごと出さない
+   推奨：(a)。記録の形を段2の始めに決め直すので、今なら3ビットで済む。後から足すと、ファイルの形式バージョンが上がる。(b) は、効いていないように見える嘘になる。WRONG WAY は、60 tick続いたかの数えで決まり（flow.py 308〜310）、任意の時刻へ飛ぶと作れないので、リプレイではいつも出さない。
+● flow-d6 [区切り1] 録ったものを、いつまで持つか。短すぎるときは、どうするか
+   選べるもの：(a) 次の世界を作るまで（リザルトから選択やタイトルへ戻っても残る）。(b) リザルトを離れるまで
+   推奨：(a)。リザルトで B を押すと選択へ行く（flow.py 339〜340）ので、(b) だと、押し間違いで消える。ただし、入口はリザルトだけなので、離れた後に観る道は作らない（持つだけ）。録った長さが1秒に満たないときは、リザルトに REPLAY と SAVE を出さない。
+● flow-d7 [区切り2] 再生の端（頭と終わり）に着いたときの動き
+   選べるもの：(a) 止まって一時停止になる。(b) 頭へ戻って繰り返す。(c) 自動で前の画面へ戻る
+   推奨：(a)。巻き戻しのまま頭に着いて止まり、終わりで A を押したら頭から、と決める。自動で画面が替わると、台本と実時間のブラウザ版で、同じ更新の数にそろえにくく、人の操作とも重なる。
+● flow-d8 [区切り7] タイトルの並び
+   選べるもの：(a) TIME ATTACK、THEATER、OPTIONS（設計の順）。(b) TIME ATTACK、OPTIONS、THEATER
+   推奨：(a)。設計と同じで、段3の SINGLE RACE も間に入る。動くテストとキーの並びは mismatches に挙げた所。同じ区切りで、番号を並びから引く形へ直す。
+● flow-d9 [区切り7] 一覧の1行に出すものと、行数
+   選べるもの：(a) 1行に6項目（74字。モード2字、日時14字）。(b) 1行に名前、車、結果、日時の4つ（名前16＋車14＋時刻9＋日時14＋空白3＝56字）、下の1行に、選んでいる行のコース、モード、大きさ、棚の残り。(c) 1本を2行
+   推奨：(b)。字の間が空き、極端な値でも76字に余る。行数は、行の間隔13画素（screens.py 65）で、題の帯の下から知らせの上（y 13〜211）に、見出しの1行を置いて13行（y 24〜191）、その下に2行ぶん残る。12本と LOAD FILE の1行が、送りなしで収まる。(c) は12本が収まらない。
+● flow-d10 [区切り7] 12本を超えたとき（2つのタブ、読めない行、目次に無い本体の戻し）
+   選べるもの：(a) 一覧を13行の窓で送る。(b) 12本を超える行は出さない
+   推奨：(a)。設計は、目次に無い本体を戻し、読めない本体も行として残す（overview.md 726）ので、12を超えうる。出さないと、消す道が無くなり、棚が空かない（詰み）。見本データの極端な値を、窓の途中（上下に続きがある形）で作る。
+● flow-d11 [区切り7] 並べ替えを、どのボタンで行うか
+   選べるもの：(a) 一覧で左右（日時、コース、タイムの3つ。端で止まる）。(b) X ボタン。(c) メニューの行
+   推奨：(a)。「上下で行、左右で値」の決まり（flow.py 5）のまま。コントローラーの X と Y を、メニューで見る例外を作らない。タイム順は、コースが違うと比べられないので、コースごとに分けて速い順にする。タイムの無い行は後ろ。
+● flow-d12 [区切り7] 行への操作（再生、名前変更、削除、書き出し、ゴーストに設定）の出し方
+   選べるもの：(a) A で行のメニューを重ねて開き、先頭を PLAY にする。(b) A ですぐ再生、ほかの操作は START か X
+   推奨：(a)。再生が2押しになるが、上下左右、決定、戻るだけで全部届く。先頭が PLAY なので、A を2度で再生できる。再生できない行は、DELETE と EXPORT だけを並べる（項目の並びを、行の値から作る関数にする）。
+● flow-d13 [区切り7] 名前変更の打ち方（キーボード、コントローラー、画面上パッド）
+   選べるもの：(a) どの機器でも、画面の字の表を十字キーで選び、A で入れる。(b) キーボードだけは、字のキーで直に打てる。(c) ブラウザの入力欄を出す
+   推奨：(a)。字は A〜Z、0〜9 の36と、SPACE、DEL、END の3つで39。13列×3段にちょうど並ぶ。1字16画素で幅208。B は1字消す、字が無ければ取りやめ。START は決まりどおり決定として働く。始めのカーソルは END（そのまま決定で、変えずに抜けられる）。(b) は、Z、X、A、S、C が決定、戻る、変速、視点と重なり（input_pyxel.py 32〜46）、台本に入らない入力の道が増える。(c) は、デスクトップ版と道具で通せない。小文字は使わない（全画面の字が大文字であることを、tests/test_screens.py 804 が見ている）。
+● flow-d14 [区切り7] 確認の窓、読み込みの結果、保存の失敗の案内を、いくつの画面にするか
+   選べるもの：(a) 1つの窓 dialog（題、文、項目）。(b) 用ごとに画面を作る
+   推奨：(a)。画面を1つ足すたびに、FLOW_SCREENS、SCREENS、BUILDERS、表示用の型、テストの表が増える（map）。削除の確認の始めの項目は CANCEL。保存の失敗の窓は EXPORT TO FILE と BACK。足す画面は、replay、replay_menu、theater、theater_menu、rename、dialog、file_wait の7つになる。
+● flow-d15 [区切り6] 入れ替えの選択を、どう見せるか
+   選べるもの：(a) シアターの一覧と同じ組み立てで、題と案内だけを替え、選んだ行に印を付け、足りた時点で確認の窓を出す。(b) 1本ずつ消して、足りるまで繰り返す
+   推奨：(a)。全部選び終わるまで、何も消さない。B で取りやめると、棚も、録ったものも、そのまま残る。始める前に「全部消しても入らない」を判定し、そのときは選ばせずに、書き出しの窓を出す。
+● flow-d16 [区切り8] ファイル待ちの画面から、どう抜けるか。結果を、どう受けるか
+   選べるもの：(a) Flow は待つだけの状態を持ち、アプリが、結果（バイト列、エラーの種類、取りやめ）を Flow の口へ渡す。B でいつでも抜けられ、抜けた後に届いた結果は捨てる。(b) アプリが、結果が来るまで止まる
+   推奨：(a)。選択の窓を閉じても、ブラウザが何も知らせない場合がある（推測。実物で確かめる）。待ちごとに番号を付け、古い番号の結果を捨てる。ドロップは、シアターとファイル待ちの2つの画面だけで受ける。
+● flow-d17 [区切り3] リプレイの間の音を、held_ticks の決まりと、どう両立させるか
+   選べるもの：(a) 再生の更新も held_ticks に数え、音は「再生から作った音の値」を別の口で渡す。(b) held_ticks の意味を変える
+   推奨：(a)。heard()（app.py 311〜319）と道具の数え（flow_scenarios.py の held_ticks、音の参照）が、「世界を進めなかった更新」の意味に頼っている。区切り3では無音のまま進めても、壊れる所は無い。
+
+== 危ない所
+- flow-r1 詰み：空の棚。いまのメニューは、並びの番号で項目を引く（flow.py 227、326）。シアターの行が0だと IndexError になり、ブラウザ版はエラー表示で止まる。LOAD FILE の行を、いつも1行置く。削除、並べ替え、別のタブでの変更の後は、カーソルを範囲の内へ直す。
+- flow-r2 詰み：入れ替えが終わらない。新しいリプレイが、1本で上限を超える場合と、容量超過で下がった上限（overview.md 725）より大きい場合は、全部消しても足りない。選ばせる前に判定する。
+- flow-r3 詰み：ファイル待ち。続行の合図をブラウザのキーの出来事で受けると、戻る（X、Esc、画面上パッドの B）も「キー」や「タップ」なので、抜けようとした人に選択の窓が開く。戻るのキーと、画面上パッドのボタンの所を、続行から外す。コントローラーのボタンは、ブラウザが「利用者の操作」と認めない可能性がある（推測。実物で確かめる）。文に PRESS A KEY OR TAP と書き、B で必ず抜けられるようにする。
+- flow-r4 詰み：名前変更。16字まで入った後の決定、空の名前での END、START での決定が、どれも抜けられること。空なら、前の名前のままにする。
+- flow-r5 止まる：リプレイのカメラの名を Flow.viewpoint に入れると、次に選択を決定したときか、操作設定を閉じたときに、設定の検査が例外を出す（flow.py 350、398、profile.py 167）。ふつうの起動で起きる。
+- flow-r6 止まる、または違う絵：3Dの場面のコースは、起動時に1つだけ組む（app.py 98、581〜582、render.py 502〜503）。いまは出荷のコースが1本なので起きないが、別のコースのリプレイを読み込むと、違うコースの上を走る。無い車の id は set_car() で KeyError。「いま組んでいるコースと違う」「知らない車」は、再生できない行として扱う。
+- flow-r7 外から来る字：読み込んだ .cpr の名前は、長さも字も信用できない。印字できない字は、内蔵フォントが黙って描かず、はみ出しの検査は見本データしか見ない。小文字も、画面の決まり（大文字だけ）に合わない。読み込みの時に、A〜Z、0〜9、空白の16字までへ直すか、弾く。
+- flow-r8 リザルトの保存の二度押し：SAVE を続けて押すと、同じ中身を2度書く。内容のチェックサムで見分け、保存した後は項目を SAVED（選べない）に替える。
+- flow-r9 保存中の引っ掛かり：圧縮と base64 と localStorage の書き込みは、同じスレッドで走る。いまの決まりは「走行中は書かない」だけ。リザルト、リプレイの操作のメニュー、シアターは走っていない画面なので書いてよいが、音は止めてから行う（overview.md 767）。
+- flow-r10 動く見張り（テスト）：test_flow.py 97、115〜123、154〜164、208〜215、276〜306、894〜904 は、FLOW_SCREENS の全部を回すか、並びを字で固定している。とくに 154〜164 は「押し続けている30 tickの間、view() が変わらない」ことを見るので、時刻の進むリプレイの画面は、一時停止の形で通すか、外す決まりを書く。at()（71〜82）に、足した画面への道が要る。
+- flow-r11 動く見張り（突き合わせ）：test_fixtures.py 21〜24、52〜53、123、228、test_screens.py 572〜628、765、791〜795、test_views.py 24〜37、120〜122、test_tour.py 244、367、test_flow_scenarios.py 25、44、129。どれも、画面の名、項目、重ねた組を、字で持っている。
+- flow-r12 動く見張り（配線の守り）：test_screens.py 871〜896（picture() の条件の数と文）、939〜963（Flow の作り方の文）、966〜985（.session を読むのは self.flow だけ）。リプレイの絵と、棚を渡す引数を足すと、必ず落ちる。ゆるめず、新しい形を書き直す。
+- flow-r13 動く見張り（壊す件）：selftest_break.py が、flow.py を直に差し替える行が74、screens.py が30、views.py が15ある（Grepで数えた行数）。view()、_open()、_step_menu()、step() の文を変えると、当て先が外れる。区切りの途中で --plant-only を回す。1725行の件は、登録の無い画面の名の例に "theater" を使っているので、本物の theater を足す区切りで、別の名に替える。
+- flow-r14 動かないはずの見張り：指紋（tests/snapshots/fingerprint.json）は、世界の要約だけなので、録ることと画面を足すことでは動かない。録る係が世界を読むだけ（書かない、乱数を引かない）であることを、録る前後の要約が同じかのテストで見る。
+- flow-r15 描画命令の数：HUDは約135まで（ui.md、test_screens.py 419 は137まで）。リプレイは、これに再生の帯が載る。帯は、文字2〜3個と矩形3個ほどに抑える。一覧は、(b)の形で13行×4〜5個に帯と見出しで、約70（計算値）。操作設定の115より少ない。
+- flow-r16 巡回と検査の時間：画面が7つと重ねた組が増えると、画面の絵が16枚から30枚台になる（いまは画面7つと重ねた組1つで、変種2つ）。命令ごとに画素を全部読むので、巡回の時間も増える。時間切れは60秒（budgets.json の tour_timeout_s）で、余りはあると見込むが、測っていない。
+- flow-r17 量子化した位置から作る速度の揺れ：位置の刻みが5〜11 mm（overview.md 662）で、3 tick（50 ms）ごとの差から速さを出すと、刻み1つの違いが、毎秒0.1〜0.22 m、時速0.4〜0.8 kmになる（計算値）。表示の km/h が1つ揺れうる。コース中央へ戻した前後は、位置が飛ぶので、差を取らない（補間しない印を見る）。
+- flow-r18 タイムの1 msの違い：HUDのいまの周のタイムは、周の始まりの時刻（小数の秒。race.py 41、135）から作る（views.py 495〜506）。出来事の時刻を tick の整数だけで残すと、最大16 msずれる。ミリ秒の整数で残せば、1 msまで。終えた周のタイムは、記録した整数を使い、計算し直さない。
+- flow-r19 規則ファイルの大きさ：1つ8,000バイトまで（budgets.json の rule_file_max_bytes）。画面が増えると flow.md と ui.md に足す所が足りなくなる見込み。計画の replay.md に、リプレイとシアターの画面の決まりも置く。
+
+== 地図
+- 【いまの画面】clipping_point/cp_core/flow.py 78 の FLOW_SCREENS ＝ title、select、options、race、pause、result。SCREEN_NAMES（80）は debug を足したもの。状態は Flow が持つ：積み重ね _stack（174）、いちばん上の画面のカーソル _cursor（175）、リザルトの値 _result（176）、世界 session（178。走行、ポーズ、ポーズから開いた操作設定の間だけ）、いまの走行の開始の指定 _start（179）、視点 viewpoint（186）。
+- 【画面の間のつなぎ】title：決定で select か options（_step_menu 324〜329）。select：決定で保存して走行、戻るで title（_step_select 348〜362）。race：ポーズで pause（step 249〜256、request_pause 260〜265）。pause：戻るかポーズか RESUME で race、RETURN TO TRACK、RESTART、OPTIONS、FINISH で result、TITLE で title（_step_pause 414〜430）。result：AGAIN で新しい世界の race、TITLE で title、戻るで select（339〜346）。options：戻るか BACK で、下の画面（_close_options 395〜405）。
+- 【戻る先の持ち方】_open(*stack)（314〜317）に、下から順の名を渡す。戻る先を持つのは options だけで、_open(*self._stack, SCREEN_OPTIONS)（371）で積み、_open(*self._stack[:-1])（405）で外す。ほかは、行き先を名指しで決める。view()（214〜217）は、options のときだけ1枚、ほかは積み重ねの全部を返す。
+- 【リプレイを足す所】入口は、_step_menu のリザルトの枝（339〜346）と、シアターの行のメニュー。1 tickの進めは step()（244〜258）の、メニューの枝の手前に「リプレイの画面なら再生を進める」枝を足す。録るのは _step_world(frame)（293〜311）の終わり、新しくするのは _make_world(start)（268〜274）。再生の位置の計算と、録ったものは、別のモジュール cp_core/replay.py に置く（設計の置き場。overview.md 76）。画面の状態が長くなるので、シアターの一覧と名前変更の状態も、別のモジュールに分け、Flow は積み重ねと振り分けだけを持つ形を勧める。
+- 【入力の口】1 tickの入力は InputFrame（input_frame.py 59〜70）。ボタンの名は BUTTONS（14）の10個。割り当ては input_pyxel.py 35〜46 の BUTTON_KEYS：shift_up＝S、X ボタン。shift_down＝A、Y ボタン。view＝C、BACK。pause＝Enter、Esc、START。confirm＝Z、Enter、A ボタン、START。back＝X、Esc、B ボタン。重なり：Enter と START は pause＋confirm、Esc は pause＋back。押し続けは held で読めるが、いまのメニューでは使っていない。スマホでは、走行の画面のほかでは十字の絵が出る（app.py 276、input_touch.py 162〜184）ので、リプレイでも十字と6ボタンがそのまま使える。
+- 【リプレイの割り当て（案。decisions の (a)）】A か Z：再生と一時停止。B か X か Esc：抜ける。START か Enter：操作のメニュー。左右：速さの段（−2倍、1/4、1/2、等速、2倍、4倍）。上下：前と次の周の頭。BACK か C：カメラ。X ボタンか S：HUDの切替。Y ボタンか A：段3の注目する車。長押しは使わない。再生の位置は 1/240 秒の整数で、1 tickに進める量は 1/4倍1、1/2倍2、等速4、2倍8、4倍16、−2倍は−8（overview.md 691）。
+- 【HUDの値の出どころ】作るのは race_view(sim, course, finished, wrong_way)（views.py 520〜535）。記録から作れる：周の番号、タイム、色の種類（出来事の表）、ベスト、前周との差（出来事の表と、切り口の時点の状態）、終えた周を3秒出す形（FinishedLap 487。終えた tick と時刻）、略図と自車の点（CourseMap 452〜484、car_at() 481。位置だけ）、ギア（記録の3ビット。後退と1〜5速で6通り）、回転数（256段で、棒82画素では1画素の内）、上げ時の合図（回転数と車の値。境目で1段ぶん早いか遅い）、速度（位置の差。1 km/h 揺れうる）。車の値 spec は、車の id とセッティングの段階から作り直す（sim.py 127）。作れない：作動の印3つ（記録に足さない限り）、WRONG WAY（続いた長さの数え）。
+- 【画面の行数と字数】画面は320×240、内蔵フォントは4×6（canvas.py 17〜18）で、横80字、縦40行が上限。メニューの行は、帯11画素、間隔13画素（screens.py 65）。題の帯は y 0〜12、知らせは y 211〜219、案内は y 224〜239（_heading 167、_bottom 198〜206、NOTICE_TOP、GUIDE_TOP 69）。間に、見出しなしで15行、見出し1行ありで13〜14行。操作設定は、いま14行（ROW_BACK から ROW_PRESET まで）で、y 18〜208。1行の字は、左端2、幅316の囲みで76字（囲みの左端＋12から）。知らせは78字まで。
+- 【画面の組み立て】clipping_point/cp_ui/screens.py。部品：_heading(canvas, text) 167、_rows(canvas, left, top, width, names, picked, texts, heads) 175（囲み row_<名> を開き、(名, 左端, 文字の y) を渡す）、_menu(canvas, left, top, width, names, picked) 192、_bottom(canvas, guide, notice) 198。字の表：ITEM_TEXTS 52、時刻 time_text() 117、差 diff_text() 139。HUDは _hud_lap、_hud_times、_hud_map、_hud_speed（297〜356）。登録は SCREENS 444。大きい字に使えるのは21字だけ（digits.py 13〜35）なので、x2 や 1/4 は、内蔵フォントで出す。
+- 【表示用の値】clipping_point/cp_core/views.py。型は、書き換えられない dataclass、名を付けて渡す、省ける項目なし、中身は整数、文字列、真偽と組だけ（tests/test_views.py 42〜64 が見る）。足す型：ReplayView（カメラの名、速さの段、再生中か、位置と全体のミリ秒、周の番号、hud は RaceView か None）、ReplayMenuView、TheaterView（行の組、並べ替え、窓の位置、棚の本数と文字数、notice）、TheaterRow（名前、車名、コース名、モード、結果、日時、再生できるか）、TheaterMenuView、RenameView（名前、選んでいる字）、DialogView（題、文の行、項目、カーソル）、FileWaitView。項目の並びは、TITLE_ITEMS 45、RESULT_ITEMS 50 と同じ所に置く。
+- 【見本データに足すもの】clipping_point/cp_ui/fixtures.py の BUILDERS（182）に7画面。ふつうの値と極端な値：theater は、ふつう3本、極端は送りの途中の13行で、名前16字、車とコース14字、時刻99:59.999、再生できない行を含む。空の棚（LOAD FILE だけ）は、変種が2つなので、テストで別に組み立てる。replay は、極端にHUDあり、4倍、いちばん長い時刻。dialog は、いちばん長い文（文の組から max で引く。longest_notice() 43 と同じ形）。rename は、16字の W。重ねた組 OVERLAYS（34）に、replay＋replay_menu、theater＋theater_menu、theater＋dialog を足す。views_of()（197〜201）の「race の上に重ねたら WRONG WAY を消す」と同じ形で、下の画面を替える所があれば足す。
+- 【はみ出しの検査と巡回】screen_check.py と tour.py は、canvas_names()（fixtures.py 204）を回すので、BUILDERS、SCREENS、OVERLAYS に足せば、予定に入る。大きい字と小さい字、囲みどうしの重なりは数えない（check.py 12）ので、リプレイの帯とHUDの4つの囲みが重ならないテストを、test_screens.py 544〜563 と同じ形で足す。3Dの絵の見本 SCENE_SHOTS（cp_app/tour.py 74〜80）には、区切り4で TV とヘリの見本を足す（視点ごとの期待は tools/scene_reference.py の VIEW_WANTS）。
+- 【画面を進める筋書き】tools/flow_scenarios.py の SCENARIOS（81〜110）。案：flow_replay（タイトル → 走行 → FINISH → REPLAY → 一時停止、速さ、頭出し、カメラ、HUD → 操作のメニュー → 抜けて → AGAIN → 短く走る、で終わる）。走行で終わるので、いまの確かめがそのまま使える。flow_theater（SAVE REPLAY → タイトル → THEATER → 再生 → 名前変更 → 並べ替え → 削除の確認で取りやめ → シアターで終わる）は、run.py の直し（mismatches）の後。残る保存 saved に、目次と本体の長さと要約値。台本は tools/input_script_flow_*.json、手順は tools/verify.py の STEPS（67〜70）と AREAS（195〜238）、規則ファイル flow.md の paths にも足す。
+- 【ブラウザ版の筋書き】通過条件（plan.md 232）の、保存、読み直し、棚からの再生、書き出し、ドロップは、tools/web_smoke.py に、OPTIONS_STEPS（262〜270）と同じ形の、キーの並びで足す。タイトルの並びを変えると、OPTIONS_KEYS も直る。
+- 【アプリの分かれ目】clipping_point/cp_app/app.py。Flow を作る所 216。入力 read_frame() 264〜277（スワイプの舵は race だけ）。1 tick update() 353〜382。描くもの picture() 419〜430、描く paint() 432〜440。結果 world_report() 296〜308（screen、held_ticks、sim、start、recoveries。replay をここに足す）。知らせ storage_report() 332〜341（最後に描いた表示用の値の notice から取る。シアターも notice を持てば、そのまま効く）。タブ web_bridge.py 151〜158。
+- 【保存と、時刻の渡し方の置き場】Flow の作り方は Flow(data, saved, keep, start=None)（flow.py 146）。keep は、(設定, 操作設定) を受けて、書けなかったときの文を返す関数で、保存の係 profile.Keeper(store, saved).keep（profile.py 356〜386）。棚も、同じ形の物（一覧を読む、書く、消す、名前を変える）を1つ、いまの日時を返す関数を1つ、作る時に渡す。作り方の文は、tests/test_screens.py 946〜948 と、selftest_break.py 358 の MAKE_FLOW が、字のまま持つ。tests/test_flow.py 42〜43 の make() と tools/input_reference.py 145〜147 の make_flow() も、引数を足す。
+- 【守っているテスト】tests/test_flow.py（移り変わり、1押しで1つ、カーソル、離すまで0、世界を進める tick、出来事、終えた周、逆向き）、test_views.py（型と、世界から作る値）、test_screens.py（組み立て、HUDの置き場、アプリの配線の守り）、test_fixtures.py（見本データと、画面の名の突き合わせ）、test_flow_scenarios.py（筋書きの数）、test_tour.py と test_screen_tools.py（道具の判定）、test_web_bridge.py（タブが隠れた合図）。壊す件の名の頭：test_flow_、test_views_、test_screens_、test_fixtures_、run_flow_、run_default_。
+- 【規則ファイル】.claude/rules/ の flow.md（画面の状態、筋書き、巡回）、ui.md（組み立て、検査、見本データ。「画面を足したら」の一覧がある）、options.md（いつ書くか）、input.md、touch.md、save.md（知らせの文）、scene-judge.md（視点の期待）、verify.md（分野の表と、壊す件）。段2で replay.md を足し、根の CLAUDE.md の目次（169行から）にも1行足す。言葉は docs/glossary.md の 229〜241 と、画面の表記の表（291〜324。REPLAY と THEATER は未定のまま）。
+
+== 見られなかった所
+- spikes/ のリプレイの試作は、頼みの【読む所】に無いので読んでいない。出来事の表の形、14バイトの並びの細部、試作のHUDの作り直し方は、設計の文からしか書いていない。
+- docs/design/overview.md の 1〜25、191〜599（操作補正、車両、コース、描画の前半）と、docs/design/stage1.md の残りの章は読んでいない。
+- tests/test_flow.py の 495〜689 と 960〜1494、tests/test_screens.py の 1〜379、tests/test_views.py の 161〜、tests/test_tour.py と test_screen_tools.py の本文は、題かGrepの当たりだけ。リプレイを足したときに落ちるテストは、挙げた所のほかにもありうる。
+- tools/web_smoke.py の判定の関数、tools/web/webrun.js、cp_app/storage_web.py、cp_app/audio.py、cp_app/perf.py は読んでいない。ドロップとファイル選択を、いまの実行役で作れるかは分からない。
+- ブラウザの「利用者の操作の直後」の扱い（コントローラーのボタンが認められるか、選択の窓を閉じたときに知らせが来るか、続行の合図をどの出来事で受けるべきか）は、コードにも、読んだ文書にも書かれていない。risks と decisions に書いた分は推測。
+- ブラウザ版のPythonで、いまの日時が、利用者の土地の時刻で取れるか（世界標準時になるか）は、確かめていない。
+- 数字のうち、計算値と書いたもの（一覧の字数と行数、命令の数、速度の揺れ、時刻のずれ）は、読んだ定数からの手計算で、実物の画素では確かめていない。
+- docs/reviews/ の段1の地図と批評（stage1-maps2.txt など）は、stage1.md から名が挙がっているが、読んでいない。
+
+######## render：3Dの描画とカメラ
+
+== 読んだ範囲
+   根は （根）（以下の相対の名は、ここから）。
+   【全文】clipping_point/cp_app/render.py、tour.py、perf.py、app.py（1〜589行）、cp_core/camera.py、car_shape.py、mesh.py、scenery.py、palette.py、data/cameras.json、data/palettes.json、tools/scene_reference.py、tools/tour.py、tools/budgets.json、tools/claude/make_akane.py、track_file.py、spikes/replay/replay_cam.py、規則ファイル render、scene-judge、car-look、track-mesh、track-data（自動で出た track、data、packs、flow、ui、tools、verify も）。
+   【行の範囲】docs/design/overview.md 468〜812、893〜1032。docs/plan.md 140〜278。docs/canon/planning.md 160〜234。cp_core/track.py 1〜210、297〜716、750〜1223。cp_core/datadefs.py 225〜459。cp_core/flow.py 170〜279。spikes/track/akane_short.json 1165〜1304（固定カメラ12件）。tests/test_camera.py 340〜539、test_render.py 200〜318と600〜973、test_car_shape.py 90〜249、test_tour.py 480〜574。tools/selftest_break.py 2935〜2970、3335〜3404。
+   【Grepだけ】akane_short.json（路肩、コーナー、景観物、mesh）、cars.json（shape の寸法）、docs/glossary.md、docs/worklog.md（処理時間）、docs/design/stage1.md（カメラの語）、テストの名の一覧。
+   【範囲の外から足したもの】Pyxel の型定義 /usr/local/lib/python3.13/dist-packages/pyxel/cube/__init__.pyi（画角と半透明の問いに答えるため）。
+   道具もテストも回していない。「計算」は読んだ値からの手計算、「推測」は未確認。
+
+== 食い違い（設計の文 → いまの事実 → 直す案）
+■ render-m1 [大] 塊と景観物の見え隠れ（TVとヘリ）
+   設計：overview.md 517、581行：画面の左右の外、後ろ、奥の先の塊は隠す。段2のカメラでもそのまま使える、とは書かれていない（stage1.md 837行の割り切りで、段2で見直す）
+   事実：cp_core/camera.py 201〜224の chunk_visible() は平面だけで見る。余裕は固定の2 m（37行）。見下ろす角が20度（38行）を超えると左右を見ない。前後は「前方への射影 ≦ −半径」だけで、目の真下より後ろを考えていない（33〜36行の割り切り）。塊 MeshChunk（track.py 190〜198）も景観物 Item（scenery.py 58〜66）も高さの範囲を持たない。
+計算：TVは目と車の高さの差4.4 mなら、水平約12 mより近いと20度を超え、ショットの途中で左右を隠さなくなる。絵は正しいが、三角形が跳ね上がる（1つも隠さないと6,498以上。budgets.json 38行。線は5,320）。ヘリは試作の値（後方18 m、高さ45 m）で見下ろす角が約68度。縦の画角が約44度を超えると目の真下より後ろが写り、後ろの塊を隠しすぎうる
+   案：塊と景観物に高さの下と上を足し、「縦の円筒が、視野の上下左右の4面と手前奥のどれかの外にあるか」で見る1つの式に替える。固定の余裕2 mと20度の切り替えは要らなくなる。隠しすぎの見張りは test_camera.py 426行（点を投影する形）をTVとヘリへ広げる。直すと test_camera.py 380、394、401行の期待も変わる
+■ render-m2 [大] 背景（空と山並み）の画角
+   設計：overview.md 602行：背景の1周の幅は画角で決まるので、視点ごとに1枚作る。望遠での拡大は段2で作る。1017行：望遠での背景の拡大は未確認
+   事実：render.py 543〜546の _build_view() が、組むときに画角固定で1枚作る。705〜717の _blit_backdrop() は等倍で写す。画角が毎回変わる物は扱えない。
+計算：画角6.6度の焦点距離は約2,081画素、1周の幅は約13,080画素（後方追従は1,360）。山並みは後方追従で地平線の上5〜30画素＝約1.3〜7.9度なので、望遠端では地平線の上が全部山になり、空は写らない
+   案：背景は1枚だけ持ち、写すときに焦点距離の比で拡大する（Image.blt に scale 引数がある）。写す範囲は画面に入る列だけに切る。拡大の基準点と時間は実測が要る
+■ render-m3 [大] カメラの項目の範囲と形
+   設計：overview.md 624、718行：TVの画角は6.6〜45.6度。plan.md 221行：コースの固定カメラの定義、自動切替、ズーム
+   事実：datadefs.py 381〜386の CAMERA_FIELDS は fov_deg が10〜120で、6.6度は通らない。鍵は全部必須で、車に付いていくカメラの値だけ（back_m、look_ahead_m、slip_…）。固定点、幅16 m、画角の上下限を書く所が無い。test_camera.py 99行は、表 cameras の id が VIEWS（chase、bumper）と完全に同じことを求める
+   案：表 cameras は走行の視点の2件のまま残し、TVとヘリの値は別の表（例 replay_cameras.json）に置く
+■ render-m4 [大] 規則「視点を足したら」と、リプレイのカメラ
+   設計：.claude/rules/render.md：視点を足したら、表 cameras、VIEWS、VIEW_LAYERS などに足す。用語集42〜43行：視点は走行中に選ぶ2種類、カメラはリプレイで切り替わるもの
+   事実：camera.VIEWS（camera.py 31）＝ profile.VIEWS（profile.py 61。保存する設定の値）＝走行中の視点ボタンの輪（flow.py 251）。ここへ tv と heli を足すと、走行中にTVへ切り替わり、保存の形も変わる。test_flow.py 881、test_render.py 611も固定
+   案：リプレイのカメラの並びを別の名（例 REPLAY_CAMERAS ＝ tv、chase、bumper、heli）で置く。VIEW_LAYERS と Scene.views はその全部を持つ。規則の文も分けて書き直す
+■ render-m5 [大] 3Dの絵の判定の期待（柱と印、下限）
+   設計：overview.md 933行：各カメラの画像を保存する。635行：判定は視点ごとに期待を持つ
+   事実：柱と印は「カメラが車の後ろにいる」前提の片面の板（camera.py 285〜298、car_shape.py 371〜381）。前から見ると0画素。下限は視点によらず1つ（budgets.json：空19,000、コース20,000、車3,000、車の色350）。計算：TVで幅16 mなら1 mが20画素で、車は横からで約2,000画素、前からで約700画素。ヘリで幅40 mなら約460画素。望遠とヘリの空は0になりうる。どれも、正しい絵で落ちる
+   案：下限を視点ごとに持つ。TVとヘリの空は見ない（ヘリは0でもよい）。柱はカメラの左右を基準に置く版を足す。模型の印の期待は、巡回の見本の名ごとに道具の側へ書く
+■ render-m6 [大] 車が1台だけの描く口（ゴースト）
+   設計：overview.md 715行、企画書214行：ゴーストは同じ記録データで並走させる
+   事実：render.py 559〜572の set_car() は1台だけを見せ、ほかを隠す。車は id ごとに1つ（self.cars）なので、自車とゴーストが同じ車種だと2台を同時に出せない。draw()（673）も judge()（720）も CarPose と CarLook を1組だけ受ける。バンパーの描くものに車の層が無い（66行）ので、CAR の層に入れるとバンパーでゴーストが消える
+   案：ゴースト用の SceneCar を別に持ち、描くものに GHOST の層を足す（後方追従とバンパーの両方）。段3の6台も見込み、2台目以降を並びで受ける
+■ render-m7 [中] 三角形の上限の線（ゴーストを足したとき）
+   設計：overview.md 518行：最大5,060、線5,320、目安5,500
+   事実：計算：最大5,060（羽根の付く車270を含む）＋ゴースト270＝5,330で、線5,320を10超える。test_render.py 809行は「最大 ≦ 線 ≦ 5,500」
+   案：線を5,500へ上げる（余りは約170、3%）か、ゴーストを軽い形にする。TVとヘリは見え隠れの式を直してから測る
+■ render-m8 [中] 試作の固定カメラの位置
+   設計：overview.md 624行：壁の外2.5 m、高さ3.5〜6 m
+   事実：spikes/track/akane_short.json 1176〜1273の12台は、横のずれが12〜16 mの決め打ち。計算（いまの路肩から）：T1（s=218.9、左16.0 m）は、壁が約17.3〜18.3 mなので、壁の内のグラベルの上。T4、T5、T7は壁の外へ約0.5 m、T9は約0.3 mしか無い。MAIN（s=1740、左14 m）は、後から足した木（s=1735、左16 m、高さ12 m、板の半幅約4 m）のすぐ横
+   案：受け持ち区間だけを参考にし、横のずれは「その場所の壁＋2.5 m」で置き直す。T1は約20 mになる
+■ render-m9 [中] 近い版と遠い版の切り替え
+   設計：overview.md 516行：目から塊の円の端まで40 m未満なら近い版
+   事実：camera.py 227〜232は距離だけで決め、画角を見ない。計算：画角6.6度は後方追従の約9.6倍の拡大で、100 m先の車のまわりが遠い版（縁石は赤1色、白線0.4 m、断面8 m、継ぎ目と印なし）のまま大きく写る
+   案：TVでは、受け持ち区間に掛かる塊を近い版にする。ショットの間は変わらないので、途中で版が替わって見えることもない
+■ render-m10 [中] 奥の切り取り面300 mと、遠い地面
+   設計：overview.md 582行：奥300
+   事実：後方追従では300 mの先は約1.5画素の帯だが、計算では、望遠端で目が地面から4〜11 m上なら約28〜76画素の帯になる。そこには3Dのコースも地面も無く、cls(FAR_GROUND) の色だけ（render.py 711）。コースの外形は637×285 m。地面の板の広さは全部の視点の far の最大で決まる（render.py 518）ので、700へ上げると板が280から約760三角形へ増え、走行の視点も重くなる
+   案：TVだけ奥を約700 mにし、地面の板の余白は別の値にするか、TVのときだけ外の輪を見せる
+■ render-m11 [中] 車を隠す景観物
+   設計：overview.md 523行：後方追従で、カメラと車の間に来た物は描かない
+   事実：render.py 629〜631の _hides_car() は後方追従だけ。blocks_car()（camera.py 235）は平面で見て、高さを見ない
+   案：TVでは消さず、置き場所の検査で「舗装の上の車が隠れない」を保証する。消すと、固定の画面で木が点滅する
+■ render-m12 [中] 車輪の回転と、車の見た目の元
+   設計：overview.md 670行：車輪の回転は記録せず、再生時に位置から求める
+   事実：car_shape.py 150〜165の car_look_of(sim, shape) は世界を受け、回転を sim.laps.progress から作る（逆向きに前進すると逆に回る。157〜158行の割り切りで、見直しは段2の「TVカメラとヘリ」）。揺れは axf と ayf から作るので、記録に無ければ作れない
+   案：値を受けて CarLook を作る関数に分け、世界用と再生用の口を2つにする。回転は、車の向きに沿った走行距離の積み上げから作る
+■ render-m13 [小] 景観物を後ろから見た形
+   設計：overview.md 600行：看板の裏は描かない
+   事実：看板は板も支柱も片面（scenery.py 86〜92）。TVが向かってくる車を撮ると、看板は支柱ごと消える。壁もコースの側だけの片面（track.py 862〜863）なので、カメラの手前の壁は写らず、車を隠さない（都合はよい）。木はいつもカメラを向く板で、ヘリから見ると立った絵が地面に寝て見えるおそれ（推測）
+   案：看板の裏だけ、板1枚（2三角形）を足すかを、絵を見て決める。木は巡回の絵で見る
+■ render-m14 [小] 車体の揺れの数字
+   設計：overview.md 609行：1 gあたり前後1.5度、左右2度（上限は2度と3度）
+   事実：cars.json の注（20行）と roll_max_deg（145行など）は、左右5.0度、上限6.5度
+   案：設計の数字を直す。横から大きく写るTVで目に付く値
+■ render-m15 [小] カメラの名
+   設計：企画書197〜204行：TV（既定）、チェイス、車載、ヘリ
+   事実：用語集42、353行：「チェイス」「車載」は使わず、後方追従、バンパーと書く
+   案：設計とコードは用語集の名で書く。画面の英字だけ決める
+
+== 決めないと作れない所
+● render-d1 [区切り3] 描く口が受けるカメラを、視点の名から中で計算するか、計算済みの CameraPose で受けるか
+   選べるもの：A 今のまま Scene.pose(view, car) で計算 ／ B 呼ぶ側が CameraPose を作って渡し、名は層と背景を引くためだけに使う
+   推奨：B。TVは固定点と画角が要り、CarPose だけでは決まらない。app.py の Shot（143〜150行）に CameraPose を入れれば、描き直しの確かめ back_live も同じ絵になる。区切り4でもう1度変えないよう、区切り3で変える
+● render-d2 [区切り4] 固定カメラのデータの形
+   選べるもの：A 試作の形（位置と from と to）／ B from だけを持ち、終わりは次のカメラの from ／ C コースを等分して自動で置く（試作の auto_cameras）
+   推奨：B。コースの項目に必須の鍵 tv_cameras を足し、{name, s_m, lateral_m, height_m, from_s_m} を from の順に並べる。区間のすき間と重なりが、形の上で起きない。高さは、その側の壁の下端の路面から（看板 scenery.py 84行と同じ測り方）。空の並びを許す（scenery と同じ。仮の周回路用）。空ならTVを選べない。台数の見込みは12（9コーナー＋直線3。試作も12で、受け持ちは114〜192 m、平均150 m。1周62〜78秒なら1ショット約5〜6.5秒）
+● render-d3 [区切り4] 固定カメラの読み込み検査に、どこまで入れるか
+   選べるもの：A 全部を読み込み検査 ／ B 軽い物は読み込み検査、見通しはテスト
+   推奨：B。読み込み検査：s が全長の内、from が昇順で名が重ならない、road_at() がどの道の壁の内でもない（scenery_problems と同じ）、壁から1 m以上外、目が法面（outside_height()）と壁の上端より上、木の板とゲートの柱の円の外。見通し（受け持ち区間を5 mごと、舗装の左右の端と真ん中で、木、看板、柱、別の道の壁に隠れないこと）はテスト。ブラウザ版の読み込みは線200 msに対し実測64〜264 msで、余りが無い（budgets.json 13、39行）
+● render-d4 [区切り4] カメラの切り替えとズームの状態を、どこに持つか
+   選べるもの：A 試作の TvDirector のように、進めるたびに状態を更新 ／ B 再生を始めるときに、記録を1度なぞって「時刻→カメラ番号」の表を作る
+   推奨：B。前後10 mの余裕と最短1秒は、表を作るときに掛ける。巻き戻し、頭出し、スロー、判定の描き直しで、同じ時刻がいつも同じ絵になる。手間は5周で約7,500点×照会2.4〜5.5 µs＝ブラウザ版で約40 ms（計算）。ズームの遅れ（試作の0.35秒）は入れず、画角を距離だけから出す（同じカメラの中では距離が連続なので跳ばない）
+● render-d5 [区切り4] 見え隠れの式を直すか、TVとヘリだけ別にするか
+   選べるもの：A 高さの範囲を持つ円筒と視野の面の判定に統一 ／ B ヘリとTVは、車から決まった距離の塊だけを見せる
+   推奨：A。1つの式で全部のカメラに効き、画角も見る。Bは望遠で遠い背景のコースが消える。後方追従の三角形も変わるので、線を測り直す
+● render-d6 [区切り4] 望遠の背景を、正しい倍率で拡大するか
+   選べるもの：A 焦点距離の比どおり（望遠端で約9.6倍。空が消え、山の色だけになる）／ B 倍率を抑える ／ C 拡大しない
+   推奨：A を基本に、絵を見て、山が画面を埋めるなら B。C は、カメラが車を追って回るとき、背景の流れる速さが地面と合わない。A か B では、判定の「空の下限」をTVで外す
+● render-d7 [区切り4] ヘリの向き
+   選べるもの：A 車の向きに固定（試作）／ B コースの向き（照会の heading）／ C 北に固定
+   推奨：B。スピンしても画面が回らず、状態も要らない。計算はいまの view_pose() に、向きだけ替えた CarPose を渡せば足りる。真上（後方0 m）は look_at の上向きと重なり、horizon_row() の tan も発散するので、後方の距離に下限を置く。候補は試作の後方18 m、高さ45 m、画角は幅約40 mが入る約35度（計算）
+● render-d8 [区切り9] ゴーストの見分け方
+   選べるもの：A 市松の半透明（Node.opacity 0.5）＋影なし、色は車のまま ／ B 専用の1色 ／ C A と B の両方
+   推奨：C。同じ車種の自己ベストが基本なので、車の色だけでは見分けられない。半透明は、型定義に Node.opacity（0〜1。子にも効く）があり、影で同じ仕組みの dither を実物で使っている（render.py 371行）。色は、4車種の赤、黄、銀、青と、その陰影の色を避ける（白か橙。blue_light は陰影が青に寄り、判定の車の色に混ざるおそれ）。影は付けない（後から描く影が、自車の車輪に網目を付けるため）
+● render-d9 [区切り9] ゴーストが自車やカメラに重なったとき
+   選べるもの：A いつも描く ／ B 目か自車から近いときは描かない
+   推奨：B。周の頭では2台がほぼ同じ所に来る。後方追従の目は6.2 m後ろなので、すぐ後ろのゴーストが自車を隠す。距離だけで決め、状態を持たない（blocks_car と同じ考え）
+● render-d10 [区切り9] 判定用の実描画で、ゴーストをどこに入れるか
+   選べるもの：A 3枚目に一緒に入れる ／ B ゴーストがある回だけ、ゴースト抜きの絵を1枚足して、車とゴーストの画素を分けて数える
+   推奨：B。A だと、車の色の確かめ car_paint が、別の色の車で落ちる。scene_same のため、比べる3枚目にはゴーストを含める
+● render-d11 [区切り4] 車輪の内側の面を足すか
+   選べるもの：A 足さない ／ B 足す（1輪6、4輪で24三角形）
+   推奨：A で始め、絵を見て決める。B は羽根の付く車が294になり、上限270（car_shape.py 27行。読み込み検査が見る）を超える。見えるのは、床下のすき間（0.17 m。幅16 mの画面で約3画素）と、大きく切った前輪が車体から最大約15 cm出る所だけ（計算）
+● render-d12 [区切り3] リプレイの後方追従で、滑りに合わせて回す（DRIFT CAM）を効かせるか
+   選べるもの：A 走行時と同じに回す ／ B 回さない
+   推奨：A。企画書202行が「走行時と同じ」。slip_turn() は速度だけで決まるので、記録の位置の差から速度を出し、上限のならし（follow_slip）は使わない。頭出しで前の値に頼らない
+
+== 危ない所
+- render-r1 【詰み・例外】ヘリが真上を見ると、look_at の上向きと視線が重なり、horizon_row()（camera.py 267）の tan が巨大な値になって、背景を写す座標があふれるおそれ（推測）。後方の距離に下限を置き、テストで見る。
+- render-r2 【処理時間】ブラウザ版の実描画の95%点は、速い時3.4 ms、ふだん約5〜9 ms、遅い時間帯は12.1〜14.4 msで、線12 msを外した回がある（worklog.md 1508、1608、1635、1651行）。時間の約7割は塗る画素（overview.md 514行）。ゴーストは三角形が約5%増、画素は並んで写っても自車と同じ約5,000（画面の約6%）までなので、増えるのは数%の見込み（推測。車1台だけを測った値は見つからない）。
+- render-r3 【処理時間】TVの寄りとヘリは、いまの式だと見えない塊も描く。式を直すまで、線を測っても意味が無い。
+- render-r4 【処理時間】camera.car_pose_at()（150行）は、照会に前回の区間を渡さない＝毎回、表の900点を全部探す。再生の描画で車ごとに使うなら、前回の区間を受ける引数を足す。
+- render-r5 【ちらつき】継ぎ目と印は路面から0.01 m、スタート線は0.02 mしか浮いていない（track.py 117〜118）。望遠で近い版を100 m先に描くと、深度の競り合いが出るおそれ。TVは手前の切り取り面を1.0 m（範囲の上限）まで上げられるので、深度の細かさに余裕が出る。絵で見る。
+- render-r6 【描く順】車の根は、初めて見せた順に足される（render.py 595）。2台目に影を付けると、1台目の車体や車輪に網目が付く。ゴーストは最後に足し、影を付けない。
+- render-r7 【見張りが動く：テスト】VIEWS、VIEW_LAYERS、VIEW_WANTS、表 cameras の id を固定している所：test_camera.py 99、test_flow.py 881、test_datadefs.py 268、test_render.py 611〜616、test_scene_reference.py 78、test_tour.py 430、489、495〜497、test_screen_tools.py 388。偽のノード（test_render.py 205）には opacity が無い。
+- render-r8 【見張りが動く：壊す件】test_camera_hides_too_much_at_the_sides、test_camera_does_not_hide_the_sides、test_camera_hides_the_chunks_ahead は、chunk_visible の行を文字で置き換えるので、式を替えると当て先が無くなる。tour_scene_ の件は、見本の枚数とバンパーの枚数から問題の数を計算している（selftest_break.py 3340行など）。TVの見本を足したら数え直す。
+- render-r9 【データの版】コースの項目に鍵を足すと、データの版の見張り（tools/data_versions.py 28〜31の EXCLUDED）が、走りの変化とみなす。固定カメラは見た目なので、scenery と同じく除く鍵に足す。足さないと版を上げることになり、段2で作る記録の「古い版」の警告に響く。
+- render-r10 【指紋】カメラと描画だけの変更では、世界の指紋は動かないはず。動いたら、車やコースの表に触れている。
+- render-r11 【生成物】コースのファイルは手で書けない（make_akane.py と make_test_loop.py の --write。試験用データ wide_test_loop.json も一緒に書かれる）。鍵を足したら TRACK_FIELDS、track_file.py の track_entry() と ROWS_KEYS、注、test_datadefs.py の BROKEN を一緒に直す。
+- render-r12 【誤りが絵に出ない所】TVは車が画面の真ん中にいるので、左右の鏡写しが柱と印でしか分からない。カメラの左右を基準にした柱が無いと、鏡写しの絵が通る。
+
+== 地図
+- 根：（根）。以下、clipping_point/ の下は cp_app/、cp_core/、data/ と略す。
+- 【答え1：カメラの表し方】CameraSpec（cp_core/camera.py 49〜65。後方、高さ、注視点、傾きの割合、縦の画角、手前、奥、滑りの4つ）→ view_pose(spec, car)（160）→ CameraPose(eye, target, fov_deg, near, far)（103〜121。heading と pitch は計算で出る）。車の姿勢は CarPose(x, y, z, heading, pitch, roll, view_turn=0.0)（125〜138）。作る口は car_pose_of(sim, view_turn)（141）と car_pose_at(course, x, z, heading)（150）。
+- 【答え1：描く口】Scene.draw(target, view, car, look, layers=None)（cp_app/render.py 673）。画角は変えられる：pyxel.cube.Camera の fov、near、far、transform は書ける属性で、いまも描くたびに書いている（693〜695）。固定されているのは背景の絵だけ。Camera には ortho_size もある。
+- 【答え2】左右前後の判定 camera.py 201、近い版 227、車を隠す物 235、背景 249〜269、地面の板 render.py 320と518。直す所は mismatches の1、2、9、10番。
+- 【答え3】置き場は、コースの項目の新しい鍵。形の手本は scenery（datadefs.py 315、検査 scenery.py 144〜166、呼ぶ所 datadefs.py 437〜442の track_problems）。使える口：Track.pose_at(s, lateral)（track.py 670）、side_at(s, 側)[2]＝壁（650）、height_at(s, lateral)（645）、outside_height(s, lateral, ground_y)（782）、road_at(x, z)（792）、query(x, z, hint)（562。.s で受け持ち区間を引く）。全長1,800 m、コーナー9。
+- 【答え3：試作の選び方】spikes/replay/replay_cam.py の TvDirector：受け持ち区間で選ぶ、前後10 mの余裕、最短1秒、外れ40 mで強制、幅16 mが入る画角（5〜55度）、遅れ0.35秒。ヘリは heli_camera(pose, height=45, back=18)。
+- 【答え4：ゴーストを足す所】render.py：SceneCar（454）、_build_car(car_id)（574）、set_car（559）、_dress_car(look)（665）、VIEW_LAYERS（63）、show（633）、judge（720）。形は1台248か270三角形（car_shape.py 27、test_car_shape.py 108）。
+- 【答え5：車の形の穴】胴（帯、床、前後の蓋）は閉じている（test_car_shape.py 151が見張る）ので、前、後ろ、上、下からは穴が無い。作っていない面：ミラーの下と内側（car_shape.py 305〜306）、羽根の板の下と支柱の内側、上下（313〜316）、車輪の内側（334〜345）。低い所から見上げるカメラでなければ、見えるのは車輪の内側だけ。左の車輪は裏返して置く（render.py 140〜151）。
+- 【答え6：巡回に足す見本】cp_app/tour.py 74の SCENE_SHOTS は (名, 視点, s, 横のずれ, 向きのずれ)。足す案：TVの望遠（車が80〜100 m先、向かってくる）、TVの寄り（見下ろす角が20度を超える）、TVの後ろ姿（印が写る）、ヘリ1枚（ヘアピン）、舵を大きく切った車の横、ゴーストが前にいる後方追従とバンパー。TVは s からカメラを選び、画角も距離から決まる形なら、いまの5つの値のまま足せる。見た目は SCENE_LOOKS（83）。
+- 【入口】アプリ：App.picture()（cp_app/app.py 419。並びに走行の画面があるときだけ Shot を作る）→ paint()（432）→ Scene.draw。判定 scene_report()（458。flow.session を直に読むので、リプレイの画面では別の元が要る）。巡回：cp_app/tour.py の shoot_scene()（224）。場面を作るのは main()（app.py 582。コースは起動時に1つだけ）。
+- 【値を読む口】視点の名 Flow.viewpoint（cp_core/flow.py 186）、滑りの角 Flow.view_turn（210）、描く画面 Flow.view()（214）。色の番号 palette.number()。場面の数 Scene.stats（triangles_max、chunks_near など）。
+- 【定義データ】data/cameras.json（chase、bumper）、data/tracks/akane_short.json（mesh の near_m 40、chunk_m 60、ground_tile_m 100、corners、scenery 19行＝物21個）、data/cars.json の shape、data/palettes.json の backdrop。検査：cp_core/datadefs.py の CAMERA_FIELDS（381）、TRACK_FIELDS（285）、PALETTE_FIELDS（388）、camera.camera_problems()（camera.py 87）。
+- 【テスト】tests/test_camera.py（見え隠れ347〜462、背景495〜532、柱536〜588）、test_render.py（視点608、背景669〜705、三角形の線788、景観物820〜973、車1048〜1375、アプリの配線1482〜1626）、test_car_shape.py、test_scenery.py、test_tour.py、test_scene_reference.py、test_screen_tools.py。
+- 【道具】python3 tools/tour.py --only scene（絵は out/tour/scene_<名>.png）、tools/run.py（確かめ view、backdrop、scene3d、mirror、car_paint、triangles ほか）、tools/scene_reference.py（VIEW_WANTS 79、SCENE_CHECKS 62、BUDGET_KEYS 97）、tools/budgets.json の scene_ で始まる値、web-smoke の drive。壊す件の頭：test_camera_、test_render_、tour_scene_、run_scene_、check_data_camera_、check_data_track_scenery_。
+- 【画面】3Dは走行の画面だけ。リプレイの画面を足す所は、規則 ui.md の「画面を足したら」（flow.py の FLOW_SCREENS、views.py、screens.py の SCREENS、fixtures.py）。
+- 【規則ファイル】.claude/rules/ の render.md、scene-judge.md、car-look.md、track-mesh.md、track-data.md。新しい定義データの表は data.md、巡回の見本は flow.md。規則ファイルは1つ8,000バイトまで（budgets.json）なので、リプレイのカメラは新しい規則ファイルに分けるのがよい。
+
+== 見られなかった所
+- Pyxel 3.0 の実物のふるまい（道具を回していないため）：Node.opacity で半透明にした車が深度を書くか、Image.blt の拡大の基準点と時間、深度の細かさ、カメラを向く板（木）が上から見たときに上下にも向くか、低い角度と真上からの、影の貼り付き方。
+- 平らな地面の板の色が、陰影の後で、背景の cls(FAR_GROUND) と同じ色になるか。違えば、望遠で奥の切り取り面の線が見える。
+- 車1台だけの描く時間（結果の car_ms は作る時間で、描く時間ではない）。記録の中に見つからなかった。
+- 塊の近い版と遠い版の、三角形の合計の値（結果の stats には出るが、読んだ文書に数が無い）。
+- 試作の固定カメラの高さ h が、路面からか、海抜かの別（JSONに書かれていない）。試作でTVの絵を描いたコード（描画の試作）は、読む範囲の外。
+- 固定カメラの壁の位置は、路肩の幅からの手計算。ならしと寄り方の上限で0.5 m前後ずれる。正しい値は Track.side_at() で出す。
+- track.py の211〜296行と717〜749行、datadefs.py の規則の部品、test_render.py の車の見た目の節の中身は読んでいない。
+
+######## storage：保存と棚
+
+== 読んだ範囲
+   根は （根）。map のほかは、根からの相対の名で書く。
+   【全文】clipping_point/cp_core/storage.py、cp_core/profile.py、cp_app/storage_file.py、storage_web.py、storage_select.py、web_bridge.py、tools/data_versions.py、tools/web/block_storage.js、tests/snapshots/profile_schema.json、data_versions.json、.claude/rules/save.md、options.md（ほかに data、packs、flow、tools、verify、web、web-smoke の規則も、開いたファイルに付いて読めた）。
+   【行の範囲】cp_app/app.py 1〜265、330〜584。cp_core/flow.py 1〜240、335〜430。cp_core/datadefs.py 425〜499。docs/design/overview.md 654〜731、773〜1022。docs/plan.md 140〜239。docs/canon/planning.md 160〜268。docs/worklog.md 1〜59。tests/test_storage.py 1〜60、165〜380。test_storage_web.py 15〜109。test_profile.py 1〜136。tools/run.py 104〜178。tools/web_smoke.py 655〜716、955〜1024。tools/web/webrun.js 355〜422。tools/verify.py 236〜285。
+   【Grepだけ】tests/test_storage*.py と test_profile.py の見出し、test_data_files.py（配線の守り）、tools/selftest_break.py（保存の件）、arch_check.py、fingerprint.py、flow_scenarios.py、budgets.json、cp_core の options.py、race.py、views.py、docs/glossary.md、stage1.md、handoff.md、reports、requests/stage0-k7.md。
+   【試作】spikes/replay/RESULT.json の48〜122行と、大きさ・時間・容量に当たる行。
+   指定の外に触れた所：spikes/replay/ のファイル名の一覧を出し、web_result.json にも1度 Grep を掛けた（当たった行は長すぎて中身が出ず、何も使っていない）。道具とテストは回していない。
+
+== 食い違い（設計の文 → いまの事実 → 直す案）
+■ storage-m1 [大] docs/design/overview.md:726（起動時の突き合わせ。読めない本体は消さず「再生できない」行に）
+   設計：起動時に目次と本体を突き合わせ、読めない本体は消さずに行として出し、削除と書き出しだけを許す。
+   事実：いまの読み込みの道は逆の動きをする。profile._set_aside()（cp_core/profile.py:336-346）は、壊れた値を <鍵>.bad へ写し、元の鍵を消し、既定値で書き直す。写しのために同じ大きさの空きが要る（storage.py:163-180）。壊れた封筒のバイト列を取り出す口も無い（get は CorruptError。storage.py:142-145）。起動時に読むのは load_all の2鍵だけ（app.py:575）。
+   案：リプレイ本体には profile.load / quarantine を使わない。封筒を開けずに読む口を SaveStore に足し、棚の側で「再生できない」行を作る。突き合わせは起動時ではなく、棚を初めて使う時（シアターを開く、保存する）に行う。
+■ storage-m2 [大] docs/design/overview.md:724（入れ替えと書き戻し）
+   設計：消す本体をメモリに持ったまま新しい本体を書き、失敗したら書き戻す。
+   事実：SaveStore にあるのは get、put、quarantine、delete、keys、used_bytes だけ（storage.py:130-197）。get と put で書き戻せるのは、封筒が読める本体だけ。壊れた本体を入れ替えの相手に選ぶと、持てず、戻せない。
+   案：保存先のバイト列を、封筒のまま読む口と、そのまま書き戻す口を、SaveStore に対で足す。棚だけが使う。
+■ storage-m3 [中] docs/design/overview.md:722（本体の合計300万文字まで）
+   設計：上限と残りを、文字数で数える。
+   事実：保存の口が知るのはバイト数だけ。文字数は localStorage の保存先の中の base64 の都合（storage_web.py:109）。used_bytes() は封筒込みのバイト数で、しかも全部の値を読んで足す（storage.py:191-197。呼ぶのはテストだけ）。MemoryBackend の capacity もバイト（storage.py:109-121）。
+   案：棚の上限はバイトで持つ（300万文字は、封筒込みで225万バイト。base64 は4/3倍）。残りは本体の大きさの合計から計算し、used_bytes() は使わない。
+■ storage-m4 [中] docs/plan.md:223 と cp_core/storage.py:151-152（書くたびに、いまある値を読む割り切りの見直し）
+   設計：大きい値を書くたびに、いまある値の読みが1回入るので、段2で見直す。
+   事実：put の読み（storage.py:153）は、書く鍵に値がある時だけ重い。設計どおり内容のチェックサムを鍵にすれば、新しい本体の鍵はいつも無く、読みは None で返る。重い読みが残るのは、名前変更（本体を読む必要が、もともとある）だけ。
+   案：put の守りは変えない。注を「本体は、鍵が内容で決まるので、書く時に読むのは名前変更だけ」に直す。守りを外す口は足さない。
+■ storage-m5 [中] docs/design/overview.md:728（書く直前に読み直し、記録とゴーストは速いほうを残す）
+   設計：2つのタブで、片方の変更が消えないようにする。
+   事実：Keeper が比べる元は、起動時に読んだ値と、自分が書いた値だけ（profile.py:363-385）。書く前に保存先を読み直して合わせる処理は無く、設定は後から書いたタブが勝つ。鍵の名と型も固定（SavedKey）。
+   案：Keeper は設定と操作設定のまま触らない。棚とゴーストは別のモジュールに置き、「読む → 比べる → 書く」を1つの関数の中で行う。
+■ storage-m6 [中] docs/design/overview.md:889（データの版が違えば、過去の記録として分ける）
+   設計：記録とゴーストは、コースと車のデータの版が今と違えば分ける。
+   事実：data_version は、定義の項目にあるだけ（datadefs.py:213 と 286 の Int(1)）。cp_core と cp_app で、これを読んで比べる所は無い。比べているのは道具の側（tools/data_versions.py の versions_of、compare）だけ。GameData.entry() は、引くたびに項目を奥まで複製する（datadefs.py:484-486）。
+   案：GameData に、版だけを返す口を足す（例：data_version(表, id) → 整数か、無い id なら None）。棚とゴーストは、そこから引く。
+■ storage-m7 [中] docs/design/overview.md:817（固定カメラを tracks/ のファイルに足す）と tools/data_versions.py:28-31
+   設計：段2で、コースのファイルに固定カメラの表を足す。
+   事実：要約から除く鍵を並べる形なので、足した鍵は自動で要約に入る（data_versions.py:6）。カメラを足すか直すだけで、コースの data_version を上げることになり、それまでのリプレイとゴーストが「古い版」になる。
+   案：固定カメラの鍵を、EXCLUDED の tracks に足す（見た目だけに効くため）。区切り4で、写しの取り直しと一緒に行う。
+■ storage-m8 [中] docs/plan.md:232（煙テストで、保存、再読み込み、棚からの再生）
+   設計：ブラウザ版の煙テストで、棚に保存したリプレイが読み直しをまたいで通る。
+   事実：道具は、このアプリの鍵の本体が全部JSONだと決めている。web_smoke.py:978 の read_app_storage は json.loads(payload)、run.py:164 の check_kept_saves は本体をJSONの文として比べる。リプレイ本体が1つあると、「読めない」で落ちる。
+   案：棚の鍵の頭（例：replay.、ghost.）を、別に開けて照らす関数を、両方の道具に足す。
+■ storage-m9 [中] docs/design/overview.md:865-875（保存するものは7種類）と 891（足し忘れるとテストが落ちる）
+   設計：保存する項目の一覧で、足し忘れを拾う。
+   事実：一覧（profile.schema()）は SAVED_KEYS の2鍵だけから作る（profile.py:206、243-250）。鍵の名が固定で、本体がJSONの型だけを扱う。リプレイ本体とゴースト（鍵が増える、本体がバイト列）は入らない。
+   案：.cpr のヘッダの項目は、見本ファイル（出荷した版ごと。overview.md:708）で見張ると書き分ける。SavedKey に無理に入れない。
+■ storage-m10 [小] docs/design/overview.md:881、cp_app/storage_web.py:9、docs/worklog.md:577、spikes/replay/RESULT.json:93・119（localStorage の上限）
+   設計：設計は「全体で約520万文字」。
+   事実：storage_web.py の注は約500万字、作業記録は「1つの値の上限が約524万文字」、試作は「500万文字は書けて、550万文字は書けない」。どれも、ヘッドレスのChromiumだけの実測。
+   案：設計の文を「Chromiumの実測で約524万文字。ほかのブラウザは未確認」にそろえる。
+■ storage-m11 [小] spikes/replay/RESULT.json:111（題名は32文字まで）と docs/canon/planning.md:225
+   設計：企画書は、名前変更は英数字16文字まで。
+   事実：試作のヘッダの検査は、題名をASCIIの32文字まで許す。
+   案：16文字（企画書）で作る。試作の値は写さない。
+
+== 決めないと作れない所
+● storage-d1 [区切り6] リプレイの目次を、保存するか。
+   選べるもの：(a) 設計どおり、目次の鍵を保存し、本体と突き合わせる。(b) 目次を保存しない。棚を初めて使う時に、本体のヘッダを全部読んで一覧を作り、メモリに持つ。次からは keys() を見て、増えた鍵だけ読む。
+   推奨：(b)。ただし、先にブラウザ版で時間を測ってから決める。一覧の項目は全部ヘッダにあるので、目次は無くても作れる。食い違い、書く順、2つのタブでの目次の取り合い、目次が新しい形式バージョンで書けなくなる場合が、まとめて消える。上限いっぱい（225万バイト）で、測ってある分からの見込みは約25 ms（risks の時間の項）。測って100 msを超えるようなら (a) にし、その時も正は本体とする。目次は設計の決めで、企画書には無い。
+● storage-d2 [区切り6] 棚のコードを、どこに、どの形で置くか。
+   選べるもの：(a) profile.py の Keeper と SavedKey を広げる。(b) 新しい純Pythonのモジュール cp_core/shelf.py に、Shelf を置く。
+   推奨：(b)。Keeper は、固定の2鍵と「違えば書く」だけの作りで、消す、入れ替える、書き戻すが無い。形の案：Shelf(store, versions, durable)。rows()、room(size)、add(cpr, drop=())、body(key)、rename(key, name)、remove(key)。どれも StorageError を外へ出さず、結果の値と知らせの文を返す（load と keep に合わせる）。保存の口は App.store を渡し、2つ目を作らない（test_data_files.py:291-293 が、1つだけを見張る）。Flow へは、keep と同じく、省けない引数で渡す。
+● storage-d3 [区切り6] SaveStore に足す口。
+   選べるもの：(a) 足さない。(b) 封筒のまま読む口と、書き戻す口だけを足す。(c) put に、守りを飛ばす引数を足す。
+   推奨：(b)。例：read_sealed(key) → bytes か None、restore(key, blob)。バイト列の本体は、いまの put(key, payload, version) と get(key) でそのまま持てる（payload は bytes か bytearray、上限は32ビット）。(c) は、新しい形式バージョンの値を守る所を弱めるだけで、得が無い。
+● storage-d4 [区切り6] 本体の鍵の名と、封筒の形式バージョン。
+   選べるもの：鍵：replay.<内容のチェックサムの16進8字> か、通し番号。形式バージョン：いつも1 か、.cpr のメジャー。
+   推奨：鍵は、内容のチェックサム（走行の部分と出来事のcrc32。ヘッダは入れない）。名前変更でも鍵が変わらず、二重登録もここで分かる。形式バージョンは .cpr のメジャーと同じ値。古いHTMLが、新しいHTMLの本体を名前変更で上書きするのを、いまの put の守りがそのまま止める。
+● storage-d5 [区切り6] 入れ替えの時、先に消すか、先に書くか。
+   選べるもの：(a) いつも、消す → 書く → だめなら書き戻す。(b) 入る見込みがあれば、書く → 消す。入らない時だけ (a)。
+   推奨：(b)。タイムアタック（5周で約3.9万文字）なら、12本でも約47万文字で、詰まるのは本数だけ。先に書けるので、途中で止まっても元のリプレイを失わない。書き戻しが要る形は、合計で詰まる時だけになる。
+● storage-d6 [区切り6] 保存が残らない保存先（メモリ）の時に、棚へ保存できるか。
+   選べるもの：(a) 黙って保存する。(b) 保存できるが、残らないことを出し、書き出しを案内する。(c) 保存を選べなくする。
+   推奨：(b)。いまの切り替え先は、上限の無い MemoryBackend()（storage_select.py:41）で、保存は成功として返る。段2の通過条件は、残らないことが画面に出て、ファイルで戻せること（plan.md:233）。main() の selected.name から、残るかどうかの真偽を作り、棚へ渡す。
+● storage-d7 [区切り6] アプリを通した容量超過を、どう起こすか。
+   選べるもの：(a) setItem を差し替えて例外を投げるスクリプト（block_storage.js と同じ作り）。(b) ページを開く前に、頭が clippingpoint/ でない鍵で、本物の localStorage を埋める。
+   推奨：(b)。本物の例外と、本物の名で通せる。残りを少しだけ空ければ、試し書きは通り、本体だけが入らない形になる。純Pythonのテストは、いまの MemoryBackend(capacity)（バイト）と FakeStorage(quota)（字数）で足りる。
+● storage-d8 [区切り5] 保存日時を、純Pythonの層へどう渡すか。
+   選べるもの：(a) Flow に、文字列を返す関数を渡す（keep と同じ形）。(b) 更新のたびに、値を渡す。(c) 入力フレームに入れる。
+   推奨：(a)。例：now() → "YYYY-MM-DDTHH:MM:SS"。呼ぶのは保存する時だけで、世界と要約に入れない。time と datetime は cp_core と cp_ui で使えない（arch_check.py:18-21、35-36）ので、作るのは cp_app。テストは固定の文字列を渡す。時差の計算も純Pythonの層ではできないので、その土地の時刻で作って渡す。鍵はヘッダを含まないので、日時が違っても変わらない。
+● storage-d9 [区切り5・6] データの版が違うリプレイの扱い。
+   選べるもの：コースの版が古い、コースの版が新しい、車の版が違う、id が無い、のそれぞれを、再生する、警告つきで再生する、再生しない、のどれにするか。
+   推奨：コースの版が古ければ警告つきで再生、新しければ再生しない、id が無ければ再生しない（overview.md:705 と、試作の出し分けに合わせる）。車の版の違いは、再生では見ない（状態を録っているので、走りの値を使わない）。
+● storage-d10 [区切り9] データの版が違うゴーストの扱いと、鍵。
+   選べるもの：(a) 鍵に版を入れ、古い版のゴーストを残す。(b) 鍵は ghost.<コース>.<レイアウト>.<車>。版は .cpr のヘッダに持ち、読んだ時に今と比べる。違えば走らせず、新しいベストで上書きする。
+   推奨：(b)。コースか車の版の、どちらかが違えば、比べる相手にならない。(a) は、使わない値がたまり、消す時が無い。シアターで選んだゴーストは、別の鍵（コースとレイアウトごと）にする。鍵は48字まで（storage.py:26）で、id には長さの上限が無い（datadefs.py:117-123）ので、収まることを見るテストを足す。
+● storage-d11 [区切り9] 自己ベストのゴーストを、いつ書くか。
+   選べるもの：(a) ベスト更新の時（走行中）。(b) 走行を離れる時（FINISH、RESTART、TITLE）とポーズを開いた時。
+   推奨：(b)。いまの決まりは、走行中には書かない（flow.py:30、options.md）。(a) は、1周分の圧縮と保存が更新1回に入り、4 msの線に障る。走行中はメモリに持つ。ページをそのまま閉じると失う分は、割り切りとして書く。
+
+== 危ない所
+- storage-r1 封筒のチェックサムと、.cpr 全体のcrc32は、同一性の判定に使えない。.cpr は末尾に自分のcrc32を持つので、ファイル全体のcrc32はいつも 0x2144DF1C になる（RESULT.json:101）。同じ理由で、封筒のcrc32も、形式バージョンと長さだけで決まる（計算の性質からの推論。回していない）。鍵には、走行の部分と出来事のcrc32を使う。
+- storage-r2 時間の見込み（起動時に12本を全部読む形）。測ってあるのは、ブラウザ版の6台5分（約15万バイト）で、base64 化 0.7〜0.8 ms、ヘッダだけ読む peek（CRC込み）0.4〜0.5 ms、全部の読み込み 73〜84 ms（RESULT.json:89）。上限いっぱい（225万バイト）に直すと、base64 が約12 ms（戻しも同じ速さと仮定）、CRCが封筒と .cpr で合わせて約15 ms、計およそ25 ms。getItem と、JavaScriptの文字列をPythonへ渡す時間は測られておらず、入っていない。走行の部分まで伸長すると約1秒。どちらも推測なので、区切り6の頭でブラウザ版で測る。
+- storage-r3 保存1回の重さは、保存の口ではなく圧縮にある。.cpr を作るのに、6台5分で146〜253 ms（RESULT.json:89）。更新の中で行うので、その間は画面が止まる。put の側の、測ってある分は数 ms以下。
+- storage-r4 ブラウザごとの上限は、Chromiumでしか測っていない。推測（一般の知識。リポジトリには書かれていない）：Safari は1文字を2バイトと数える版があり、約250万文字で詰まりうる。その場合、300万文字の上限より先に容量超過になる。容量超過の時の合計を、その起動の上限にする決まり（overview.md:725）は、必ず作る。
+- storage-r5 容量超過の見分けは、例外の名が QuotaExceededError かだけ（storage_web.py:27、40-42）。推測（一般の知識）：Firefox は、別の名（NS_ERROR_DOM_QUOTA_REACHED）を使う版がある。その場合、満杯のまま起動すると、試し書きが「使えない」になり、メモリへ切り替わって、残っている棚と設定が見えなくなる。棚ができると、満杯は現実に起きるので、名を足すかを区切り6で見る。
+- storage-r6 file:// で開いたページどうしが localStorage を共有するかは、未確認（worklog.md:28）。共有するなら、ほかのHTMLの保存も同じ上限を食い、前にお渡しした古いHTMLが、新しい棚を読む。
+- storage-r7 quarantine をリプレイ本体に使うと、写しの分だけ空きが要り、満杯に近い時は必ず失敗する。keys() は .bad の鍵も返す（storage.py:186-189）ので、棚は、自分の鍵の形だけを拾う。
+- storage-r8 入れ替えで、消した後に書けず、書き戻しも失敗すると、両方を失う（別のタブが、空いた分を使った場合）。新しい .cpr と、消した本体をメモリに残し、書き出しへ案内する。
+- storage-r9 Flow の作り方を変えると、行の文をそのまま照らす所が落ちる：tests/test_options.py:183、tests/test_screens.py:947、tools/selftest_break.py:358（MAKE_FLOW）。配線の守りは tests/test_data_files.py:271-307（SaveStore は1つ、profile.load と save を直に呼ばない、Keeper の引数）。
+- storage-r10 知らせの文を足すと、tests/test_storage.py:352-356（5つと決めている）が落ちる。文は78字まで（ui.md:30）。はみ出しのテストが見る画面は title、select、result だけ（同 368行）なので、シアターとリプレイの画面を足す。
+- storage-r11 煙テストの shipped は、何も操作しない起動の後に、鍵が1つも無いことを見る（web_smoke.py:442-456）。棚が、起動時に空の目次を書くと落ちる。run の save_main は、筋書きの表に無い鍵が1つでもあると落ちる（run.py:158-160）ので、ゴーストを自動で書くようにした時は、1周を終える筋書きの表を直す。
+- storage-r12 指紋は、保存だけを足すなら動かない（世界に触れない）。保存する項目の一覧の写しも、設定と操作設定を変えなければ動かない。データの版の写しは、固定カメラを足す時に動く（mismatches の固定カメラの項）。
+
+== 地図
+- 【保存の口】clipping_point/cp_core/storage.py：SaveStore(backend, namespace="main")（130）。get(key) → (形式バージョン, bytes) か None、壊れていれば CorruptError（142）。put(key, payload: bytes, version: int) → None（147）。quarantine(key) → bool（163）。delete(key)（182）。keys() → list（186）。used_bytes() → int（191）。値はバイト列で、JSONにするのは profile.py の側。
+- 【封筒】同ファイル：wrap(payload, version)（72）、unwrap(blob)（84）。印 CPSV、形式バージョン16ビット（1〜65535）、長さ32ビット、本体、crc32。本体より14バイト長い。292 KBの本体も入る。
+- 【鍵の決まり】同ファイル：小文字のASCII、数字、_ . - の1〜48字（25-26、check_key 57）。名前空間に . は使えない（64）。保存先での鍵は <名前空間>.<鍵>。localStorage では頭に clippingpoint/ が付く（clipping_point/cp_app/storage_web.py:26）。名前空間は main、selfcheck、pack_<名>（clipping_point/cp_core/datadefs.py:472）。
+- 【失敗の型】storage.py:41-54：StorageError、その子の CorruptError、StorageFull、NewerVersionError。localStorage の書き込みは、容量超過なら StorageFull、ほかは StorageError（storage_web.py:108-117）。棚は両方を受ける。
+- 【保存先】read(key)、write(key, data)、delete(key)、keys()。MemoryBackend(capacity=None)（storage.py:103）、FileBackend(directory)（clipping_point/cp_app/storage_file.py:16。書くたびに fsync 1回）、WebStorageBackend(js)（storage_web.py:50。base64 は 93-117、試し書き probe() は 64）。
+- 【選ぶ所】clipping_point/cp_app/storage_select.py:33 select(js, env) → Selected(backend, name, notice)。満杯（PROBE_FULL）でも知らせは空で、アプリは満杯を知らない（36-42）。
+- 【起動の順】clipping_point/cp_app/app.py の main()（560）：js（562）→ 保存先（567）→ 定義データ（571）→ SaveStore（574）→ profile.load_all（575）→ 開始の指定（577）→ 場面（582）。App.__init__ で保存の往復（213。検証の口だけ）、Flow と Keeper（216）。棚を作るなら 574 の後、日時の関数と棚を渡すのは 216。
+- 【設定の読み書き】clipping_point/cp_core/profile.py：SavedKey（188）、SAVED_KEYS（206）、load（315）、_set_aside（336）、load_all（349）、Keeper.keep(settings, controls) → 知らせ（365）、selfcheck(backend)（398）。
+- 【いつ書くか】clipping_point/cp_core/flow.py：選択の決定（350）、操作設定を閉じる（398）、_save（407）。リザルトへ移る所は _step_pause の FINISH（415-418。ここで世界を手放すので、リプレイの元はこの前に受け取る）。
+- 【データの版】定義は datadefs.py:213（車）と 286（コース）、レイアウトは 287（forward だけ）。引く口は GameData.entry(表, id)（484。奥まで複製する）。いまの値は、4車種とも4、2コースとも2（tests/snapshots/data_versions.json）。見張りは tools/data_versions.py の EXCLUDED（28）、versions_of（48）、compare（78）。
+- 【時刻】純Pythonの層で使える標準ライブラリは tools/arch_check.py:18-21（zlib、base64、struct、json、hashlib は可。time と datetime は不可で、35-36）。cp_app の置き場は、web_bridge.py の page_elapsed_s(js)（100）の並びか、新しい小さなモジュール。
+- 【テスト】tests/：test_storage.py（容量超過 189、204。リプレイの形の鍵とバイト列の往復 215。put の守り 307〜344）、test_storage_file.py、test_storage_web.py（偽の js。FakeStorage(quota, fail) 37、容量超過 184）、test_storage_select.py（満杯 40）、test_profile.py（3つの保存先 backends() 62、失敗する保存先の偽物 80〜134、Keeper 695〜780）、test_data_files.py:271（アプリの配線）。
+- 【道具】tools/run.py：read_round_trip（125）、check_kept_saves（149）。tools/web_smoke.py：read_stored_round_trip（664）、stored_value_checks（683）、judge_storage_blocked（702）、read_app_storage（966）、judge_options（984）。tools/web/webrun.js：readStorage（359）、読み直し（392-399）。触れると例外にするスクリプトは tools/web/block_storage.js。
+- 【壊す件】tools/selftest_break.py：保存の口と読み込みは 1861〜1906、道具 run は 1974〜2001、ブラウザ版は 2001〜2023、options は 3674〜3678。棚の件は、名の頭をそろえて足す。
+- 【画面】知らせの1行を持つのは、タイトル、選択、操作設定、リザルト（clipping_point/cp_core/views.py:131、148、189、299）。シアターとリプレイの画面は、まだ無い。足す時は flow.py の FLOW_SCREENS（78）、cp_ui の SCREENS と見本データ。
+- 【規則と表】.claude/rules/ の save.md、options.md、data.md、packs.md、flow.md。リプレイの規則ファイルは、まだ無い。新しいファイルは、tools/verify.py の AREAS（保存は 246〜271行）と、CLAUDE.md の表（187-188）に足す。
+
+== 見られなかった所
+- getItem と setItem の時間、JavaScriptの文字列とPythonの受け渡しの時間、base64 を戻す時間は、読んだ範囲に実測が無い。12本を全部読む見込みは、そこを除いた計算。
+- ページを閉じた後も棚が残るか、Safari、Firefox、プライベートモードでの容量は、試作では未確認（RESULT.json:251）。段1で主が、開き直しても残ることを手で確かめたのは、設定の保存（save.md）。
+- ブラウザ版で、保存日時の文字列を作る処理は、試作で未実行（RESULT.json:254）。その土地の時刻が正しく出るかも分からない。
+- 設計の「250 KBのリプレイ12本（約400万文字）を保存して一致」（overview.md:881）の元の記録は、読んだ範囲では見つけていない。
+- 設計の「過去の記録として分け」（overview.md:889）が、古い版の値を残して見せる意味か、使わないだけの意味かは、書かれていない。
+- 走行の側（世界の状態、周回判定から何を録るか）、画面の組み立て、書き出しと読み込みのブラウザの口は、この領域の外なので、入口だけを見た。
+- 試作の replay.py と、大きさの元の表（q3_size.json など）は、読む所に無いので開いていない。
+
+######## web：ブラウザ連携とファイルの受け渡し
+
+== 読んだ範囲
+   相対の名は、すべて  から。読むだけで、道具もテストも回していない。
+   
+   【全文】clipping_point/cp_app/ の web_bridge.py、app.py、input_pyxel.py、input_web.py、input_touch.py、storage_web.py、storage_select.py、storage_file.py。clipping_point/cp_core/flow.py。tools/web/ の webrun.js、fake_gamepad.js、hide_tab.js、block_storage.js。tools/export.py、tools/budgets.json、tests/test_web_bridge.py、.claude/rules/web-smoke.md（web、touch、input、save、flow、ui、audio、tools、verify の規則は、自動で出た分）。docs/handoff.md、docs/standing-policy.md。
+   【行の範囲】tools/web_smoke.py の1〜719行と950〜1709行。docs/design/overview.md の86〜155、654〜809、845〜1029行。docs/plan.md の55〜90、195〜254行。docs/canon/planning.md の165〜254行。cp_app/tour.py の225〜280行。tools/verify.py の205〜314行。tools/arch_check.py の1〜60行。設計の批評の記録 docs/review/web.txt（全文）、round1.json と confirm1.json（ブラウザ、録画、ドロップに触れた行）。
+   【Grepだけ】docs/glossary.md、docs/worklog.md、cp_core/views.py、cp_core/storage.py、tools/selftest_break.py。
+   【試作】挙げられた spikes/web/RESULT.json、apps/bridge_demo/main.py、tools/check_bridge_demo.py は全文。
+   【頼みの範囲を越えて読んだ物】挙げられていない試作も読んだ：spikes/web/apps/_shared/web_bridge.py（bridge_demo が読み込む本体）、apps/jsbridge/main.py、apps/capture/main.py、tools/probe_activation.js、results/ の web_capture_s0・s1・web_jsbridge_http の extracted.json。*.md のGrepで spikes/brief/BRIEF.md の数行も出た。リポジトリの外では、入っているPyxel 3.0.1（/usr/local/lib/python3.13/dist-packages/pyxel/）の __init__.py と __init__.pyi、cli.py の295〜330行、editor/app.py の150〜214行。
+   out/、dist/、.cache/ は読んでいない。
+
+== 食い違い（設計の文 → いまの事実 → 直す案）
+■ web-m1 [大] docs/plan.md:233（段2の通過条件の3つ目）
+   設計：実機で、キーボードとコントローラーのそれぞれの操作から、ファイルの選択と書き出しができる。
+   事実：設計の批評の実験（Chromium。docs/review/round1.json:411-412、817-818）では、操作なし、最後の操作から6秒後、指を置いただけ、のどれでも、requestAnimationFrame の中の input.click() は止められた。同:412 は「パッドのボタンだけの操作では開かない」と書く。ただし同:817 は、ゲームパッドは実機が無く未確認とする。Pyxelの更新は requestAnimationFrame の中で回る。
+   案：条件を「コントローラーで項目を選び、画面の案内のとおりに、キーかタップで続けると、選択と書き出しができる。コントローラーだけでも、戻るで抜けられる」に直す。
+■ web-m2 [大] docs/design/overview.md:730（ドロップの一覧を、入力の層で毎tick読んで空にする）
+   設計：入力の層で、毎tick、公開の一覧と内部の一覧の両方を読んで空にし、受け付ける画面以外では捨てる。
+   事実：App.read_frame()（clipping_point/cp_app/app.py:264-277）は、台本があると269-271行で先に返る。入力アダプタもスワイプも呼ばれない。ここに置くと、台本の回（web-smoke の options の2度目と同じ形）では、一覧が空にならず、ドロップも届かない。PyxelInput は入力フレームだけを作る決まり（.claude/rules/input.md）。
+   案：置き場を App.update() の頭（app.py:357 の self.tab.frame_for() と同じ所。台本の有無によらない）にする。文を「入力の層」から「更新の頭」に直す。
+■ web-m3 [大] docs/plan.md:232（煙テストで、保存、再読み込み、棚からの再生、書き出し、ドロップでの読み込みが通る）
+   設計：5つを、ブラウザ版の煙テストで通す。
+   事実：tools/web/webrun.js にあるのは、localStorage を読む口（:359）と、1回だけの読み直し（:392-399）。ダウンロード、ファイル選択、ドロップの口は無い（tools/、tests/、clipping_point/ のGrepで0件）。読み直した2度目は steps: false、watchMs: 0 で固定（:398）で、手を行えない。docs/review/round1.json:972 が「reload、drop、upload、downloads の口がある」と書くのは、試作の webrun.js のこと。
+   案：webrun.js に、ダウンロードの控え、ファイル選択への答え、ドロップの手、2度目の手の並びを足す（map の答(5)）。区切り6か8の中身に、道具の仕事として書く。
+■ web-m4 [大] docs/design/overview.md:731（キーかタップで続行の待ちを出し、その操作の中で始める）
+   設計：待ちを出し、「その操作の中で」選択画面を開くか、ダウンロードを始める。
+   事実：いまのアプリが押しを見るのは、更新の中の btnp だけ（input_pyxel.py:112-116）。画面上パッドは touchstart で押しになる（round1.json:818 が pyxel.js を読んだ記述）が、ブラウザが操作に数えるのは指を離した後。更新の中で btnp を見て click() すると、スマホでは開かないことがある。
+   案：「待ちの間、ブラウザの出来事（キー、指、マウスを離した合図）を cp_app が直に受け、その関数の中で始める。更新の中では始めない」と書く。形は HiddenTab.watch() と TouchSteer.watch() と同じ。
+■ web-m5 [中] docs/plan.md:223 と225（区切り6の「書き出しの案内」と、区切り8の「ダウンロード」）
+   設計：区切り6で、書き込みに失敗したときの書き出しの案内を作る。ダウンロードは区切り8。
+   事実：案内の先にある書き出しの口が、区切り6の時点では無い（web_bridge.py に、ダウンロードの関数は無い）。案内を選んでも、何も起きない画面になる。
+   案：書き出しの口と「続行の待ち」を区切り6へ前倒しし、区切り8は、ドロップとファイル選択にする。
+■ web-m6 [中] docs/design/overview.md:153（リプレイ中なら一時停止へ）
+   設計：タブが隠れて戻ったとき、走行中ならポーズへ、リプレイ中なら一時停止へ入れる。
+   事実：Flow.request_pause()（cp_core/flow.py:260-265）が開くのは、画面が race のときだけ。HiddenTab.frame_for()（web_bridge.py:151-158）は、その返り値が真のときだけ、押した瞬間を空にする。
+   案：区切り3で、request_pause() を、リプレイの画面なら再生を止めて真を返す形へ広げる。HiddenTab は変えずに済む。
+■ web-m7 [中] docs/canon/planning.md:212 と docs/plan.md:227（直近10秒をGIFとして保存）
+   設計：再生中の、直近10秒をGIFにする。録画は、GIF保存を載せるときだけ有効にする（overview.md:150）。
+   事実：録画の長さは pyxel.init の capture_sec だけで決まり、後から替える関数は型定義に無い。あるのは reset_screencast()（__init__.pyi:1214-1216、1375）。いまは capture_sec=0（app.py:237、tour.py:249）、capture_scale は渡していない（既定2）。載せると、起動時からためる。再生を始めて3秒で保存すると、前の画面の7秒が入る（推測）。fps=60 では、10秒が12秒のGIFになる（plan.md:73、round1.json:865）。
+   案：載せる場合の決まりに「リプレイの画面へ入ったときに reset_screencast()」と「再生は0.83倍速」を書く。
+■ web-m8 [中] docs/design/overview.md:103（モジュールの表）
+   設計：storage_web と web_bridge が、localStorage、ダウンロード、ファイル選択を持つ。
+   事実：web_bridge.py にあるのは、browser_js、read_probe、page_elapsed_s、HiddenTab、mark_tick、emit_result の6つ。ダウンロードとファイル選択は無い。
+   案：段2で足すモジュールの名（例：cp_app/file_port.py）を表に足し、web_bridge の行から外す。
+■ web-m9 [中] docs/design/overview.md:767（音を止めてから重い処理）
+   設計：場面の切り替えでは、音を止めてから、重い処理を行う。
+   事実：同じ画面の中で起きる重い処理（リプレイ画面でのGIF保存 0.7〜1.5秒、書き出し 0.15〜0.25秒）を覆っていない（docs/review/confirm1.json:319 で「一部」のまま残った指摘）。更新を0.2秒止めると、音の処理も218 ms止まる（round1.json:847）。
+   案：「画面が替わらなくても、書き出し、読み込み、GIF保存の前に stop_all() を呼ぶ」を足す。
+■ web-m10 [小] docs/canon/planning.md:228（読み込み）
+   設計：読み込みは、ドラッグ＆ドロップ。スマホではファイル選択ダイアログ。
+   事実：計画の通過条件（plan.md:233）は、PCのキーボードとコントローラーからのファイル選択も求める。
+   案：PCでもファイル選択を出すなら、企画書の改訂案を1件起こす。
+■ web-m11 [小] docs/design/overview.md:906（煙テストの走行の場面）
+   設計：運転役の台本で1,034 tick。
+   事実：DRIVE_TICKS = 947（tools/web_smoke.py:197。グリップを上げた時に1,034から替えた）。
+   案：947に直す。
+
+== 決めないと作れない所
+● web-d1 [区切り8（書き出しは6）] 「利用者の操作の直後」を、どう満たすか。
+   選べるもの：A：更新の中で btnp を見て、すぐ click()（試作 bridge_demo の形）。B：「続行の待ち」の画面を出し、cp_app がブラウザの出来事を直に受けて、その関数の中で始める。C：ページに本物のボタンの要素を重ねて、押してもらう。
+   推奨：B。HiddenTab（web_bridge.py:125-144）と TouchSteer（input_touch.py:92-124）に、js を引数で受け、create_proxy の包みを持ち続ける形が、もうある。受けるのは、離した合図（keyup、touchend、マウスの pointerup）を勧める。(1) 指は、離した時に初めて操作に数えられる。(2) 待ちを開いた決定のキーや指を離した時に、そのまま始まるので、押し直しが要らない（キーは、押してから3秒後でも開いた。round1.json:818）。(3) 押した時に開くと、離した合図がダイアログに取られ、Pyxelの中でキーが押されたまま残るおそれがある（推測）。戻る（Esc、X、B）は、続行に数えない。keyup の中で開くことは、どのブラウザでも未確認なので、区切りの頭で1度試す。
+● web-d2 [区切り8（書き出しは6）] 画面の状態（Flow）と、ファイルの口（cp_app）の、つなぎの形。
+   選べるもの：A：Flow が、頼みごと（書き出す名とバイト列、または読み込み）を値で持ち、アプリが step() の後に読んで、口へ渡す。届いたファイルは、更新の頭で Flow へ渡す。B：保存の係 keep のように、関数を Flow へ渡して、直に呼ばせる。
+   推奨：A。始めるのはブラウザの出来事の中で、更新の外なので、呼んだ時に結果が返る keep の形（flow.py:149、410）には合わない。Flow は純Pythonのまま、テストでは、届いたファイルを渡すだけで済む。ブラウザ版の書き出しは0.15〜0.25秒（6台5分。overview.md:687）かかるので、.cpr のバイト列は、待ちに入る前に作っておく。
+● web-d3 [区切り8] ファイル選択を開いた後、画面は何を待つか。
+   選べるもの：A：選ばれるか、取り消されるまで、待ちの画面に留まる。B：開いたらすぐシアターの一覧へ戻り、届いたら、その時に読み込む。
+   推奨：B。取り消した合図（cancel）が来ることは、試作でも確かめていない。来ないブラウザで、Aは画面が止まる。Bなら、何も届かないだけで済む。
+● web-d4 [区切り8] 受け付けるファイルの、大きさと本数。
+   選べるもの：A：上限なし。B：上限を置き、1回に1本。
+   推奨：B。いちばん大きい見積りは、6台10分で292 KB（overview.md:685）。その数倍（例：2 MB）を仮の値にする。ファイル選択では、読む前に file.size で断れる。ドロップは、ランタイムが先に /tmp へ書くので、読む前にファイルの大きさを見る。ランタイムは、1回のドロップで先頭の1本だけを受ける（round1.json:701。批評役がソースを読んだ記述）。
+● web-d5 [区切り8（書き出しは6）] デスクトップ版の、書き出しと読み込みの形。
+   選べるもの：書き出し：A 新しい環境変数（例：CP_EXPORT_DIR。絶対パス）の置き場へ書く、B CP_SAVE_DIR の下に書く、C 作業ディレクトリへ書く（試作の形）。読み込み：公開の一覧 pyxel.dropped_files から。ファイル選択は、無し。
+   推奨：書き出しはA。CP_SAVE_DIR と同じ決まり（絶対パスだけ、無ければ書かずに知らせる。storage_select.py:43-50）にそろえる。Cは、pyxel.init が作業ディレクトリを変えるので、書く所が定まらない。読み込みは、画面なしの回で pyxel.set_dropped_files()（__init__.pyi:1471）が使えるので、道具 run の筋書きで、実物のPyxelを通せる（画面なしで効くことは未確認）。
+● web-d6 [区切り6と8] 煙テストの筋書きの分け方と、棚に入れるリプレイの作り方。
+   選べるもの：A：1本にまとめる（実物のキーで走って保存 → 読み直し → 棚から再生 → 書き出し → 消してからドロップ）。B：2本に分ける（1本目は、走って保存、読み直して再生。2本目は、見本の .cpr をドロップし、書き出して中身を照らす）。
+   推奨：B。2本目は走らないので、短く、入力が決まっているので、書き出した中身を見本とそのまま照らせる。版ごとの見本ファイルをブラウザ版でも読む約束（overview.md:708）も、出荷するHTMLに見本を入れずに果たせる。
+● web-d7 [区切り5と6] .cpr のヘッダの保存日時を、だれが読むか。
+   選べるもの：A：アプリ（cp_app）が時計を読み、保存と書き出しの時に、整数で Flow へ渡す。B：日時を持たない。
+   推奨：A。cp_core では time と datetime を使えない（tools/arch_check.py:18-21、35-36）。検証の口では、決まった値を渡せる形にする（書き出した中身を照らすため）。
+● web-d8 [区切り10] GIF保存の形と、載せるかを決める線。
+   選べるもの：A：初期版では見送る。B：capture_sec=10 で、いつもためる。C：capture_sec=10 にし、リプレイの画面の外では reset_screencast() で空にし続ける。D：自前で書く。
+   推奨：Cで測り、線を超えたらA。測る前に線を決める：増えるメモリ、保存の間に止まる時間、毎秒の回数。Bは、走っている間も、だれもが約44 MBを持つ。Cで本当にメモリが減るかは、分かっていない（WebAssembly のメモリは一度増えると縮まない、という一般の知識からは、リプレイを1度観た後は残る。推測）。Dは、純Pythonで600枚を圧縮する時間の見込みが無い。測る版は、出荷するHTMLとは別に作る。
+
+== 危ない所
+- web-r1 【見かけの合格】Playwright がファイル選択を受けていると、利用者の操作が無くても開く（docs/review/round1.json:818。試作でも isActive が false のまま届いた：web_jsbridge_http.extracted.json）。煙テストが通っても、実物で開く証拠にならない。手当ての案：差し込むスクリプト（hide_tab.js と同じ置き方）で input と a の click を包み、その瞬間の navigator.userActivation.isActive をコンソールへ出させ、真であることを確かめに入れる。試作の isActive は click() の後に読んでいるので、使い切った後の値かもしれない（推測）。
+- web-r2 【詰み：スマホの読み込み】スマホの読み込みの道は、ファイル選択だけ（planning.md:228）。(1) btnp の時点（指を置いた時）では開かない。(2) accept=".cpr" を付けると、知らない拡張子のファイルを選べない端末がありうる（推測）。スマホでは accept を外す案を、段4の実機で見る。
+- web-r3 【詰み：待ちの画面】コントローラーだけの人は、続行できない。戻るで必ず抜けられること、キーかタップが要ると画面に出ることを、筋書きで見る。
+- web-r4 【続行の合図の取り違え】待ちを開いた決定のキーは、押したままだと keydown が繰り返し来る。keydown で受けるなら event.repeat を除く。TouchSteer._on_touch()（input_touch.py:127-141）は、どの画面でも、左半分の指の出来事を preventDefault() する。ボタンの指はPyxelが止める（.claude/rules/touch.md）。このため、指では click が来ないことがある。touchend か pointerup で受ける。preventDefault() した指でも操作に数えられるかは、未確認。
+- web-r5 【続行と同じ押しが、画面へも届く】続行に使ったキーは、次の更新で btnp にも出る。HiddenTab.frame_for()（web_bridge.py:151-158）のように、その更新の押した瞬間を空にする。
+- web-r6 【ドロップの一覧】内部の一覧は、アプリが空にしない限り残る。空にしないと、壊れたファイルを毎tick読み直す。別の画面で落とした分が、後でシアターに入った時に読み込まれる。同じ名は /tmp で上書きされ、ファイルは残る（round1.json:701）ので、読んだら消す。
+- web-r7 【ドロップで、ページを離れるおそれ】画面の外や、開始のクリックの前にファイルを落とすと、ブラウザがそのファイルを開いて、アプリが消えることがありうる（推測。ランタイムがどの要素で受けるかは、読めていない）。
+- web-r8 【続けての書き出し】2本目から、ブラウザが確認を出すか、止めることがある（docs/review/web.txt:19。未確認）。保存に失敗したときの逃げ道なので、始めた後もリプレイを手放さず、もう1度書き出せる形にする。
+- web-r9 【音の途切れ】ブラウザ版の音は、同じスレッドで作られる。書き出し 0.15〜0.25秒、読み込み 0.08秒（overview.md:687）、GIF 0.7〜1.5秒の間は、途切れる。
+- web-r10 【録画の重さが、いまの線に出ない】アプリが測るのは render() と update() の内側（app.py:353-376、393-399）。録画が画面を写すのは、その外（推測）。重くなると、tools/frame_rate.py が「環境の抜け」と数え、測り直しと slow_environment に化けるおそれがある。区切り10では、録画の有る版と無い版を、交互に測る。
+- web-r11 【速い経路での録画】録画は fps × capture_sec 枚を持つ（round1.json:866。Pyxelのソースを読んだ記述）。道具 run の速い経路は fps=1000（app.py:129、235）なので、capture_sec=10 のままだと1万枚（計算で約768 MB）まで増えうる。検証の口では0のままにする。すると、出荷する形と検証の形で、init の引数が違う。
+- web-r12 【メニューの項目を足すと、台本と手の並びがずれる】TITLE_ITEMS は ("time_attack", "options")、RESULT_ITEMS は ("again", "title")（cp_core/views.py:45、50）。設計の順（overview.md:780）で THEATER を OPTIONS の前に入れると、web-smoke の OPTIONS_KEYS（web_smoke.py:262-265。下を1度押して OPTIONS）がずれる。tools/input_script_flow_menu.json と flow_scenarios.py の数も、同じくずれる見込み（台本の中身は読んでいない）。始めの項目は変えない（決定2度で走行へ進む台本が、run-default と options の2度目で使われる）。
+- web-r13 【壊す件の当て先】tools/selftest_break.py:3671 は webrun.js:463 の「{ viewport: opt.phone, isMobile: true, hasTouch: true }」を、3678 は読み直しの行を、文字のまま壊す。ダウンロードの口を足して、その行を変えると、当て先が外れて selftest-plants が2になる。
+- web-r14 【一覧の見張り】tests/test_web_bridge.py:181 は PROBE_KEYS が5つちょうどであることを見る。外から渡す値を足したら直す。出荷するファイルを足したら tools/verify.py の AREAS（ブラウザ連携は240-252行）に足す（足さないと check の areas が落ちる）。
+- web-r15 【何もしない起動で、鍵を残さない】筋書き shipped は、終わりの localStorage に clippingpoint/ の鍵が1つも無いことを見る（web_smoke.py:441-457）。起動時の目次と本体の突き合わせ（overview.md:726）は、棚が空なら、何も書かない形にする。
+- web-r16 【ダウンロードが、失敗に数えられるおそれ】webrun.js は、読み込みの失敗を全部 request_failed に、コンソールのエラーを console_error に数える（:497-509）。Blob のダウンロードで requestfailed が出ると、正しくても落ちる（推測）。口を足した時に、1度見る。
+- web-r17 【時間】全体の検証は167.8秒（docs/worklog.md:1651）で、目安の180秒に近い。実物のキーで走って保存する筋書きは、手の数から見て1本10〜20秒ほど延びる見込み（推測。同時に2本ずつなので、全体の伸びは半分ほど）。煙テストの壊す件は1件ずつ回るので、足した件の分だけ、全件の時間も延びる。
+- web-r18 【タブと、ダイアログ】スマホでは、ファイル選択を開くとページが隠れた扱いになることがある（推測）。HiddenTab が音を止めて旗を立てる。シアターで旗を読んでも、いまの形ではポーズは開かないので、害は無い見込み。
+
+== 地図
+- 相対の名は  から。はじめの7つが、とくに答えること。
+- 答(1) ドロップを受け取る口。公開の一覧は pyxel.dropped_files（その回の更新で落ちたファイルの、パスの一覧。/usr/local/lib/python3.13/dist-packages/pyxel/__init__.pyi:1400）。内部の一覧は pyxel._dropped_files（Pyxel付属のエディタの注は「WASMのランタイムが入れる、古い道。毎回空にし、公開の一覧を優先する」。同じ置き場の editor/app.py:169-179）。試作で確かめたこと：ブラウザ版では内部の一覧にだけ入り、公開の一覧は空。/tmp/<無害化した名> に書かれる（「drop me.cpr」→ /tmp/drop_me.cpr）。中身は一致。1本ずつ、ヘッドレスのChromium。確かめていないこと：複数本、同じ名の2度目、画面の外と開始の前のドロップ、大きいファイル、実物のブラウザ。批評役がソースを読んだ記述では、1回のドロップで先頭の1本だけ、同じ名は上書き、/tmp に残る（docs/review/round1.json:701）。
+- 答(2) Pyodideからの形（試作 spikes/web/apps/_shared/web_bridge.py）。ダウンロード：js.Array.new() に to_js(bytes) を入れ、js.Blob.new(parts, opts) → js.URL.createObjectURL → a 要素の href と download を置いて click() → 2秒後に revokeObjectURL（create_once_callable）。中身の一致は、確かめ済み。ほかに window._savePyxelFile(path) でも一致した（RESULT.json:11）。ファイル選択：input 要素（type=file、accept）を作り、change の合図（create_proxy の包みを持ち続ける）で files.item(0).arrayBuffer().then(…) → buf.to_bytes() → 受け箱へ入れ、更新のたびに取り出す。値を空に戻すと、同じファイルをもう1度選べる。操作の直後：Chromium の実験では、キーから3秒後の requestAnimationFrame の中の click() は開き、6秒後と、指を置いただけでは開かない（round1.json:411、818）。キーなら、更新の中からでも間に合うが、指とコントローラーでは間に合わない。いまの HiddenTab.watch() と同じ形で、出来事を直に受ける関数の中で始めるのがよい（decisions の1つ目）。
+- 答(3) そのままでは満たさない。画面上パッドは、指を置いた時に押しになり、btnp はその直後の更新で真になる。ブラウザが操作に数えるのは、指を離した後（Chromium で確かめた。round1.json:818）。前の操作から数秒の内なら、たまたま開く。離した合図（touchend か pointerup）の関数の中で始めれば満たす見込みだが、画面上パッドの上の指（Pyxelが preventDefault する）と、iPhone のSafariでは、確かめていない。
+- 答(4) いまは capture_sec=0（app.py:237）、capture_scale は渡していない（既定2）。型は init(…, capture_scale=2, capture_sec=10, headless=False)（__init__.pyi:1207-1217）。保存は screencast(filename, scale)（:1367。ブラウザ版ではダウンロードになる）、空にするのは reset_screencast()（:1375）。試作の実測（ブラウザ版。立方体の場面、320×240、fps=60、660 tick の後に1回ずつ）：倍率1で710 ms、既定の倍率2で1,514 ms、その間はページが止まる。メモリ：デスクトップ版で約44 MB（320×240×600枚 = 46,080,000バイトの計算と合う）。ブラウザ版のメモリ、録画を持つ間の1周期ごとの重さ、GIFの大きさは、読んだ範囲に測った記録が無い。
+- 答(5) webrun.js にいまある口：localStorage を読む（--local-storage）、1度の読み直し（--reload-init-script。localStorage は残る）、キー、指、絵。保存と再読み込みは、筋書き options の形（web_smoke.py:955-1011、1508-1517）を写せば見られる。足すもの：(a) page.on("download") で受けて置き場へ保存し、名、大きさ、sha256 を結果の downloads へ。(b) page.on("filechooser") で、渡したファイルを setFiles。(c) 手の種類 drop（ページの中で DataTransfer を作り、dragover と drop を投げる。試作では中身まで通ったが、投げ方は読んでいない）。(d) 読み直した後の手の並び（いまは :398 で行わない）。(e) wait で待つ key（いまの key は at だけ）。(a)〜(c) は Playwright の標準の口で書ける見込み（推測。この道具では試していない）。中身は、道具（web_smoke.py）が cp_core の読む関数で開けて、棚の本体や見本と照らす（保存の値を自分で開ける read_app_storage()、:966 と同じ考え方）。
+- 答(6) デスクトップ版は、開発とテスト用（storage_select.py:48-49）。読み込みは、公開の一覧 pyxel.dropped_files が使える。ファイル選択は無い。書き出しは、置き場を環境変数で渡された時だけファイルに書くのが、いまの保存の決まりと合う（decisions の5つ目）。画面なしの回では pyxel.set_dropped_files(files)（__init__.pyi:1471）で、ドロップを入れられる。
+- 答(7) 上限は1,000,000バイト（tools/budgets.json:61。仮の値で、段4で合わせる）。見るのは tools/export.py:117-120。HTMLは .pyxapp を base64 で埋めた形（約1.35倍。overview.md:954）なので、中身は約740 KBまで。文書に残るいちばん新しい値は、段0の終わりの195,395バイト（docs/worklog.md:998）。段1の終わりの大きさは、文書に見つからなかった（dist/ は読まない決まり）。
+- 入口（web_bridge.py）：browser_js(platform) :49、read_probe(js) :58、page_elapsed_s(js) :100、class HiddenTab :116（__init__(stop_sound)、watch(js) :125、hide() :146、frame_for(flow, frame) :151）、mark_tick(js, ticks) :161、emit_result(js, result) :166。外から渡す値の名は PROBE_KEYS :32。
+- 入口（app.py）：main() :560（js を得る :562、保存先 :567、定義データ :571、read_probe :577、App(…).run() :589）。pyxel.init :231-239（title、fps、quit_key、capture_sec=0、headless）、integer_scale(True) :240。ブラウザの物を作る所 :241-250（PyxelInput、TriggerReader、TouchSteer と watch()、HiddenTab と watch(js)）。段2のファイルの口も、ここで作るのが同じ形。
+- 毎tickの順（App.update() :353-382）：read_frame()（台本 → debug のキー → 直読み → スワイプ → 入力アダプタ）→ tab.frame_for() → flow.step(frame) → audio.step → follow_volume → 入力の跡 → tick の印 → 時間を測る → finish_run か finish_probe。実描画は draw() :385（間引き → render() → 毎回 blt）。ドロップの取り出しと、届いたファイルを Flow へ渡す所は :357 の並び、Flow の頼みごとを口へ渡す所は :360 の後。
+- 出来事を受ける、いまある形：HiddenTab.watch(js) は document の visibilitychange と window の pagehide。TouchSteer.watch()（input_touch.py:92）は touchstart／touchmove／touchend／touchcancel（passive: false）と、blur、pagehide、visibilitychange、resize、ResizeObserver。どちらも、js が None なら何もせず、包みを _proxies に持ち続け、pyodide.ffi は watch() の中で読み込む。画面上パッドが出る端末かは、要素 pyxel-gamepad-cross と pyxel-gamepad-menu の有無で分かる（input_touch.py:25、97-99）。
+- 値を読む口：いまの画面は Flow.screen（flow.py:195）、描く並びは Flow.view() :214、ポーズの頼みは Flow.request_pause() :260。保存先が使えるかは Selected.name と notice（storage_select.py:24-30）。容量超過は StorageFull（storage_web.py:108-117）。知らせの文は cp_core/storage.py:33-38 の NOTICES。書き出しと読み込みの知らせも、ここに足す決まり（.claude/rules/save.md）。
+- 道具（webrun.js）：引数の表 :106-111、手の種類 kinds :135-141、指 fingersOf(page) :230、takeSteps(browser, page, opt, result, env) :252、startAndWatch(…, { steps, watchMs, until }) :312、readStorage(ask, prefix) :359、drive() :379（読み直し :392-399）、結果の形 :432-455、文脈を作る :463、要求の差し替え :466-494（blob: と data: は通す :468）、失敗の控え :497-509。
+- 道具（web_smoke.py）：SCENARIOS :189、TIMED :190、PLAY_STEPS :222、OPTIONS_KEYS :262、OPTIONS_STORED :277、FAILURE_KINDS :344、page_checks(page, html_sha256) :364、judge_play :415、options_words :955、read_app_storage :966、judge_options :984、probe_script(value) :1014、open_page(name, timeout_s, extra) :1036、open_with_probe(name, timeout_s, init_script, html_sha256, extra=()) :1055、run_scenarios :1203、scenario_play :1135、scenario_storage_blocked :1303、scenario_options :1508、RUNNERS :1595。筋書きを足す所は SCENARIOS、RUNNERS、判定の関数、note_load()、tests/test_web_smoke.py、tools/selftest_break.py。
+- 偽のコントローラー（tools/web/fake_gamepad.js）：予定は window.CP_FAKE_PAD_PLAN、進めるのは tick の印。ボタンは標準の並びの番号（A は0、B は1）。「コントローラーだけで待ちに入り、戻るで抜ける」筋書きに、そのまま使える。navigator.getGamepads の差し替えなので、利用者の操作には数えられない（推測）。
+- 書き出しの検査（tools/export.py）：inspect_names() :35、SHIP_SUFFIXES = (".py", ".json") :30、payload_matches() :87、大きさ :117-120。見本の .cpr を出荷物に入れるなら、SHIP_SUFFIXES に足す。pyxel package は .gif と .zip を黙って除く（overview.md:951）。HTMLのひな形は、Pyxelの cli.py:304-323（gamepad: "enabled"）。
+- テスト：tests/test_web_bridge.py（偽の js の FakeJs、FakeTarget、FakeProxy、Browser。ファイルの口のテストも、この偽物の形で書ける）、test_input_touch.py、test_storage_web.py、test_storage_select.py、test_web_smoke.py、test_export_inspect.py。壊す件：web_tab_ と test_web_bridge_（selftest_break.py:3574-3591）、web_swipe_（:3643-3671）、web_options_（:1674、3674-3678）。
+- 定義データ：この領域のものは assists.json の touch（full_px、release_ticks）だけ。道具の値は tools/budgets.json の web_ で始まる値。受け付けるファイルの上限を足すなら、出荷するコードの定数か定義データへ置く（budgets は道具の値）。
+- 画面：いまは title、select、options、race、pause、result と、debug（flow.py:78-80）。段2で足す replay、theater、続行の待ちは、flow.py、views.py、screens.py、fixtures.py とテストに足す（.claude/rules/ui.md の「画面を足したら」）。はみ出しの検査は screen_check.py --only 名、巡回は tour.py --only 名。
+- 規則ファイル：web.md（web_bridge の約束。pyodide.ffi は HiddenTab.watch() の中だけ、の文は、口を足したら直す）、web-smoke.md、touch.md、input.md、save.md、audio.md（stop_all、タブ）、flow.md、ui.md、tools.md、verify.md（AREAS）。リプレイの規則ファイルは、まだ無い。1ファイルの上限は8,000バイト（budgets.json:62）。
+
+== 見られなかった所
+- ブラウザ版ランタイムの本体 pyxel.js は .cache/ の中なので読んでいない。どの要素でドロップを受けるか、開始の前のドロップ、画面上パッドのボタンの絵の要素の名、_savePyxelFile と screencast の中身は、批評の記録（docs/review/）の記述に頼った。
+- 実物の Chrome、Firefox、Safari、スマホ、実物のコントローラーでの、ファイル選択、ダウンロード、続けてのダウンロードは、どの記録でも確かめられていない。操作の直後の実験は、ヘッドレスの Chromium だけ。そのスクリプト（act2.js）は、リポジトリに見つからなかった。
+- keyup の中と、preventDefault() された指の touchend の中で、ファイル選択が開くかは、記録が無い。区切りの頭で、小さく試す必要がある。
+- 段1の終わりのHTMLの大きさは、文書のGrepでは見つからなかった。道具 export を1度回せば分かる。
+- GIF保存の、ブラウザ版でのメモリ、録画を持つ間の1周期ごとの重さ、本物の走行画面でのGIFの大きさ、画面なしの回で録画がたまるか、reset_screencast() でメモリが返るか。どれも、読んだ範囲に無い。約44 MBの元の spikes/frameloop/RESULT.json は、挙げられていないので読んでいない。
+- 試作の bridge_demo を file:// で開いた結果（spikes/web/results/web_bridge_demo_file.json）は、名があることだけを見て、中身は読んでいない。試作の webrun.js（ドロップの投げ方の元）も、挙げられていないので読んでいない。
+- tools/web_smoke.py の720〜949行（入力の跡、偽のコントローラー、script の判定）と1710行から後、tests/test_web_smoke.py、tools/_common.py、tools/input_script_flow_menu.json、tools/flow_scenarios.py の中身は読んでいない。
+
+######## tools：検証の道具とテスト
+
+== 読んだ範囲
+   パスは、どれも  を頭に付けた絶対パスの略。道具もテストも回していない（読んだだけ）。時間の数字のうち「推測」「計算」と書いたものは、測っていない。
+   
+   全文：tools/verify.py、fingerprint.py、run.py、test.py、arch_check.py、check.py、rules_guard.py、budgets.json、_common.py、export.py、scripted.py、input_reference.py、flow_scenarios.py、audio_reference.py、data_versions.py。tests/test_arch_guard.py、test_verify.py、test_fingerprint.py、test_scripted.py、test_test_tool.py、test_selftest_tool.py、test_export_inspect.py、conftest.py、count_floor.txt。clipping_point/cp_core/sim.py、flow.py、storage.py、cp_app/web_bridge.py。根の CLAUDE.md、docs/index.md、docs/handoff.md、docs/requests/README.md、docs/requests/stage2-k0.md、.gitignore。
+   
+   規則ファイル：全文は tools、verify、fingerprint、packs、drive、input、save、sim-core、flow、ui、options、web、web-smoke、data、audio、render、scene-judge。ほかの9つは、paths と大きさだけ。
+   
+   一部：tools/selftest_break.py（1〜900、1160〜1360、3670〜終わりの行。間は Grep だけ）、tools/web_smoke.py（1〜140、248〜283、1500〜1739 行と Grep）、tools/web/webrun.js（1〜90 行と Grep）、docs/plan.md（140〜424 行）、docs/design/overview.md（26〜107、650〜1003 行）、docs/canon/planning.md（160〜229 行）、docs/design/stage1.md（74〜180、420〜440 行と Grep）、docs/worklog.md（1〜64、1569〜1728 行と Grep）、docs/glossary.md と docs/reviews/stage1-maps.txt（Grep）、tests/snapshots/fingerprint.json（Grep）、cp_core/profile.py、race.py、views.py、camera.py、cp_app/app.py（Grep）。
+   
+   規則ファイルの大きさは、Grep でバイトを数えた値。spikes/ は、【読む所】に挙がっていないので読んでいない。
+
+== 食い違い（設計の文 → いまの事実 → 直す案）
+■ tools-m1 [大] docs/design/overview.md:708（出荷した版ごとの見本ファイル）
+   設計：「出荷した版ごとに見本ファイルをテストに置き、デスクトップ版とブラウザ版の両方で読めることを毎回確かめます」。
+   事実：置き場も、読ませる口も、まだ無い。(a) tests/ の下で、まとめて当たる分野は tests/count_floor.txt と tests/snapshots/** だけ（tools/verify.py:281-283）。ほかの名に置くと check の areas が落ちる（verify.py:343-346。拡張子を問わず、全ファイルを見る）。(b) ブラウザ版へ外から渡せる鍵は ticks、warmup_ticks、script、trace_max、start の5つだけ（clipping_point/cp_app/web_bridge.py:32。知らない鍵は ValueError、同 72-74）。(c) tools/web/webrun.js に、ファイルのドロップ、ファイル選択、ダウンロードの手が無い（--steps の手は key、shot、touch、tap、look。同 21-31、146）。(d) .gitattributes が無い。
+   案：置き場を tests/samples/replay/ と決め、AREAS に「リプレイ」の行を足して tests/samples/replay/** を当てる。デスクトップ版は tests/test_replay_file.py（pytest）で全部を読む。ブラウザ版は、webrun.js に「ファイルを落とす」手を足し、通過条件2のドロップの筋書きで、同じ見本ファイルを落として読む。読んだ中身は、整数の要約（コマ数、出来事、量子化した列の要約値）で、デスクトップ版と完全一致で照らす（ファイルの中は整数なので、許容差が要らない）。
+■ tools-m2 [大] CLAUDE.md:171 と tools/rules_guard.py:20（根の CLAUDE.md の上限）
+   設計：「分野の最初のファイルを作る区切りで足し、ここに1行足す」。計画の表は、段2の規則ファイルを replay の1つだけ（中身は「記録、再生、ファイル形式」）としている（docs/plan.md:363）。
+   事実：CLAUDE.md は200行ちょうど。1行でも足すと check の rules が落ちる（rules_guard.py:119-120）。目次は1行に1つしか読まない（parse_index の正規表現は、行の頭の名だけを見る。rules_guard.py:96）ので、2つの規則ファイルを1行にまとめると、片方が「目次に無い」になる。棚、シアター画面、書き出しと読み込み、ゴースト、TVカメラ、GIF の決まりは、計画のどの規則ファイルにも割り当てが無い。
+   案：段2の準備で、先に、目次のほかの表を縮める（下の decisions の「準備」。12行空く）。規則ファイルは replay、replay-view、theater の3つにし、計画の表（plan.md:348-377）も直す。
+■ tools-m3 [大] docs/plan.md:304（検証の組の「リプレイ」の行）
+   設計：リプレイ：テストの絞りは「リプレイ、保存、指紋」、足す手順は「run、web-smoke」。
+   事実：tools/verify.py の AREAS に、まだ無い（plan.md:290 は「作る区切りで足す」）。この行の手順だけでは、段2の画面（REPLAY、THEATER）、TVカメラの絵、再生中の音が抜ける。いまの分野の作りでは、画面は screen-check と tour（verify.py:227）、描画は tour と web-smoke（同 192）、音は audio（同 238）が要る。
+   案：行を2つに分ける。「リプレイ」（記録、再生、ファイル形式、見本ファイル。語は replay、sim、fingerprint、storage。手順は run、run-drive、run-akane、run-wall、再生の筋書き、web-smoke）と、「シアターとゴースト」（棚、目次、画面、受け渡し。語は theater、shelf、ghost、storage、profile、flow、screens、fixtures。手順は run、再生の筋書き、screen-check、tour、web-smoke）。画面の状態を flow.py に足す分は、いまの「カメラと画面の状態」に当たる。FOCUS_ENABLED は False なので、いまは回る手順は変わらない（同 40）。
+■ tools-m4 [中] docs/design/overview.md:656（同じバイト列になる）
+   設計：「ブラウザ版でもデスクトップ版と同じバイト列になります」。
+   事実：これは試作の結果。開発環境は Python 3.13、ブラウザ版は 3.14（CLAUDE.md:54）で、zlib の実装が同じとは、どこにも書かれていない。いまのテストと道具は、浮動小数の結果が両版で違う前提で作ってある（tools/web_smoke.py:119）。封筒の crc32 は、読むときの検査で、圧縮した結果の比べには使っていない。
+   案：指紋と、両版の突き合わせは、圧縮した後のバイト列ではなく、圧縮の前の、量子化した整数の列と出来事の要約値で行う。書いたファイルは、「どちらの版で書いても、どちらの版でも読めて、開けた整数が同じ」を約束にする。
+■ tools-m5 [中] docs/plan.md:231（段2の通過条件1）
+   設計：「位置と向きが記録時の状態と決めた誤差の内に収まる」。
+   事実：誤差の数が決まっていない。試作の値は、通常の走行で位置が最大16 mm、接触の瞬間は最大14 cm（docs/design/overview.md:677-678）だが、外形462×325 mの合成コースと合成の走行での値で、実際の車両モデルでは、まだ測られていない（同 687 に「数値は合成走行によるもの」）。
+   案：設計で、項目ごとの線を決める（記録した tick では量子化の半刻み＋丸め、間の tick では位置と向きの線、当たったコマの前後は別の線）。値は、筋書き3本（下の decisions）で測ってから置き、tools/budgets.json でなく、テストの頭の定数に根拠つきで書く（通過条件の線なので、仮の値と混ぜない）。
+■ tools-m6 [中] docs/design/overview.md:865-875（保存するものは7種類）と、保存を見張る道具
+   設計：リプレイの目次、リプレイ本体（1本ずつ別の鍵）、ゴーストを足す。
+   事実：いまの鍵は settings と controls の2つ（clipping_point/cp_core/profile.py:206）。道具 run の「ふつうの保存」の確かめは、本体を JSON の文として比べる（tools/run.py:149-166 の check_kept_saves。payload.decode と json.dumps を比べる）ので、バイナリの本体を表せない。鍵の名も、筋書きの表に、決まった名で書く形（tools/flow_scenarios.py:59-61 の saved）。チェックサムを鍵にする本体（overview.md:723）は、名を先に書けない。
+   案：区切り6で、saved に「名の形と、道具が自分で開けて照らす関数」を持てる形を足す。リプレイ本体は保存する項目の一覧（schema()）に入れず、目次の鍵だけを SAVED_KEYS か、同じ形の別の表に入れる。
+■ tools-m7 [中] docs/design/overview.md:726（起動時に目次と本体を突き合わせる）
+   設計：「目次に無い本体は目次へ戻し、本体の無い行は消す」を、起動時に行う。
+   事実：起動時には何も書かない、が、いまの約束（docs/design/overview.md:887、.claude/rules/options.md の「いつ書くか」）。見張りもある：shipped は localStorage に鍵が1つも無いこと（tools/web_smoke.py:441-457）、probe は main の鍵が無いこと（同 683-699）、run は、画面を進める筋書きのほかは main が0件（tools/run.py:50-52、149-166）。
+   案：突き合わせの結果に直す所があるときだけ書く、と決める。空の棚、食い違いの無い棚では、1つも書かない。直す所がある形は、テストと、壊す件で見る。
+■ tools-m8 [中] docs/design/overview.md:821、975（カメラの値）と、視点の名
+   設計：cameras.json に視点ごとの値。TVカメラとヘリは段2。
+   事実：視点の名の並びは、保存する設定の選べる値（clipping_point/cp_core/profile.py:61）、camera.VIEWS（cp_core/camera.py:31）、cameras.json の id が、同じ集まりだと、テストが固定している（tests/test_camera.py:99、tests/test_flow.py:881）。cameras.json に tv か heli を足すと、ここが落ちる。VIEWS に足すと、保存する設定の選べる値が変わり、形式バージョンを上げることになる（.claude/rules/options.md の「Xを足したら」）うえ、走行中の視点の切り替えにも出る（cp_core/flow.py:251）。
+   案：リプレイのカメラの名の並びを、VIEWS とは別に持つ（例：REPLAY_CAMERAS）。cameras.json の id は、2つの並びを合わせた集まりとし、上の2つのテストを直す。
+■ tools-m9 [中] docs/design/overview.md:716（コースデータの固定カメラの表）と、データの版の見張り
+   設計：コースデータに固定カメラの表（位置と受け持ち区間）を持つ。
+   事実：データの版の要約は「除く鍵」を並べる形で、コースで除くのは id、name、data_version、corners、mesh、scenery だけ（tools/data_versions.py:28-31）。固定カメラの鍵を足すと、走りに効く値が変わったと見なされ、check の versions が落ちて、版を上げることになる。上げると、保存したリプレイとゴーストが「古いコースデータ」になる。
+   案：固定カメラの鍵を EXCLUDED の tracks に足す（見た目だけに効く）。除けば要約値は変わらず、版も写しも動かない。datadefs.TABLES、試験用データのコース、tests/test_datadefs.py の BROKEN にも足す（.claude/rules/data.md:41-43）。
+■ tools-m10 [小] docs/design/overview.md:76（cp_core の replay）
+   設計：replay の1つのモジュールに「記録、再生、.cpr の読み書き」。
+   事実：段1では、役目ごとに分けている（storage と profile、audio_model と audio、flow と views）。棚の決まり（同 720-731）の置き場は、モジュールの表に無い。
+   案：replay（記録、輪、補間、出来事）、replay_file（.cpr の読み書きと検査）、棚と目次のモジュールの3つに分け、モジュールの表を直す。ファイル形式だけを直したときに触れるテストと、規則ファイルの当て先が、狭くなる。
+■ tools-m11 [小] 全体の検証の時間の文（docs/plan.md:198、280、CLAUDE.md:62、docs/design/overview.md:983）
+   設計：約4分。目安の3分を超えた。
+   事実：最近の記録は167.8秒（docs/worklog.md:1651）、154.5秒（同 1696）、209.3秒（同 1720）、202.7秒（同 1674）。12-24 の遅い時間帯は231〜312.9秒（同 1565、1582、1635）。同じコードが約1.8倍かかる状態がある（同 1634）。
+   案：「速い状態で約3分、遅い状態で約5分」と書き直す。段2の見込みは、下の risks。
+■ tools-m12 [小] docs/index.md:26-37（頼みの文の一覧）
+   設計：「文書を足したら、ここに1行足す」（docs/index.md:3）。
+   事実：段0の頼みの文しか並んでいない。段1の12本と stage2-k0.md は、docs/requests/README.md:45-68 にだけある。
+   案：docs/index.md は requests/README.md への1行だけにする。段2の設計（docs/design/stage2.md）は、21〜22行の下に1行足す。
+
+== 決めないと作れない所
+● tools-d1 [区切り準備] 根の CLAUDE.md（200行ちょうど）に、段2の規則ファイル3つと、コマンドの行を足す余地を、どう作るか。
+   選べるもの：A 目次のほかの表と節をまとめる。B 上限の200行を上げる。C 規則ファイルの目次を docs/ へ移す（rules_guard の parse_index の読む先を変える）。
+   推奨：A。決まりを1つも落とさずに、次の形で12行空く。(1) 「ツールチェーン」の節（52〜55行。中身は1項目）を「土台の方針」の並びへ移す：3行。(2) コマンドの表の、63と64と65（verify の --touched、--steps、--list）を1行に：2行。(3) 71と72（run の速い経路と --realtime）を1行に：1行。(4) 78と79（selftest_break と --plant-only）を1行に：1行（準備で足す --part も、ここに書く）。(5) 80と81（セットアップと、ランタイムの写し）を1行に：1行。(6) 82と83（件数の下限と、正本の要約値を書き直す口）を1行に：1行。(7) コミットの題の表の、139〜141（準備、仕上げ、依頼）を1行に、題の形を3つ並べて書く：2行。(8) 文書の表の、165と166（言葉の表、docsの目次）を1行に：1行。足すのは、規則ファイル3行、道具か筋書きの分で1〜2行の見込み。目次の表（173〜200行）は、1行に1つの形を崩さない（rules_guard.py:96 と、壊す件 check_rules_file_not_in_index が、`| .claude/rules/ui.md |` の行に頼る。tools/selftest_break.py:1368）。B は、見張りの決まりを緩めるので採らない。
+● tools-d2 [区切り準備] 規則ファイルの分け方。上限8,000バイトに対し、残りは input 0、render 1、vehicle 2、flow 4、controls 15、options 24、ui 29、audio 31、web-smoke 33、sim-core 44バイト。余りがあるのは save 2,459、web 3,312、fingerprint 1,960、tools 1,890、verify 1,973、packs 5,766、touch 3,429。
+   選べるもの：A 新しい3ファイル（replay、replay-view、theater）に段2の決まりを全部置き、満杯のファイルには足さない。B 満杯のファイルを先に割る。C 上限を上げる。
+   推奨：A を基本に、flow だけ B。(1) replay.md：記録、輪、量子化、補間、出来事、.cpr、見本ファイル、再生の指紋。当て先は cp_core の replay と replay_file、そのテスト、tests/samples/replay/**、道具の参照。(2) replay-view.md：REPLAY画面の状態、TVカメラとヘリ、再生中の音、GIF。(3) theater.md：棚、目次、シアター画面、ゴースト、書き出しと読み込みの画面の側。ブラウザのファイルの受け渡しの口は web.md、put の読み直しは save.md、指紋の持ち方は fingerprint.md に足せる（余りがある）。(4) flow.md は、案内の1行も足せないので、「巡回」と「画面を進める筋書き」（約束の終わりの2項目と、値を読む口の巡回の行、テストと道具の tour の行）を、新しい tour.md へ移す。段2は、筋書きも巡回の見本も足すので、どのみち要る。目次は合わせて4行（上の12行の内）。画面の状態は、flow.py に全部を書かず、別のモジュールに置くと、flow.py を触るたびに2つの規則ファイルを読む形を避けられる。文を移すだけの、段2の準備のコミットにする。
+● tools-d3 [区切り1] 記録と再生を見張る指紋の持ち方。
+   選べるもの：A 世界の要約（SUMMARY_FIELDS）に項目を足す。B 指紋の筋書き（SCENARIOS）に、リプレイ用の筋書きを足す。C tests/snapshots/fingerprint.json に、並びの別の鍵 replays を足す。D 別の写し tests/snapshots/replay.json を足す。
+   推奨：D。A は7本の要約が全部動く（tools/fingerprint.py:142-150）。B は、筋書きの数を固定したテスト（tests/test_fingerprint.py:146、291、562、660）が動き、世界も余分に回る。C は、いまの読み手（同 272-280）が知らない鍵を無視するので動かないが、fingerprint.json のバイトは変わる。D なら fingerprint.json は1バイトも変わらず、--update の最後の1行に changed=replay.json と、名で出る。中身は、いまある筋書き lap_2700、akane_2400、wall_780 を回した記録の、コマ数、出来事の並び、量子化した列（圧縮の前）の要約値。作り方は、音の参照と同じ聞き役の形（tools/audio_reference.py:18-51 の Listener。input_reference.advance() と sim_summary() の listener。tools/input_reference.py:121-137）で、同じ1回の世界から、要約と記録を一緒に取る。直す所：tools/fingerprint.py の頭の注、読み手、update() の texts（392-396）、check()（414-448。落ちた名に replay を足す）、tests/test_fingerprint.py の updated=3 の4か所（354、361、365、402）、tools/selftest_break.py:1181 の SNAPSHOT_COUNT、.claude/rules/fingerprint.md。写しを足すのは、いまの決まりのとおり、実装とは別の、単独のコミット。
+● tools-d4 [区切り1] 既存の筋書きを、記録と再生のどのテストに使い回すか。
+   選べるもの：A 3本（lap_2700、akane_2400、wall_780）。B 7本全部。C リプレイ専用の台本を作る。
+   推奨：A。役目が分かれている：lap_2700（2,050 tick）は、周の終わりの出来事と、平らなコース（tests の仮の周回路は y も bank も0。clipping_point/data/tracks/test_loop.json:46 から）。akane_2400（1,900 tick）は、高さ、路面の傾き、過給、舵、変速を通るただ1つの筋書き。wall_780（450 tick）は、接触、後退、変速。manual_650 はギアの行き来だけなので、壁で足りる。台本は scripted.script_of(組) が1つのプロセスに1度だけ作って覚える（tools/scripted.py:198-211）。無いのは3つ：直近5周の輪（6周以上）、コース中央へ戻す（補間しない印）、照会の取り直し。輪は、作り物の状態の列で、7周分を流すテストにする（実物の7周だと約13,000 tick）。戻す操作は Sim.return_to_center() を途中で呼ぶ短い回を、テストの中で作る。
+● tools-d5 [区切り2] 記録時と比べるテストの、比べ方と時間の見込み。
+   選べるもの：A 全 tick を比べる。B 記録したコマだけ比べる。
+   推奨：A。世界を1度回し、tick ごとの状態を控えて、再生の値と全 tick で比べる（間の tick が、補間の誤差を見る所）。時間（計算）：操作補正が約9.5 µsで「世界の1 tickの2割ほど」（docs/worklog.md:1319）なので、1 tick は約50 µs。1,900〜2,050 tick で約0.1秒、台本を作る分でもう1回、比べる分を足して、1本0.5秒以内、3本で2秒以内の見込み。1本を複数のテストで使うときは、tests/test_fingerprint.py:61-64 と同じく、回した結果を1度だけ作って覚える。ファイルは test_replay.py（世界を回す）と test_replay_file.py（バイト列だけ）に分け、測って3秒を超えたら tools/test.py:35-38 の HEAVY に足す（HEAVY のいちばん軽いものが2.9秒。同 33）。1バイトずつ壊す総当たり（試作は7,242通りと2,414通り。docs/design/overview.md:706）は、数秒の走行を記録した、小さい見本で回す。末尾のCRCを先に見て、すぐ断る形なら、1通りは数十 µs（推測）。
+● tools-d6 [区切り3] REPLAY、THEATER の画面を、アプリに通す見張り。
+   選べるもの：A いまの筋書き flow_drive、flow_menu の途中に足す。B 新しい画面を進める筋書きを足す。C 検証の口から、リプレイを直に開く。
+   推奨：B。flow_replay（走行 → リザルト → REPLAY → 再生の操作 → 戻る）を区切り3で、flow_theater（棚から再生、名前変更、削除）を区切り7で足す。A は、parts の番号の数え直しと、期待の数の全部に触れる（tools/flow_scenarios.py:22-23）。直す所：flow_scenarios.SCENARIOS（81-110）、verify.py の頭の注、STEPS（44-80）、描画・カメラと画面の状態・画面（2D）の steps（192、210、227）、tests/test_flow_scenarios.py:25 と44、tests/test_verify.py の FULL_STEPS（30-33）と 375-379、385（drive が run-flow-menu のすぐ後、という順）、483、491、114、131、tests/test_fingerprint.py:159-163、tools/selftest_break.py の CHECKS_FLOW_…（1205）と control の件、CLAUDE.md:62 と73、docs/plan.md:285。終わりの画面が走行（race）でない筋書きになるので、run.py:374 の確かめ screen（いまは 'race' に固定）と、世界の要約の参照を、筋書きの screen の欄（flow_scenarios.py:56）から引く形へ直す。
+● tools-d7 [区切り3] メニューの項目の置き場。リザルトの REPLAY、タイトルの THEATER を、並びの何番目に入れるか。
+   選べるもの：A 始めの項目を変えない（AGAIN と TIME ATTACK の後ろに足す）。B 新しい項目を、頭に置く。
+   推奨：A。「どの画面でも、始めの項目のまま決定で、走行へ進める」が約束（.claude/rules/flow.md、cp_core/flow.py:16-17）で、--app-default の台本（決定を2度。tools/input_reference.py:52 の MENU_TICKS）と、flow_menu の AGAIN が、これに頼る。THEATER は OPTIONS の後ろに足す：煙テスト options のキーの並びは、タイトルで1つ下が OPTIONS の前提（tools/web_smoke.py:262-265）。間に入れると、下へ1つでシアターが開く。並びを固定したテストは tests/test_views.py:121-122。
+● tools-d8 [区切り5] .cpr の見本ファイルの置き場、作り方、いつ増やすか。
+   選べるもの：置き場：A tests/samples/replay/、B tests/snapshots/、C clipping_point/ の中。作り方：D 道具で書く、E 手で置く。いつ：F 区切り5から、G 人にHTMLを渡すたび。
+   推奨：A、D、G。B は「ふるまいの写し」の分野で、取り直してよい物の置き場。見本は、2度と書き直さない物なので、分ける。C は出荷物に入る（.cpr は export の SHIP_SUFFIXES に無く、unknown_type で落ちる。tools/export.py:30、50-51）。バイナリは Write で書けないので、作る補助を tools/claude/ に置く。筋書きの記録から1本書き、同じ名があれば書かずに2で終わる（上書きしない守り）。隣に、期待する中身（コマ数、周、出来事の数、量子化した列の要約値）を JSON で置き、テストは、置き場の全部の .cpr を読んで照らす（0本なら失敗）。増やすのは、人にHTMLを渡すたびに1本。段2の途中の形は「出荷した版」ではないので、区切り5で置く1本目は、段の終わりに、渡した版の1本に置き直してよい、と書いておく。gitでは、.gitattributes に `*.cpr binary` を1行足す（いまは .gitattributes が無い。改行の変換と、差分の表示を止める）。大きさは、1周で約9 KB（docs/canon/planning.md:193）。selftest-break の複製は tests を丸ごと写す（tools/selftest_break.py:56-59）ので、COPY_ITEMS は直さなくてよい。見本を壊す件は、文字の置き換え（rep）が使えないので、rm と add_bytes を組にする。
+● tools-d9 [区切り5] 見本ファイルを、ブラウザ版で読む道。
+   選べるもの：A window.CP_PROBE に、base64 の新しい鍵で渡す。B ファイルを画面へ落とす手を、ブラウザの実行役に足し、通過条件2のドロップの筋書きで、見本を落とす。
+   推奨：B。本物の道（ドロップの内部の一覧。docs/design/overview.md:730）を通り、通過条件2（docs/plan.md:232）と、見本の確かめを、1つのページで済ませられる。A は、検証の口だけの道を1本作ることになり、渡せる長さにも限りがある（コマンドの引数1つで約128 KBまで。tests/test_scripted.py:142。1台1周なら入るが、6台は入らない）。見本が複数になったら、同じページで順に落とす。落とす手と、ダウンロードを受ける手は、tools/web/webrun.js の --steps に足し、.claude/rules/web.md の「時間切れつきの口を通す」に従う。結果には、読んだリプレイの整数の要約を1つ足す（アプリの finish_probe()。cp_app/app.py:521-537）。
+● tools-d10 [区切り6] 煙テストの筋書きを、いくつ足すか。
+   選べるもの：A 機能ごとに1本（保存と読み直し、棚からの再生、書き出し、ドロップ）。B 1つのページにまとめる。
+   推奨：B。1本のページで、走行 → リザルト → 保存 → 読み直し → 棚から再生 → 書き出し → ドロップで読み込み、まで通す（読み直しは、筋書き options と同じ --reload-init-script）。1本足すと約8秒（7本で78.0秒から、11本で約110秒。docs/worklog.md:1406、CLAUDE.md:77 からの割り算）。落ちた所が分かるように、確かめの名は分ける。直す所：web_smoke.py の SCENARIOS（189）、RUNNERS（1595-1599）、頭の注の本数、tests/test_web_smoke.py:800、830-832、budgets.json の tick 数と注、.claude/rules/web-smoke.md の「11本」、CLAUDE.md:77、selftest_break.py の件。処理時間の線を見る2本（TIMED）は増やさず、ゴーストで2台になる分は、区切り9で drive と同じ場面を1度測って、作業記録に書く。
+● tools-d11 [区切り6] 大きい値を書くたびに、いまある値を読む割り切り（cp_core/storage.py:151-160）を、どう見直すか。見張りの側から。
+   選べるもの：A put のまま（読みが1回入る）。B リプレイ本体用に、読まずに書く口を足す。
+   推奨：どちらでも、新しい形式バージョンを上書きしない守りは残す。本体の鍵を中身のチェックサムにする（docs/design/overview.md:723）なら、同じ鍵に別の中身が来ないので、B の口は「鍵がもうあれば書かない」で守れ、読みが要らない。守りを置く所が2つになるので、tests/test_storage.py の put の守りのテストと、壊す件 NEWER_GUARD（tools/selftest_break.py:435）と同じ組を、新しい口にも足す。
+
+== 危ない所
+- tools-r1 段2で足すと、見張りが落ちる所の一覧（ファイルの種類ごと）は、map の「足す物ごとの、直す表」にまとめた。いちばん忘れやすいのは、数を直に書いたテスト：tests/test_fingerprint.py の 146、291、354、361、365、402、562（scenarios=7 fields=10）、660、tests/test_verify.py の 30-33、141、375-385、tests/test_web_smoke.py の 830-832、tests/test_views.py の 121-122、tools/selftest_break.py の HEADED（376。題の帯のある画面の名の並び）、CHECKS_PACK（1201）、SNAPSHOT_COUNT（1181）。
+- tools-r2 cp_core で使えない物：許可した一覧（tools/arch_check.py:18-21）に無いのは io、os、pathlib、time、datetime、re、string、copy、binascii、operator など。`open`、`hash`、`eval`、`exec`、`compile` の名も使えない（同 46-54）。だから、io.BytesIO でなく struct.unpack_from と、バイト列の切り出しで読む。crc32 は zlib のもの。リプレイの名の英数字16文字の検査は、re でなく字の集まりで見る（storage.py:25 の KEY_CHARS と同じ形）。保存日時は、cp_app が整数で渡す。array は許可されているが、並びは機械のバイト順なので、ファイルには struct の `<` を使う。
+- tools-r3 悪いファイルでの詰み：zlib.decompress は、小さいファイルから、いくらでも大きく広がりうる。ブラウザ版は主スレッドが止まり、画面が返らなくなる（煙テストでは unresponsive）。ヘッダの長さで上限を決め、decompressobj の max_length で切る。壊す件に1件足す。
+- tools-r4 読み込みの例外が、表へ出ると、ブラウザ版はエラー表示で止まる（.claude/rules/web.md の落とし穴）。シアターを開いたときに棚の1本が読めないだけで、アプリ全体が止まる形になる。docs/design/overview.md:726 の「再生できない行として出す」を、例外の型を1つ（保存の StorageError と同じ考え）にまとめて守る。
+- tools-r5 巡回と、はみ出しの検査が動く所：画面を1つ足すたびに、screen-check と tour の枚数が2枚ずつ増える（ふつうの値と極端な値）。selftest-break の件数は道具から数えるので、数字は直さなくてよい（selftest_break.py:1186-1197）が、題の帯を壊す件の名の並び（376-377）は手で直す。
+- tools-r6 3Dの絵の判定は、視点が後方追従かバンパーの前提（.claude/rules/scene-judge.md の VIEW_WANTS、scene_reference.py）。TVカメラとヘリは、車が画面のどこに来るかが決まらず、柱と印の重心（mirror）も、車の画素の下限も、そのままでは当たらない。判定から外すのでなく、カメラごとの期待を書く。固定カメラの z の反転は、cp_app/render.py の to_cube() だけに書く約束で、cp_app と cp_ui のほかのファイルに書くと tests/test_render.py:350-365 が落ちる。
+- tools-r7 記録は、世界の要約と乱数を動かさないこと。記録する側が Sim の中に値を足すと、7本の指紋が動く。聞き役（画面の状態の _step_world()。clipping_point/cp_core/flow.py:293-311）から読むだけにし、記録ありとなしで要約が同じことを、テストで1本見る。
+- tools-r8 ゴーストは、2台目の車を描くが、世界には入れない。入れると、壁、照会、指紋、三角形の線（budgets.json の scene_triangles_max 5,320。いまの最大5,060に約5%の余裕）に当たる。車1台は248〜270三角形なので、ゴーストで線を超えうる（足すと約5,330）。区切り9の前に測る。
+- tools-r9 ブラウザ版の処理時間：実描画の95%点は、機械が遅い時に8〜10.5 ms（docs/worklog.md:24。線は12 ms）。圧縮や読み込みを、走行中か再生中に行うと、線の測定（probe、drive）には出ないまま、実機で引っ掛かる。書き出しと棚への保存は、メニューの画面でだけ行う（docs/design/overview.md:767 の「音を止めてから重い処理」と同じ向き）。
+- tools-r10 定義データの読み込みの時間（budgets.json の web_data_ms_max。線は200 ms）は、遅い時間帯にもう外れている（docs/worklog.md:1647-1650）。固定カメラの表と検査を足すのは、段2の準備の「読み込み検査を軽くする」の後にする。
+- tools-r11 全体の検証の時間（計算と推測）：いまは速い状態で約155〜210秒。段2で足す分は、test が +5〜15秒（リプレイのテスト、棚と画面のテスト）、煙テストが +8〜25秒（1〜3本）、画面を進める筋書き2本が +4〜10秒、tour が +1〜3秒、check と selftest-plants が +1〜2秒で、合わせて +20〜55秒。段2の終わりで、速い状態で約3分半から4分半、遅い状態（約1.8倍）で約6〜7分の見込み。手順の中では、web-smoke（約110秒）と test（区切り7の実測で53.9秒。docs/worklog.md:1406。いまは件数が約1.2倍）が、ほとんどを占める。
+- tools-r12 減らせる所：(1) tests/test_fingerprint.py は、一時の置き場で update() か check() を呼ぶテストが約45回あり、そのたびに7本の筋書き（合わせて6,140 tick。計算で約0.3秒）と、数学関数の試し値を回す。読み書きの形だけを見るテストは、筋書きの一覧を引数で渡せる（update(root, scenario_list)、check(root, scenario_list)）ので、いちばん短い1〜2本に絞れる。(2) 同じファイルの run_scenario() の、変えない側（268、276、309）を、current() と同じく1度だけ回して覚える。どちらも、見る中身は減らない。(3) 煙テストは、新しい確かめを1つのページにまとめる。(4) 3つ同時（web_side_by_side を2から3）は、CPUが4つの環境で合否が揺れるので勧めない。絞った検証への切り替えも、段2は app.py と flow.py に触れる区切りが多く、効き目が小さい。
+- tools-r13 わざと壊す検査の全件は、背景で回せる上限の2時間に、もう届いている（docs/worklog.md:1611）。段1の11区切りで455件から1,093件に増えた（1区切りで約58件）。段2の10区切りで、同じ割合なら約1,600件、約3時間（推測）。段2の準備の --part（docs/requests/stage2-k0.md）が先に要る。verify --all --selftest は、手順1つの時間切れが4時間（tools/verify.py:41）なので通るが、1度に回すと背景の上限で切れる。全件は selftest_break.py --part 1/2 と 2/2 に分けて回し、区切りの最後の verify には --selftest を付けない、と決めるとよい。
+- tools-r14 規則ファイルの上限の間際：段1の仕上げで、規則ファイルが上限を2バイト超えて、全体の検証が落ちたことがある（docs/worklog.md:1639）。input.md は、いま8,000バイトちょうど。ボタンを足す、軸を足す、の1文でも落ちる。再生の操作を、新しいボタンにするなら（BUTTONS の末尾。cp_core/input_frame.py）、input.md を先に縮める。いまの10個のボタンの割り当て直しで済ませるなら、input.md には触れない。
+- tools-r15 写しの取り直しの順：保存の鍵を足すと tests/snapshots/profile_schema.json が動く。いまの決まり（CLAUDE.md:35、137）では、実装とは別の、単独のコミットになり、その間のコミットでは fingerprint の手順が落ちる（写しが無いか違う）。区切り1（replay.json）、6（目次）、9（ゴースト）で、それぞれ起きる。区切りの途中のコミットに、その旨を書く。
+
+== 地図
+- 【入口】全体の検証：tools/verify.py の main()（498）。手順と順は STEPS（44-80）、まだ無い手順は NOT_YET（84。いまは race-sim だけ）、絞りの入り切りは FOCUS_ENABLED（40。False）、手順1つの時間切れは STEP_TIMEOUT_S（41）。--steps は plan_steps(text)（378）、--touched は areas_for(files)（323）と plan_for(areas, unknown, focused, selftest)（349）。
+- 【入口】わざと壊す検査：tools/selftest_break.py の main()（3938）。複製は COPY_ITEMS（56-59）と copy_repo(work)（3822）、壊し方は rep、app、add、add_bytes、rm、rm_tree、rm_glob、drop_line、first_char（247-288）、件の並びは CASES（1284から）。1件は (名, 壊し方, コマンド, 期待の終了コード, 最後の1行にあるはずの語)。時間に頼る件の判定は is_timed(cmd)（3851。web_smoke、audio_check、verify、--realtime、絞らない test）。
+- 【入口】指紋：tools/fingerprint.py の check(root, scenario_list)（414）と update(root, scenario_list, versions)（363）。筋書きは SCENARIOS（142-150）、名で引く scenario_named(name)（153）、台本 script_of(scenario)（158）、要約 summary_of(scenario)（163）、走行の下限 floor_problems(scenario, summary)（168）。写しを読むのは read_fingerprint_snapshot(root)（272）と read_schema_snapshot(root)（283）。
+- 【入口】アプリに通す回：tools/run.py の main()（201）。--scenario は named_scenario(name)（169）が、指紋の筋書きと、画面を進める筋書き（tools/flow_scenarios.py の SCENARIOS、scenario_named()、reference()）の両方から引く。確かめは checks の辞書（369-451）。ふつうの保存の確かめは check_kept_saves(save_dir, pack, want)（149）。
+- 【入口】静的な検査：tools/check.py の SECTIONS（121）。分野の見張りは verify.unassigned_files(root)（343）、層の分離は arch_check.check_tree(app_dir)（90）、規則ファイルは rules_guard.check_rules(root, budgets)（102）、データの版は data_versions.check_versions(root)（96）。
+- 【値を読む口】世界の要約と、記録の元になる値：cp_core/sim.py の Sim.summary()（321）、SUMMARY_FIELDS（56-86）、Sim.lap_events、laps、car、command、impact、wheel_surfaces、height、pitch、roll。画面の状態の出来事：cp_core/flow.py の Flow.events（187、297）と gear_events()（117）。周の残り：cp_core/race.py の HISTORY_MAX（26。5周）と LapCounter.history。記録を作る口を置くのは Flow._step_world()（293-311）の後ろ、世界を作り直す _make_world()（268）と _forget_the_run()（276）で消す、が、いまの作りに合う。
+- 【値を読む口】道具が世界を回す所へ、聞き役を渡す口：tools/input_reference.py の advance(sim, frame, listener)（121）と sim_summary(script, ticks, seed, pack, start, first, listener)（129）。見本は tools/audio_reference.py の Listener（18-51。hear(sim, gear_before)、skip(updates)、report()）。リプレイの記録の参照も、この形で足すと、世界を余分に回さない。
+- 【値を読む口】保存：cp_core/storage.py の SaveStore（get、put、quarantine、delete、keys、used_bytes。130-197）。鍵の字と長さは KEY_CHARS、KEY_MAX（25-26。48字）。保存する鍵の一覧は cp_core/profile.py の SAVED_KEYS（206）、往復の見本は SELFCHECK_SAMPLES（211）、一覧は schema()（243）。
+- 【値を読む口】ブラウザ版へ外から渡す値：cp_app/web_bridge.py の PROBE_KEYS（32）と read_probe(js)（58）。結果を出すのは cp_app/app.py の finish_run()（488）と finish_probe()（521）。ブラウザの実行役の手は tools/web/webrun.js の --steps（21-31）と --reload-init-script（38-41）。
+- 【テスト】守り：tests/test_arch_guard.py（層の分離。許す書き方の見本に struct と zlib は無いが、一覧にはある）、test_rules_guard.py（CLAUDE.md の200行、目次、paths）、test_verify.py（分野と手順の表、手順の並び）、test_selftest_tool.py（件の分け方、件数を直に書かないこと、-k の語が実在すること）、test_fingerprint.py（写し、走行の下限、ハッシュの種）、test_profile.py:225-283（保存する項目の一覧）、test_export_inspect.py（出荷物に入ってはいけない物）、test_test_tool.py:34-41（HEAVY の名）。
+- 【定義データ】直接は無い。段2で足すのは、コースの固定カメラの表（tracks/ の新しい鍵）と、cameras.json の TVカメラとヘリの行。読み込み検査は cp_core/datadefs.py の TABLES、版の見張りは tools/data_versions.py の EXCLUDED（28-31）。
+- 【画面】検証の道具そのものは画面を持たない。画面を足すと動くのは、screen-check（cp_ui/fixtures.py の BUILDERS と OVERLAYS から予定を作る）、tour（見本データの画素を照らす）、tests/test_fixtures.py（ロジックの画面の名、画面の登録、見本データの突き合わせ。3つが同じ集まり）。
+- 【規則ファイル】tools.md（tools/** と守りのテスト）、verify.md（verify.py、selftest_break.py）、fingerprint.md（fingerprint.py）、drive.md（scripted.py、driver.py、drive.py）、web-smoke.md（web_smoke.py、frame_rate.py）、web.md（tools/web/**、web_bridge.py）、save.md（storage と保存先）、options.md（profile.py）、flow.md（flow.py、flow_scenarios.py、tour）、ui.md（cp_ui/**）、packs.md（testpacks/**）。HUBS（rules_guard.py:24）の main.py と app.py には、どの規則ファイルも当てられない。
+- 【足す物ごとの、直す表：cp_core のモジュール】(1) tools/verify.py の AREAS（105-315）に行か、ファイルの名を足す（1つずつ並べる。`**` は使わない）。(2) tests/test_verify.py の定数（19-42）、並び（141）、新しい分野のテスト。(3) docs/plan.md:294-310 の表と、348-377 の規則ファイルの表。(4) docs/design/overview.md:60-104 のモジュールの表。(5) .claude/rules/ の新しいファイルの paths と、CLAUDE.md の目次（173-200）。(6) tools/selftest_break.py に、ファイルの名の定数と壊す件。(7) 新しい語は docs/glossary.md。zlib、struct、base64、json、hashlib、array、bisect は、もう許可した一覧にある（tools/arch_check.py:18-21）ので、足さなくてよい。使っている例は cp_core/storage.py:17-18。
+- 【足す物ごとの、直す表：cp_app のモジュール】上の (1)〜(6) と同じ。ほかに、pyxel と js を頭で import しない（テストのプロセスに pyxel が入ると tools/test.py が全部を落とす。tests/conftest.py:12-20、test.py:111-113）。z の反転と pyxel.cube の名は、render.py のほかに書けない（tests/test_render.py:350-365 が、cp_app と cp_ui の全部の .py を見る）。拡張子が .py か .json でなければ、tools/export.py:30 の SHIP_SUFFIXES。環境変数で受ける口を足したら、_common.py:25 の APP_ENV_PREFIXES の頭に合わせる。
+- 【足す物ごとの、直す表：テストのファイル】tools/verify.py の AREAS（足さないと check の areas が落ちる）、遅ければ tools/test.py:35-38 の HEAVY、件数の下限 tests/count_floor.txt（増えたら道具が自動で上げる。いま6,589）。分野の -k の語を足すときは、その語がテストの名に実在すること（tests/test_verify.py:444-454）。
+- 【足す物ごとの、直す表：見本ファイル .cpr】tools/verify.py の AREAS（tests/samples/replay/** を新しい分野に）、.gitattributes（新しく作る。`*.cpr binary`）、規則ファイルの paths、作る補助（tools/claude/ と tools/claude/README.md の表）。tools/selftest_break.py の COPY_ITEMS は、tests を丸ごと写すので、直さなくてよい。tools/check.py の syntax は .py だけを見るので、当たらない。
+- 【足す物ごとの、直す表：道具】tools/verify.py の STEPS（44-80）と頭の注（3-6）、分野の steps、tests/test_verify.py の FULL_STEPS（30-33）と順のテスト（341-396）、CLAUDE.md のコマンドの表（58-83）、docs/plan.md:285、docs/design/overview.md:897-908、壊す件と、手順の落ち方の件の組 STEPS_AROUND_…（selftest_break.py:1219-1222）。実時間に頼る道具なら is_timed()（3851-3861）と、tests/test_selftest_tool.py:30-57。
+- 【足す物ごとの、直す表：写し】tools/fingerprint.py の定数（57-58）、update() の texts（392-396）、check()（419-447）、tools/selftest_break.py:1181、tests/test_fingerprint.py の updated=3 の4か所。置き場は tests/snapshots/ なら、分野「件数の下限とふるまいの写し」に、そのまま当たる（verify.py:281-283）。
+
+== 見られなかった所
+- 道具もテストも回していないので、段2で足した後の時間は、どれも見込み。手順ごとの、いまの時間の内訳は、out/verify/last.json にあるはずだが、out/ は読まない約束なので見ていない。作業記録にある内訳は、区切り7の時点の test 53.9秒、web-smoke 78.0秒まで。
+- 世界の1 tick の、いまの時間は、記録を見つけられなかった。使った約50 µsは、操作補正の9.5 µsが「2割ほど」という文（docs/worklog.md:1319）からの逆算。段1の設計の目安は、車1台で40 µs以下（docs/design/stage1.md:430）。
+- tools/selftest_break.py の 900〜1160 行と 1360〜3670 行は、Grep だけで見た。ここに、段2の画面や保存を足すと当たり方が変わる件が、まだあるかもしれない（--plant-only で分かる）。
+- spikes/ の、リプレイの試作（14バイトの並び、2階差分、.cpr の読み書き、壊した7,242通りの回し方）は、【読む所】に無いので読んでいない。1バイトずつ壊す総当たりが、いまのテストの時間に収まるかは、試作の時間を見ないと分からない。
+- ブラウザ版の zlib が、開発環境と同じバイト列を書くかは、どの文書にも、試作の結果としてしか書かれていない。
+- ヘッドレスの Chromium と Playwright で、Pyxel の内部の一覧（ドロップされたファイル）へ、本物のドロップの出来事を届けられるかは、書かれていない。webrun.js の指の出来事は、ブラウザへ投げる形で通している。ドロップの筋書きを決める前に、区切り5か8の頭で、小さく試すことを勧める。
+- docs/worklog.md と docs/design/stage1.md は、要る節だけを読んだ。docs/standing-policy.md は、検証と見本ファイルに関わる語の Grep だけで、当たる決まりは見つからなかった。
+
+######## format：試作の記録、再生、ファイル形式
+
+== 読んだ範囲
+   パスの凡例（以下はこの略称と行番号で書く）。根は （根）。
+   ・試作 = spikes/replay/replay.py（全文）。同じ置き場の replay_cam.py、mkreplay.py、synth.py、posehash.py、make_web_fixtures.py、verify_q2_error.py、verify_q3_size.py、verify_q4_q6_q7.py、verify_q5_q8_file.py、verify_web.py、webapp/main.py、RESULT.json、q3_size.json、q58.json、q_web.json、q3_quant_variants.json、build_web.sh は全文。q467.json は頭の80行。web_build/ の中の写しは読んでいない。
+   ・overview = docs/design/overview.md の60〜160、640〜749、845〜893行と、「リプレイ」「シアター」「ゴースト」のGrep。planning = docs/canon/planning.md の25〜42、165〜254行。plan = docs/plan.md の205〜240、286〜330行とGrep。glossary = docs/glossary.md はGrepだけ。
+   ・コード（clipping_point/cp_core/ の下）：storage.py、race.py、rng.py、profile.py、setup.py、options.py、sim.py は全文。datadefs.py は1〜330と420〜786行。track.py は1〜209と344〜703行。camera.py は100〜198行、car_shape.py は90〜189行、audio_model.py は136〜282行、flow.py は1〜350行、vehicle.py は425〜524と580〜654行、views.py は型の頭だけ（Grep）。
+   ・clipping_point/cp_app/storage_web.py は全文。clipping_point/data/tracks/akane_short.json は頭の30行と制御点の x_m、z_m。clipping_point/data/cars.json は鍵のGrepだけ。
+   ・道具とテスト：tools/arch_check.py、tools/test.py は全文。tools/verify.py は40〜319行。tests/test_storage.py はテスト名だけ。tests/count_floor.txt、tests/snapshots/data_versions.json は全文。
+   ・規則ファイル（.claude/rules/）：save、race、sim-core、tools、data、packs、track、track-data、track-mesh、options、setup、controls、vehicle、render、car-look、flow、audio、verify。
+   道具もテストも回していない。「試作で確かめた」は、試作の結果ファイルに書いてあること。「推測」「比例計算」と書いた所は、私の見積もり。
+
+== 食い違い（設計の文 → いまの事実 → 直す案）
+■ format-m1 [大] 区切り1と2。輪と、周の切り出し（overview:693、714。試作 LapRing 883〜903行、lap_start_ticks 356〜358行）
+   設計：「線を越えるたびに1周」とみなし、周の始まりは「前の周の終わり」から引く。出来事の表は、スタート、ラップ完了（有効か無効か）、順位、接触、コースアウト、中央へ戻した、フィニッシュ。
+   事実：いまの周回判定には「ライン待ちに戻した」（EVENT_RESYNC。race.py:33、138〜143）がある。逆走か置き直しの後は、次に EVENT_START が出て、別の所から周が始まる。設計の出来事の表に、これが無い。試作の cross_line() をそのまま呼ぶと、捨てた周を1周と数え、始まりの時刻も誤る。無効の周（EVENT_VOID_LAP）も history に入る（race.py:128〜133）が、試作は有効か無効かを見ずにベストを選ぶ（889行）。
+   案：出来事に「ライン待ちに戻した」を足す。周の表は (始まり, 終わり, 番号, ミリ秒, 有効か) の組で持ち、始まりは start か、続けて終えた周の終わりから取る。cross_line() は使わず、Sim.lap_events の LapEvent を受けて動く輪に作り直す。ベストとゴーストは、有効な周だけから取る。
+■ format-m2 [大] 区切り5。壊れたファイル、悪意のあるファイルへの備え（overview:656、705、706。試作 validate_header、decode_events、_parse_header）
+   設計：「壊したファイルはすべて弾かれ」る。失敗は6種類に分けて画面に出す。
+   事実：弾けたのは、末尾のCRCが合わない壊れ方。CRCを付け直すと、2,410通りのうち295通りが受理され、288通りは中身が変わっていた（q58.json:21〜25）。CRCの合う細工で、ReplayError 以外の例外が外へ出る道が残る（コードを読んだ判断。実行はしていない）。(a) 深いJSON：_parse_header は ValueError だけを捕まえる（595行）。RecursionError は外へ出る。_has_float の再帰も同じ。(b) 巨大な整数：origin_mm と step_um に上限が無く、Quant の v / 1000.0（114行）で OverflowError。(c) 出来事の車番号255は、どの種類でも通る（324行）。LAP か POS に付けると、lap_table() と rank_at() で IndexError。(d) start_tick、player_car、grid、result、ghost の中は検査が無い（KeyError、TypeError）。(e) 出来事の tick が、走行の長さの内かを見ない。(f) コースと車の id、名は、長さも字も見ない。
+   案：overview:656 の文を「1バイト壊しと途中切れは、すべて弾いた。CRCを付け直した細工は、項目の検査で弾く」に直す。備えは map の【1-d】。読み込みの口は1つにし、ReplayError の子だけを出す。CRCを付け直した細工の表を、テストに置く。
+■ format-m3 [大] 区切り5。展開後の大きさの上限（試作 50行 MAX_RAW_BYTES、478行）
+   設計：設計に、上限の数字は書かれていない。試作は、生32 MB、16台、出来事20万件まで。
+   事実：zlib の爆弾そのものは、期待する長さ＋1バイトで打ち切るので止まる（296行。50 MBの細工を0.2 msで拒否。q58.json:211〜215）。ただし、ヘッダが32 MBと正直に書けば通る。読み込みは、生1.0 MBでデスクトップ版66 ms（q3_size.json の 6cars_10min）、ブラウザ版はその約2.5倍（6台5分で29.4 msと73.3 ms）。比例計算で、32 MBは、デスクトップ版約2.2秒、ブラウザ版約5.5秒固まる。1台のファイルは、読み込みの確保が生の約9倍（25,200バイトで225,820バイト）なので、約300 MB。ファイルの大きさは、数十 KBで足りる。
+   案：上限を決める。推奨の仮の値：ファイル2 MB、ヘッダ16 KB、生4 MB（6台で約41分）、台数6、出来事4,096件。ファイルの大きさは、中を読む前に cp_app の側でも見る。
+■ format-m4 [大] 区切り1。記録の y（overview:662、planning:182）
+   設計：位置 x、y、z を各16ビットで記録する。
+   事実：いまの世界に、上下の動きは無い。Sim.height は、いつも照会の高さ（sim.py:216）で、CarPose も、それを写すだけ（camera.py:147）。y は、位置から Track の表で必ず引ける。圧縮後の18.4%は y（RESULT.json の、項目別の内訳）。古いデータの版のコースで録ったリプレイは、いまのコースの形の上で再生するので、記録した y を使うと、路面から浮くか沈む。
+   案：y を記録から外し、再生時に、前回の区間の番号つきで照会して引く。空いた2バイトは、音に要る量（overview:672）に回せる。正本は「14バイト、x、y、z」と書いているので、外すなら docs/proposals/ に改訂案を出す。
+■ format-m5 [中] 区切り1と5。ヘッダの項目の取り所（overview:701、planning:249、試作 mkreplay.py:10〜20）
+   設計：レイアウト、コースと車のデータの版、車の色、保存日時をヘッダに入れる。試作は、layout "normal"、色は整数、setup は8つの鍵の辞書（gear、wing、susp、brake、lsd、steer、mt、assist）、車のデータの版は無し。
+   事実：layout の値は "forward"（akane_short.json:20、datadefs.py:287）。layout と data_version は、Track にも CarSpec にも Sim にも無い（この2語があるのは datadefs.py だけ）。セッティングは6つの整数の組（setup.py:18〜20。1〜5、ステアリングは1〜3）で、変速とアシストは RunOptions の別の項目。色は、車ごとに1色で、名の文字列（cars.json の shape.paint、car_shape.py:29 の PAINTS）。人が選ぶ色は無い。日時を読む所は、clipping_point/ のどこにも無い。
+   案：map の【4】の表のとおりに取る。版とレイアウトは、GameData.entry() から、リプレイを組み立てるときに1度引く。日時は cp_app から文字列で渡す。
+■ format-m6 [中] 区切り5。知らない項目の扱い（overview:707 と、いまの検査の部品）
+   設計：マイナーを上げるときは、項目と塊を足すだけにし、古い読み手でも読める。
+   事実：datadefs.py の Obj と _walk_fields() は、知らない鍵を問題にする（705〜706行）。profile.py も同じ（267行）。部品をそのまま当てると、新しいマイナーのファイルを古い読み手が弾く。照らす関数 _walk()、_walk_fields()、JSONを読む _parse_json() は、どれも内側の名。
+   案：規則の部品（Int、Label、Ident、Enum、ListOf、Obj、Opt）は使い回す。datadefs.py に、値1つを照らす公開の口（例：check_value(rule, value, allow_unknown=False)）を足す。自分より新しいマイナーのときだけ、知らない鍵を見逃す。
+■ format-m7 [中] 区切り5と7。古いメジャーの一覧と、名前変更（overview:707、727。試作 604〜608、600〜632行）
+   設計：古い版からの変換を残し続ける。名前変更は、ヘッダを書き直して、本体、目次の順に書く。
+   事実：試作の peek_cpr() は、変換を通さずにヘッダを検査する。メジャーを上げた後は、古いファイルが、一覧で「ヘッダが不正」になる。読み込んで dump_cpr() で書き直すと、知らない塊が消え、マイナーも読み手の値に下がる（load_cpr は、知らない塊を Replay に渡さない）。
+   案：ヘッダだけを読む口も、変換を通す。名前変更は、ヘッダのJSONの name だけを替え、版と、本体のバイト列は、そのまま写して、長さとCRCを付け直す。
+■ format-m8 [中] 区切り1。輪の大きさ（overview:714）
+   設計：6周前より古い分を削る。常時約105 KB以下。
+   事実：105 KBは、1周61.5秒の合成走行の値（q467.json:35〜45 の104,356バイト）。アカネ・ショートの理想のラップは67.37秒で、運転役は、その1.27倍まで（plan:206）。85秒なら、6周で約143 KB（280バイト × 秒の計算）。もっと大きいのは、削るのが、周を終えたときだけなこと。止まったまま、逆走したまま、ライン待ちのままだと、毎時約1.0 MBずつ増え続ける。
+   案：「ふだんは約150 KB以下」に直し、長さの上限を足す。超えたら、頭の周から捨て、残りが走行中の周だけなら、頭のサンプルから捨てる。
+■ format-m9 [小] 区切り2。1回に進める量の単位（overview:691。試作 SPEEDS 660行）
+   設計：1 tickで、等速4、1/2倍2、1/4倍1、2倍8、4倍16。
+   事実：試作は、実描画1回（1/30秒）ごとの量で、等速8、1/2倍4、1/4倍2、2倍16、4倍32。値は、設計のちょうど2倍。
+   案：設計が正。試作の表を写さない。1/4倍が最小の1なので、これより遅い再生は、単位を細かくしないと作れない。
+■ format-m10 [小] 区切り1。回転数の刻みと、大きさの表（overview:666、679〜685）
+   設計：回転数は、600〜8,400 rpmを対数で256段。ファイルは151 KBと292 KB。
+   事実：大きさを測った試作は、40 rpm刻みの等間隔（試作106行）で、zlib は level 9。level 6 なら151,947バイトと295,706バイト（q3_size.json）で、書き出しは約半分の時間。RESULT.json の勧めは level 6。対数の刻みでの大きさは、測っていない。
+   案：表に「合成走行、等間隔の回転数、level 9 の値」と注を付ける。区切り5で、実物の車の走りで測り直す。書き出しは level 6。
+■ format-m11 [小] 区切り1。ギアの3ビット（overview:667。試作 166〜168行）
+   設計：ギア3ビット。試作は 0＝後退、1＝ニュートラル、2〜7＝1〜6速。
+   事実：いまの車に、ニュートラルは無い。後退は −1、前進は1から（いまは5速まで。cars.json）。定義データの範囲は8速まで許す（datadefs.py:231）。
+   案：0＝後退、1〜7＝1〜7速にする。8速の車を足すときの扱いは、読み込み検査か、上限で切るかを、その時に決める。
+■ format-m12 [小] 区切り7。リプレイの名前（planning:225、glossary:324。試作 505〜507行）
+   設計：英数字16文字まで。
+   事実：試作は、印字できるASCIIで32文字まで。設計の「題名」「メジャー版」は、用語集では使わない言い方（glossary:240、354）。
+   案：Label(16) で照らす。鍵の名は name、文書では「リプレイの名前」「形式バージョン（メジャー、マイナー）」と書く。
+■ format-m13 [小] 区切り4。TVカメラの替え方（overview:717。試作 replay_cam.py:102〜120、133〜140）
+   設計：区間を前後に10 m広げた範囲にいる間は替えない。
+   事実：試作は、ほかに2つを持つ。替えた後の1秒は、40 m以上外れない限り替えない。画角は、時定数0.35秒で追わせ、切り替えの瞬間だけ即値。どちらも、前の回の値を持つ。試作は、毎秒30回の描画ごとに進めている。
+   案：設計に2つを書き足す。状態は、描く側でなく、画面の状態が、tickごとに、リプレイの中の経過時間で進める。移動と、注目する車の切り替えでは、状態を捨てる。
+
+== 決めないと作れない所
+● format-d1 [区切り1] 記録の係を、世界（Sim）に置くか、画面の状態（Flow）に置くか。
+   選べるもの：A：Sim の step() の終わりで録る。B：Flow が係を持ち、Flow._step_world() の session.step(frame) の後で録る。
+   推奨：B。リザルトへ移ると世界は手放される（flow.py:178。世界は走行とポーズの間だけある）ので、係は Flow が持つ必要がある。Sim の要約と指紋の写しも動かない。始まりの姿勢（tick 0）は _make_world() の直後に録り、以後は Sim.tick % 3 == 0 のとき録る。途中のtickの印（接触、つながらない所）は、次のサンプルまで持つ（試作 409〜427行の考えは、そのまま使える）。
+● format-d2 [区切り1] 「直近5周」に、無効の周と、ライン待ちの間の走りを数えるか。長さの上限は。
+   選べるもの：A：LapCounter.history と同じ5周（無効の周も1周と数える）。B：有効な周だけで5周。
+   推奨：A。リザルトの一覧も history（race.HISTORY_MAX＝5）から出すので、画面に並ぶ周と、観返せる周が一致する。周と周の間のライン待ちの走りは、バッファに続けて残す（切ると、時刻が飛ぶ）。上限は、仮の値で10分（12,000サンプル、168 KB）。1周も終えていない走りは、上限の内で、全部残す。
+● format-d3 [区切り1] 出来事の時刻の単位。
+   選べるもの：A：整数のtick（試作と、設計の「保存する時刻は整数のtick」）。B：再生位置と同じ、1/240秒の整数。
+   推奨：B。LapEvent.time_s は、tickの中を補間した秒（race.py:41、93）。tickに丸めると、時速200 kmで最大約0.5 mずれ、ゴーストの頭がそろわない。1/240秒なら約0.12 m。ラップそのものは、別に、ミリ秒の整数で持つ。「tickの4分の1の整数」として、overview:18 に書き添える。
+● format-d4 [区切り2] plan:231 の「決めた誤差」の値。
+   選べるもの：A：全部のtickに1つの線。B：録ったtick、間のtick、接触と置き直しの前後、で分ける。
+   推奨：B。仮の値：録ったtickは、位置が各軸で刻みの半分＋1 mm、向きが0.01度。間のtickは、位置30 mm、向き0.5度（試作の合成走行の最大は16.1 mmと0.27度）。接触の前後（−6〜＋12 tick）は、位置200 mm（同じく176 mm）。1つの線にすると、接触に合わせて緩み、補間の誤りを拾えない。実物の車の走りで測ってから、置き直す。
+● format-d5 [区切り5] 公開の前（段2から段4の間に、人へHTMLを渡す）の、形式バージョンの扱い。
+   選べるもの：A：1.0から始め、変えるたびにメジャーを上げて、変換も書く。B：公開までメジャー0。形を変えたらマイナーを1つ上げ、読むのは、同じ 0.x だけ。公開で1.0にし、見本ファイルと変換は、そこから始める。C：1.0のまま据え置く。
+   推奨：B。保存する値の決まり（glossary:240。渡した後は変えるたびに上げる。公開までは移行を書かない）と、同じ形になる。古い 0.x は「試し版で作られた」と分けて出し、棚からは消さない。新しい 0.x は「新しい版で作られた」。試作の「メジャー0は壊れている」（578行）は外す。Cは、前のHTMLと新しいHTMLが、互いのファイルを、壊れていると読む。
+● format-d6 [区切り5] 失敗の種類の数と、画面の文の置き場。
+   選べるもの：A：試作の6つのクラス。B：例外は1つ（ReplayError）で、種類は定数の kind。文は定数の表。
+   推奨：B。試作の CorruptError は、storage.py の CorruptError と名が重なる。種類は8つ：リプレイではない、途中で切れている、壊れている、新しい版、試し版、ヘッダが不正、知らないコースか車、大き過ぎる。文は、保存の知らせと同じ決まり（印字できるASCIIの大文字、storage.py の NOTICES の並び。はみ出しの検査が引く）に入れる。
+● format-d7 [区切り5] 古いデータの版のコースと車で録ったリプレイの扱い。
+   選べるもの：A：コースも車も、版が違えば警告。B：コースだけ警告し、車は何も出さない。ゴーストは、どちらの版が違っても走らせない。
+   推奨：B。状態を録っているので、車の値が変わっても、再生は正しい。コースの版は、摩擦だけを変えても上がるので、警告は再生を止めない1行にする。ゴーストは、タイムの記録と同じ扱い（overview:889）。車の版は、ヘッダに必ず入れる（試作に無い）。
+● format-d8 [区切り5] ゲームの版を、どこに持つか。
+   選べるもの：A：ヘッダに入れない。B：cp_core に定数を1つ作り、ヘッダへ書くだけにする。
+   推奨：B。いま、版の文字列は、clipping_point/ にも tools/ にも無い。人から届いたファイルの出どころを知るために要る。読めるかどうかの判定には使わない（判定は、形式バージョンとデータの版）。上げる時は、人へHTMLを渡すとき。
+● format-d9 [区切り5] 保存日時を、だれが、いつ決めるか。
+   選べるもの：A：書き出すたびに付ける。B：走行を終えたときに1度だけ付け、書き出しでも、棚でも、同じ値を使う。
+   推奨：B。同じリプレイを2度書き出しても、同じファイルになる。cp_core は時刻を読めない（arch_check.py:35〜36）ので、cp_app が「YYYY-MM-DDTHH:MM:SSZ」の文字列を作って渡す。ブラウザ版での作り方は、試作でも試していない。
+● format-d10 [区切り6] 棚の本体に、保存の口の封筒を重ねるか。
+   選べるもの：A：SaveStore.put() を、そのまま使う（.cpr が、封筒の中に入る。14バイト増え、CRCは二重）。B：封筒なしの別の口を作る。
+   推奨：A。口が1つのまま、壊れた値の判定も使える。封筒の形式バージョンは1に固定し、版は .cpr の中で見る。put() が書く前に、いまある値を読む所（storage.py:151〜160）は、鍵が中身のチェックサムなので、「鍵があるか」だけを見れば足りる（保存先に、有無だけを見る口を足すか、keys() で見る）。読めない本体は、quarantine() に渡さない（overview:726 の「消さず、行として出す」）。
+
+== 危ない所
+- format-r1 ファイル全体（末尾のCRCも込み）の CRC32 は、中身に関わらず、いつも 558161692 になる（q58.json:96、RESULT.json）。同じリプレイかの判定や、棚の鍵に使うと、全部が同じ鍵になる。使うのは、ヘッダの content_crc（サンプルと出来事の、圧縮前のCRC32）。content_crc は、ヘッダの中身（名前、車、日時）を含まない。
+- format-r2 圧縮後のバイト列が、デスクトップ版（zlib 1.3）とブラウザ版（1.3.1）で同じだったのは、2ファイルでの観測だけ。見本ファイルのテストは、読んだ中身（content_crc と、補間した姿勢のCRC）で照らす。書き直したバイト列の一致は求めない。
+- format-r3 詰みの元：出来事の種類「ライン待ちに戻した」を落とすと、逆走や置き直しの後の頭出しが、別の場所へ飛ぶ。周の番号も、試作の lap_at() と seek_lap() は「残っている周の何番目か」で、画面に出す番号（6〜10周目など）と違う。
+- format-r4 コース中央へ戻す Sim.return_to_center() は、tick を進めない（sim.py:229）。その tick が3の倍数なら、サンプルは、もう録ってある。「補間しない印」は、次のサンプル（最大3 tick後）に付け、それまでは戻す前の姿勢で止まる。印を忘れると、コースを横切って滑る絵になる。戻したことは Sim.recoveries の増えで分かる。
+- format-r5 試作の pose() の速さは、位置の差から出すので、記録の終わりと、補間しない区間で0になる（751〜757行）。HUDの速度が、一瞬0になる。通常の走りでも、最大2.57 km/h揺れる（RESULT.json）。
+- format-r6 記録は、3の倍数のtickだけなので、終わりの1〜2 tickは残らない。RESULT.json の勧め「最後のtickのサンプルを必ず足す」をそのまま入れると、最後の区間だけ短く、等間隔の添字の計算が崩れる。足さずに、長さを最後のサンプルまでとするほうが安全。
+- format-r7 量子化は int() を使うので、位置に NaN が入ると ValueError、無限大なら OverflowError で、走行中に止まる（試作 144〜153行）。範囲の外は、黙って端で切る。範囲は、壁の外まで取り、切った回数を数えて、テストで0を見る。
+- format-r8 ブラウザ版で、深いJSONが RecursionError になるか、ランタイムごと止まるかは、確かめていない（デスクトップ版のテストは tests/test_datadefs.py:1142）。json.loads に渡す前に、バイト列の上で、長さと、括弧の深さを見る。
+- format-r9 ファイルの中の文字列を、検査せずに画面へ出さない。知らないコースと車の id は、字と長さを見てから出す（試作の check_content() は、中の文字列を、そのまま文に入れる）。
+- format-r10 新しい再生の画面では、世界が進まない。Flow.held_ticks が増えると、アプリは音なしを渡す（audio.md の約束）。リプレイの音は、別の道が要る。
+- format-r11 見張りが動く所：テストの下限（tests/count_floor.txt は6,589）。道具 check の arch（operator は許可に無い）と areas（新しいファイルを AREAS へ）。規則ファイルの上限（8,000バイト。save.md に足すより、replay.md を新しく作る）。HTMLの上限（1,000,000バイト）。SUMMARY_FIELDS に触れなければ、指紋の写しは動かない。
+- format-r12 見本ファイルを clipping_point/ の下に置くと、出荷物に入る（tools.md の落とし穴）。tests/ の下に置き、ブラウザ版へは、煙テストの口から渡す。
+- format-r13 大きさと時間の数字は、すべて合成走行（synth.py）のもの。圧縮後の約4割は、高さとヨーの下位の桁の雑音なので、実物の車では、上下に数割ずれうる（RESULT.json の unverified）。棚の本数の見積もりも、測り直すまで仮。
+
+== 地図
+- 【1-a】.cpr のバイトの並び（試作 32〜45、543〜559行。すべてリトルエンディアン）。0〜7：識別子 89 43 50 52 0D 0A 1A 0A。8〜9：メジャー u16。10〜11：マイナー u16。12〜15：ヘッダの長さ u32。16〜19：本体の長さ u32。20〜：ヘッダ（JSON。ASCII、鍵の順をそろえ、空白なし、小数なし）。続いて本体＝塊の列［名4バイト］［長さ u32］［中身］。SMPL（必須）＝圧縮の番号1バイト＋zlib。EVNT＝番号0の1バイト＋zlib（1件12バイト <IBBHI：tick u32、種類 u8、車 u8（255は全体）、a u16、b u32）。最後の4バイト：先頭からここまでの CRC32 u32。全長は 20＋ヘッダ＋本体＋4 と、ちょうど同じでなければ拒否。
+- 【1-b】サンプル1台1回＝14バイト <HHHHbbbBBB（試作 36〜42行）：x、y、z、yaw（u16）、pitch、roll、steer（i8）、rpm（u8）、gf（ギア3、ブレーキ灯1、路面2、接触1、補間しない印1）、aux（滑り4、アクセル4）。録った順に、サンプル → 車の順で並ぶ。圧縮の手順（番号1。198〜233行）：項目の順 × 車の順に、列を抜き出す。x、y、z、yaw は時間方向の2階差分（始まりは0からの差。65,536で折り返す）→ ジグザグ → 下位バイトの列、上位バイトの列。pitch、roll、steer、rpm は1階差分（256で折り返す）→ ジグザグ。gf は前の値との XOR。aux は生。全部をつないで zlib。逆は236〜281行（accumulate で足し戻す）。
+- 【1-c】試作の検査の順（562〜645行）：8バイト未満か識別子違い → リプレイではない（頭4バイトだけ合えば、壊れている）→ 20バイト未満 → 切れている → メジャーが新しい（CRCより先）→ 全長が短い、長い → CRC → 塊の列（はみ出し、同じ名の重なり）→ 変換 → ヘッダの検査 → 手元のコース、レイアウト、車、モードと照らす → 展開（期待する長さ＋1で打ち切り）→ content_crc。失敗は6つ：E_NOT_CPR、E_TRUNCATED、E_TOO_NEW、E_CORRUPT、E_BAD_HEADER、E_UNKNOWN_CONTENT（中に E_UNKNOWN_COURSE、E_UNKNOWN_LAYOUT、E_COURSE_TOO_NEW、E_UNKNOWN_CAR、E_UNKNOWN_MODE）。警告は W_COURSE_OLDER。
+- 【1-d】足す備え。ファイル、ヘッダ、展開後の長さの上限（decisions の値）。JSONは、読む前に括弧の深さ（8まで）を見て、RecursionError も捕まえ、重なった鍵、小数、NaN を拒否。整数は全部に上下限：origin_mm は ±2×10^7（track.py:84 の MAX_LENGTH_M の範囲）、step_um は1〜10^6、ほかも規則の部品 Int(low, high) で。車番号は種類ごとに見る（全体の255を許すのは start だけ）。時刻は走行の長さの内で、順が正しいこと。周の番号とミリ秒は範囲の内。名と id は Label と Ident ＋長さ。セッティングは setup.check_levels()。塊の数は16まで。content_crc は必須にする。すでに試作にあるもの：zlib の打ち切り、余りのバイトの拒否、塊のはみ出し、bool の拒否の一部、桁の多過ぎる整数（標準の JSON が ValueError にする）。
+- 【1-e】確かめたこと（q58.json、q_web.json）：書いて読んで完全一致。1バイト壊し7,242通り、途中切れ2,414通り、6台のファイルの1ビット1,500か所と切断300通り、隣どうしの入れ替え500回を、すべて拒否。不正なヘッダ13種。知らない塊と項目を足した新しいマイナーが読める。ブラウザ版（Python 3.14.2）で、同じファイルを読み、補間した姿勢の浮動小数もビット単位で同じ。確かめていないこと：深いJSON、巨大な整数、番号255の出来事、上限いっぱいのファイル、実在する古い形からの変換、SECTOR と FINISH の出来事、ドロップとダウンロード、日時を作る処理、実物の車の走り、実機のブラウザとスマホの時間。
+- 【2】輪（試作 LapRing 843〜927行）。そのまま使える考え：1本の bytearray に足し続け、先頭の通し番号（first_sample）を別に持つ。古い分は del buf[:n] で削る。ベストの写しは、線を越えた2サンプル後に取る（すぐ取ると、終わりで1.78 mずれた。RESULT.json）。ベストの周が輪から出ても、写しは残る。渡すときに、頭のサンプルを時刻0へ振り直す。1台を抜き出す cut_car_samples()（797〜806行）は、複数台のリプレイからのゴーストに使える。作り直す所：周の表（LapEvent を受ける）、有効な周だけのベスト、長さの上限、時刻の単位。
+- 【3】再生（試作 Player 664〜793行）。位置 pos は1/240秒の整数。サンプルの間隔は12。i, f = divmod(pos, 12)、割合 a = f / 12。位置、舵、回転数、傾きは直線。向きは整数のまま、差を ((q1 − q0 + 32768) & 0xFFFF) − 32768 で近い側へ折り返す（ちょうど半回転は負の側）。ギア、旗、滑り、アクセルは、手前のサンプルの値。次のサンプルに「補間しない印」があれば a = 0。端は、pos を 0〜(n−1)×12 で切り、切ったら真を返す（終わりで止める合図に使える）。速度変更と巻き戻しは、pos に足す量を替えるだけ（1 tickに 1、2、4、8、16 と、その負）。どの位置でも、前の回の状態に頼らず同じ姿勢になる（2,000か所と、順再生8,999回分の巻き戻しで一致。q467.json）。計算は四則と平方根だけにする（環境で差が出ない）。前の周への頭出しは、周の頭から0.5秒以内なら、もう1つ前へ（718行）。
+- 【4】ヘッダの項目と取り所。刻み：fixed_loop.TICK_HZ と新しい定数。台数、自車の番号：段2は1と0。モード：いまは値が無い（"time_attack" を新しく決める）。コース：Sim.track_id。レイアウトとコースの版：GameData.entry("tracks", id) の layout、data_version（いまは forward、2）。車：Sim.car_id。車の版：entry("cars", id) の data_version（いまは4）。色：entry の shape.paint。セッティング：Sim.options.setup。変速とアシスト：Sim.options.transmission、assist。ラップ：輪の周の表（Sim.laps.history は番号を持たない。Sim.laps.best_ms は、輪から出た周のこともあるので、残した周から出し直す）。量子化の範囲：Track に、壁まで含む外接の箱を出す口を足す（いまは無い。Track.sample(i) の x、z、壁の位置から計算できる）。名前：16文字まで。日時、ゲームの版：無い（decisions）。周回数、AIの強さ、順位、グリッド、運転者の名：段3。いまは入れず、段3でマイナーを上げて足す。
+- 【4の補足】アカネ・ショートの制御点は、x が −202.0〜434.7、z が −284.6〜0.0（akane_short.json）。余白25 mずつで、刻みは約10.5 mmと5.1 mmになり、overview:662 の「水平5〜11 mm」と合う。余白は、壁の位置（中心線から最大で約16 m。track.py:76 の注）より広い。
+- 【5】いまの決まりに合わない書き方。operator の import は、許可した一覧に無い（arch_check.py:18〜21。zip の内包表記に替える）。ほかの struct、zlib、base64、json、bisect、itertools、math は一覧にある。型は isinstance でなく type(...) is で見る。注と docstring は日本語にする（名は英語のまま）。15個の値を番号で引く組は、NamedTuple にする。返すのは CarPose と CarLook。名は yaw でなく heading、layout は forward。小数を受ける seek_seconds()、小数を返す tick() は作らない。from_base64() の except Exception は要らない（base64 は storage_web.py がする）。base64 は cp_core の仕事にしない。比べるのは整数（サンプルのバイト列、content_crc、ミリ秒）。
+- 【6】公開の後の上げ方。マイナー：ヘッダの項目、塊、出来事の種類を足すだけのとき（無いときの既定値も決める）。メジャー：サンプルの並び、項目の意味、圧縮の番号、先頭20バイトを変えるとき。変換の関数を、旧メジャーごとに残し続ける。変換が受けるのは検査の前の値なので、中の失敗は「ヘッダが不正」に直す。出荷した版ごとに見本ファイルを tests/ の下に置く。試作の golden_v1_0.cpr は、項目の形が違うので使わない。
+- 【7】テストの見込み（回していない。試作の実測からの計算）。1バイト壊しは、1回0.0023 ms（q58.json:12）なので、7,242通りで約20 ms。途中切れは、長さで先に落ちるので、それより短い。6台のファイルの1,500か所は、CRCの計算が1回約0.1 msで約0.2秒。CRCを付け直す2,410通りは、受理された分だけ全部を読むので、長くて約1秒。50 MBの細工は、作る側の圧縮が大半で、1秒より短い見込み。合わせて2〜3秒で、HEAVY（tools/test.py:35〜38）に入れるほどではない。1通りを1件にすると、9,656件増えて、いまの6,589件の倍を超える。tests/test_storage.py:73、84 と同じく、1件の中で回し、回した数も assert する。増える件数は、30〜60件ほど（推測）。
+- 入口（足す所）。clipping_point/cp_core/flow.py の _make_world(start)（268行。係を作り、tick 0 を録る）、_step_world(frame)（293行。session.step の後で録る）、_step_pause(item)（414行。中央へ戻す、終える）、FLOW_SCREENS と SCREEN_NAMES（78〜80行）、MENU_ITEMS（82行）。値を読む口：Sim.car（x、z、heading、steer、rpm、gear、axf、ayf）、Sim.command（throttle、brake）、Sim.wheel_surfaces、Sim.impact、Sim.recoveries、Sim.lap_events。再生の側：camera.car_pose_at(course, x, z, heading)（150行。区間の番号を渡せず、毎回、全部を探すので、渡せる形にする）、car_shape.CarLook（130行）。
+- 新しいファイルの案：clipping_point/cp_core/replay.py（量子化、記録、輪、再生）、clipping_point/cp_core/replay_file.py（.cpr の読み書きと検査）、tests/test_replay.py、tests/test_replay_file.py、.claude/rules/replay.md。設計の表（overview:76）は replay の1つだが、試作だけで928行ある。datadefs.py からは読み込まない（replay_file.py が、規則の部品を読み込む側）。
+- 関わるテストと道具：tests/test_race.py、test_flow.py、test_storage.py、test_profile.py、test_datadefs.py、test_camera.py。tools/verify.py の AREAS に、分野「リプレイ」を足す（plan:304 の、リプレイ、保存、指紋。手順は run と web-smoke）。tools/selftest_break.py に、壊す件（CRCを見ない、上限を見ない、向きの折り返しを外す、補間しない印を見ない、ライン待ちを無視する）。tools/web_smoke.py に、見本ファイルを読ませる確かめ。
+- 定義データ：data/tracks/*.json の layout、data_version と、段2で足す固定カメラの表（足すと TRACK_FIELDS、track_file.py、2本のコースのファイル。見た目だけなので、版の要約から除くなら tools/data_versions.py の EXCLUDED）。data/cars.json の data_version、shape.paint、setup。規則ファイル：race.md、sim-core.md、flow.md、save.md、data.md、track.md、audio.md、render.md、tools.md、verify.md。
+
+== 見られなかった所
+- 試作も、いまのテストも、回していない。例外が外へ出る道（深いJSON、巨大な整数、番号255）と、上限いっぱいのファイルの時間とメモリは、コードと、試作の数字からの判断。
+- q467.json の80行より後、q2_error.json、q3_fields.json、ログ、web_build/ の写し、golden_v1_0.cpr の中身は、開いていない。そこから引いた数字は、RESULT.json の文による。
+- flow.py の350行より後、views.py の中身、cp_app/app.py、web_bridge.py、storage_file.py、tools/web_smoke.py、tools/selftest_break.py は、名と行だけか、読んでいない。ドロップ、ダウンロード、画面の配線は、この報告の外。
+- いまの車の走りでの、圧縮率、補間の誤差、車体の揺れの速さは、どこにも測った値が見つからなかった。
+- glossary は、リプレイに関わる行だけを読んだ。「コースアウト」の数え方は、段2の設計で決めると書いてある（239行）。いまの Sim には、数える所が無い。

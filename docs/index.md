@@ -20,6 +20,7 @@
 | [proposals/](proposals/README.md) | 改訂案。正本とのずれと、方向を決める材料 | 1件ごとの状態は `proposals/README.md` の一覧 |
 | [design/overview.md](design/overview.md) | 実装設計。全体の設計 | 確定（2026-11-11）。批評と確かめを反映済み |
 | [design/stage1.md](design/stage1.md) | 段1（走りの核）の設計。準備と11の区切りの、名、署名、値、合格の線。実装設計と食い違えば、段1の中ではこちらが優先 | 確かめの直し済み（2026-12-22）。批評は [reviews/stage1-design.txt](reviews/stage1-design.txt)、確かめは [reviews/stage1-design-confirm.txt](reviews/stage1-design-confirm.txt)。元にした領域の地図は [reviews/stage1-maps.txt](reviews/stage1-maps.txt) |
+| [design/stage2.md](design/stage2.md) | 段2（リプレイとシアター）の設計。準備と10の区切りの、名、署名、値、合格の線。実装設計と食い違えば、段2の中ではこちらが優先 | 下書き（2026-12-26）。元にした領域の地図は [reviews/stage2-maps.txt](reviews/stage2-maps.txt)、測った値は `spikes/stage2/out.txt` |
 
 段ごとの設計と批評は、段の開始時に `design/` へ足します。
 
@@ -27,14 +28,7 @@
 
 | 文書 | 中身 | 状態 |
 | --- | --- | --- |
-| [requests/README.md](requests/README.md) | 頼みの文のひな形と、置いてある頼みの文の一覧 | 区切りの頼みを足すたびに更新 |
-| [requests/stage0-k3.md](requests/stage0-k3.md) | 段0の区切り3（環境とブラウザ版の煙テスト）を、実装役に頼む文 | 実装済み |
-| [requests/stage0-k5.md](requests/stage0-k5.md) | 段0の区切り5（入力の土台）を、実装役に頼む文。主が決めた細目17件の表つき | 実装済み |
-| [requests/stage0-k6.md](requests/stage0-k6.md) | 段0の区切り6（画面の検査と巡回）を、実装役に頼む文。主が決めた細目17件の表つき | 実装済み |
-| [requests/stage0-k7.md](requests/stage0-k7.md) | 段0の区切り7（保存と決定性の土台）を、実装役に頼む文。主が決めた細目23件の表と、区切りのレビューの直しの10項目つき | 実装済み |
-| [requests/stage0-k8.md](requests/stage0-k8.md) | 段0の区切り8（データの検査）を、実装役に頼む文。主が決めた細目22件の表と、区切りのレビューの直しの8項目つき | 実装済み |
-| [requests/stage0-k9.md](requests/stage0-k9.md) | 段0の区切り9（縦切りのロジック）を、実装役に頼む文。主が決めた細目24件の表と、要約の項目の表つき。実装は、前半と後半の2回に分けた | 実装済み |
-| [requests/stage0-k10.md](requests/stage0-k10.md) | 段0の区切り10（縦切りの描画と計測）を、実装役に頼む文。主が決めた細目30件の表と、座標の2つの決まりの表つき。実装は、前半と後半の2回に分けた | 実装済み |
+| [requests/README.md](requests/README.md) | 頼みの文のひな形と、置いてある頼みの文（区切りごと）の一覧と状態 | 区切りの頼みを足すたびに更新 |
 
 ## 調べ
 
