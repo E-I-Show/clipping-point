@@ -55,6 +55,15 @@ def _next_cap(cap: float, sent: float, over: float, recover_per_s: float, cap_mi
     return cap if cap < 1.0 else 1.0
 
 
+def coast_scale(params, car) -> float:
+    """惰行の上乗せ（離したときのエンジンブレーキの、強めた分）に掛ける倍率。後輪が、横に使われているほど消す。まっすぐと、ゆるい曲がりでは1。
+
+    「エンジンブレーキの抑え」より早く、曲がり込みの始めから消す：限界に近づいてから消すと、ブレーキを離して切り込む所で、後輪が引かれて、
+    向きが変わりすぎる（段1の依頼。アラシのキー操作の周回で、T1の脱輪が、217周で3回から16回に増えた。この線なら4回）。
+    """
+    return 1.0 - ramp(_larger_size(car.wheel_sy[2], car.wheel_sy[3]), params.coast_extra_from, params.coast_extra_to)
+
+
 def limit_pedals(params, state, car, throttle: float, brake: float) -> tuple:
     """アシストを 1 tick 進める。返すのは (アクセル, ブレーキ, 後輪ブレーキの倍率, ブレーキを絞ったか, アクセルを絞ったか横滑り防止が効いたか)。
 

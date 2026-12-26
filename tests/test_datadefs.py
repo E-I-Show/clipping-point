@@ -152,7 +152,7 @@ def test_datadefs_shipped_data_loads_with_no_warnings():
     assert data.ids("cameras") == ("chase", "bumper") and data.ids("palettes") == ("evening",)
     car, loop, assist = data.entry("cars", "kazane"), data.entry("tracks", "test_loop"), data.entry("assists", "default")
     chase, evening = data.entry("cameras", "chase"), data.entry("palettes", "evening")
-    assert (car["id"], car["name"], car["data_version"]) == ("kazane", "KAZANE", 3)
+    assert (car["id"], car["name"], car["data_version"]) == ("kazane", "KAZANE", 4)
     assert (loop["id"], loop["name"], loop["data_version"]) == ("test_loop", "TEST LOOP", 2)
     akane = data.entry("tracks", "akane_short")
     assert (akane["id"], akane["name"], akane["data_version"]) == ("akane_short", "AKANE SHORT", 2)
@@ -230,13 +230,13 @@ def test_datadefs_the_four_cars_have_the_same_keys_in_the_same_order_and_the_val
     assert {entry["pace"]["brake_g"] for entry in cars.values()} == {1.15}
     # 挙動の「始めの値」（段1の設計の「挙動の課題」）：後輪のグリップの倍率（カザネだけ、2回目の試走の後に0.015足した）、ダウンフォースの前軸の取り分、
     # カザネだけの摩擦楕円。
-    assert [entry["tires"]["grip_rear"] for entry in cars.values()] == pytest.approx([1.065, 1.03, 1.02 * 1.03, 1.03], abs=1e-12)
+    assert [entry["tires"]["grip_rear"] for entry in cars.values()] == pytest.approx([1.065, 1.03, 1.02 * 1.03, 1.05], abs=1e-12)
     assert {entry["aero"]["front_share"] for entry in cars.values()} == {0.3} and [entry["tires"]["ellipse_k"] for entry in cars.values()] == [0.85, 0.94, 0.94, 0.94]
     # 4台で同じにする値。前の制動配分は、どの車も、前軸の重量配分 ＋ 1.25 × 重心の高さ ÷ ホイールベース ＋ 0.02。
     assert all(entry[group] == cars["kazane"][group] for entry in cars.values() for group in ("steering", "lsd", "rest", "outputs"))
-    assert {(entry["drivetrain"]["shift_ticks"], entry["drivetrain"]["shift_cue_k"], entry["suspension"]["bump_loss"], entry["data_version"]) for entry in cars.values()} == {(13, 0.93, 0.2, 3)}
+    assert {(entry["drivetrain"]["shift_ticks"], entry["drivetrain"]["shift_cue_k"], entry["suspension"]["bump_loss"], entry["data_version"]) for entry in cars.values()} == {(13, 0.93, 0.2, 4)}
     # エンジンブレーキと、惰行の上乗せ（両方のペダルを離しているときだけ足す分）。4台で同じ。
-    assert {(entry["engine"]["engine_brake_k"], entry["engine"]["coast_brake_k"], entry["engine"]["coast_pedal"]) for entry in cars.values()} == {(0.18, 0.18, 0.3)}
+    assert {tuple(entry["engine"][key] for key in ("engine_brake_k", "coast_brake_k", "coast_brake_max_g", "coast_pedal")) for entry in cars.values()} == {(0.18, 0.18, 0.05, 0.3)}
     # 車の形：断面の表は、試作の箱形クーペ（COUPE）から作る。半幅は、（車輪の外の面 − 0.015）÷ 0.86 倍（小数3桁）。屋根の2つの断面の上面は、全高から。
     coupe = (
         (-2.10, 0.70, 0.60, 0.70, 0.58), (-1.95, 0.84, 0.70, 0.82, 0.66), (-1.30, 0.86, 0.76, 0.86, 0.68), (-0.70, 0.86, 0.78, None, 0.56), (0.05, 0.86, 0.78, None, 0.57),
@@ -1891,8 +1891,8 @@ def test_datadefs_generated_broken_cases_are_built_from_the_key_paths_and_fixed_
     # 区切り9で、音の20（音色の大きさ1、エンジン4、スキール6、走行音3、縁石2、効果音2、接触2。番号、長さ、輪の数、高さは、整数）を足した。
     # 区切り10で、車に1（駆動の許容の倍率 lsd.drive_use_k）、スワイプの舵で、操作補正の項目に1（指の動き。離した後の長さは、整数）を足した。
     # 段1の2回目の試走の後に、カメラに4（滑りに合わせて回す値 slip_…）を足した。
-    # 続けて、コースに4（路面の種類ごとの、速いときの抵抗 roll_fast）と、車に2（惰行の上乗せ engine.coast_…）を足した。
-    assert len(numbers) == 80 + 59 + 42 + 8 + 20 + 1 + 4 + 4 + 2
+    # 続けて、コースに4（路面の種類ごとの、速いときの抵抗 roll_fast）と、車に3（惰行の上乗せ engine.coast_…）、操作補正に2（それを曲がり込みで消す線 fixed.coast_extra_…）を足した。
+    assert len(numbers) == 80 + 59 + 42 + 8 + 20 + 1 + 4 + 4 + 3 + 2
     # 段階の値の並び（調整項目の17と、セッティングの14）は、並びとして壊す（中の値の件は、上の BROKEN に、手で書いてある）。
     lists = {table: [path for path in key_paths(TABLES[table].fields) if type(rules_along(TABLES[table].fields, path)[-1][1]) is ListOf] for table in ("assists", "cars")}
     assert len(lists["assists"]) == 17 and len([path for path in lists["cars"] if path.startswith("setup.")]) == 14
@@ -2114,7 +2114,7 @@ def test_datadefs_broken_case_guard_collects_the_key_paths_down_to_the_nested_ke
                 "pedal_dead", "pedal_full", "pedal_analog_s", "slip_from", "slip_to",
                 "brake_target", "brake_target_turning", "rear_brake_target_low", "brake_recover_per_s", "brake_cap_min", "brake_hold", "brake_hold_from", "brake_hold_to",
                 "drive_target", "drive_target_low_rear", "drive_target_low_front", "drive_recover_per_s", "drive_cap_min", "drive_side_from_m_s", "drive_side_to_m_s",
-                "coast_throttle", "coast_from", "coast_to", "coast_min_speed_m_s", "slide_brake", "slide_from_rad", "slide_to_rad", "slide_min_speed_m_s",
+                "coast_throttle", "coast_from", "coast_to", "coast_min_speed_m_s", "coast_extra_from", "coast_extra_to", "slide_brake", "slide_from_rad", "slide_to_rad", "slide_min_speed_m_s",
             )
         ),
         "reverse", "reverse.stop_speed_m_s", "reverse.brake_hold_s", "reverse.pedal_press_min",
@@ -2122,8 +2122,8 @@ def test_datadefs_broken_case_guard_collects_the_key_paths_down_to_the_nested_ke
     ]
     car_paths = key_paths(TABLES["cars"].fields)
     # 車の形（shape）と、その11の鍵と、断面の中の6つ。目標速度の限界（pace）と、その3つ。ターボと、その5つ。荒れで下がる割合。上げ時の合図。駆動の許容の倍率。
-    # セッティング（setup）と、6項目と、14の並び。惰行の上乗せの2つ。
-    assert car_paths[:5] == ["id", "name", "data_version", "body", "body.mass_kg"] and len(car_paths) == 72 + 18 + 4 + 6 + 1 + 1 + 1 + 21 + 2
+    # セッティング（setup）と、6項目と、14の並び。惰行の上乗せの3つ。
+    assert car_paths[:5] == ["id", "name", "data_version", "body", "body.mass_kg"] and len(car_paths) == 72 + 18 + 4 + 6 + 1 + 1 + 1 + 21 + 3
     assert [path for path in car_paths if path.startswith("setup")] == [
         "setup", "setup.gear_ratio", "setup.gear_ratio.final_gear_k", "setup.gear_ratio.efficiency_k",
         "setup.wing", "setup.wing.lift_area_k", "setup.wing.drag_area_add_m2", "setup.wing.front_share_add",

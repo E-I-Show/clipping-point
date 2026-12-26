@@ -44,7 +44,7 @@ from cp_core import assist
 from cp_core.fixed_loop import TICK_HZ
 from cp_core.input_frame import InputFrame
 from cp_core.options import PEDALS_R_STICK, RunOptions
-from cp_core.vehicle import GRAVITY, REVERSE, Car, CarSpec
+from cp_core.vehicle import GRAVITY, REVERSE, Car, CarSpec, coast_share
 
 DT = 1.0 / TICK_HZ  # 1 tick（秒）
 DEFAULT_SET = "default"  # 表 assists の、使う項目の id（項目は、この1つだけ）
@@ -57,7 +57,7 @@ DIGITAL_ITEMS = tuple(name for name in ITEMS if name not in ("throttle_curve", "
 # 固定の値の、対の順。左の値は、右の値より小さいこと（間を、0から1へ伸ばす。同じ値だと、0で割る）。
 RISING_PAIRS = (
     ("counter_slide_from", "counter_slide_to"), ("slip_from", "slip_to"), ("coast_from", "coast_to"), ("drive_side_from_m_s", "drive_side_to_m_s"),
-    ("brake_hold_from", "brake_hold_to"), ("slide_from_rad", "slide_to_rad"),
+    ("brake_hold_from", "brake_hold_to"), ("slide_from_rad", "slide_to_rad"), ("coast_extra_from", "coast_extra_to"),
 )
 # アシストの、力の使用率の許容。左の値（下端）は、右の値を超えないこと。
 TARGET_PAIRS = (
@@ -145,6 +145,8 @@ class ControlParams:
     coast_from: float  # 抑えを効かせ始める、後輪の横の使用率
     coast_to: float  # 抑えが、いっぱいに効く、後輪の横の使用率
     coast_min_speed_m_s: float  # 抑えを効かせる、速さの下限
+    coast_extra_from: float  # 惰行の上乗せを消し始める、後輪の横の使用率
+    coast_extra_to: float  # 惰行の上乗せが、消え切る、後輪の横の使用率
     slide_brake: float  # 横滑り防止の、足すブレーキの量の上限（0なら、アクセルを抜くのも含めて、切れている）
     slide_from_rad: float  # 横滑り防止を効かせ始める、車体の滑り角（大きさ）
     slide_to_rad: float  # 横滑り防止が、いっぱいに効く、車体の滑り角
@@ -158,13 +160,14 @@ class Command(NamedTuple):
     throttle: float  # アクセル（0〜1）。後退中は、後ろ向きの駆動
     brake: float  # ブレーキ（0〜1）
     rear_brake: float  # 後輪ブレーキの倍率（0〜1）。車両モデルの rear_brake_scale へ渡す
+    coast: float  # 惰行の上乗せの割合（0〜1）。車両モデルの coast へ渡す
     shift: str  # 変速の指示（SHIFT_NONE、SHIFT_TO_REVERSE、SHIFT_TO_FORWARD、SHIFT_UP、SHIFT_DOWN）
     abs_active: bool  # アシストが、ブレーキ（後輪の倍率を含む）を絞っている
     tcs_active: bool  # アシストが、アクセルを絞っている。または、横滑り防止が効いている
     counter: bool  # カウンターの緩和で、舵の上限を広げている
 
 
-IDLE = Command(0.0, 0.0, 0.0, 1.0, SHIFT_NONE, False, False, False)  # 何もしない指令（世界の始まりと、車を置き直した所）
+IDLE = Command(0.0, 0.0, 0.0, 1.0, 1.0, SHIFT_NONE, False, False, False)  # 何もしない指令（世界の始まりと、車を置き直した所）
 
 
 class ControlState:
@@ -467,8 +470,14 @@ def step(params: ControlParams, state: ControlState, frame: InputFrame, car: Car
     throttle, brake = (state.brake, state.throttle) if backwards else (state.throttle, state.brake)
     # --- アシスト。OFF なら、状態の上限は、始まりの1のまま（途中で切り替える口は、まだ無い） ---
     rear_brake, abs_active, tcs_active = 1.0, False, False
+    pedal_throttle, pedal_brake = throttle, brake
     if params.assist:
         throttle, brake, rear_brake, abs_active, tcs_active = assist.limit_pedals(params, state, car, throttle, brake)
+    # 惰行の上乗せ（離したときのエンジンブレーキ）は、人が離しているときだけ：アシストがペダルを絞っても、戻さない（踏んでいるのに、絞った間だけ
+    # 後輪が引かれて、流れる）。アシストが足したブレーキとアクセルは、踏んだのと同じに見る。
+    coast = coast_share(spec, max(pedal_throttle, throttle), max(pedal_brake, brake))
+    if params.assist:
+        coast *= assist.coast_scale(params, car)
     # --- 変速の指示 ---
     stopped = car.speed < params.stop_speed
     shift = SHIFT_NONE
@@ -487,7 +496,7 @@ def step(params: ControlParams, state: ControlState, frame: InputFrame, car: Car
         state.brake_hold_ticks = 0
     if shift == SHIFT_NONE and not car.auto and not backwards:
         shift = _manual_shift(frame, car, spec)
-    return Command(state.steer, throttle, brake, rear_brake, shift, abs_active, tcs_active, counter)
+    return Command(state.steer, throttle, brake, rear_brake, coast, shift, abs_active, tcs_active, counter)
 
 
 def _manual_shift(frame: InputFrame, car: Car, spec: CarSpec) -> str:

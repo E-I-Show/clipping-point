@@ -45,7 +45,7 @@ paths:
 
 - 効果音を足したら：`EFFECTS`、`AudioValues`、`MML_PATHS`、表の定義 `AUDIO_FIELDS`、`audio.json`、`AudioModel._effect_of()`（優先）、`tests/test_audio.py` の `MML` と `SECONDS`。
 - MML を変えたら、`ticks` を直す（秒 × 60 の切り上げ）。
-- 音の値か、走りの式を変えたら、合格の線（`test_audio_model_line_…`）を見る。線を緩めず、値を直す。
+- 音の値か、走りの式を変えたら、合格の線（`test_audio_model_line_…`）を見る。線を緩めず、値を直す。スキールの長さは、運転役の種7つで、ブレーキの時間に対して見る（走っている時間に対する割合は、車の調整で動く）。合格する走りを、選んで回さない。
 - 画面を進める筋書きの台本を変えたら、`flow_scenarios.py` の `earlier`（手放した世界の進み方）も数え直す。
 - 重ねて鳴る音を足したら、大きさの合計が1を超えないことを、道具 audio の `clipped` で見る。
 

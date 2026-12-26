@@ -275,6 +275,7 @@ class Sim:
         car.step(
             command.steer, command.throttle, command.brake, mu, wheel_mu=self.wheel_mu, wheel_bump=self.wheel_bump,
             roll_extra=self.roll_extra, slope_long=self.slope_long, slope_lat=self.slope_lat, rear_brake_scale=command.rear_brake,
+            coast=command.coast,
         )
         if car.gear != gear_before:
             self.shifts += 1

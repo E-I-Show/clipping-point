@@ -257,13 +257,13 @@ def test_scenes_13_14_and_16_going_down_the_gears_as_early_as_possible_does_not_
 
 # --- 17：無作為の、雑な操作（決めた場面では見えない穴を探す） ---
 WILD_COUNT = 300  # 組の数。番号0から（1組が約18 ms。数を増やして回すのは、python3 tests/control_rig.py --random 組の数）
-WILD_SPINS_WITHOUT_HELP = (24, 71, 84, 103, 118, 123, 128)  # 2つの働きを切ると、スピンする組の番号（初めの7つ）
+WILD_SPINS_WITHOUT_HELP = (24, 71, 84, 118, 123, 128, 131)  # 2つの働きを切ると、スピンする組の番号（初めの7つ）
 
 
 @pytest.mark.parametrize("car_id", CAR_IDS)
 def test_scenes_17_careless_random_driving_never_spins_the_car_with_the_assist(car_id):
-    # スピン（滑り角60度超）が、1組も無い。実測は、300組で、20度超が9組、12度超が76組、最大 25.3度。
-    # 番号0〜1,499で、スピン0、20度超が34組、最大 45.0度（2つの働きを切ると、スピンが49組）。番号100,000〜105,999でも、スピン0（20度超が99組、最大 43.9度）。
+    # スピン（滑り角60度超）が、1組も無い。番号0〜1,499の実測は、スピン0、20度超が32組、最大 45.8度（2つの働きを切ると、スピンが41組）。
+    # エンジンブレーキを強める前は、番号100,000〜105,999でも、スピン0（20度超が99組、最大 43.9度）。
     runs = [rig.wild(number) for number in range(CAR_IDS.index(car_id), WILD_COUNT, len(CAR_IDS))]
     assert {run.car_id for run in runs} == {car_id} and len(runs) == WILD_COUNT // len(CAR_IDS)
     assert [run for run in runs if run.peak > rig.SPIN_DEG] == []

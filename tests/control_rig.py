@@ -176,7 +176,10 @@ class Rig:
             roll_extra += (roll_fast - roll_extra) * min(1.0, car.speed / track.ROLL_FAST_M_S)
         command = controls.step(self.params, self.state, frame, car, self.spec, mean, self.steer_scale)
         controls.apply_shift(car, command.shift)
-        car.step(command.steer, command.throttle, command.brake, mean, wheel_mu=wheel_mu, wheel_bump=wheel_bump, roll_extra=roll_extra, rear_brake_scale=command.rear_brake)
+        car.step(
+            command.steer, command.throttle, command.brake, mean, wheel_mu=wheel_mu, wheel_bump=wheel_bump, roll_extra=roll_extra,
+            rear_brake_scale=command.rear_brake, coast=command.coast,
+        )
         self.command = command
         return command
 

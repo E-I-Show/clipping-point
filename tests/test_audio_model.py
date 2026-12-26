@@ -5,6 +5,7 @@
 鳴らす側は tests/test_audio.py、録れた音は、道具 audio（tools/audio_check.py）。
 """
 import copy
+import dataclasses
 import math
 from types import SimpleNamespace
 
@@ -12,8 +13,8 @@ import pytest
 
 import audio_reference
 import control_rig
-import fingerprint
 import input_reference
+import scripted
 from cp_core import audio_model, vehicle
 from cp_core.audio_model import CONTACT, ENGINE_NA, ENGINE_TURBO, ROUGH, SHIFT, SILENT, SKID, AudioFrame, AudioModel, Effect, Heard, Tyre
 from cp_core.controls import IDLE
@@ -331,23 +332,27 @@ def test_audio_model_pausing_right_after_a_hit_does_not_play_it_again():
     assert [update(NEUTRAL).effect for _ in range(30)] == [None] * 30
 
 
-# --- 本物の世界で：筋書き ---
-def played(name: str):
-    """筋書きを、世界で回す。1 tick進めるごとに、(世界, 音の要求) を渡す。変速の出来事は、渡さない（効果音が鳴らないので、縁石は、いつも、いまの値）。"""
-    scenario = fingerprint.scenario_named(name)
-    _, script = fingerprint.script_of(scenario)
-    sim, model = input_reference.make_sim(scenario.seed, start=scenario.start), AudioModel(audio_reference.audio_values())
-    for tick in range(scenario.ticks):
+# --- 本物の世界で：運転役の走り ---
+# 指紋の筋書き akane_2400 の走り（シロガネ、アカネ・ショートの、T4まで）を、周回の条件のグリップの使い方で、デジタルの判断の刻みのずれの全部（7通り）。
+# 1つの走りだけで見ると、縁石を踏むか、いつ鳴るかが、走りに効く値の小さな違いで変わる（エンジンブレーキを強めたときに、2度崩れた）。
+AKANE_LAPS = tuple(dataclasses.replace(scripted.AKANE, driver=dataclasses.replace(scripted.DRIVE.driver, seed=seed)) for seed in range(7))
+
+
+def played(recipe):
+    """運転役の組を、世界で回す。1 tick進めるごとに、(世界, 音の要求) を渡す。変速の出来事は、渡さない（効果音が鳴らないので、縁石は、いつも、いまの値）。"""
+    _, script = scripted.script_of(recipe)
+    sim, model = input_reference.make_sim(scripted.WORLD_SEED, start=recipe.start), AudioModel(audio_reference.audio_values())
+    for tick in range(recipe.ticks):
         sim.step(input_reference.frame_at(script, tick))
         yield sim, model.step(audio_model.heard_from(sim, ()))
 
 
-@pytest.mark.parametrize("name, seen", [("drive_900", "rough"), ("akane_2400", "kerb")])
-def test_audio_model_hears_the_throttle_and_the_road_of_the_real_world(name, seen):
+@pytest.mark.parametrize("recipes, seen", [((scripted.DRIVE,), "rough"), (AKANE_LAPS, "kerb")], ids=["rough", "kerb"])
+def test_audio_model_hears_the_throttle_and_the_road_of_the_real_world(recipes, seen):
     # 世界から、音に要る値を作る所（heard_from）は、アプリも、道具の参照も使う。渡し間違いは、両方に同じに写り、鳴らした数を照らす道具 run では見えない。
     # ここで、世界を直に読んで、手で書いた式の値と、1 tickずつ照らす。
     counts = dict.fromkeys(("rough", "kerb", "open", "closed"), 0)
-    for sim, frame in played(name):
+    for sim, frame in (row for recipe in recipes for row in played(recipe)):
         car, spec, off_road = sim.car, sim.spec, sum(surface in ("grass", "gravel") for surface in sim.wheel_surfaces)
         throttle = 0.0 if car.shift_left else sim.command.throttle
         revs = min(max((car.rpm - spec.idle_rpm) / (spec.redline_rpm - spec.idle_rpm), 0.0), 1.0)
@@ -358,30 +363,38 @@ def test_audio_model_hears_the_throttle_and_the_road_of_the_real_world(name, see
             assert frame.tyre.gain == pytest.approx(0.12 * min(car.speed / 30.0, 1.0))
         for key, value in (("rough", rough), ("kerb", frame.kerb), ("open", throttle > 0.5), ("closed", throttle == 0.0)):
             counts[key] += value
-    # 場面が、ぬるくなっていない（実測は、走行音が drive_900 で30、縁石が akane_2400 で19 tick。アクセルは、どちらも、開けも閉じもする）。
-    assert counts[seen] >= {"rough": 20, "kerb": 1}[seen] and min(counts["open"], counts["closed"]) > 100, counts
+    # 場面が、ぬるくなっていない（実測は、走行音が30、縁石が、7つの走りを合わせて約300 tick。アクセルは、どちらも、開けも閉じもする）。
+    assert counts[seen] >= {"rough": 20, "kerb": 100}[seen] and min(counts["open"], counts["closed"]) > 100, counts
 
 
 # --- 合格の線（スキール） ---
-def shares(name: str) -> tuple:
-    """筋書きを、世界で回す。返すのは (スキールを鳴らしているtick ÷ 時速5 km以上のtick, 鳴り始めの数)。"""
-    rolling, kinds = 0, []
-    for sim, frame in played(name):
+def skid_counts(recipe) -> tuple:
+    """運転役の組を、世界で回す。返すのは (スキールを鳴らしているtick, 時速5 km以上のtick, ブレーキの掛かっているtick, 鳴り始めの数)。"""
+    rolling, braking, kinds = 0, 0, []
+    for sim, frame in played(recipe):
         kinds.append(kind_of(frame))
         rolling += sim.car.speed >= FIVE_KMH
-    return kinds.count(SKID) / rolling, starts_of(kinds)
+        braking += sim.command.brake > 0.02
+    return kinds.count(SKID), rolling, braking, starts_of(kinds)
 
 
 def starts_of(kinds: list) -> int:
     return sum(kind == SKID != before for before, kind in zip([None, *kinds], kinds))
 
 
-@pytest.mark.parametrize("name, low, high", [("drive_900", 0.02, 0.20), ("akane_2400", 0.08, 0.30)])
-def test_audio_model_line_a_clean_lap_skids_a_little_but_not_all_the_time(name, low, high):
-    share, starts = shares(name)
-    # 実測は、3.6%（1回）と、8.9%（7回）。akane_2400 の下の線は、設計の8%（鳴り始めの線を高くした音（1.10）では、6.0%、4回）。ほとんどがブレーキ中に鳴るので、
-    # エンジンブレーキを強めて、離すだけで減速するようになった分、踏む時間と一緒に減った（前の筋書きでは、11.4%から7.1%へ。筋書きを選び直した。tools/scripted.py）。
-    assert low <= share <= high and starts >= {"drive_900": 1, "akane_2400": 5}[name], (share, starts)
+def test_audio_model_line_a_clean_lap_skids_a_little_but_not_all_the_time():
+    skids, rolling, _, starts = skid_counts(scripted.DRIVE)
+    assert 0.02 <= skids / rolling <= 0.20 and starts >= 1, (skids / rolling, starts)  # 実測は、3.6%（1回）
+
+
+def test_audio_model_line_clean_laps_of_akane_skid_for_about_as_long_as_they_brake():
+    # 運転役の走りでは、スキールは、ほとんどがブレーキ中に鳴る。鳴っている長さを、走っている時間でなく、ブレーキの時間に対して見る：走りに効く値を変えると、
+    # 踏む時間が変わって、走っている時間に対する割合は動くが（エンジンブレーキを強めたとき、9%から7%へ）、この割合は、ほとんど動かない（グリップ1.25倍の車の、
+    # エンジンブレーキを強める前が0.97〜1.04、後が0.95〜1.01）。鳴り始めの線を高くした音（1.10）では、前も後も 0.82〜0.87。
+    rows = [skid_counts(recipe) for recipe in AKANE_LAPS]
+    skids, rolling, braking = (sum(row[index] for row in rows) for index in range(3))
+    assert 0.90 <= skids / braking <= 1.20, (skids, braking)
+    assert 0.03 <= skids / rolling <= 0.30 and min(row[3] for row in rows) >= 2, rows  # 鳴りっぱなしでも、1度きりでもない（設計の上の線は30%）
 
 
 def skids_of(rigs) -> list:

@@ -47,6 +47,12 @@ def params() -> ControlParams:
 
 
 @functools.cache
+def unassisted() -> ControlParams:
+    """アシストOFF の値。"""
+    return controls.resolve(entry(), input_reference.tool_options(assist=False))
+
+
+@functools.cache
 def spec(car_id: str = "kazane") -> vehicle.CarSpec:
     return vehicle.spec_from_entry(game_data().entry("cars", car_id))
 
@@ -232,7 +238,7 @@ def test_controls_assist_problems_rejects_levels_that_are_all_the_same_and_a_cou
 
 @pytest.mark.parametrize("low, high", [
     ("counter_slide_from", "counter_slide_to"), ("slip_from", "slip_to"), ("coast_from", "coast_to"), ("drive_side_from_m_s", "drive_side_to_m_s"),
-    ("brake_hold_from", "brake_hold_to"), ("slide_from_rad", "slide_to_rad"),
+    ("brake_hold_from", "brake_hold_to"), ("slide_from_rad", "slide_to_rad"), ("coast_extra_from", "coast_extra_to"),
 ])
 def test_controls_assist_problems_wants_the_start_of_a_range_below_its_end(low, high):
     for value in (entry()["fixed"][high], entry()["fixed"][high] + 0.5):  # 同じ値も、受けない（0で割る）
@@ -259,7 +265,7 @@ def test_controls_assist_problems_lists_every_problem_in_a_fixed_order():
     ]
 
 
-def test_controls_result_is_a_command_of_eight_and_the_state_starts_empty():
+def test_controls_result_is_a_command_of_nine_and_the_state_starts_empty():
     state = ControlState()
     assert {name: getattr(state, name) for name in ControlState.__slots__} == {
         "steer": 0.0, "limit": 0.0, "steer_is_digital": False, "steer_pressed": 0, "steer_held_s": 0.0, "counter_strength": 0.0,
@@ -267,8 +273,8 @@ def test_controls_result_is_a_command_of_eight_and_the_state_starts_empty():
         "brake_cap": 1.0, "rear_brake_cap": 1.0, "throttle_cap": 1.0, "brake_sent": 0.0, "throttle_sent": 0.0,
     }
     command = run(state, NEUTRAL)
-    assert type(command) is Command and command == IDLE == (0.0, 0.0, 0.0, 1.0, SHIFT_NONE, False, False, False)
-    assert Command._fields == ("steer", "throttle", "brake", "rear_brake", "shift", "abs_active", "tcs_active", "counter")
+    assert type(command) is Command and command == IDLE == (0.0, 0.0, 0.0, 1.0, 1.0, SHIFT_NONE, False, False, False)
+    assert Command._fields == ("steer", "throttle", "brake", "rear_brake", "coast", "shift", "abs_active", "tcs_active", "counter")
     assert len({SHIFT_NONE, SHIFT_TO_REVERSE, SHIFT_TO_FORWARD, SHIFT_UP, SHIFT_DOWN}) == 5 and {controls.BUTTON_UP, controls.BUTTON_DOWN} < set(BUTTONS)
     with pytest.raises(AttributeError):
         state.reversing = True  # 後退中かは、持たない（車のギアから引く）
@@ -826,6 +832,33 @@ def test_controls_assist_keeps_a_little_throttle_while_the_rear_is_near_its_limi
     assert run(settled(), NEUTRAL, 20.0, 3, values=off, wheel_sy=near).throttle == 0.0  # 係数0で、切れる
 
 
+def test_controls_the_coasting_extra_follows_the_pedals_of_the_player_and_not_what_the_assist_left():
+    # 惰行の上乗せの割合。人が、両方のペダルを離していれば1。ペダルを0.3まで踏むと0（間は、踏んだ量に比例）。
+    for values in (params(), unassisted()):
+        assert run(settled(), NEUTRAL, 20.0, 3, values=values).coast == 1.0
+        for pedal in ("throttle", "brake"):
+            part = run(settled(**{pedal: 0.15}), InputFrame(**{f"{pedal}_analog": 0.17}), 20.0, 3, values=values)
+            assert 0.0 < getattr(part, pedal) < 0.3 and part.coast == pytest.approx(1.0 - getattr(part, pedal) / 0.3), pedal
+            assert run(settled(**{pedal: 0.6}), InputFrame(**{f"{pedal}_analog": 0.6}), 20.0, 3, values=values).coast == 0.0, pedal
+    # アシストが、踏んでいるブレーキやアクセルを0.3より小さく絞っても、上乗せは戻らない（踏んでいるのに、後輪が引かれない）。
+    cut = run(settled(brake=1.0), FULL_BRAKE, 20.0, 3, wheel_util=[-6.0, -6.0, 0.0, 0.0])
+    assert cut.brake < 0.3 and cut.abs_active and cut.coast == 0.0
+    cut = run(settled(throttle=1.0), FULL_GAS, 20.0, 3, wheel_util=[0.0, 0.0, 6.0, 6.0])
+    assert cut.throttle < 0.3 and cut.tcs_active and cut.coast == 0.0
+    # アシストが足したブレーキ（横滑り防止）でも、消える。
+    assert run(settled(), NEUTRAL, 20.0, 3, body_slip=math.radians(12.0)).coast == 0.0
+
+
+def test_controls_assist_drops_the_coasting_extra_as_the_rear_starts_to_corner():
+    # 後輪の横の使用率（左右の大きいほう。向きは見ない）が、0.15から0.5へ上がるにつれて消す。アシストOFFでは消さない。
+    for side, want in ((0.0, 1.0), (0.15, 1.0), (0.325, 0.5), (0.5, 0.0), (0.9, 0.0)):
+        for wheel_sy in ([0.0, 0.0, side, 0.0], [0.0, 0.0, 0.0, -side]):
+            got = run(settled(), NEUTRAL, 7.0, 3, wheel_sy=wheel_sy).coast  # 時速29 kmより遅い所で見る（抑えのアクセルが、混ざらない）
+            assert got == pytest.approx(want), wheel_sy
+    assert run(settled(), NEUTRAL, 7.0, 3, wheel_sy=[0.9, -0.9, 0.0, 0.0]).coast == 1.0  # 前輪は見ない
+    assert run(settled(), NEUTRAL, 20.0, 3, values=unassisted(), wheel_sy=[0.0, 0.0, 0.9, 0.9]).coast == 1.0
+
+
 def test_controls_assist_keeps_the_front_brakes_on_while_the_rear_is_near_its_side_limit():
     # 前輪の制動の使用率が、許容1.05を超えて、1.25でも、後輪が横の限界に近ければ、許容を足す（0.8から0.6まで足し、1.1で足し切る）。
     used = [-1.25, -1.25, 0.0, 0.0]
@@ -1064,7 +1097,7 @@ def drive(car: Car, state: ControlState, frame: InputFrame, ticks: int, surface_
     for _ in range(ticks):
         command = controls.step(values, state, frame, car, car.spec, surface_mu)
         controls.apply_shift(car, command.shift)
-        car.step(command.steer, command.throttle, command.brake, surface_mu, rear_brake_scale=command.rear_brake)
+        car.step(command.steer, command.throttle, command.brake, surface_mu, rear_brake_scale=command.rear_brake, coast=command.coast)
         rows.append((car.gear, car.vx, command.shift))
     return rows
 

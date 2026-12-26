@@ -626,7 +626,7 @@ def test_sim_surface_grip_follows_the_surface_one_tick_later(monkeypatch):
     car_step = vehicle.Car.step
 
     def recording_step(car, steer, throttle, brake, mu, **ground):
-        assert set(ground) == {"wheel_mu", "wheel_bump", "roll_extra", "slope_long", "slope_lat", "rear_brake_scale"}  # 空気抵抗の倍率は、まだ渡さない（既定の1）
+        assert set(ground) == {"wheel_mu", "wheel_bump", "roll_extra", "slope_long", "slope_lat", "rear_brake_scale", "coast"}  # 空気抵抗の倍率は、まだ渡さない（既定の1）
         given.append((mu, ground["wheel_mu"], ground["wheel_bump"], ground["roll_extra"]))
         car_step(car, steer, throttle, brake, mu, **ground)
 

@@ -541,11 +541,16 @@ def without_the_coasting_extra(car_id: str, speed: float) -> Car:
 @pytest.mark.parametrize("car_id", CAR_IDS)
 def test_vehicle_letting_go_of_both_pedals_doubles_the_engine_braking(car_id):
     # 人の試走のご意見（アクセルオフのエンジンブレーキを、もう少し効かせる）。離したときの、エンジンブレーキの分が、上乗せの無い車の、ちょうど2倍。
-    for kmh in (60.0, 100.0, 140.0):
+    # ただし、足す分は、車の重さの0.05倍まで（低いギアで、曲がりながら離したときに、後ろが流れない。test_vehicle_handling.py の b3）。
+    most, capped = 0.05 * GRAVITY * spec(car_id).mass, set()
+    for gear, kmh in ((1, 40.0), (2, 60.0), (2, 80.0), (3, 100.0), (4, 140.0), (5, 180.0)):
         car, plain = new_car(kmh / KMH, car_id=car_id), without_the_coasting_extra(car_id, kmh / KMH)
         for each in (car, plain):
+            each.gear = gear
             each.step(0.0, 0.0, 0.0, 1.0)
-        assert car.gear == plain.gear and car.engine_brake_force == pytest.approx(2.0 * plain.engine_brake_force, rel=1e-9), kmh
+        assert car.gear == plain.gear == gear and car.engine_brake_force == pytest.approx(plain.engine_brake_force + min(plain.engine_brake_force, most), rel=1e-9), gear
+        capped.add(plain.engine_brake_force > most)
+    assert capped == {True, False}  # 上限に届く所と、届かない所（ちょうど2倍）を、どちらも見ている
     # 時速100 kmから70 kmまで。実測は 7.0〜8.6秒（上乗せの無い車は 10.6〜12.8秒）。空気抵抗と転がり抵抗だけなら、23秒より長い。
     seconds = []
     for each in (new_car(100.0 / KMH, car_id=car_id), without_the_coasting_extra(car_id, 100.0 / KMH)):

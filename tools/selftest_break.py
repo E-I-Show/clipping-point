@@ -574,7 +574,11 @@ TIRE_SIDE_CLAMP = "        if fy > lim:\n            fy = lim\n"  # タイヤの
 STEER_CLAMP = "        steer = max_steer if steer_cmd > max_steer else -max_steer if steer_cmd < -max_steer else steer_cmd\n"  # 車両モデルが、舵角の指令を最大舵角で切る所
 # 車両モデルが、舵の速さも制限する（毎秒1 rad。試作の形）。
 STEER_RATE_LIMITED = STEER_CLAMP + "        steer = max(self.steer - DT, min(self.steer + DT, steer))\n"
-COAST_EXTRA = "                torque -= off_throttle * off_brake * spec.coast_brake * rpm_engine\n"  # 両方のペダルを離している間だけ、エンジンブレーキに足す所
+COAST_SHARE = "    return off_throttle * off_brake if off_throttle > 0.0 and off_brake > 0.0 else 0.0\n"  # 惰行の上乗せの割合
+COAST_PEDALS = "coast_share(spec, max(pedal_throttle, throttle), max(pedal_brake, brake))"  # 操作補正が、人のペダルから、その割合を決める所
+COAST_SCALED = "        coast *= assist.coast_scale(params, car)\n"  # アシストが、曲がり込みで、その割合を下げる所
+COAST_PASSED = "            coast=command.coast,\n"  # 世界が、その割合を、車へ渡す所
+COAST_EXTRA = "                torque -= share * (extra if extra < most else most)\n"  # 両方のペダルを離している間だけ、エンジンブレーキに足す所
 ENGINE_BRAKE_BRANCH = "            if torque >= 0.0:\n"  # 車両モデルが、正味のトルクの符号で、駆動とエンジンブレーキを分ける所
 WHEEL_SPEED_GAP = "            wheel_dv = r * half_track * 2.0"  # 車両モデルのデフが、左右の車輪の速さの差を作る所（移す力の向きは、これで決まる）
 COASTING_DIFF_FRONT = "            elif engine_front > 0.0:\n"  # エンジンブレーキの間も、デフの左右の移しを働かせる枝（前軸、後軸）
@@ -618,7 +622,7 @@ THROTTLE_LIMIT = "    if throttle_cut:\n        throttle = cap\n"  # アシス�
 BRAKE_HOLD = "    target_front += params.brake_hold * ramp(side_rear, params.brake_hold_from, params.brake_hold_to)  # 前輪の制動を抜かない\n"
 SLIDE_GATE = "    if params.slide_brake > 0.0 and forward > params.slide_min_speed_m_s:\n"  # 横滑り防止を、効かせるかを決める所
 SLIDE_SIZE = "slip if slip >= 0.0 else -slip"  # 横滑り防止が見る、滑り角の大きさ（左右の両方）
-SLIDE_PAIRS = '    ("brake_hold_from", "brake_hold_to"), ("slide_from_rad", "slide_to_rad"),\n'  # 対の順の検査に足した、2つの組
+SLIDE_PAIRS = '    ("brake_hold_from", "brake_hold_to"), ("slide_from_rad", "slide_to_rad"), ("coast_extra_from", "coast_extra_to"),\n'  # 対の順の検査に足した、3つの組
 DRIVE_WAY = "(-rear_low if backwards else rear_high)"  # アシストが、駆動の使用率の符号を、ギアでそろえる所（後軸）
 DRIVE_MOVING = "    moving = ramp(-forward if backwards else forward, params.drive_side_from_m_s, params.drive_side_to_m_s)\n"  # アシストが、止まりかけで、駆動の許容を下げない所
 REAR_BRAKE_PASSED = ", rear_brake_scale=command.rear_brake,"  # 世界が、後輪ブレーキの倍率を、車へ渡す所
@@ -2155,8 +2159,15 @@ CASES = [
     ),
     # 惰行の上乗せを、足さない（離しても、前と同じ弱さ）。ブレーキを踏んでも消えない（制動しながら舵を切ると、後ろが流れる）。アクセルを踏んでも消えない。
     ("test_vehicle_coasting_extra_is_lost", [rep(VEHICLE_PY, COAST_EXTRA, "                pass\n")], tool("test", "-k", "vehicle and letting_go_of_both"), {1}, "passed=0 failed=4 "),
-    ("test_vehicle_coasting_extra_stays_under_the_brake", [rep(VEHICLE_PY, COAST_EXTRA, COAST_EXTRA.replace(" * off_brake", ""))], tool("test", "-k", "vehicle and the_coasting_extra_fades"), {1}, "passed=0 failed=4 "),
-    ("test_vehicle_coasting_extra_stays_under_the_throttle", [rep(VEHICLE_PY, COAST_EXTRA, COAST_EXTRA.replace("off_throttle * ", ""))], tool("test", "-k", "vehicle and the_coasting_extra_fades"), {1}, "passed=0 failed=4 "),
+    ("test_vehicle_coasting_extra_stays_under_the_brake", [rep(VEHICLE_PY, COAST_SHARE, "    return max(0.0, off_throttle)\n")], tool("test", "-k", "vehicle and the_coasting_extra_fades"), {1}, "passed=0 failed=4 "),
+    ("test_vehicle_coasting_extra_stays_under_the_throttle", [rep(VEHICLE_PY, COAST_SHARE, "    return max(0.0, off_brake)\n")], tool("test", "-k", "vehicle and the_coasting_extra_fades"), {1}, "passed=0 failed=4 "),
+    # 上乗せを、アシストが絞った後の量で決める（踏んでいるのに、絞った間だけ、後輪が引かれる）。曲がり込みで消さない（アラシのキー操作で、T1の脱輪が増える）。
+    # 操作補正が決めた割合を、世界が、車へ渡さない。
+    ("test_controls_coasting_extra_comes_back_when_the_assist_cuts", [rep(CONTROLS_PY, COAST_PEDALS, "coast_share(spec, throttle, brake)")], tool("test", "-k", "controls and follows_the_pedals_of"), {1}, "passed=0 failed=1 "),
+    ("test_controls_coasting_extra_stays_in_the_corner", [rep(CONTROLS_PY, COAST_SCALED, "        pass\n")], tool("test", "-k", "controls and drops_the_coasting_extra"), {1}, "passed=0 failed=1 "),
+    ("test_sim_does_not_pass_the_coasting_extra", [rep(SIM_PY, COAST_PASSED, "")], tool("test", "-k", "sim_surface_grip_follows"), {1}, "passed=0 failed=1 "),
+    # 上乗せの上限を外す（低いギアで曲がりながら離すと、スピンする）。
+    ("test_vehicle_handling_coasting_extra_has_no_limit", [rep(VEHICLE_PY, COAST_EXTRA, COAST_EXTRA.replace("(extra if extra < most else most)", "extra"))], tool("test", "-k", "handling_b3"), {1}, "reason=failed"),
     # 車両モデルが、舵の速さを制限する（試作の形）。舵の速さを決めるのは、操作補正の1か所だけ。
     ("test_vehicle_rate_limits_the_steer", [rep(VEHICLE_PY, STEER_CLAMP, STEER_RATE_LIMITED)], tool("test", "-k", "vehicle and never_rate_limited"), {1}, "reason=failed"),
     # デフの左右の移しの向きを、逆にする（遅い輪から、速い輪へ渡す。旋回を強める）。
@@ -2291,7 +2302,7 @@ CASES = [
     ("test_control_scenes_assist_never_limits_the_throttle", [rep(ASSIST_PY, THROTTLE_LIMIT, "")], tool("test", "-k", "control_scenes and do_not_spin_the_kazane"), {1}, "reason=failed"),
     # 前輪の制動の許容を足さない（高速の全力ブレーキ中に舵を切ると、スピンに戻る）。横滑り防止を外す（軽いブレーキのまま舵いっぱいで、スピンに戻る）。
     # 横滑り防止が、滑り角の片側だけを見る（左へ切ったときだけ、または右へ切ったときだけ、効かない）。
-    ("test_control_scenes_front_brakes_let_go_in_a_slide", [rep(ASSIST_PY, BRAKE_HOLD, "")], tool("test", "-k", "control_scenes and scenes_13_turning"), {1}, "passed=2 failed=6 "),
+    ("test_control_scenes_front_brakes_let_go_in_a_slide", [rep(ASSIST_PY, BRAKE_HOLD, "")], tool("test", "-k", "control_scenes and scenes_13_turning"), {1}, "passed=3 failed=5 "),
     ("test_control_scenes_front_brakes_let_go_in_random_driving", [rep(ASSIST_PY, BRAKE_HOLD, "")], tool("test", "-k", "control_scenes and careless_random"), {1}, "reason=failed"),
     ("test_control_scenes_slide_help_is_off", [rep(ASSIST_PY, SLIDE_GATE, "    if False:\n")], tool("test", "-k", "control_scenes and scenes_14"), {1}, "passed=0 failed=4 "),
     ("test_control_scenes_slide_help_sees_left_slides_only", [rep(ASSIST_PY, SLIDE_SIZE, "slip")], tool("test", "-k", "control_scenes and scenes_14"), {1}, "passed=0 failed=4 "),
@@ -2301,7 +2312,7 @@ CASES = [
         "test_controls_slide_help_leaves_the_mark_off", [rep(ASSIST_PY, "throttle_cut or sliding > 0.0", "throttle_cut")],
         tool("test", "-k", "controls and while_the_body_slides"), {1}, "passed=0 failed=2 ",
     ),
-    ("test_controls_slide_pairs_are_not_checked", [rep(CONTROLS_PY, SLIDE_PAIRS, "")], tool("test", "-k", "controls and range_below_its_end"), {1}, "passed=4 failed=2 "),
+    ("test_controls_slide_pairs_are_not_checked", [rep(CONTROLS_PY, SLIDE_PAIRS, "")], tool("test", "-k", "controls and range_below_its_end"), {1}, "passed=4 failed=3 "),
     # 駆動の使用率の符号を、後退でそろえない。止まりかけでも、横の使用率で、駆動の許容を下げる（走り出せなくなる）。
     ("test_controls_assist_drive_sign_ignores_reverse", [rep(ASSIST_PY, DRIVE_WAY, "rear_high")], tool("test", "-k", "controls and reads_the_sign"), {1}, "reason=failed"),
     ("test_controls_assist_lowers_the_drive_share_near_a_stop", [rep(ASSIST_PY, DRIVE_MOVING, "    moving = 1.0\n")], tool("test", "-k", "controls and near_a_stop"), {1}, "reason=failed"),
@@ -3474,7 +3485,7 @@ CASES = [
     # スキールの線が、高すぎる（設計の始めの案。速い周回でも、ほとんど鳴らず、滑り出しに気づけない）。合格の線の、下の線で拾う。
     (
         "test_audio_model_skid_line_is_too_high", [rep(AUDIO_JSON, '"use_on": 1.06', '"use_on": 1.1'), rep(AUDIO_JSON, '"use_off": 0.97', '"use_off": 1.0')],
-        tool("test", "-k", "audio_model and line_a_clean_lap"), {1}, "reason=failed",
+        tool("test", "-k", "audio_model and as_long_as_they_brake"), {1}, "passed=0 failed=1 ",
     ),
     # 使用率の、大きさでなく、値を見る（右へ滑るときと、制動で、鳴らない）。
     ("test_audio_model_skid_sees_the_sign", [rep(AUDIO_MODEL_PY, SLIP_SIZE, "max(side, along)")], tool("test", "-k", "audio_model and full_braking"), {1}, "reason=failed"),

@@ -24,7 +24,8 @@
   (e) 輪ごとの路面、荒れ、路面の抵抗、傾き、後輪ブレーキの倍率、空気抵抗の倍率を受ける（試作は、平地で、4輪とも同じ路面だけ）
   (f) 路面の抵抗は、動いている向きの逆へ働く（前後だけでなく、横滑りも、向きの変わりも止める）。深くロックした輪の力は、輪の向きでなく、滑っている向きの
       逆へ働く（人の試走のご意見：コースアウトすると、前後ばかりが止まり、横の慣性だけが残る。段1の依頼）。どちらも、舗装のふつうの走りは変えない
-  (g) 惰行の上乗せ。アクセルもブレーキも離している間だけ、エンジンブレーキを強める（人の試走のご意見。段1の依頼）。係数が0なら、前の式と、1ビットも違わない
+  (g) 惰行の上乗せ。アクセルもブレーキも離している間だけ、エンジンブレーキを強める（人の試走のご意見。段1の依頼）。力に上限がある。割合は、操作補正が、人の
+      ペダルから決めて渡す（アシストONでは、曲がり込みで消す）。係数が0なら、前の式と、1ビットも違わない
 セッティングの段階は、ここでは見ない。段階を当てた後の車の項目（cp_core/setup.py の apply_setup）から、同じ spec_from_entry() で、車の値を作る。
 入れていないもの：空気抵抗の倍率（前走車の真後ろ）を渡すのは、段3の「車同士の接触」の区切り。MTの上げ下げを受けるか断るか（変速の口だけは、ここにある）は、
 操作補正（cp_core/controls.py）が決める。
@@ -127,6 +128,7 @@ class CarSpec:
     spool_inv: float  # 1 ÷（過給がいっぱいまでかかる回転数 − かかり始める回転数）
     engine_brake: float  # エンジンブレーキ（N·m ÷ rpm）
     coast_brake: float  # 惰行の上乗せ：アクセルもブレーキも離しているときだけ、エンジンブレーキに足す分（N·m ÷ rpm）
+    coast_force_max: float  # 上乗せの上限（駆動輪の接地点での力。N）。低いギアで、後ろが流れるほど強くならないための線
     coast_pedal_inv: float  # 1 ÷（上乗せが0になる、ペダルの量）。アクセルとブレーキの、どちらも、この量まで踏むと、上乗せが消える
     rpm_blend: float  # 1 tickで、回転数の表示の値を、いまの値へ寄せる割合（0〜1）
     lsd_lock: float  # LSDのロック率（0〜1）
@@ -306,6 +308,7 @@ def spec_from_entry(entry: dict) -> CarSpec:
         spool_inv=1.0 / (turbo["spool_high_rpm"] - turbo["spool_low_rpm"]),
         engine_brake=engine["engine_brake_k"] * max(torque_table) / redline,
         coast_brake=engine["coast_brake_k"] * max(torque_table) / redline,
+        coast_force_max=engine["coast_brake_max_g"] * GRAVITY * body["mass_kg"],
         coast_pedal_inv=1.0 / engine["coast_pedal"],
         rpm_blend=DT / rpm_smooth if DT < rpm_smooth else 1.0,
         lsd_lock=lsd["lock"],
@@ -324,6 +327,12 @@ def spec_from_entry(entry: dict) -> CarSpec:
         pace_brake_g=pace["brake_g"],
         pace_traction_g=pace["traction_g"],
     )
+
+
+def coast_share(spec: CarSpec, throttle: float, brake: float) -> float:
+    """惰行の上乗せの割合（0〜1）。両方のペダルを離していれば1。どちらかを、車の値 coast_pedal まで踏むと0（間は、踏んだ量に比例。両方なら、掛け合わせる）。"""
+    off_throttle, off_brake = 1.0 - throttle * spec.coast_pedal_inv, 1.0 - brake * spec.coast_pedal_inv
+    return off_throttle * off_brake if off_throttle > 0.0 and off_brake > 0.0 else 0.0
 
 
 def _make_tire(spec: CarSpec):
@@ -514,6 +523,7 @@ class Car:
     def step(
         self, steer_cmd: float, throttle: float, brake: float, mu: float, *, wheel_mu=None, wheel_bump=None,
         roll_extra: float = 0.0, slope_long: float = 0.0, slope_lat: float = 0.0, rear_brake_scale: float = 1.0, drag_scale: float = 1.0,
+        coast: float | None = None,
     ) -> None:
         """車を 1 tick 進める。
 
@@ -530,6 +540,8 @@ class Car:
           slope_lat         左右の傾き（±0.5。左が高いとき正）。同じ
           rear_brake_scale  後輪ブレーキの倍率（0〜1）。ペダルの制動の、後ろの分だけに掛ける（エンジンブレーキには掛けない）
           drag_scale        空気抵抗の倍率（0〜1）。ダウンフォースには掛けない
+          coast             惰行の上乗せの割合（0〜1）。渡さなければ、throttle と brake から決める（coast_share()）。操作補正は、アシストが絞る前の
+                            ペダルから決めて渡す（絞った後の量で決めると、踏んでいるのに、アシストが一瞬絞った間だけ、後輪が引かれる）
         """
         if not 0.0 <= throttle <= 1.0:
             raise ValueError(f"throttle={throttle!r} must be in 0..1")
@@ -561,6 +573,8 @@ class Car:
             raise ValueError(f"rear_brake_scale={rear_brake_scale!r} must be in 0..1")
         if not 0.0 <= drag_scale <= 1.0:
             raise ValueError(f"drag_scale={drag_scale!r} must be in 0..1")
+        if coast is not None and not 0.0 <= coast <= 1.0:
+            raise ValueError(f"coast={coast!r} must be in 0..1")
         spec = self.spec
         tire = self._tire
 
@@ -614,11 +628,13 @@ class Car:
         if not slipping:
             torque -= (1.0 - throttle) * spec.engine_brake * rpm_engine  # エンジンブレーキ
             # 惰行の上乗せ。アクセルもブレーキも離しているときが、いちばん強く、どちらかを踏むと、踏んだ量に応じて消える。踏んでいる間も足すと、
-            # 駆動輪の制動だけが増えて、制動しながら舵を切ったときに、後ろが流れる（段1の依頼で測った）。
-            off_throttle = 1.0 - throttle * spec.coast_pedal_inv
-            off_brake = 1.0 - brake * spec.coast_pedal_inv
-            if off_throttle > 0.0 and off_brake > 0.0:
-                torque -= off_throttle * off_brake * spec.coast_brake * rpm_engine
+            # 駆動輪の制動だけが増えて、制動しながら舵を切ったときに、後ろが流れる（段1の依頼で測った）。力に上限を付ける：エンジンブレーキは、低いギアほど
+            # 強く出るので、上限が無いと、2速や1速で曲がりながら離したときに、スピンする（アシストOFF。段1の依頼のレビューで見つかった）。
+            share = coast_share(spec, throttle, brake) if coast is None else coast
+            if share > 0.0:
+                extra = spec.coast_brake * rpm_engine
+                most = spec.coast_force_max * spec.wheel_radius / ((ratio if ratio >= 0.0 else -ratio) * spec.efficiency)
+                torque -= share * (extra if extra < most else most)
         drive = 0.0
         engine_brake = 0.0
         if engaged:

@@ -86,9 +86,44 @@ def test_handling_a_turning_in_at_180_kmh_with_the_throttle_almost_closed_keeps_
 @pytest.mark.parametrize("car_id", CAR_IDS)
 def test_handling_b1_letting_go_of_the_throttle_near_the_limit_does_not_swing_the_rear_out(car_id):
     peak, used, lost = lift_off(car_id)
-    # 実測は 1.7〜2.9度（惰行の上乗せの前は 1.6〜2.7度。上乗せの係数が0.32だと、カザネが超える）。線は、デフが惰行中に働かない車（カザネで3.5度）を拾う所に置く（グリップを1.25倍に上げる前は、4.5）。
+    # 実測は 1.7〜2.9度（惰行の上乗せの前は 1.6〜2.7度）。3速だけ（低いギアは b3）。線は、デフが惰行中に働かない車（カザネで3.5度）を拾う所に置く（グリップを1.25倍に上げる前は、4.5）。
     assert peak <= 3.2
     assert lost > 1.0 and (used > 0.0) is (spec(car_id).front_drive > 0.0)  # ブレーキは踏んでいない（前に掛かるのは、前輪も駆動する車の、エンジンブレーキだけ）
+
+
+STANDARD_SETUP, SHORT_GEARS, LOOSE = (3, 3, 3, 3, 3, 2), (1, 3, 3, 3, 3, 2), (1, 1, 1, 5, 1, 2)  # 標準、ギア比の左端（低いギアほど、エンジンブレーキが強い）、不安定な側をそろえた組
+
+
+def lift_off_in_gear(car_id: str, levels: tuple, radius: float, lateral_g: float, gear: int) -> float:
+    """(b1) と同じに離す。ギアを gear に落としてから。返すのは、最大の滑り角（度）。回転数の上限を超える組は None。"""
+    made = spec(car_id, levels)
+    car, steer, throttle = on_the_circle(made, radius, lateral_g)
+    if car.speed * made.rpm_per_m_s * made.gear_total[gear] > made.redline_rpm:
+        return None
+    car.gear, peak = gear, 0.0
+    for _ in range(120):
+        throttle = max(0.0, throttle - DT / 0.12)
+        car.step(steer, throttle, 0.0, 1.0)
+        peak = max(peak, slip_deg(car))
+    return peak
+
+
+@pytest.mark.parametrize("car_id", CAR_IDS)
+def test_handling_b3_letting_go_of_the_throttle_in_a_low_gear_does_not_spin_the_car(car_id):
+    # (b1) は3速。エンジンブレーキは、低いギアほど強い（同じ速さなら、2速は3速の約2倍）ので、2速と1速でも見る（段1の依頼のレビュー）。アシストOFF。
+    # 惰行の上乗せに上限が無いと、標準でも5.0度（カザネ、2速）まで流れ、ギア比の左端のシロガネは、2速で28度、1速で49度のスピンになる。
+    corners = ((60.0, control_rig.TURN_G, 2), (45.0, control_rig.TURN_G, 2), (30.0, control_rig.EXIT_G, 1), (25.0, control_rig.EXIT_G, 1))
+    for levels, least in ((STANDARD_SETUP, 3), (SHORT_GEARS, 1)):
+        peaks = {corner: lift_off_in_gear(car_id, levels, *corner) for corner in corners}
+        held = [peak for peak in peaks.values() if peak is not None]
+        assert len(held) >= least and max(held) <= 5.0, (levels, peaks)  # 実測は 1.3〜3.9度
+
+
+@pytest.mark.parametrize("car_id, radius, gear", [("shirogane", 60.0, 2), ("arashi", 80.0, 3)])
+def test_handling_b3_the_loosest_setup_slides_in_a_low_gear_but_does_not_spin(car_id, radius, gear):
+    # セッティングを、全部、後ろが流れやすい側へ振った車。357通り（4車種 × 4つの組 × 半径と横の強さ8つ × ギア）で、いちばん流れた2つ。
+    # 実測は 8.2度と 9.9度（上乗せの前は 2.7度と 4.9度。上限が無いと、37度と 16度）。
+    assert lift_off_in_gear(car_id, LOOSE, radius, control_rig.TURN_G, gear) <= 12.0
 
 
 @pytest.mark.parametrize("car_id", CAR_IDS)

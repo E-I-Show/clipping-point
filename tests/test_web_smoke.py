@@ -1986,8 +1986,8 @@ DRIVE_CYCLES = frame_rate.steady_cycles(WARMUP + 1, DRIVE_TICKS - 1)
 
 
 def drive_result(**changes) -> dict:
-    """問題の無い、走行の場面の筋書きの結果。台本から読み、慣らしの後の887 tickを測っている。"""
-    measured = {"updates": DRIVE_TICKS - WARMUP, "renders": (DRIVE_TICKS - WARMUP) // 2, "span_s": 16.22, "updates_per_s": 60.0, "renders_per_s": 29.97, "update_ms_p95": 0.3, "render_ms_p95": 6.0}
+    """問題の無い、走行の場面の筋書きの結果。台本から読み、慣らしの後の全部のtickを測っている。"""
+    measured = {"updates": DRIVE_TICKS - WARMUP, "renders": (DRIVE_TICKS - WARMUP) // 2, "span_s": round((DRIVE_TICKS - WARMUP) / 60.0, 2), "updates_per_s": 60.0, "renders_per_s": 29.97, "update_ms_p95": 0.3, "render_ms_p95": 6.0}
     base = result(
         ticks=DRIVE_TICKS, renders=DRIVE_TICKS // 2, sim=dict(DRIVE_SIM),
         perf={**measured, "with_warmup": {**measured, "renders": DRIVE_TICKS // 2}, "cycles": DRIVE_CYCLES},
@@ -2007,10 +2007,10 @@ def test_web_smoke_clean_drive_passes():
 
 
 def test_web_smoke_drive_is_the_head_of_the_fingerprint_scenario_on_the_course_of_the_app():
-    # アプリが走るコースの、指紋の筋書き akane_2400 の、頭の973 tick。
+    # アプリが走るコースの、指紋の筋書き akane_2400 の、頭の947 tick。
     whole = fingerprint.scenario_named(web_smoke.DRIVE_SCENARIO)
     assert web_smoke.DRIVE_SCENARIO == "akane_2400" and whole.recipe is scripted.AKANE
-    assert DRIVE_TICKS == web_smoke.DRIVE_TICKS == 973 == DRIVE_SCRIPT.total_ticks < whole.ticks
+    assert DRIVE_TICKS == web_smoke.DRIVE_TICKS == 947 == DRIVE_SCRIPT.total_ticks < whole.ticks
     assert DRIVE.start == whole.start and DRIVE.start.track == input_reference.APP_TRACK_ID
     # 短く作った台本は、長い台本の頭と、全tickで同じ。
     full = fingerprint.script_of(whole)[1]

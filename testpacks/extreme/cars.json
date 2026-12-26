@@ -8,7 +8,7 @@
     {
       "id": "kazane",
       "name": "KAZANE RS TEST",
-      "data_version": 3,
+      "data_version": 4,
       "body": {
         "mass_kg": 960.0,
         "wheelbase_m": 2.27,
@@ -30,6 +30,7 @@
         "torque_step_rpm": 25.0,
         "engine_brake_k": 0.18,
         "coast_brake_k": 0.18,
+        "coast_brake_max_g": 0.05,
         "coast_pedal": 0.3,
         "rpm_smooth_s": 0.06,
         "torque_curve": [
@@ -143,7 +144,7 @@
     {
       "id": "wide_test_car",
       "name": "WWWWWWWWWWWWWW",
-      "data_version": 3,
+      "data_version": 4,
       "body": {
         "mass_kg": 960.0,
         "wheelbase_m": 2.27,
@@ -165,6 +166,7 @@
         "torque_step_rpm": 25.0,
         "engine_brake_k": 0.18,
         "coast_brake_k": 0.18,
+        "coast_brake_max_g": 0.05,
         "coast_pedal": 0.3,
         "rpm_smooth_s": 0.06,
         "torque_curve": [
