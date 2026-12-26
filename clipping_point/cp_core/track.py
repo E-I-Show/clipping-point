@@ -52,7 +52,10 @@
   段2と段3                            カメラ（段2の「TVカメラとヘリ」）、グリッドからのスタート（段3の「レース進行」）、車同士の当たり（段3の「車同士の接触」）
 """
 import json
+from bisect import bisect_left
+from collections import defaultdict
 from dataclasses import dataclass
+from itertools import combinations, groupby, repeat
 from math import atan2, ceil, cos, floor, hypot, pi, radians, sin, sqrt, tan
 from typing import NamedTuple
 
@@ -217,6 +220,11 @@ def _wrap_pi(angle: float) -> float:
     return angle
 
 
+def _changes(column) -> tuple:
+    """1周の点ごとの値の、次の点との差（区間 i は、点 i から点 i+1 まで。最後の点の次は、頭の点）。"""
+    return tuple([after - here for here, after in zip(column, (*column[1:], column[0]))])
+
+
 def _solve_cyclic(lower: list, diag: list, upper: list, rhs: list) -> list:
     """巡回する三重対角の連立方程式を解く（三重対角の解法に、Sherman-Morrison の補正を足す）。"""
     n = len(diag)
@@ -249,10 +257,11 @@ def _solve_cyclic(lower: list, diag: list, upper: list, rhs: list) -> list:
     return [y[i] - f * q[i] for i in range(n)]
 
 
-def _dense_points(px: list, pz: list, py: list, widths: list, banks: list, gaps: list, dense_step: float) -> list:
-    """制御点を通る、周期的な3次スプライン（曲率が連続）を、約 dense_step 刻みの点列 [(x, z, 高さ, 幅, バンクの傾き)] にする。
+def _dense_points(px: list, pz: list, py: list, widths: list, banks: list, gaps: list, dense_step: float) -> tuple:
+    """制御点を通る、周期的な3次スプライン（曲率が連続）を、約 dense_step 刻みの点列にする。返すのは、列ごとの並び (x, z, 高さ, 幅, バンクの傾き)。
 
     gaps は、隣の制御点までの間隔（平面）。高さは、x と z と同じスプライン。幅と、バンクの傾きは、制御点の間を、直線で補う。
+    点は数千になるので、点ごとの組を作らず、列ごとに並べる（組が多いと、ごみ集めが何度も走る）。
     """
     n = len(px)
     lower = [gaps[i - 1] for i in range(n)]
@@ -261,7 +270,7 @@ def _dense_points(px: list, pz: list, py: list, widths: list, banks: list, gaps:
     for p in (px, pz, py):
         rhs = [6.0 * ((p[(i + 1) % n] - p[i]) / gaps[i] - (p[i] - p[i - 1]) / gaps[i - 1]) for i in range(n)]
         second.append(_solve_cyclic(lower, diag, gaps, rhs))
-    dense = []
+    dense_x, dense_z, dense_y, dense_width, dense_bank = [], [], [], [], []
     for k in range(n):
         j = (k + 1) % n
         hk = gaps[k]
@@ -272,17 +281,17 @@ def _dense_points(px: list, pz: list, py: list, widths: list, banks: list, gaps:
         )
         width, width_change, bank, bank_change = widths[k], widths[j] - widths[k], banks[k], banks[j] - banks[k]
         count = max(2, int(ceil(hk / dense_step)))
+        whole = float(count)
         for q in range(count):
-            u = q / float(count)
+            u = q / whole
             a = (1.0 - u) * hk
             b = u * hk
-            dense.append((
-                mx0 * a * a * a / six + mx1 * b * b * b / six + cx0 * a + cx1 * b,
-                mz0 * a * a * a / six + mz1 * b * b * b / six + cz0 * a + cz1 * b,
-                my0 * a * a * a / six + my1 * b * b * b / six + cy0 * a + cy1 * b,
-                width + u * width_change, bank + u * bank_change,
-            ))
-    return dense
+            dense_x.append(mx0 * a * a * a / six + mx1 * b * b * b / six + cx0 * a + cx1 * b)
+            dense_z.append(mz0 * a * a * a / six + mz1 * b * b * b / six + cz0 * a + cz1 * b)
+            dense_y.append(my0 * a * a * a / six + my1 * b * b * b / six + cy0 * a + cy1 * b)
+            dense_width.append(width + u * width_change)
+            dense_bank.append(bank + u * bank_change)
+    return dense_x, dense_z, dense_y, dense_width, dense_bank
 
 
 def _points_between(start: float, end: float, ds: float, n: int) -> list:
@@ -297,13 +306,36 @@ def _points_between(start: float, end: float, ds: float, n: int) -> list:
 def _limit_slope(wall: tuple, rise: float) -> tuple:
     """表の点ごとの壁の位置を、隣の点との差が rise（m）以下になるまで、狭める。広げることは無い。1周で折り返す。"""
     limited = list(wall)
-    n = len(limited)
+    onwards = range(len(limited))
     for _ in range(2):  # 前向きと後ろ向きに1周ずつ。1周の継ぎ目をまたいで狭まる分は、2度目で届く
-        for i in range(n):
-            limited[i] = min(limited[i], limited[i - 1] + rise)
-        for i in range(n - 1, -1, -1):
-            limited[i] = min(limited[i], limited[i + 1 if i + 1 < n else 0] + rise)
+        for order, start in ((onwards, -1), (onwards[::-1], 0)):  # (見る順, 1つ手前の点)
+            edge = limited[start]
+            for i in order:
+                edge += rise
+                if edge < limited[i]:
+                    limited[i] = edge
+                else:
+                    edge = limited[i]
     return tuple(limited)
+
+
+def _tapered(widths: list) -> list:
+    """路肩の帯1つの、点ごとの幅を、前後 SIDE_TAPER 点の移動平均で、ならす。1周で折り返す。
+
+    幅は、区間ごとに一定。同じ幅が続く所は、平均も同じ値なので、1度だけ計算して並べ、幅が変わる所の前後だけを、点ごとに計算する。
+    平均は、どちらも sum() で足す（sum() は、浮動小数の誤差を補って足す。1つずつ足す式に直すと、最後のビットが変わる）。
+    """
+    n = len(widths)
+    count = 2 * SIDE_TAPER + 1
+    around = widths[-SIDE_TAPER:] + widths + widths[:SIDE_TAPER]
+    means = []
+    for width, run in groupby(widths):
+        means += [sum([width] * count) / count] * len(list(run))
+    for change in [index for index in range(n) if widths[index] != widths[index - 1]]:
+        for place in range(change - SIDE_TAPER, change + SIDE_TAPER):  # 変わり目をまたぐ窓の、真ん中の点
+            index = place % n
+            means[index] = sum(around[index:index + count]) / count
+    return means
 
 
 def _side_edges(entry: dict, half: list, ds: float) -> dict:
@@ -318,14 +350,14 @@ def _side_edges(entry: dict, half: list, ds: float) -> dict:
         widths = {band: [float(entry["sides_default"][band])] * n for band in SIDE_BANDS}
         for run in entry["sides"]:
             if run["side"] == side:
-                for index in _points_between(run["from_s_m"], run["to_s_m"], ds, n):
-                    for band in SIDE_BANDS:
-                        widths[band][index] = float(run[band])
+                places = _points_between(run["from_s_m"], run["to_s_m"], ds, n)
+                for band, column in widths.items():
+                    width = float(run[band])
+                    for index in places:
+                        column[index] = width
         edge, found = half, []
         for band in SIDE_BANDS:
-            around = widths[band][-SIDE_TAPER:] + widths[band] + widths[band][:SIDE_TAPER]
-            count = 2 * SIDE_TAPER + 1
-            edge = [inner + sum(window) / count for inner, window in zip(edge, zip(*(around[k:] for k in range(count))))]
+            edge = [inner + width for inner, width in zip(edge, _tapered(widths[band]))]
             found.append(tuple(edge))
         kerb_edge, grass_edge, wall = found
         edges[side] = (kerb_edge, grass_edge, _limit_slope(wall, rise))
@@ -350,7 +382,7 @@ class Track:
         "mesh_step", "mesh_strips", "mesh_line", "mesh_kerb_stripe", "mesh_start_line", "mesh_seam_gap", "mesh_seam",
         "mesh_mark_gap", "mesh_mark", "mesh_mark_width", "mesh_mark_sides",
         "mesh_wall_height", "mesh_wall_stripe", "mesh_chunk",
-        "mesh_far_step", "mesh_far_turn", "mesh_far_line", "mesh_near", "mesh_slope_ratio", "mesh_ground_drop", "mesh_ground_tile",
+        "mesh_far_step", "mesh_far_turn", "mesh_far_line", "mesh_near", "mesh_slope_ratio", "mesh_ground_drop", "mesh_ground_tile", "road_reach",
         "_surfaces", "_x", "_z", "_y", "_tx", "_tz", "_h", "_k", "_grade", "_bank", "_half",
         "_kerb_l", "_grass_l", "_wall_l", "_kerb_r", "_grass_r", "_wall_r",
         "_dh", "_dk", "_dy", "_dgrade", "_dbank", "_bank_rate", "_dxs", "_dzs", "_qa", "_built",
@@ -371,57 +403,44 @@ class Track:
         slopes = [tan(radians(point["bank_deg"])) for point in points]
         gaps = [hypot(px[(i + 1) % count] - px[i], pz[(i + 1) % count] - pz[i]) for i in range(count)]
         dense = _dense_points(px, pz, py, widths, slopes, gaps, entry["table"]["dense_step_m"])
+        for column in dense:
+            column.append(column[0])  # 末尾に、頭の点を足して閉じる（次の点を、番号＋1で引く）
         # 細かい点列の、頭からの長さ。これを、等間隔に取り直す。
-        m = len(dense)
-        cum = [0.0] * (m + 1)
-        for i in range(m):
-            a = dense[i]
-            b = dense[(i + 1) % m]
-            cum[i + 1] = cum[i] + hypot(b[0] - a[0], b[1] - a[1])
-        total = cum[m]
+        cum = []
+        total = 0.0
+        ax, az = dense[0][0], dense[1][0]  # 1つ前の点。頭の点は、自分との間なので、長さ0から始まる
+        for bx, bz in zip(dense[0], dense[1]):
+            total += hypot(bx - ax, bz - az)
+            cum.append(total)
+            ax, az = bx, bz
         n = max(MIN_SAMPLES, int(round(total / entry["table"]["sample_step_m"])))
         ds = total / n
-        xs = [0.0] * n
-        zs = [0.0] * n
-        ys = [0.0] * n
-        half = [0.0] * n
-        bank = [0.0] * n
+        places = []  # 表の点ごとの、(細かい点列の区間, 区間の中の位置 0〜1)
         j = 0
         for i in range(n):
             s = i * ds
-            while cum[j + 1] < s:
-                j += 1
+            j = bisect_left(cum, s, j + 1) - 1  # 前の区間から先で、終わりが s に届く、初めの区間
             seg = cum[j + 1] - cum[j]
-            u = (s - cum[j]) / seg if seg > 0.0 else 0.0
-            a = dense[j]
-            b = dense[(j + 1) % m]
-            xs[i] = a[0] + u * (b[0] - a[0])
-            zs[i] = a[1] + u * (b[1] - a[1])
-            ys[i] = a[2] + u * (b[2] - a[2])
-            half[i] = 0.5 * (a[3] + u * (b[3] - a[3]))
-            bank[i] = a[4] + u * (b[4] - a[4])
+            places.append((j, (s - cum[j]) / seg if seg > 0.0 else 0.0))
+        xs, zs, ys, width, bank = ([column[j] + u * (column[j + 1] - column[j]) for j, u in places] for column in dense)
+        half = [0.5 * value for value in width]
         # 点ごとの値：接線、向き（巻き戻さない）、曲率、勾配。
-        tx = [0.0] * n
-        tz = [0.0] * n
-        hd = [0.0] * n
-        kap = [0.0] * n
-        grade = [0.0] * n
+        dxs, dzs = _changes(xs), _changes(zs)
+        chords = [atan2(dz, dx) for dx, dz in zip(dxs, dzs)]  # 区間ごとの、点 i から点 i+1 への向き
+        tx, tz, hd, kap, grade = [], [], [], [], []
+        heading = None
         for i in range(n):
-            a = (i - 1) % n
-            b = (i + 1) % n
-            dx = xs[b] - xs[a]
-            dz = zs[b] - zs[a]
+            b = i + 1 if i + 1 < n else 0
+            dx = xs[b] - xs[i - 1]
+            dz = zs[b] - zs[i - 1]
             ln = hypot(dx, dz)
-            tx[i] = dx / ln
-            tz[i] = dz / ln
-            h_in = atan2(zs[i] - zs[a], xs[i] - xs[a])
-            h_out = atan2(zs[b] - zs[i], xs[b] - xs[i])
-            kap[i] = _wrap_pi(h_out - h_in) / ds
-            grade[i] = (ys[b] - ys[a]) / (2.0 * ds)
-        hd[0] = atan2(tz[0], tx[0])
-        for i in range(1, n):
-            hd[i] = hd[i - 1] + _wrap_pi(atan2(tz[i], tx[i]) - hd[i - 1])
-        nxt = [(i + 1) % n for i in range(n)]
+            tx.append(dx / ln)
+            tz.append(dz / ln)
+            angle = atan2(tz[i], tx[i])
+            heading = angle if heading is None else heading + _wrap_pi(angle - heading)
+            hd.append(heading)
+            kap.append(_wrap_pi(chords[i] - chords[i - 1]) / ds)
+            grade.append((ys[b] - ys[i - 1]) / (2.0 * ds))
         edges = _side_edges(entry, half, ds)
         self.track_id = entry["id"]  # コースの id
         self.length = total  # 全長（m）
@@ -474,16 +493,17 @@ class Track:
         self._kerb_l, self._grass_l, self._wall_l = edges[SIDE_LEFT]  # 中心線から、左の縁石の端、芝の端、壁まで
         self._kerb_r, self._grass_r, self._wall_r = edges[SIDE_RIGHT]  # 中心線から、右の縁石の端、芝の端、壁まで
         # 区間ごとの差（区間 i は、点 i から点 i+1 まで）。
-        self._dh = tuple(_wrap_pi(hd[nxt[i]] - hd[i]) for i in range(n))
-        self._dk = tuple(kap[nxt[i]] - kap[i] for i in range(n))
-        self._dy = tuple(ys[nxt[i]] - ys[i] for i in range(n))
-        self._dgrade = tuple(grade[nxt[i]] - grade[i] for i in range(n))
-        self._dbank = tuple(bank[nxt[i]] - bank[i] for i in range(n))
-        self._bank_rate = tuple(change / ds for change in self._dbank)
-        self._dxs = tuple(xs[nxt[i]] - xs[i] for i in range(n))
-        self._dzs = tuple(zs[nxt[i]] - zs[i] for i in range(n))
+        self._dh = tuple([_wrap_pi(change) for change in _changes(hd)])
+        self._dk = _changes(kap)
+        self._dy = _changes(ys)
+        self._dgrade = _changes(grade)
+        self._dbank = _changes(bank)
+        self._bank_rate = tuple([change / ds for change in self._dbank])
+        self._dxs = dxs
+        self._dzs = dzs
         # 照会の、区間の中の位置を求める式の、2次の項。
-        self._qa = tuple(-(self._dxs[i] * (tx[nxt[i]] - tx[i]) + self._dzs[i] * (tz[nxt[i]] - tz[i])) for i in range(n))
+        self._qa = tuple([-(dx * dtx + dz * dtz) for dx, dtx, dz, dtz in zip(dxs, _changes(tx), dzs, _changes(tz))])
+        self.road_reach = hypot(ROAD_AT_REACH * ds, max(max(self._wall_l), max(self._wall_r)))  # 表の点1つが「道の上」と答えうる範囲の、点からの距離の上限（m）。使うのは road_at()
         self._built = True  # ここから後は、書き換えられない
 
     def surface(self, name: str) -> Surface:
@@ -793,12 +813,25 @@ class Track:
         """位置 (x, z) が、どこかの区間の、壁の内（舗装か路肩）にあれば、そのコースに沿った距離（m）。どこでも壁の外なら None。
 
         照会（query）は、いちばん近い中心線の道だけを答える。ここは、全部の区間を見る（近い道の壁の外でも、向かいの道の広い路肩の内のことがある）。
+        当たりえない点は、飛ばす。答えは、頭から1点ずつ見るのと同じ：
+          点 i に当たるのは、点 i からの距離が、届く上限 road_reach 以下のときだけ（接線に沿って ROAD_AT_REACH × ds まで、横は壁まで）。
+          表の点は、細かい点列の折れ線の上に、折れ線に沿って ds おきに並ぶ（ds は、間引いた後の弦の長さではない）。点 i から点 i＋k までの直線の距離は、
+          折れ線に沿った長さ k × ds 以下。だから、点 i から上限を beyond だけ超えて離れていれば、点 i＋k からも、少なくとも beyond − k × ds は超えている。
+          k が beyond ÷ ds より小さい間は、当たらない。切り捨てた数だけ進むと、飛ばす点は、どれも上限より ds 以上遠く、丸めの差では、答えが変わらない。
         """
-        for i in range(self.n):
-            dx, dz = x - self._x[i], z - self._z[i]
+        ds, reach = self.ds, self.road_reach
+        xs, zs = self._x, self._z
+        i = 0
+        while i < self.n:
+            dx, dz = x - xs[i], z - zs[i]
+            beyond = hypot(dx, dz) - reach
+            if beyond > ds:
+                i += int(beyond / ds)
+                continue
             tx, tz = self._tx[i], self._tz[i]
-            if abs(dx * tx + dz * tz) <= ROAD_AT_REACH * self.ds and -self._wall_r[i] < dz * tx - dx * tz < self._wall_l[i]:
-                return i * self.ds
+            if abs(dx * tx + dz * tz) <= ROAD_AT_REACH * ds and -self._wall_r[i] < dz * tx - dx * tz < self._wall_l[i]:
+                return i * ds
+            i += 1
         return None
 
     def _band_ends(self, s: float, side: str) -> tuple:
@@ -1112,42 +1145,41 @@ def _crossing(track: Track) -> str:
     """自己交差の検査。中心線と、左右の壁の折れ線が、自分とも、互いにも、交わらないこと。返すのは、問題の文（無ければ、空の文字列）。
 
     線分の全部の組は見ない。1辺 CROSS_CELL_M の格子に入れて、同じ升に入る組だけを見る。中心線どうしの交差があれば、それを返す。
+    無ければ、初めに見つけた1件。どれが初めかは、升を作った順と、升の中の並び（線ごとに、コースに沿った順）で決まる。
     """
     n = track.n
-    xs, zs, tx, tz = track._x, track._z, track._tx, track._tz
-    lines = (
-        ("centre line", list(zip(xs, zs))),
-        ("left wall", [(xs[i] - track._wall_l[i] * tz[i], zs[i] + track._wall_l[i] * tx[i]) for i in range(n)]),
-        ("right wall", [(xs[i] + track._wall_r[i] * tz[i], zs[i] - track._wall_r[i] * tx[i]) for i in range(n)]),
+    xs, zs, tx, tz, left, right = track._x, track._z, track._tx, track._tz, track._wall_l, track._wall_r
+    lines = (  # (名, 点の x の並び, 点の z の並び)
+        ("centre line", xs, zs),
+        ("left wall", [x - wall * along for x, wall, along in zip(xs, left, tz)], [z + wall * along for z, wall, along in zip(zs, left, tx)]),
+        ("right wall", [x + wall * along for x, wall, along in zip(xs, right, tz)], [z - wall * along for z, wall, along in zip(zs, right, tx)]),
     )
-    segments = []  # (線の番号, 区間, 両端の x, z)
-    cells = {}  # 升 → 入る線分の番号の並び
-    for which, (_, points) in enumerate(lines):
-        places = [(int(x // CROSS_CELL_M), int(z // CROSS_CELL_M)) for x, z in points]  # 点ごとの、升
-        for i in range(n):
-            j = i + 1 if i + 1 < n else 0
-            here, there = places[i], places[j]
+    cells = defaultdict(list)  # 升 → 入る線分 (線の番号, 区間, 両端の x, z) の並び
+    for which, (_, px, pz) in enumerate(lines):
+        places = [(int(x // CROSS_CELL_M), int(z // CROSS_CELL_M)) for x, z in zip(px, pz)]  # 点ごとの、升
+        segments = zip(repeat(which), range(n), px, pz, (*px[1:], px[0]), (*pz[1:], pz[0]))
+        for segment, here, there in zip(segments, places, (*places[1:], places[0])):
+            if here == there:  # ほとんどの線分は、升1つに収まる
+                cells[here].append(segment)
+                continue
             for cx in range(min(here[0], there[0]), max(here[0], there[0]) + 1):
                 for cz in range(min(here[1], there[1]), max(here[1], there[1]) + 1):
-                    cells.setdefault((cx, cz), []).append(len(segments))
-            segments.append((which, i, *points[i], *points[j]))
+                    cells[cx, cz].append(segment)
     overlap = ""
+    neighbours = (1, n - 1)  # 同じ線の、隣の線分（端を共有する）の、番号の差。升の中では、同じ線の番号は、後ろほど大きい
     for members in cells.values():
-        for p, first in enumerate(members):
-            wa, ia, ax, az, bx, bz = segments[first]
+        for (wa, ia, ax, az, bx, bz), (wb, ib, cx, cz, dx, dz) in combinations(members, 2):
+            if ib - ia in neighbours and wa == wb:
+                continue  # 見る組の約4割。交差の式より先に捨てる
             ux, uz = bx - ax, bz - az
-            for second in members[p + 1:]:
-                wb, ib, cx, cz, dx, dz = segments[second]
-                if (ux * (cz - az) - uz * (cx - ax) > 0.0) == (ux * (dz - az) - uz * (dx - ax) > 0.0):
-                    continue  # 相手の両端が、こちらの線分の、同じ側
-                if wa == wb and (abs(ia - ib) <= 1 or abs(ia - ib) == n - 1):
-                    continue  # 同じ線の、隣の線分（端を共有する）
-                if ((dx - cx) * (az - cz) - (dz - cz) * (ax - cx) > 0.0) == ((dx - cx) * (bz - cz) - (dz - cz) * (bx - cx) > 0.0):
-                    continue
-                found = f"the {lines[wa][0]} at s={ia * track.ds:.0f} m crosses the {lines[wb][0]} at s={ib * track.ds:.0f} m"
-                if wa == wb == 0:
-                    return found
-                overlap = overlap or f"{found} (the run-off areas overlap)"
+            if (ux * (cz - az) - uz * (cx - ax) > 0.0) == (ux * (dz - az) - uz * (dx - ax) > 0.0):
+                continue  # 相手の両端が、こちらの線分の、同じ側
+            if ((dx - cx) * (az - cz) - (dz - cz) * (ax - cx) > 0.0) == ((dx - cx) * (bz - cz) - (dz - cz) * (bx - cx) > 0.0):
+                continue
+            found = f"the {lines[wa][0]} at s={ia * track.ds:.0f} m crosses the {lines[wb][0]} at s={ib * track.ds:.0f} m"
+            if wa == wb == 0:
+                return found
+            overlap = overlap or f"{found} (the run-off areas overlap)"
     return overlap
 
 
@@ -1191,10 +1223,11 @@ def _placement_problems(entry: dict, track: Track) -> list:
                 problems.append(((key, i), f"{start}..{end} covers no point of the table"))
     for side, sign in ((SIDE_LEFT, -1.0), (SIDE_RIGHT, 1.0)):  # グラベルのある側が、低い側か。左は、左が低い（傾きが負の）とき。側ごとに、いちばん悪い所の1件
         worst, at = GRAVEL_LOW_SIDE_MAX, None
-        for index in range(track.n):
-            _, grass_edge, wall = track.side_at(index * track.ds, side)
-            if wall - grass_edge > GRAVEL_MIN_M and sign * track._bank[index] > worst:
-                worst, at = sign * track._bank[index], index
+        for index, slope in enumerate(track._bank):
+            if sign * slope > worst:  # 傾きを先に見る（路肩の境を引く計算は、ほとんどの点で要らない）
+                _, grass_edge, wall = track.side_at(index * track.ds, side)
+                if wall - grass_edge > GRAVEL_MIN_M:
+                    worst, at = sign * slope, index
         if at is not None:
             problems.append((("sides",), f"gravel on the low side of the bank at s={at * track.ds:.0f} m ({side}, {100.0 * worst:.1f}% down to the wall, at most {100.0 * GRAVEL_LOW_SIDE_MAX:.0f}%): a car that stops there cannot climb back"))
     seen = set()

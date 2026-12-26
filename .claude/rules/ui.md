@@ -14,7 +14,7 @@ paths:
 
 # 2Dの描画（cp_ui、描画命令の実行、はみ出しの検査、見本データ）
 
-画面の状態と、巡回は `.claude/rules/flow.md`。
+画面の状態は `.claude/rules/flow.md`、巡回は `tour.md`。
 
 ## 約束
 

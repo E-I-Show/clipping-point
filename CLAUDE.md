@@ -49,10 +49,6 @@ Pyxel 3.0の3D機能（Pyxel Cube）で作る、初代PS時代風ローポリゴ
 - およそ1時間ごとに、進捗レポートを `docs/reports/` に置く。
 - 伺いは少なく、一度に、推奨と理由を添えた番号つきの表で行う。各段の終わりには、HTMLをファイルで送り、実機での確認をお願いする。
 
-## ツールチェーン
-
-- Python 3.13（開発環境）。ブラウザ版はPyodideのPython 3.14で動く。Pyxel 3.0.1（版を固定）。Node.js 22とPlaywright（ブラウザ版の検証道具）。Chromiumは環境に入っているものを使う。OSはLinux（クラウドのコンテナ）。コンテナは一時的で、残るのはpushしたgitだけ。
-
 ## コマンド
 
 道具は `tools/` にある。1本ずつ回す（`out/` と `dist/` を取り合うため）。pytest は必ず `tools/test.py` を通す。
@@ -60,30 +56,24 @@ Pyxel 3.0の3D機能（Pyxel Cube）で作る、初代PS時代風ローポリゴ
 | すること | コマンド |
 | --- | --- |
 | 全体の検証（約4分。check → test → selftest-break --plant-only → fingerprint → screen-check → run → run --app-default → run --realtime → run --pack extreme → run --scenario（drive_900 → akane_2400 → wall_780 → flow_drive → flow_menu）→ drive → audio → tour → export → web-smoke。`--selftest` を付けると約2時間） | `python3 tools/verify.py --all [--selftest]` |
-| 変更したファイルから触れた分野を引いて回す（基点の既定は、直近の区切りのコミット） | `python3 tools/verify.py --touched [--base REV]` |
-| 名を挙げた手順だけを回す（途中の確かめ用。区切りの検証には使わない） | `python3 tools/verify.py --steps 名,名` |
-| 分野ごとの組の表を出す | `python3 tools/verify.py --list` |
+| 絞った検証。`--touched` は、変更したファイルから触れた分野を引いて回す（基点の既定は、直近の区切りのコミット）。`--steps` は、名を挙げた手順だけを回す（途中の確かめ用。区切りの検証には使わない）。`--list` は、分野ごとの組の表を出す | `python3 tools/verify.py --touched [--base REV]`、`--steps 名,名`、`--list` |
 | 静的な検査（構文、層の分離、規則ファイルの見張り、正本の見張り、分野の見張り、定義データの読み込み検査、データの版の見張り） | `python3 tools/check.py [--only syntax\|arch\|rules\|canon\|areas\|data\|versions]` |
 | テスト（ファイルを組に分けて、同時に回す） | `python3 tools/test.py [-k "語 or 語"] [--jobs N]` |
 | ふるまいの写し（指紋、保存する項目の一覧）と照らす。`--update` は取り直し（理由を添えた単独のコミットでだけ）。データの版の写しも、この口で書く（こちらは、定義データの変更と同じコミットに入れてよい） | `python3 tools/fingerprint.py [--update]` |
 | 2Dの全画面を、見本データで組み立てて、はみ出しを数える | `python3 tools/screen_check.py [--only 画面の名]` |
 | 各画面と、3Dの絵の画像を保存し、描画命令と画素を照らし、3Dの絵を判定する（画像は `out/tour/`。目で見る。`scene` は、3Dの絵だけ） | `python3 tools/tour.py [--only 画面の名\|scene]` |
-| 画面なしで回す（速い経路。道具の台本と、道具の走らせ方を渡す。`--pack` は、試験用データを重ねる。`--app-default` は、開始の指定を渡さず、タイトルから、決定を2度押す台本で走行まで進めて、アプリの既定で回す。台本、車、コースの引数とは、一緒に使えない） | `python3 tools/run.py [--ticks N] [--script FILE\|--no-script] [--car ID] [--track ID] [--app-default] [--pack 名]` |
-| 画面なしで回す（本番と同じ経路。入力アダプタから読む） | `python3 tools/run.py --realtime [--ticks N]` |
+| 画面なしで回す（速い経路。道具の台本と、道具の走らせ方を渡す。`--pack` は、試験用データを重ねる。`--app-default` は、開始の指定を渡さず、タイトルから、決定を2度押す台本で走行まで進めて、アプリの既定で回す。台本、車、コースの引数とは、一緒に使えない）。`--realtime` は、本番と同じ経路で、入力アダプタから読む | `python3 tools/run.py [--ticks N] [--script FILE\|--no-script] [--car ID] [--track ID] [--app-default] [--pack 名]`、`--realtime [--ticks N]` |
 | 車が走る筋書きと、画面を進める筋書きを、アプリに通す（全体の検証の run-drive、run-akane、run-wall、run-flow-drive、run-flow-menu。台本、tick数、車、コースは筋書きから引く。前の3つは、指紋の写しと走行の下限、後の2つは、タイトルから始めて、終わりの画面と回数を照らす） | `python3 tools/run.py --scenario drive_900\|akane_2400\|wall_780\|flow_drive\|flow_menu [--pack 名]` |
 | 運転役に周回させて、事故とラップを数える（短い回は約6秒。`--long` は段1の通過条件で、約35秒。引数で絞った回は、測れても2） | `python3 tools/drive.py [--long] [--car ID] [--input analog\|digital] [--seed N] [--laps N] [--grip X] [--set 鍵=値]` |
 | 配布物のHTMLを作って検査する | `python3 tools/export.py` |
 | 音の回帰（約15秒。決めた音の要求を、実時間で鳴らして録り、高さ、大きさ、ポーズ中の無音、頭打ちを見る。録れていなければ2。音の良し悪しは見ない） | `python3 tools/audio_check.py` |
 | ブラウザ版の煙テスト（約110秒。`drive` は、走行の場面。`play` は、キーで、タイトルから走行まで。`tab` は、走行中にタブが隠れて戻る形。`swipe` は、スマホの形で、指で舵を切る。`options` は、操作設定を替えて読み直す。`r_stick` は、右スティックで踏む。画面の絵は `out/web_smoke/` の `drive.png` と `play_….png`） | `python3 tools/web_smoke.py [--only shipped\|probe\|script\|gamepad\|storage_blocked\|drive\|play\|tab\|swipe\|options\|r_stick]` |
-| 道具をわざと壊して確かめる（全件で1時間半から2時間。背景で回せる上限の2時間を超えることがある。時間に頼らない件は、同時に4件ずつ回す） | `python3 tools/selftest_break.py [--only 名前の頭] [--jobs N]` |
-| 壊す件の、壊す所が当たるかだけを見る（数秒。全体の検証の selftest-plants） | `python3 tools/selftest_break.py --plant-only [--only 名前の頭]` |
-| 環境のセットアップ（新しいコンテナで1度。環境に登録してある） | `bash tools/setup_env.sh` |
-| ランタイムの写しの取得と照合 | `python3 tools/web/fetch_runtime.py [--check]` |
-| テストの件数の下限を下げる | `python3 tools/test.py --update-floor` |
-| 正本の要約値の写しを取り直す（採られた改訂案を当てるコミットでだけ） | `python3 tools/claude/canon_digest.py --update` |
+| 道具をわざと壊して確かめる（全件で約2時間。`--part 1/2` は、2つに分けた1番目だけを回す。時間に頼らない件は、同時に4件ずつ回す）。`--plant-only` は、壊す所が当たるかだけを見る（数秒。全体の検証の selftest-plants） | `python3 tools/selftest_break.py [--only 名前の頭] [--part I/N] [--jobs N] [--plant-only]` |
+| 環境のセットアップ（新しいコンテナで1度。環境に登録してある）と、ランタイムの写しの取得と照合 | `bash tools/setup_env.sh`、`python3 tools/web/fetch_runtime.py [--check]` |
+| テストの件数の下限を下げる。正本の要約値の写しを取り直す（採られた改訂案を当てるコミットでだけ） | `python3 tools/test.py --update-floor`、`python3 tools/claude/canon_digest.py --update` |
 
 - 終了コードは、0＝合格、1＝問題あり、2＝回り切れない・何も調べていない。報告には、各道具の最後の1行をそのまま写す。
-- どの区切りでも、`python3 tools/verify.py --all` を回す（絞った検証へは切り替えていない。段の仕上げごとに見直す）。道具か検査の決まりに触れた区切りと、段の仕上げでは、selftest-break も回す。全件は、主が区切りの最後に1回（`--selftest`）。実装役は、触れた件だけを `python3 tools/selftest_break.py --only` で回す。
+- どの区切りでも、`python3 tools/verify.py --all` を回す（絞った検証へは切り替えていない。段の仕上げごとに見直す）。道具か検査の決まりに触れた区切りと、段の仕上げでは、selftest-break も回す。全件は、主が区切りの最後に1回、`--part 1/2` と `--part 2/2` に分けて、作業ツリーの複製の上で回す（1度に回すと、背景で回せる上限の2時間を超えることがある。両方が合格して、全件の合格とする）。実装役は、触れた件だけを `python3 tools/selftest_break.py --only` で回す。
 - 分野ごとの組の表は、`tools/verify.py` の1か所にだけ持つ。出荷するコードかテストのファイルを足したら、その表に足す（足さないと check が落ちる）。
 
 ## ディレクトリ
@@ -103,6 +93,7 @@ Pyxel 3.0の3D機能（Pyxel Cube）で作る、初代PS時代風ローポリゴ
 
 全文は `docs/design/overview.md` の「設計の前提」。ここは仮の値にしない。
 
+- ツールチェーン：Python 3.13（開発環境）。ブラウザ版はPyodideのPython 3.14で動く。Pyxel 3.0.1（版を固定）。Node.js 22とPlaywright（ブラウザ版の検証道具）。Chromiumは環境に入っているものを使う。OSはLinux（クラウドのコンテナ）。コンテナは一時的で、残るのはpushしたgitだけ。
 - 画面は320×240、整数倍で拡大。文字は英数字のみ（内蔵フォント、1文字4×6ピクセル）。パレットは32色。
 - 1 tick = 1/60秒の固定刻み。入力、操作補正、物理、AI、レースの時計はtickで進む。描画は毎秒30回で、補間しない。リプレイの記録は3 tickごと。
 - 単位は、長さm、時間s、角度rad、質量kg、力N。表示だけkm/hと度。
@@ -136,9 +127,7 @@ Pyxel 3.0の3D機能（Pyxel Cube）で作る、初代PS時代風ローポリゴ
 | 区切りの途中（やむを得ないとき） | `段N 区切りM（途中）：<中身>` |
 | ふるまいの写しの取り直し | `段N 区切りM（写しの取り直し）：<理由>` |
 | 段の設計 | `段N 設計：下書き`、`段N 設計：批評の反映`、`段N 設計：確かめの反映` |
-| 準備（手を入れる前のふるまいを固める） | `段N 準備：<中身>` |
-| 段の仕上げ | `段N 仕上げ：<中身>` |
-| 区切りの外の、人の依頼 | `段N 依頼：<中身>` |
+| 準備（手を入れる前のふるまいを固める）、段の仕上げ、区切りの外の人の依頼 | `段N 準備：<中身>`、`段N 仕上げ：<中身>`、`段N 依頼：<中身>` |
 | 採られた改訂案を正本に当てる | `改訂案NNNN：<題>` |
 | 進捗レポートだけ | `進捗レポート：<日時>` |
 
@@ -162,8 +151,7 @@ Pyxel 3.0の3D機能（Pyxel Cube）で作る、初代PS時代風ローポリゴ
 | 実装設計 | `docs/design/overview.md`。段ごとの設計は `docs/design/` に足す |
 | 正本（企画書）と、改訂案 | `docs/canon/planning.md`、`docs/proposals/` |
 | 常設の方針 | `docs/standing-policy.md` |
-| 言葉の表 | `docs/glossary.md` |
-| docsの目次 | `docs/index.md` |
+| 言葉の表と、docsの目次 | `docs/glossary.md`、`docs/index.md` |
 | 進捗レポート | `docs/reports/` |
 
 ## 規則ファイルの目次
@@ -178,7 +166,8 @@ Pyxel 3.0の3D機能（Pyxel Cube）で作る、初代PS時代風ローポリゴ
 | `.claude/rules/sim-core.md` | 固定刻みの間引き（`cp_core/fixed_loop.py`）、世界（`cp_core/sim.py`）、乱数（`cp_core/rng.py`）、そのテスト |
 | `.claude/rules/fingerprint.md` | 指紋の照合と、筋書き、走行の下限（`tools/fingerprint.py`）、そのテスト |
 | `.claude/rules/ui.md` | `cp_ui/`（描画命令、画面、大きい字、はみ出しの検査、見本データ）、描画命令の実行（`cp_app/canvas_pyxel.py`）、道具 screen-check、そのテスト |
-| `.claude/rules/flow.md` | 画面の状態（`cp_core/flow.py`）、画面ごとの表示用の値（`cp_core/views.py`）、画面を進める筋書き（`tools/flow_scenarios.py`）、巡回の口（`cp_app/tour.py`）、道具 tour、そのテスト |
+| `.claude/rules/flow.md` | 画面の状態（`cp_core/flow.py`）、画面ごとの表示用の値（`cp_core/views.py`）、そのテスト |
+| `.claude/rules/tour.md` | 画面を進める筋書き（`tools/flow_scenarios.py`）、巡回の口（`cp_app/tour.py`）、道具 tour、そのテスト |
 | `.claude/rules/web.md` | ブラウザ連携（`cp_app/web_bridge.py`）、ブラウザの実行役とランタイムの写し（`tools/web/`）、そのテスト |
 | `.claude/rules/web-smoke.md` | ブラウザ版の煙テストの筋書きと線（`tools/web_smoke.py`）、毎秒の回数の判定（`tools/frame_rate.py`）、そのテスト |
 | `.claude/rules/input.md` | 入力フレームと台本（`cp_core/input_frame.py`、`input_script.py`）、入力アダプタ、直読み、入力の跡（`cp_app/input_pyxel.py`、`input_web.py`、`input_trace.py`）、台本からの参照（`tools/input_reference.py`）、偽のコントローラー、そのテスト |

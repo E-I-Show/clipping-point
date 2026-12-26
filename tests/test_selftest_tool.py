@@ -3,7 +3,7 @@
 見るのは、時間に頼る件（ブラウザ版の煙テスト、本番と同じ経路の run、音の回帰、全体の検証、全部のテスト）と、頼らない件の分け方と、回す順：
 頼らない件は、同時に何件かずつ。頼る件は、頼らない件が全部終わった後に、1件ずつ（並列に回すと、毎秒の回数や、処理時間の線が揺れる）。
 壊す所が当たるかだけを見る形（--plant-only）は、小さな複製（tmp_path）に、見本の件を当てて見る。期待の語の中の件数の組み立てと、
-期待と違った件の1行を切らないことも、ここ。
+期待と違った件の1行を切らないこと、外れた件の名を1行で出すこと、分けて回す口（--part）が件を落とさないことも、ここ。
 件を実際に回して、壊したら落ちることは、道具 selftest-break そのものが見る。
 """
 import ast
@@ -233,6 +233,87 @@ def test_selftest_tool_a_missed_case_keeps_and_shows_the_whole_last_line(tmp_pat
     selftest.print_row(expected)
     shown = capsys.readouterr().out.splitlines()
     assert len(shown) == 2 and shown[0].endswith("incomplete=drive.slow_environment") and len(shown[1]) < 300
+
+
+def result_row(name: str, verdict: str) -> dict:
+    """run_case() が返す行の見本。"""
+    return {"case": name, "verdict": verdict, "exit": 0, "expected_exit": [1], "last_line": "tool: OK"}
+
+
+def test_selftest_tool_names_every_missed_case_on_the_line_before_the_last(tmp_path, monkeypatch, capsys):
+    # 出力の終わりだけを残しても、外れた件の名が分かる。壊す所が当たらなかった件も、期待と違った件と一緒に並べる。
+    verdicts = {"replace": "NOT CAUGHT", "append": "ok", "delete": "COULD NOT PLANT", "drop_line": "WRONG REASON"}
+    monkeypatch.setattr(selftest, "SCRATCH", tmp_path)
+    monkeypatch.setattr(selftest, "CASES", [planted(name) for name in verdicts])
+    monkeypatch.setattr(selftest, "run_cases", lambda cases, jobs, report: [result_row(entry[0], verdicts[entry[0]]) for entry in cases])
+    monkeypatch.setattr("sys.argv", ["selftest_break.py"])
+    assert selftest.main() == 1
+    assert capsys.readouterr().out.splitlines()[-2:] == [
+        "  selftest_break: 外れた件：replace（NOT CAUGHT）、delete（COULD NOT PLANT）、drop_line（WRONG REASON）",
+        "selftest_break: FAILED cases=4 planted=4 controls=0 wrong=2 plant_errors=1",
+    ]
+    # 0件なら、出さない。
+    monkeypatch.setattr(selftest, "CASES", [planted("append")])
+    assert selftest.main() == 0
+    assert "外れた件" not in capsys.readouterr().out
+    # 壊す所だけを見る形でも、同じ行を出す。
+    monkeypatch.setattr(selftest, "copy_repo", lambda work: work.mkdir())
+    monkeypatch.setattr(selftest, "plant_only", lambda cases, work: ([("append", "壊す所が 0 か所に当たった")], []))
+    monkeypatch.setattr("sys.argv", ["selftest_break.py", "--plant-only"])
+    assert selftest.main() == 2
+    assert capsys.readouterr().out.splitlines()[-2] == "  selftest_break: 外れた件：append（COULD NOT PLANT）"
+
+
+# --- 分けて回す口（--part） ---
+def test_selftest_tool_parts_together_are_all_the_cases_in_the_same_order():
+    # 実物の件と、時間に頼る件と頼らない件が混ざった小さな見本。
+    for cases in (selftest.CASES, MIXED, MIXED[:1]):
+        order = {entry[0]: index for index, entry in enumerate(cases)}
+        for count in range(1, 5):
+            parts = [selftest.take_part(cases, index, count) for index in range(1, count + 1)]
+            places = [[order[entry[0]] for entry in part] for part in parts]
+            assert sorted(place for part in places for place in part) == list(range(len(cases))), count  # 合わせると全部で、重なりが無い
+            assert all(part == sorted(part) for part in places), count  # 並びは、元の順
+            # どちらの組も、件の数がそろう（時間に頼る件は、1件ずつ回すので、片方へ寄せない）。
+            for group in (0, 1):
+                sizes = [len(selftest.split_cases(part)[group]) for part in parts]
+                assert max(sizes) - min(sizes) <= 1, (count, group)
+    assert selftest.take_part(selftest.CASES, 1, 1) == selftest.CASES
+    # 隣り合う件は、別の組へ分かれる。
+    assert [entry[0] for entry in selftest.take_part(MIXED, 1, 2)] == ["free_0", "timed_web", "free_2", "timed_realtime", "free_4"]
+
+
+@pytest.mark.parametrize("text", ["0/2", "3/2", "1/0", "2", "a/b", "", "1/10", "1/2/3", "1.0/2", " 1/2", "１/２"])
+def test_selftest_tool_a_bad_part_runs_nothing(monkeypatch, capsys, text):
+    for name in ("run_cases", "plant_only", "copy_repo"):
+        monkeypatch.setattr(selftest, name, lambda *args, **kwargs: pytest.fail("件を回した"))
+    for more in ([], ["--plant-only"]):
+        monkeypatch.setattr("sys.argv", ["selftest_break.py", "--part", text, *more])
+        assert selftest.main() == 2
+        assert capsys.readouterr().out.splitlines() == [f"selftest_break: INCOMPLETE cases=0 reason=bad_part part={text}"]
+
+
+def test_selftest_tool_a_part_is_shown_on_the_last_line_and_has_its_own_result_file(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(selftest, "SCRATCH", tmp_path)
+    monkeypatch.setattr(selftest, "CASES", MIXED + [case("other", "tools/check.py")])
+    monkeypatch.setattr(selftest, "copy_repo", lambda work: work.mkdir())
+    monkeypatch.setattr(selftest, "plant_only", lambda cases, work: ([], []))
+    ran = []
+    monkeypatch.setattr(selftest, "run_cases", lambda cases, jobs, report: ran.append([entry[0] for entry in cases]) or [result_row(entry[0], "ok") for entry in cases])
+
+    def last_line(*args) -> tuple:
+        monkeypatch.setattr("sys.argv", ["selftest_break.py", *args])
+        return selftest.main(), capsys.readouterr().out.splitlines()[-1]
+
+    # 分ける前の件数（all_cases）は、--only で選んだ後の数。
+    assert last_line("--only", "free_", "--part", "2/4") == (0, "selftest_break: OK cases=2 planted=2 controls=0 wrong=0 plant_errors=0 part=2/4 all_cases=6")
+    assert ran.pop() == ["free_1", "free_5"] and [path.name for path in tmp_path.iterdir()] == ["break_results_2of4.json"]
+    assert last_line("--part", "1/2", "--plant-only") == (0, "selftest_break: OK mode=plant_only cases=6 planted=6 plant_errors=0 part=1/2 all_cases=10") and not ran
+    # 分けた結果が0件なら、回さずに2。
+    assert last_line("--only", "other", "--part", "2/2") == (2, "selftest_break: INCOMPLETE cases=0 only='other' part=2/2 all_cases=1") and not ran
+    # 分けなければ、最後の1行も、結果のファイルの名も、いままでのまま。
+    assert last_line() == (0, "selftest_break: OK cases=10 planted=10 controls=0 wrong=0 plant_errors=0")
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["break_results.json", "break_results_2of4.json"]
 
 
 # --- 回す順 ---

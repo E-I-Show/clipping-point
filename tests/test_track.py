@@ -1474,6 +1474,35 @@ def test_track_road_at_finds_every_road_whose_walls_hold_the_point():
     assert course.road_at(x, z) is None and wide.road_at(x, z) == pytest.approx(678.0, abs=6.0)
 
 
+def road_at_one_by_one(course: Track, x: float, z: float):
+    """road_at() の素朴な書き方。表の点を飛ばさずに、頭から1点ずつ、全部見る。"""
+    for index in range(course.n):
+        dx, dz = x - course._x[index], z - course._z[index]
+        tx, tz = course._tx[index], course._tz[index]
+        if abs(dx * tx + dz * tz) <= track.ROAD_AT_REACH * course.ds and -course._wall_r[index] < dz * tx - dx * tz < course._wall_l[index]:
+            return index * course.ds
+    return None
+
+
+@pytest.mark.parametrize("course", [loop, akane])
+def test_track_road_at_skips_far_points_without_changing_the_answer(course):
+    course = course()
+    places = []
+    # 1周ぶん。頭と終わりのまたぎ（s が、全長のすぐ手前と、すぐ先）も入れる。横は、中心、左右の壁のすぐ内とすぐ外、壁から数 m 外。
+    around = [course.length * step / 48.0 for step in range(48)] + [course.length - 1.5, course.length - 0.01, 0.01, 1.5]
+    for s in around:
+        left, right = course.side_at(s, "L")[2], course.side_at(s, "R")[2]
+        places += [course.pose_at(s, lateral)[:2] for lateral in (0.0, left - 0.01, left + 0.01, 0.01 - right, -right - 0.01, left + 5.0, -right - 5.0)]
+    # コースの囲いの中と、その外の、離れた点（いちばん遠いのは、約300 m外）。
+    low_x, high_x, low_z, high_z = min(course._x) - 300.0, max(course._x) + 300.0, min(course._z) - 300.0, max(course._z) + 300.0
+    places += [(low_x + (high_x - low_x) * i / 11.0, low_z + (high_z - low_z) * k / 11.0) for i in range(12) for k in range(12)]
+    want = [road_at_one_by_one(course, x, z) for x, z in places]
+    assert [course.road_at(x, z) for x, z in places] == want
+    # 道の上の点も、壁の外の点も、十分にある（どちらかだけの照らしになっていない）。
+    inside = sum(found is not None for found in want)
+    assert len(places) == 508 and inside >= 156 and len(places) - inside >= 156
+
+
 def test_track_mesh_of_a_clockwise_loop_faces_the_same_way():
     # 右回りのコースでも、路面は上、壁はコースの側を向く（回る向きで、面が裏返らない）。
     from cp_core.mesh import face_normal

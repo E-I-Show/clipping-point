@@ -1,7 +1,7 @@
 """道具と検査をわざと壊して、落ちることを確かめる。
 
-  python3 tools/selftest_break.py [--only 名前の頭] [--jobs N]
-  python3 tools/selftest_break.py --plant-only [--only 名前の頭]     壊す所が当たるかだけを見る（数秒。全体の検証の手順 selftest-plants）
+  python3 tools/selftest_break.py [--only 名前の頭] [--jobs N] [--part I/N]
+  python3 tools/selftest_break.py --plant-only [--only 名前の頭] [--part I/N]     壊す所が当たるかだけを見る（数秒。全体の検証の手順 selftest-plants）
 
 件ごとに、要るファイルだけを out/selftest/ の下へ一時に複製し、複製の上で1か所壊し、
 複製の中の道具を1本回して、終了コードと最後の1行の語を期待と比べる。作業ツリーは書き換えない。
@@ -13,7 +13,12 @@
 壊さない件（control）は0で通ること。何でも落とす道具になっていないことの確かめ。
 終了コード：0＝全件が期待どおり、1＝期待と違う件がある、2＝壊す所が見つからず回せない件がある・件が0。
 --plant-only は、道具を回さない。複製を1つだけ作り、全部の件の壊し方を順に当てて、1件ごとに、触った所を元へ戻す。当たらない件は、
-全部並べて2（コードを直して、壊す所の文字が古くなったことを、全件（約1時間）を回す前に見つけるため）。
+全部並べて2（コードを直して、壊す所の文字が古くなったことを、全件を回す前に見つけるため）。
+--part I/N は、--only で選んだ後の件を N 個に分けた、I 番目だけを回す（全件が、背景で回せる上限の2時間を超えることがあるため）。
+分け方は take_part()。1番目から N 番目までを、同じコードの上で全部回すと、分けないときと同じ件になる（間に件を足すか消すと、並びがずれて、どの番号でも
+回らない件が出る。直しは、全部の番号を回し終えてから入れるか、1番目から回し直す）。最後の1行の終わりに part= と all_cases=（分ける前の件数）を足し、
+結果のファイルは break_results_1of2.json の形の名にする。
+期待と違った件と、壊す所が当たらなかった件の名は、最後の1行のすぐ前に、1行で全部出す。
 期待の語の中の件数（steps=、scenarios=、checks=、commands=）は、数字を直に書かず、道具の側の数から組み立てる（下の「件数」）。
 道具か検査の決まりに触れた区切りと、段の仕上げで回す。新しい検査を足したら、ここに壊す件を足す。
 """
@@ -22,6 +27,7 @@ import base64
 import hashlib
 import json
 import os
+import re
 import shutil
 import struct
 import sys
@@ -421,6 +427,8 @@ PLANT_ONLY = tool("selftest_break", "--plant-only")  # 壊す所が当たるか�
 SELFTEST_IS_TIMED = '    return any(name in words for name in ("web_smoke.py", "audio_check.py", "verify.py")) or "--realtime" in words\n'
 SELFTEST_WHOLE_TEST = '    if "test.py" in words and "-k" not in words:\n        return True\n'
 SELFTEST_SPLIT = "    return [case for case in cases if not is_timed(case[2])], [case for case in cases if is_timed(case[2])]\n"
+SELFTEST_PART = "    taken = {case[0] for group in split_cases(cases) for case in group[index - 1::count]}\n"  # 件を分けて取る所（--part）
+SELFTEST_MISSED = "    if missed:\n"  # 外れた件の名を、1行で出す所
 SELFTEST_KEPT_LINE = '        "last_line": line[:300] if verdict == VERDICT_OK else line,\n'
 SELFTEST_SHOWN_LINE = '    line = row["last_line"][:150] if row["verdict"] == VERDICT_OK else row["last_line"]\n'
 # ハッシュの種を変えた別プロセスどうしを比べるテストだけに絞る（指紋の写しと比べるテストを入れない。集合の順に頼ったことだけで落ちる形にする）。
@@ -649,6 +657,7 @@ QUERY_HEIGHT = "        result.height = self._y[i] + t * self._dy[i] + lateral *
 KERB_BAND = "            return SURFACE_KERB\n"  # 路面の種類を引く所の、縁石の帯
 SIDE_TAPER = "SIDE_TAPER = 2  #"  # 路肩の帯の幅をならす、点の数
 STALE_CHECK = '    if ideal["shape_digest"] != digest:\n'  # 形の検査が、理想ラインの古さを見る所
+ROAD_BEYOND = "            beyond = hypot(dx, dz) - reach\n"  # 道の上かを見る口が、飛ばしてよい距離を出す所
 CROSSING_CALL = '    crossing = "" if problems else _crossing(track)\n'  # 形の検査が、自己交差を見る所
 WALL_SLOPE = '"wall_slope_max": 0.2'  # コースの、壁の寄り方の上限
 WALL_LIMITED = "        edges[side] = (kerb_edge, grass_edge, _limit_slope(wall, rise))\n"  # 表を作る所が、壁の寄り方を抑える所
@@ -2224,6 +2233,8 @@ CASES = [
         "test_track_query_does_not_requery", [rep(TRACK_PY, QUERY_REQUERY, QUERY_REQUERY.replace("if not found:", "if not found and hint is None:"))],
         tool("test", "-k", "track and far_segment"), {1}, "reason=failed",
     ),
+    # 道の上かを見る口が、点を飛ばし過ぎる（届く上限を引かずに、点までの距離の分だけ、先へ進む）。
+    ("test_track_road_at_skips_too_far", [rep(TRACK_PY, ROAD_BEYOND, "            beyond = hypot(dx, dz)\n")], tool("test", "-k", "track and road_at_skips"), {1}, "passed=0 failed=2 "),
     # 路面の種類の値を、辞書で持つ（中身を書き換えられる。表は、覚えて、世界どうしで同じものを持つ）。
     (
         "test_track_surface_friction_kept_in_a_dict",
@@ -2864,6 +2875,16 @@ CASES = [
     (
         "test_selftest_missed_case_is_shown_without_its_reason", [rep(SELFTEST_PY, SELFTEST_SHOWN_LINE, '    line = row["last_line"][:150]\n')],
         tool("test", "-k", "selftest_tool and whole_last_line"), {1}, "passed=0 failed=1 ",
+    ),
+    # 分けて回す口（--part）が、1番目を、並びの頭でなく、次の件から取る（全部の番号を回しても、頭の件が、どこにも入らない）。
+    (
+        "test_selftest_part_loses_cases", [rep(SELFTEST_PY, SELFTEST_PART, SELFTEST_PART.replace("[index - 1::count]", "[index::count]"))],
+        tool("test", "-k", "selftest_tool and parts_together"), {1}, "passed=0 failed=1 ",
+    ),
+    # 外れた件の名の行を、出さない（出力を絞って見ると、どの件が外れたかが、残らない）。
+    (
+        "test_selftest_missed_cases_are_not_named", [rep(SELFTEST_PY, SELFTEST_MISSED, "    if False:\n")],
+        tool("test", "-k", "selftest_tool and names_every_missed"), {1}, "passed=0 failed=1 ",
     ),
     # 壊す所が当たるかを見る形（--plant-only）。コードを、意味を変えずに書き直して、壊す所の文字を古くする。当たらない件は、この文字を使う
     # web_gate_gets_seconds と、この件の2つ（全部を並べる）。
@@ -3846,6 +3867,7 @@ def last_line(out: str, err: str) -> str:
 PLANT_ERROR = "plant-error"  # 壊す所が見つからなかった件の、終了コードの欄に入れる語
 VERDICT_OK = "ok"
 VERDICT_PLANT_ERROR = "COULD NOT PLANT"
+PART_MAX = 9  # --part で分ける数の上限
 
 
 def is_timed(cmd) -> bool:
@@ -3896,6 +3918,30 @@ def split_cases(cases: list) -> tuple:
     return [case for case in cases if not is_timed(case[2])], [case for case in cases if is_timed(case[2])]
 
 
+def parse_part(text: str):
+    """--part の文 I/N を (I, N) にする。形が違えば（整数でない、1 ≤ I ≤ N ≤ PART_MAX でない）、None。"""
+    found = re.fullmatch(r"([0-9]+)/([0-9]+)", text)
+    if found is None:
+        return None
+    index, count = int(found[1]), int(found[2])
+    return (index, count) if 1 <= index <= count <= PART_MAX else None
+
+
+def take_part(cases: list, index: int, count: int) -> list:
+    """件を count 個に分けた、index 番目（1から）。並びは、元の順。件の名は、重ならないこと。
+
+    時間に頼らない件と、頼る件を、別々に、1つおき（count 個おき）に取る。隣り合う件は同じ道具を回すことが多く、重さが似ているので、時間がそろう。
+    時間に頼る件は1件ずつ回すので、どれか1つへ寄せない。
+    """
+    taken = {case[0] for group in split_cases(cases) for case in group[index - 1::count]}
+    return [case for case in cases if case[0] in taken]
+
+
+def results_name(part) -> str:
+    """結果のファイルの名。分けたときは、番号を付ける（分けた回どうしで、上書きしない）。part は (I, N)。分けなければ None。"""
+    return "break_results.json" if part is None else f"break_results_{part[0]}of{part[1]}.json"
+
+
 def run_cases(cases: list, jobs: int, runner=run_case, report=None) -> list:
     """件を全部回して、結果の行を、元の順で返す。時間に頼らない件を、同時に jobs 件ずつ。時間に頼る件は、その後に、1件ずつ。
 
@@ -3920,8 +3966,17 @@ def print_row(row: dict) -> None:
     print(f"[{row['verdict']}] {row['case']:40s} exit={row['exit']} expected={row['expected_exit']}  {line}", flush=True)
 
 
-def main_plant_only(cases: list) -> int:
-    """--plant-only。壊す所が当たらない件を全部並べる。1件でもあれば、回り切れない（2）。"""
+def print_missed(missed: list) -> None:
+    """期待と違った件と、壊す所が当たらなかった件の名を、1行で全部出す（最後の1行のすぐ前。出力を絞って見ても、名が残るように）。
+
+    missed は [(件の名, 判定)]。無ければ、何も出さない。
+    """
+    if missed:
+        print(f"  selftest_break: 外れた件：{'、'.join(f'{name}（{verdict}）' for name, verdict in missed)}", flush=True)
+
+
+def main_plant_only(cases: list, tail: str = "") -> int:
+    """--plant-only。壊す所が当たらない件を全部並べる。1件でもあれば、回り切れない（2）。tail は、最後の1行の終わりに足す文（--part の分け方）。"""
     with tempfile.TemporaryDirectory(dir=SCRATCH, prefix="plant-only-") as tmp:
         work = Path(tmp) / "repo"
         copy_repo(work)
@@ -3932,20 +3987,29 @@ def main_plant_only(cases: list) -> int:
     if not_restored:
         print(f"  selftest_break: 複製を、元へ戻し切れていない：{', '.join(not_restored[:8])}")
         summary += f" reason=not_restored paths={len(not_restored)}"
-    return finish("selftest_break", INCOMPLETE if errors or not_restored else OK, summary)
+    print_missed([(name, VERDICT_PLANT_ERROR) for name, _ in errors])
+    return finish("selftest_break", INCOMPLETE if errors or not_restored else OK, summary + tail)
 
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="道具と検査をわざと壊して、落ちることを確かめる")
     ap.add_argument("--only", default="", metavar="PREFIX", help="名前がこの語で始まる件だけ回す")
     ap.add_argument("--jobs", type=int, default=None, metavar="N", help="時間に頼らない件を、同時に回す数（既定は tools/budgets.json の selftest_jobs）")
+    ap.add_argument("--part", default=None, metavar="I/N", help=f"--only で選んだ後の件を N 個に分けた、I 番目だけを回す（1 ≤ I ≤ N ≤ {PART_MAX}）")
     ap.add_argument("--plant-only", action="store_true", help="壊す所が当たるかだけを、全部の件について見る（道具は回さない。数秒）")
     args = ap.parse_args()
+    part, tail = None, ""  # (I, N) と、最後の1行の終わりに足す文。--part が無ければ、どちらも無し
     cases = [case for case in CASES if case[0].startswith(args.only)]
-    if not cases:
-        return finish("selftest_break", INCOMPLETE, f"cases=0 only={args.only!r}")
     if len({case[0] for case in cases}) != len(cases):
         return finish("selftest_break", INCOMPLETE, "cases=0 reason=duplicate_case_names")
+    if args.part is not None:
+        part = parse_part(args.part)
+        if part is None:
+            return finish("selftest_break", INCOMPLETE, f"cases=0 reason=bad_part part={args.part}")
+        tail = f" part={part[0]}/{part[1]} all_cases={len(cases)}"
+        cases = take_part(cases, *part)
+    if not cases:
+        return finish("selftest_break", INCOMPLETE, f"cases=0 only={args.only!r}{tail}")
     jobs = int(load_budgets()["selftest_jobs"]) if args.jobs is None else args.jobs
     if jobs < 1:
         return finish("selftest_break", INCOMPLETE, f"cases=0 jobs={jobs}")
@@ -3954,15 +4018,16 @@ def main() -> int:
         return finish("selftest_break", INCOMPLETE, f"cases=0 missing={','.join(missing)}")
     SCRATCH.mkdir(parents=True, exist_ok=True)
     if args.plant_only:
-        return main_plant_only(cases)
+        return main_plant_only(cases, tail)
     free, timed = split_cases(cases)
     print(f"  selftest_break: jobs={jobs} parallel_cases={len(free)} one_by_one_cases={len(timed)}", flush=True)
     rows = run_cases(cases, jobs, report=print_row)
     wrong = sum(1 for row in rows if row["verdict"] not in (VERDICT_OK, VERDICT_PLANT_ERROR))
     plant_errors = sum(1 for row in rows if row["verdict"] == VERDICT_PLANT_ERROR)
-    (SCRATCH / "break_results.json").write_text(json.dumps(rows, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+    (SCRATCH / results_name(part)).write_text(json.dumps(rows, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
     controls = sum(1 for row in rows if row["expected_exit"] == [0])
-    summary = f"cases={len(rows)} planted={len(rows) - controls} controls={controls} wrong={wrong} plant_errors={plant_errors}"
+    summary = f"cases={len(rows)} planted={len(rows) - controls} controls={controls} wrong={wrong} plant_errors={plant_errors}{tail}"
+    print_missed([(row["case"], row["verdict"]) for row in rows if row["verdict"] != VERDICT_OK])
     return finish("selftest_break", FAIL if wrong else INCOMPLETE if plant_errors else OK, summary)
 
 

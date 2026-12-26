@@ -19,7 +19,7 @@
 【元にする試作】spikes/<領域>/（あれば）
 【やること】
 - <項目。主が決めた細目を含む>
-【回す検証】python3 tools/verify.py --all（道具か検査の決まりに触れたら --selftest）
+【回す検証】python3 tools/verify.py --all。触れた壊す件だけ python3 tools/selftest_break.py --only <名の頭>（全件は、主が --part で回す）
 【範囲の外】直さずに報告する：<後の区切りで作るもの、docs/ の文書、spikes/ の中>
 【コミット】しない。gitは status と diff だけ。
 ```
@@ -46,7 +46,7 @@
 
 | 文書 | 区切り | 状態 |
 | --- | --- | --- |
-| [stage2-k0.md](stage2-k0.md) | 段2 準備 | 書いた（1回で頼む）。主が、読み込みの時間の内訳を測り、`road_at` の飛び方を試した |
+| [stage2-k0.md](stage2-k0.md) | 段2 準備 | 実装済み。主が、読み込みの時間の内訳を測り、`road_at` の飛び方を試してから頼んだ。区切りのレビューの結果は [stage2-k0.txt](../reviews/stage2-k0.txt) |
 | [stage1-k0.md](stage1-k0.md) | 段1 準備 | 実装済み。区切りのレビューの結果は [stage1-k0.txt](../reviews/stage1-k0.txt) |
 | [stage1-k6.md](stage1-k6.md) | 段1 区切り6：走行画面 | 書いた（2回に分ける）。頼みの文のレビュー（結果は [stage1-k6-request.txt](../reviews/stage1-k6-request.txt)）を反映した。2回とも済み、区切りのレビュー（結果は [stage1-k6.txt](../reviews/stage1-k6.txt)）の直しも済み。区切り6を閉じた |
 | [stage1-k7.md](stage1-k7.md) | 段1 区切り7：仮の画面とタイムアタック、MT | 書いた（3回に分ける）。頼みの文のレビュー（結果は [stage1-k7-request.txt](../reviews/stage1-k7-request.txt)）を反映した。3回とも済み、区切りのレビュー（結果は [stage1-k7.txt](../reviews/stage1-k7.txt)）の直しも済み。区切り7を閉じた |
