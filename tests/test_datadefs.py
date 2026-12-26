@@ -1575,6 +1575,16 @@ def test_datadefs_entry_is_a_fresh_copy_down_to_the_nested_lists():
     assert data.counts()["cars"] == 1
 
 
+def test_datadefs_data_version_is_read_on_its_own_and_missing_names_are_none():
+    # リプレイが、録ったときの版と照らす。もう無いコースも、例外にしないで None。版を持たない表の項目も None。
+    cars = [{**ENTRY, "id": "alpha", "data_version": 7}, ENTRY]
+    data = load_game_data({**real_sources(), CARS: json.dumps({"cars": cars})})
+    assert (data.data_version("cars", "alpha"), data.data_version("cars", "kazane")) == (7, ENTRY["data_version"])
+    assert all(data.data_version("tracks", name) == data.entry("tracks", name)["data_version"] >= 1 for name in data.ids("tracks"))
+    for table, ident in (("cars", "nobody"), ("nothing", "kazane"), ("cars", None), ("assists", "default"), ("cameras", "chase")):
+        assert data.data_version(table, ident) is None, (table, ident)
+
+
 def test_datadefs_loading_does_not_change_the_sources():
     sources, pack_files = real_sources(), {CARS: json.dumps({"cars": [{**ENTRY, "name": "OTHER", "data_version": 2}]})}
     before, pack_before = dict(sources), dict(pack_files)

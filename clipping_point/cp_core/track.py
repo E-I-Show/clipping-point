@@ -78,6 +78,7 @@ QUERY_MAX_WALK = 16
 # 位置が道の上かを見る所（road_at）が、表の点1つの前後に見る幅（表の刻みの倍数）。曲がりの外側では、隣の点の法線との間が、壁の所で、刻みの
 # 約2.1倍に広がる（いちばんきついT7で、半径15 mに、外側の壁まで約16 m）。その半分より広くして、すき間を作らない。
 ROAD_AT_REACH = 1.5
+BOUNDS_MARGIN_M = 2.0  # コースの範囲（bounds）の、壁の外の余白（m）
 MIN_SAMPLES = 8  # 表の点の数の下限
 BUILT_MAX = 4  # 覚えておく表の数（直近に使ったものから）。同じコースを、検査と世界で2度作らないための数で、多くは要らない
 # --- 形の検査の決まり（読み込み検査の、範囲の規則と同じ役目。データの外に置く） ---
@@ -515,6 +516,25 @@ class Track:
         return (
             self._x[index], self._z[index], self._h[index], self._k[index],
             self._half[index], self._wall_l[index], self._wall_r[index],
+        )
+
+    def wall_lines(self) -> tuple:
+        """左右の壁の、表の点ごとの位置。返すのは ((左の x の並び, 左の z の並び), (右の x の並び, 右の z の並び))。"""
+        xs, zs, tx, tz = self._x, self._z, self._tx, self._tz
+        return (
+            ([x - wall * along for x, wall, along in zip(xs, self._wall_l, tz)], [z + wall * along for z, wall, along in zip(zs, self._wall_l, tx)]),
+            ([x + wall * along for x, wall, along in zip(xs, self._wall_r, tz)], [z - wall * along for z, wall, along in zip(zs, self._wall_r, tx)]),
+        )
+
+    def bounds(self) -> tuple:
+        """コースの範囲。返すのは (x_min, x_max, z_min, z_max)（m）。左右の壁の点の外接箱に、余白 BOUNDS_MARGIN_M を足した値。
+
+        車の位置は、いつも、この内（リプレイの、位置の量子化の範囲。cp_core/replay.py）。呼ぶたびに計算する（使うのは、走行ごとに1回）。
+        """
+        (left_x, left_z), (right_x, right_z) = self.wall_lines()
+        return (
+            min(*left_x, *right_x) - BOUNDS_MARGIN_M, max(*left_x, *right_x) + BOUNDS_MARGIN_M,
+            min(*left_z, *right_z) - BOUNDS_MARGIN_M, max(*left_z, *right_z) + BOUNDS_MARGIN_M,
         )
 
     def nearest_index(self, x: float, z: float) -> int:
@@ -1148,12 +1168,8 @@ def _crossing(track: Track) -> str:
     無ければ、初めに見つけた1件。どれが初めかは、升を作った順と、升の中の並び（線ごとに、コースに沿った順）で決まる。
     """
     n = track.n
-    xs, zs, tx, tz, left, right = track._x, track._z, track._tx, track._tz, track._wall_l, track._wall_r
-    lines = (  # (名, 点の x の並び, 点の z の並び)
-        ("centre line", xs, zs),
-        ("left wall", [x - wall * along for x, wall, along in zip(xs, left, tz)], [z + wall * along for z, wall, along in zip(zs, left, tx)]),
-        ("right wall", [x + wall * along for x, wall, along in zip(xs, right, tz)], [z - wall * along for z, wall, along in zip(zs, right, tx)]),
-    )
+    left, right = track.wall_lines()
+    lines = (("centre line", track._x, track._z), ("left wall", *left), ("right wall", *right))  # (名, 点の x の並び, 点の z の並び)
     cells = defaultdict(list)  # 升 → 入る線分 (線の番号, 区間, 両端の x, z) の並び
     for which, (_, px, pz) in enumerate(lines):
         places = [(int(x // CROSS_CELL_M), int(z // CROSS_CELL_M)) for x, z in zip(px, pz)]  # 点ごとの、升

@@ -152,7 +152,7 @@ class Sim:
         self.lateral = 0.0  # 横のずれ（m。左が正）
         self.surface = track.SURFACE_ASPHALT  # 路面の種類（車の中心の所）
         self.on_wall = False  # 直近のtickで、壁に当たっていたか
-        self.impact = 0.0  # 直近のtickで、壁に当たり始めた速さ（壁へ向かう速さ。m/s）。当たり始めでないtickは0。音が読む（要約には入れない）
+        self.impact = 0.0  # 直近のtickで、壁に当たり始めた速さ（壁へ向かう速さ。m/s）。当たり始めでないtickは0。音と、リプレイを録る係が読む（要約には入れない）
         # --- 路面が車に渡す値。直近の照会から _take_ground() が置き、次のtickの、操作補正（mu）と車両モデル（全部）へ渡す ---
         self.wheel_surfaces = (track.SURFACE_ASPHALT,) * 4  # 輪ごとの、路面の種類。並びは vehicle.WHEELS
         self.wheel_mu = (0.0,) * 4  # 輪ごとの、路面の摩擦係数

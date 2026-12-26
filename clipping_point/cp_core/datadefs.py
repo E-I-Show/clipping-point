@@ -485,6 +485,10 @@ class GameData:
         """項目1つ。入れ子と並びの奥まで、新しい複製。無い表と、無い id は KeyError。毎tick引かない（1度引いて持つ）。"""
         return _copy(self._entries[table][ident])
 
+    def data_version(self, table: str, ident: str) -> int | None:
+        """データの版だけを引く。無い表、無い id、版を持たない表の項目は None（リプレイの、いまは無いコースも、例外にせずに照らすため）。"""
+        return self._entries.get(table, {}).get(ident, {}).get("data_version")
+
 
 def _copy(value, drop_notes: bool = False):
     """辞書と並びを、奥まで作り直す。ほかの値は、そのまま。drop_notes なら、注の鍵を落とす。"""

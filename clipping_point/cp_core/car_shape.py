@@ -147,6 +147,11 @@ def _limited(value: float, most: float) -> float:
     return max(-most, min(most, value))
 
 
+def brake_lamp_on(command) -> bool:
+    """尾灯が点くか。command は、直近のtickの指令（cp_core.controls の Command）。リプレイを録る係（cp_core/replay.py）も、これを使う。"""
+    return command.brake > BRAKE_LAMP_FROM
+
+
 def car_look_of(sim, shape: CarShape) -> CarLook:
     """世界（cp_core.sim の Sim）の、いまの車の見た目。shape は、その車の形。世界は、読むだけ（何も変えない）。
 
@@ -159,7 +164,7 @@ def car_look_of(sim, shape: CarShape) -> CarLook:
     return CarLook(
         steer=car.steer,
         spin=(sim.laps.progress / shape.wheel_radius) % TWO_PI,
-        brake=sim.command.brake > BRAKE_LAMP_FROM,
+        brake=brake_lamp_on(sim.command),
         pitch=_limited(sway.pitch_per_g * car.axf / GRAVITY, sway.pitch_max),
         roll=_limited(sway.roll_per_g * car.ayf / GRAVITY, sway.roll_max),
     )

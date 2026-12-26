@@ -77,7 +77,7 @@ def advance(head: Head, event: Event) -> Head         # 出来事1つを当て�
 4. **録るtick**：`sim.tick % 3 == 0`。作った直後に、tick 0 の1回分を録る（印は全部立てない）。
 5. **補間しない印**：`after_recover()` の次に録る回分に、1度だけ立てる。録る前にもう1度戻しても、落とさない。`after_recover()` では、それまでに溜めた真偽の印を捨てる（戻す前の灯を、戻した後の回分に残さない）。
 6. **音の判定**は、録る係の `SoundJudge` を、毎tick進める。ポーズ（tickが進まない）では、始まりに戻さない。
-7. **出来事**：`LapEvent.time_s` から `divmod(round(time_s × 60 × 256), 256)`。種類は1から：start、lap、void_lap、resync、contact、recover。通過点（gate）は録らない。car は0（自車）。a と b は次のとおり：
+7. **出来事**：`LapEvent.time_s` から `divmod(round(time_s × 60 × 256), 256)`（頼んだ時のまま。後で、切り上げに替えた。設計4.4）。種類は1から：start、lap、void_lap、resync、contact、recover。通過点（gate）は録らない。car は0（自車）。a と b は次のとおり：
    - start：a は、これから始まる周の番号（数えた周＋1。`LapEvent.number` は、start ではいつも0なので、写さない）、b は0
    - lap、void_lap：a は数えた周の番号、b はラップ（ms。`laps.history[-1]`）
    - resync、recover：どちらも0。recover の時刻は、いまのtick、sub 0

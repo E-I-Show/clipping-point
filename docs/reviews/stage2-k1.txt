@@ -1,0 +1,93 @@
+区切り：段2 区切り1「記録」（1回目：録る係と、画面の状態へのつなぎ込み）
+
+== contract
+■ contract-1 [低/確かめた] 所：/home/user/clipping-point/clipping_point/cp_core/replay.py 77行、80行（使う所は190行、202行、207行）
+   直し：accel_lat の刻みと、符号つき1バイトの4欄の上限を、それぞれの欄の LAYOUT の値から引く（例：_small() に欄の名を渡す）。あわせて、形の表のテストで、step、low、high を、テストの中に書いた設計4.1の数と照らす。
+   場合：破る行：77行「ACCEL_STEP = _FIELDS["accel_long"]["step"] * 1e-4 * GRAVITY」を accel_lat の量子化にも使い、80行「SMALL_MAX = _FIELDS["steer"]["high"]」を accel_long、accel_lat、turn の上限にも使う。そのため LAYOUT の accel_lat の step と、accel_long、accel_lat、turn の high は、どこからも読まれない。
+決まりの文：.claude/rules/replay.md 14行「欄の並び、刻み、範囲、…は、`LAYOUT` の1か所。量子化も、`struct` の形も、そこから引く」、頼みの文74行「量子化も `LAYOUT` の値を使う」。
+起きる場合：LAYOUT の accel_lat の step を 125 から 100 に書き換える → 録る値も戻す値も 125 のまま。tests/test_replay.py の形の表のテスト（255〜271行）は、名、ビット、種類、値の型だけを見て、step と high を見ないので、テストも落ちない。2回目の写しと、版の上げ忘れの見張りは LAYOUT を元にするので、表と実物が違うまま、版だけが上がる。
+   反証：事実のとおり。accel_lat の step と、accel_long、accel_lat、turn の high は、replay.py のどこからも引かれておらず、「量子化も、そこから引く」（replay.md 14行、頼みの文75行）に反する。LAYOUT だけを変えると、形の表のテスト（step と high を見ない）も、欄ごとの照らし（0.0125 g を直に書いた式）も落ちない。いまの値は正しく、害は、将来 LAYOUT を変えたときだけなので、低が妥当。補足が2つある。指摘は決まりの所を頼みの文74行と書くが、実物は75行（細目2）。z の high も同じく読まれていない（POSITION_MAX は x の high だけ）ので、直すなら一緒に見る。
+■ contract-2 [低/確かめた] 所：/home/user/clipping-point/tests/test_replay.py 504〜512行
+   直し：test_replay_a_car_that_never_starts_a_lap_… の隣に、ラインを越えて周を始めた後、1 tickに1〜2 mずつ後ろへ走り続ける場合を1つ足す。12,000回分を超えないことと、頭の状態が resync の後の値になることを見る。
+   場合：破る行：504行「@pytest.mark.parametrize("move", ["still", "rocking"])」。上限のテストは、止まったまま、ライン待ちでの前後、10分を超える周、約2分の周の4つで、逆走が無い。後ろへ動くのは、rocking の2 mずつと、474行の置き直し1回だけ。
+決まりの文：docs/design/stage2.md 208行「止まったまま、逆走、ライン待ちで、12,000回分を超えない」、頼みの文122行「設計4.5の線を、全部見る」。
+起きる場合：周を始めた後に、半周を超えて逆走し、resync の後も10分以上後ろへ走り続ける。この列は、start と resync が残ったまま上限に届く形で、どのテストも通していない。コードを追うと、1度目は start を含む回分まで、2度目からは200回分ずつ捨てるので、いまは正しく動く。足りないのは、退行を拾うテストだけ。頼みの文の128行の一覧にも逆走が無く、抜けた元は頼みの文にある。
+   反証：設計208行は「止まったまま、逆走、ライン待ち」の3つを挙げ、頼みの文122行は「設計4.5の線を、全部見る」とするが、上限のテスト4つ（504〜536行）に、逆走の場合は無い。頼みの文128行の4つにも無く、外した理由の記録も見つからなかった。コードは、逆走でも正しく上限に収まる形で、resync の後は、ライン待ちと同じ道を通る。足りないのはテストだけなので、低が妥当。
+■ contract-3 [低/確かめた] 所：/home/user/clipping-point/.claude/rules/sim-core.md 40行、/home/user/clipping-point/clipping_point/cp_core/sim.py 155行、/home/user/clipping-point/docs/design/stage2.md 174行、/home/user/clipping-point/docs/plan.md 290行
+   直し：sim-core.md 40行と sim.py 155行に「と、リプレイを録る係（`replay.md`）」を足す。stage2.md 4.3の署名を (sim, data) に直し、plan.md 290行の「まだ無い分野」からリプレイを外す（docs/ の2つは、主が直す）。
+   場合：この区切りで事実が変わったのに、古いまま残った文が4つある。
+(1) sim-core.md 40行「`Sim.impact`。読むのは音（`audio.md`）」と、sim.py 155行の注「音が読む」。いまは replay.py 285行「min(round(sim.impact * 100.0), A_MAX)」も直に読む。
+(2) stage2.md 174行「def __init__(self, sim, versions, values) -> None」。実物は replay.py 250行「def __init__(self, sim, data) -> None」。
+(3) plan.md 290行「まだ無い分野（AI、リプレイ）は、作る区切りで、…`AREAS` へ足します」。リプレイは verify.py 212〜220行に、もう足してある。
+起きる場合：段3で当たりの式や Sim.impact の単位を変える人が、sim-core.md だけを読んで音だけを直す → リプレイの contact の a（cm/s）が、黙って違う値になる。区切り2と区切り9の頼みの文を設計4.3から書く → 無い引数で Recorder を作る形になる。
+   反証：挙げた文は、どれも実物のとおり古い。害がはっきりしているのは (1) で、読み手を音だけと書いた sim-core.md 40行と sim.py 155行に対し、replay.py 285行が sim.impact を直に読む。(2) の署名は、頼みの文97行が変更を許し、replay.md 28行に正しい形があるので、害は小さい。(3) も、AREAS に足し済みなので、事実と合わない。直し方に注意が要る：sim-core.md は約7,954〜7,964バイト（grepで当たりを付けた値）で、案の「と、リプレイを録る係（`replay.md`）」（47バイト）を足すと、上限の8,000を超えて check の rules が落ちる。「（`replay.md`）」を省く（約30バイト）か、ほかの文を短くする。
+■ contract-4 [低/確かめた] 所：/home/user/clipping-point/.claude/rules/replay.md 51行
+   直し：「前の接触の音から10 tick（`audio.json` の `gap_ticks`）空いていない当たり始めは、録らない」に直す。
+   場合：破る行：replay.md 51行「当たり始めは、10 tick以内に続くと、録らない」。
+照らした文：設計4.1の160行「毎秒0.5 m以上、前から10 tick以上」。audio_model.py 256〜259行は、当たったtickに待ちを10（audio.json の gap_ticks）にして、次のtickから1ずつ減らすので、ちょうど10 tick後の当たりは録る。tests/test_replay.py 456〜461行も、5 tick目の次に15 tick目の当たりを録ると期待している。
+起きる場合：規則の文のとおりに、ちょうど10 tick後の当たりを「録らない」と数えて、区切り2の接触の音の数や、道具の参照を書く → 実物と1つ食い違う。
+   反証：「10 tick以内に続くと、録らない」は、ちょうど10 tick後を含む書き方だが、実物は、ちょうど10 tick後の当たりを録る（待ちを10にして、次のtickから1ずつ減らし、10 tick後に0になる）。設計160行の「前から10 tick以上」と、テストの期待（5の次に15を録る）とも食い違う。境目の1 tickだけの誤りなので、低が妥当。直し方の案は、実物とテストの注（453行）に合っている。
+
+== tests
+■ tests-1 [中/確かめた] 所：/home/user/clipping-point/tests/test_replay.py:515-536（決まり：docs/requests/stage2-k1.md:88「捨てた後に、6,000回分以上が残るときだけ」、.claude/rules/replay.md:21）
+   直し：捨てた後の残りが、ちょうど 6,000 回分（周で捨てる）と 5,999 回分（200回分ずつ）になる2つの場面を足し、頭の tick を数で書いて check() に渡す。10分の周のテストの first も、2,400 のように数で書く。
+   場合：replay.py:35 の COUNT_KEEP を、6_000 から 600 に変えても、全部のテストが通る。上限を超えたときに『次の周の始まりまで捨てるか』を決める場面が、テストの中に4回しか無いため。捨てた後の残りは、10分の周のテストで 137 と 337 回分、2分の周のテストで約 9,699 と 9,667 回分。だから、338〜9,667 のどの値でも結果が同じになる（コードを追って数えた）。COUNT_KEEP=600 だと、9分の周を終えて1分ほど走った所で、終えた周をまるごと捨て、約1分しか残らない。519-520行の『5分以上』の条件（end.tick >= 18000）は、実際の値が約34,000なので、効いていない。521行の first は、録った結果の made.count から逆算していて、頭の位置を別に数えていない。壊す件 test_replay_a_long_lap_is_dropped_whole も、条件を丸ごと外す形だけ。
+   反証：コードを追い直しても同じ結果だった。上限を超えて周で捨てるかを決める場面は、10分の周で残り137と337、2分の周で残り9,699と9,667の4回だけなので、COUNT_KEEP を600にしても結果が変わらない。519-521行の end.tick>=18000 は実際には約34,400で効かず、first は made.count からの逆算、壊す件も条件を丸ごと外す形だけ。直し方の案（境目の2場面、頭の tick を2,400と数で書く）は、数え直した値と合う。
+■ tests-2 [中/確かめた] 所：/home/user/clipping-point/tests/test_replay.py:255-271 と /home/user/clipping-point/clipping_point/cp_core/replay.py:75-85（決まり：.claude/rules/replay.md:14「欄の並び、刻み、範囲、…は、LAYOUT の1か所。量子化も、struct の形も、そこから引く」、docs/requests/stage2-k1.md:75）
+   直し：テストに、欄ごとの (名, 型, step, unit, low, high) と、rpm、flags、pedal、tyre の追加の値を、数で書いた表を置き、LAYOUT['sample'] と == で比べる。replay.py の刻みと上限は、欄ごとに自分の行から引くか、共有する欄の値が等しいことをテストで見る。
+   場合：LAYOUT の accel_lat の step を 125 から 250 に変えても、量子化は 125 のままで、全部のテストが通る。ACCEL_STEP は accel_long の step だけ、SMALL_MAX は steer の high だけ、POSITION_MAX は x の high だけから作るため。accel_lat の step、accel_long、accel_lat、turn、z の high、全部の欄の low と unit は、どこからも読まれていない。テスト test_replay_layout_is_the_table_of_the_design が照らすのは、名、ビット、種類の番号、型だけで、刻み、単位、範囲を見ない。表は、2回目の写しと『形が変わったのに版が同じ』の見張りの元になる。表だけを直して版を上げた人には、変わったように見えて、録る値は変わらない。逆に、表の誤りが、そのまま写しに入る。
+   反証：ACCEL_STEP は accel_long の行だけ、SMALL_MAX は steer、POSITION_MAX は x の行だけから作っており、accel_lat の step や、ほかの欄の high、全欄の low と unit は、どこからも読まれていない。形の表のテストも名、型、ビット、種類しか見ないので、「刻み、範囲は LAYOUT の1か所。量子化もそこから引く」の決まりが、これらの欄では守られず、見張られてもいない。2回目の写しは表の変化を拾うが、表と量子化の食い違いは拾わない。
+■ tests-3 [低/確かめた] 所：/home/user/clipping-point/tests/test_replay.py:504-512（決まり：docs/design/stage2.md:208「止まったまま、逆走、ライン待ちで、12,000回分を超えない」）
+   直し：逆走（ラインを越えてから、半周を超えて後ろへ戻り、そのまま上限を超える）と、『4分止まってから走り出し、上限を超える』を足す。後の場面では、頭が START を含む回分になることを、数で見る。
+   場合：上限のテストは still と rocking（どちらも出来事0件）、10分の周、2分の周だけで、設計の線にある『逆走』が無い。そのため、上限を超えたときに、頭より後の START が『次の周の始まり』になる場面を、1度も通らない。replay.py:351 の `event.kind in LAP_STARTS` を `LAP_ENDS` に変えても、全部のテストが通る（10分の周と2分の周では、START は頭の1 tick後にあり、どちらの式でも捨てる量に数えない）。この誤りがあると、スタート前に4分止まってから走り出した回で、周の始まりまで捨てずに、200回分ずつ捨てる。
+   反証：設計4.5の線には「逆走」が名指しであるが、上限のテストは、止まったまま、ライン待ちの前後、10分の周、2分の周の4つだけ。どの回も START は頭の回分の中（捨てる量0）か、1つも無いかなので、351行の LAP_STARTS を LAP_ENDS に替えても落ちない。4分止まってから走り出した回は、本来は START まで4,800回分を捨てる（残り7,201）ので、結果が変わる場面は実際にある。重さは低でよい。
+■ tests-4 [低/確かめた] 所：/home/user/clipping-point/tests/test_replay.py:466-489（決まり：docs/requests/stage2-k1.md:91「resync は、lap_start を None、有効を True に。recover は、ライン待ちでなければ、いまの周を無効にする」）
+   直し：advance() に、(1) ライン待ちで recover、(2) recover の後に resync、の2つを直に渡し、Head を数で比べる小さいテストを足す。
+   場合：advance() の、ライン待ちが絡む枝を通るテストが無い。replay.py:241 の `and head.lap_start is not None` を消しても、240行の RESYNC から `lap_valid=True` を消しても、全部のテストが通る。check() を通る走りでは、recover はいつも周の途中で、resync のときは、いつも有効な周だから。起きる場合：スタートからラインまでの間に RETURN TO TRACK を押すか、コース中央へ戻した周で逆走してライン待ちに戻る。実物の LapCounter は有効が True、頭の状態は False になり、食い違う（いまのHUDは、ライン待ちで有効かを見ないので、表には出ない）。
+   反証：check() を通る走りの recover は、いつも周の途中（20 tick目）で、resync は有効な周を終えた後だけ。だから、241行の lap_start の条件と、240行の lap_valid=True は、どちらを消しても落ちない。頼みの細目11と Head の注が「ライン待ちの間は、いつも True」と決めているのに、守るテストが無い。ただし views.py:504 はライン待ちで有効かを見ず、次の START で True に戻るので、害は Head の値だけにとどまる（低）。
+■ tests-5 [低/確かめた] 所：/home/user/clipping-point/.claude/rules/replay.md:39 と /home/user/clipping-point/tests/test_replay.py:452-462
+   直し：当たりの tick と速さを、audio.json の gap_ticks と min_speed_m_s から作る。または、replay.md:39 に、このテストの表だけは直す、と書く。
+   場合：決まりの文は「音の判定の線を変えても、ここは直さない（テストは、`audio.json` から引く）」。ところが、test_replay_contacts_are_the_ones_that_would_be_heard は、間隔10 tickと、毎秒0.5 mを、当たりの表（5、15、27:0.5 など）と期待の並びに、数で持っている。audio.json の contact.gap_ticks を 12 にするか、min_speed_m_s を 0.6 にすると、録る係が正しくても、このテストが落ちる。audio.json の注は、この値を、2回目の試走と段4で合わせるとしている。
+   反証：規則は「音の判定の線を変えても、ここは直さない（テストは audio.json から引く）」と書くが、接触のテストは、当たりの表と期待の並びを、10 tickと毎秒0.5 mに合わせた数で持つ。gap_ticks を12にすれば15 tick目の当たりが、min_speed_m_s を0.6にすれば27 tick目の当たりが録られなくなり、正しい録る係でも落ちる。audio.json は、この値を2回目の試走と段4で合わせると書いているので、起きる場面。数で照らすことは頼みの文（125行）の指定なので、規則の文を直すだけでも足りる。
+■ tests-6 [低/確かめた] 所：/home/user/clipping-point/tests/test_replay.py:243-248
+   直し：作り物の世界の options を、MT、アシスト OFF、標準でないセッティングにして Recorder を作り、cars の1行を、数と文字で比べるテストを足す。
+   場合：CarInfo を照らすのは、akane_2400 の1本だけで、走らせ方は、道具の既定（AT、アシスト ON、標準のセッティング）。replay.py:253-255 の options.transmission を "AT"、options.assist を True、options.setup を標準の組に固定しても、全部のテストが通る。そうなると、MT、アシスト OFF で走った回が、AT、ON と録られる。設計5.2は、再生の車の値を、録ったセッティングから作り直すので、後の区切りで効く。
+   反証：cars を見るのは test_replay.py:246 の1か所だけで、値は道具の既定（標準のセッティング、AT、ON）。test_flow.py にはMTやアシストOFFの回があるが、録ったものの cars は見ておらず、直に回した録りとの比べも同じ Recorder を通るので、3つの値を固定しても落ちない。MTとアシストOFFは、いまの選択画面で選べる値。いまのコードは options をそのまま写していて正しいので、重さは低。
+
+== future
+■ future-1 [中/確かめた] 所：clipping_point/cp_core/flow.py 431行と219〜222行、.claude/rules/flow.md の「録る係」の行、docs/glossary.md 243行
+   直し：FINISH で finish() が値を返したかを、Flow に1つ持って読む口を出す（例：いま終えた走りのリプレイ。無ければ None）。221行の注、flow.md、用語集の「直前の走り」を、「短すぎる FINISH では前の走りのまま。棚に保存しても残る」にそろえる。
+   場合：100 tick以上走って FINISH → AGAIN → 1秒たたずに FINISH。431行 `self._last_replay = self._recorder.finish() or self._last_replay` で、リザルトは新しい走り（NO LAP）、last_replay は前の走りになる。いま終えた走りの分かどうかを示す値は、Flow のどこにも無い。設計は「リザルトの REPLAY、SAVE REPLAY、EXPORT FILE は、いま終えた走りの分だけにし、前の走りは LAST RUN からだけ」（stage2.md 782行）、「録ったものが無い、短い → 項目を出さない」（654行）。区切り3の実装役が、6.1の「録ったものが無ければ、出さない」を last_replay が None かで作ると、NO LAP のリザルトから別の走りが再生され、区切り6では別の走りが保存される。
+読み違えを誘う文が3つある。(a) flow.py 221行の「直近に FINISH で終えた走行の、リプレイ」は、この場合に誤り。(b) flow.md の「FINISH で替わり」には、短い走りでは替わらないことが無い。(c) 用語集の「まだ棚に保存していないリプレイ」は、保存した後も SAVED として残す設計9.3（513行）と合わない。
+   反証：100 tick走ってFINISH、AGAIN、1秒未満でFINISHすると、last_replay は前の走りのまま残る（テストもその動きを固定している）。それなのに、読む口の注 flow.py 221行は「直近に FINISH で終えた走行の、リプレイ」と書き、規則 flow.md 22行も「FINISH で替わり」とだけ書く。区切り3の頼みの文に「いま終えた走りの分だけ」とあっても、この注のとおりに読めば last_replay をそのまま使い、stage2.md 782行の決めを破る。ただし通るのは、文の誤りの分だけ。リザルトに並べる条件は782行で区切り3の頼みの文の細目と決めてあり、確かめの resolved-7 と newflaws-6 で2度退けている。見分ける口が Flow に無いことは区切り1の欠けではなく、口は区切り3で足せば足りる。flow.py 44〜45行と431行の注には正しく書いてあるので、重さは低が妥当。用語集243行の「まだ棚に保存していない」は、stage2.md 181行の「次の走りが1秒分たまるまで残す」より狭いので、一緒にそろえるとよい。
+
+== 退けた指摘
+□ correctness-1 [低] 引用した行と、出来事の刻みが LAYOUT に無いことは事実。ただし、設計8.2は LAYOUT に入れるものを「回分の欄の表（名、型、刻み、範囲、旗のビット）」と「出来事の種類と欄」に分けて決めており、頼みの文の細目2も同じで、replay.md 14行の「刻み、範囲」も「回分は、1台14バイト」に続く文なので、決めたとおりの実装で、決まりの破れは無い。起きる場合も「黙って」にはならない：100.0 を 1000.0 に変えると、別に書いた式の == のテスト2つ（171行と461行）が先に落ち、SUBS の変更は257行で落ち、2回目の写しの出来事の並びも落ちる。テストの期待と写しを意図して直し、8.2の「形を変えるたびに、マイナーを1つ上げる」も見落としたときだけの、予定の無い変更の話で、いま放っておいても読み違えや手戻りは起きない。なお、その3つを全部越えたときに version_not_raised が働かない点は指摘のとおりで、直し方の案にも食い違いは無い。採るかどうかは、写しを作る前の、主の任意の改善。
+□ tests-7 [低] この周回1本を使うことと、印が0なら落とすことは、頼みの文と設計4.5で名指しして決めた方針で、規則の落とし穴にも「テストが、数を条件にしている」とある。0になれば、印ごとの数を出して落ちる。recorded_directly() も例外で止まり、探しているものは docstring に書いてある。黙って通ることは無く、実際の余裕も確かめていない推測なので、いま直す害とは言えない。
+□ future-2 [低] 引用は正しいが、指摘も認めるとおり段2では起きない。録る係が作る出来事の car は全部 CAR_SELF で、stage2.md は「6台のリプレイと順位」を作らないもの（段3）とし、対応する正本の節もタイムアタックに限っている（4、18、24行）。6台のリプレイは plan.md の段3 区切り7で作ると決まっていて、レース全体を残す範囲も、そこで録る係ごと決め直すことになる。直し方の案の「自車でなければ head をそのまま返す」も、段3の「注目する車の切替」で他車の周を出すときに外すことになりうるので、いま決める利がない。
+□ future-3 [低] LAYOUT の出来事の欄に単位が無いのは事実だが、LAYOUT に入れるのは「出来事の種類と欄」（stage2.md 440行）、「EVENT の欄の並びと、種類の名 → 番号」（stage2-k1.md 75行）と決めてあり、そのとおりの形である。sub やラップの単位が変われば、区切り5の見本ファイル（stage2.md 463行。周とHUDの時刻を物理の単位で照らす）でも落ちる設計で、出来事を別の式で作って == で比べるテストと、SUBS を 256 と照らすテストもある。残るのは、接触の cm/s だけをわざわざ変えて、版を上げ忘れる仮定の場面に限られる。「後で足すと FORMAT を上げることになる」も、.cpr がまだ1本も無い区切り5より前なら害がなく、公開までは形を変えるたびにマイナーを上げる決まりなので、2回目の前でなければならない理由にならない。
+
+== 役が書いた、見られなかった所
+・correctness（レビュー役）: 道具とテストは回していない（役の決まり）。録った値の一致、乱数の走り360回、after_tick() の時間は、主の確かめに頼っている。
+・correctness（レビュー役）: 車の位置がいつも Track.bounds() の内にあること：壁の点と余白の式は読んだが、track.py の push_out() と照会の中は最後まで追っていない。外に出た場合は、位置が範囲の端で切れるだけで、例外にはならない。
+・correctness（レビュー役）: ブラウザ版（Pyodide の Python 3.14）で、録った整数がデスクトップ版と実際にどれだけ違うかは、測っていない。上の (6) は、コードを読んだ範囲の答え。
+・correctness（レビュー役）: 2回目（tests/snapshots/replay.json と fingerprint.py の見張り）は、まだ無いので見ていない。
+・correctness（レビュー役）: tests/test_flow.py、test_track.py、test_datadefs.py、test_verify.py、tools/selftest_break.py、verify.py は、差分の行だけを読み、ファイルの全体は読んでいない。
+・correctness（レビュー役）: 出来事の数の上限と、同じtickの recover のまとめは、主が直すと決めているので、見ていない。
+・contract（レビュー役）: テストと道具は回していない（決まりのとおり）。検査とテストの合格、壊す件が狙った理由で落ちること、足したテストが6秒以内に収まるか、HEAVY に入れるかは、主の確かめに頼る。
+・contract（レビュー役）: 規則ファイルが8,000バイト以内かは、測る道具が無いので、自分では数えていない（道具 check の合格に頼る）。
+・contract（レビュー役）: 実装役の報告を受け取っていない。after_tick() の平均の時間、筋書き3本の回分と出来事の数と content_crc、印ごとの回分の数、細目を変えた理由、audio.md の前と後の文が、報告に書かれているかは見ていない。
+・contract（レビュー役）: 差分が、いまの HEAD からの全部かは、git で照らしていない（shell が無い）。差分の802行から後（新しいファイル）は、作業ツリーの実物で読んだ。
+・contract（レビュー役）: tests/test_flow.py と tests/test_audio_model.py は、差分に出た所だけを読んだ。補助の関数（tap、hold、at、sliding、FINISH、TO_TITLE など）の中は追っていない。
+・contract（レビュー役）: Track.bounds() の注「車の位置は、いつも、この内」は、push_out() の中まで追って確かめてはいない。
+・contract（レビュー役）: spikes/stage2/ の試作と、docs/reviews/ の批評の記録は読んでいない。
+・tests（レビュー役）: 『変えても、全部のテストが通る』は、どれも、コードとテストを読んで追った結果で、実際に変えて回してはいない（道具とテストを回さない約束のため）。主が、tests-1 の COUNT_KEEP=600 と、tests-2 の accel_lat の step で、確かめてほしい。
+・tests（レビュー役）: sub の繰り上がり（tick の終わりの512分の1より後に越えて、次の tick の sub 0 になる場合）：狙ったテストは無い。いまある出来事のどれかが、たまたま通っているかは、値を計算しないと分からないので、指摘にしていない。
+・tests（レビュー役）: 足したテストの時間（1つのプロセスで6秒以内）と、tools/test.py の HEAVY に入れない判断：測れないので、見ていない。
+・tests（レビュー役）: 壊す18件が、いま実際に期待の語で落ちるか：壊す中身と、絞りの語が当たることは読んで確かめたが、回していない。
+・future（レビュー役）: after_tick() の時間、頭を捨てる1回の重さ、ブラウザ版での値：道具を回せないので、コードを読んだ見込みだけ。
+・future（レビュー役）: 規則ファイルの正確なバイト数：shellが使えず、検索で幅だけを見た（replay.md は6,000〜6,800バイトの間）。区切り2と5の決まりを足す余地が足りるかは、測っていない。
+・future（レビュー役）: SoundJudge を取り出す前と後で AudioModel の答えが同じか：この観点の外なので、差分の前後を突き合わせていない。
+・future（レビュー役）: tools/selftest_break.py の壊す件が実際に落ちること、test_audio_model.py、test_track.py、test_datadefs.py、test_verify.py の追加分、car_shape.py の変更前との比較：読んでいないか、名前だけを見た。
+・future（レビュー役）: 2回目の範囲（tests/snapshots/replay.json、fingerprint.py）と docs/requests/stage2-k2.md：頼みで対象の外。
+review_summary: OK lenses=4 findings=15 passed=11 rejected=4 unevaluated=0 role_notes=22

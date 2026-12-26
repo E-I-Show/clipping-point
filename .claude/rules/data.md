@@ -31,7 +31,7 @@ paths:
 
 - 規則の部品（`Int`、`Num`、`Bool`、`Enum`、`Ident`、`Label`、`Mml`（音の並び。`audio.md`）、`Ref`、`ListOf`、`Obj`、`Opt`）と、実物の表の定義：`datadefs.py` の `TABLES`
 - 読み込み：`datadefs.load_game_data(sources, pack=None, tables=TABLES)`。アプリからは `data_files.load(env, js)`
-- 読み込んだ定義：`GameData` の `counts()`、`ids(表)`、`entry(表, id)`、`warnings`、`pack`、`save_namespace`
+- 読み込んだ定義：`GameData` の `counts()`、`ids(表)`、`entry(表, id)`、`warnings`、`pack`、`save_namespace`。データの版だけなら `data_version(表, id)`（無い表、無い id、版の無い表は None。例外にしない）
 - 問題の行の形：`cars.json:cars[0].name: …`、`tracks/test_loop.json:name: …`。試験用データの中は、頭に `testpacks/<名>/`
 - 結果に出す値（`data` の `tables`、`warnings`、`pack`、`namespace`）：`cp_app/app.py` の `data_report()`。`namespace` は、設定を読んだ保存の口から取る
 - 道具が自分で数える件数と、結果の確かめ：`tools/data_reference.py`

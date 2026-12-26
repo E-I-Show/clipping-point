@@ -451,6 +451,30 @@ def test_track_wall_on_the_right_and_in_the_arc_pushes_back_towards_the_centre_l
     assert after.lateral == pytest.approx(-(WALL_M - HALF_LENGTH_M), abs=1e-3) and after.s == pytest.approx(found.s, abs=1e-3)
 
 
+# --- コースの範囲（リプレイの、位置の量子化） ---
+@pytest.mark.parametrize("make", [loop, akane])
+def test_track_bounds_hold_both_walls_with_two_metres_to_spare(make):
+    course = make()
+    x_min, x_max, z_min, z_max = course.bounds()
+    # 表の点と、点の間の真ん中の、左右の壁。左の壁だけが外に出る所と、右の壁だけが外に出る所がある（向きは、照会の逆の口から引く）。
+    walls = []
+    for step in range(2 * course.n):
+        _, _, _, _, _, left, right = course.sample(step // 2)
+        s = 0.5 * step * course.ds
+        walls += [course.pose_at(s, left)[:2], course.pose_at(s, -right)[:2]]
+    xs, zs = [x for x, _ in walls], [z for _, z in walls]
+    # いちばん外の壁まで、ちょうど余白の分（点の間の真ん中は、弦と弧の差だけ、ずれてよい）。
+    assert (min(xs) - x_min, x_max - max(xs), min(zs) - z_min, z_max - max(zs)) == pytest.approx((2.0, 2.0, 2.0, 2.0), abs=0.05)
+
+
+def test_track_bounds_of_the_test_loop_are_its_designed_size():
+    # 1本目の直線は、z = 0 を +x へ。右の壁は、その 14 m 手前の側（−z）。コースは左回りなので、外側の壁は、どこでも右。
+    x_min, x_max, z_min, z_max = loop().bounds()
+    assert z_min == pytest.approx(-(WALL_M + 2.0), abs=0.01)
+    top = max(z for _, z, _, _, _, _, _ in map(loop().sample, range(loop().n)))
+    assert z_max == pytest.approx(top + WALL_M + 2.0, abs=0.01) and x_min < 0.0 < STRAIGHT_M < x_max
+
+
 # --- 形の検査 ---
 def square(side_m: float, per_side: int) -> list:
     """1辺 side_m の正方形を、左回りに回る制御点（1辺を per_side 等分）。"""

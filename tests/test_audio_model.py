@@ -1,6 +1,6 @@
 """音の要求（cp_core.audio_model）のテスト。pyxel は読み込まない。
 
-前半は、作り物の車で、式と、鳴り始めと鳴り止みの境目、効果音の優先を、1 tickずつ見る（値は、実物の定義データのもの）。後半は、本物の車と世界で回す：
+前半は、作り物の車で、式と、鳴り始めと鳴り止みの境目、効果音の優先、判定だけの型（SoundJudge）を、1 tickずつ見る（値は、実物の定義データのもの）。後半は、本物の車と世界で回す：
 壁への接触（世界の impact）、ポーズを挟んだとき、筋書きで、世界から渡る値（アクセル、回転数、路面）、スキールの合格の線（段1の設計の「走行音」。鳴らなくなる退行と、符号の取り違えを拾うため、上と下の両方がある）。
 鳴らす側は tests/test_audio.py、録れた音は、道具 audio（tools/audio_check.py）。
 """
@@ -16,7 +16,7 @@ import control_rig
 import input_reference
 import scripted
 from cp_core import audio_model, vehicle
-from cp_core.audio_model import CONTACT, ENGINE_NA, ENGINE_TURBO, ROUGH, SHIFT, SILENT, SKID, AudioFrame, AudioModel, Effect, Heard, Tyre
+from cp_core.audio_model import CONTACT, ENGINE_NA, ENGINE_TURBO, ROUGH, SHIFT, SILENT, SKID, AudioFrame, AudioModel, Effect, Heard, Judged, SoundJudge, Tyre
 from cp_core.controls import IDLE
 from cp_core.datadefs import TABLES
 from cp_core.flow import GearEvent, gear_events
@@ -222,6 +222,43 @@ def test_audio_model_kerb_does_not_change_while_an_effect_remains(model, before,
     assert model.step(heard(surfaces=before, shifts=UP)).kerb is on  # 鳴らし始めるtickは、前の効果音が無いので、いまの値
     assert [model.step(heard(surfaces=after)).kerb for _ in range(11)] == [on] * 11
     assert model.step(heard(surfaces=after)).kerb is not on
+
+
+# --- 判定だけの型（SoundJudge）。録る係が、走行の音とは別に、1つ持つ ---
+def test_audio_model_judge_kept_through_a_pause_differs_only_until_the_lines_are_crossed_again(model):
+    # 走行の音は、ポーズ（None）で、始まりに戻す。録る係の判定は、ポーズの間、呼ばれないだけで、続きから数える。違うのは、鳴り止みと鳴り始めの線の間と、
+    # 接触の間隔の残りだけ。
+    judge = SoundJudge(VALUES)
+
+    def both(**changes) -> tuple:
+        given = heard(**changes)
+        frame, judged = model.step(given), judge.step(given)
+        return kind_of(frame), judged.tyre, frame.effect is not None and frame.effect.name == CONTACT, judged.contact
+
+    def skid(use: float) -> dict:
+        return {"car": a_car(side=use)}
+
+    assert both(**skid(1.2)) == (SKID, SKID, False, False) and both(**skid(1.0), impact=3.0) == (SKID, SKID, True, True)
+    assert model.step(None) == model.step(None) == SILENT
+    assert both(**skid(1.0)) == (None, SKID, False, False)  # 走行の音は切れて、録る係のほうは、鳴り続けている
+    assert both(**skid(1.0), impact=3.0) == (None, SKID, True, False)  # 接触の間隔も、録る係のほうだけ、残っている
+    assert both(**skid(1.06)) == (SKID, SKID, False, False)  # 鳴り始めの線に届けば、同じ
+    assert [both(impact=3.0)[2:] for _ in range(9)] == [(False, False)] * 6 + [(False, True), (False, False), (True, False)]  # どちらも、前の接触から10 tick
+    # 始まりに戻せば、作りたてと同じ。
+    judge.start_over()
+    assert judge.step(heard(**skid(1.0), impact=3.0)) == SoundJudge(VALUES).step(heard(**skid(1.0), impact=3.0)) == Judged(None, 0.0, False, True)
+
+
+def test_audio_model_judge_gives_the_amount_and_the_kerb_before_the_hold(model):
+    # 量は、走行の音の高さと大きさの元。縁石は、効果音の間の止めを、掛ける前の真偽（止めた後の値を録ると、再生で、同じ止めが2度掛かる）。
+    judge = SoundJudge(VALUES)
+    assert judge.step(heard(a_car(side=1.22))) == Judged(SKID, pytest.approx(0.5), False, False)
+    assert judge.step(heard(a_car(speed=15.0, side=1.5), surfaces=GRASS)) == Judged(ROUGH, 0.0, False, False)
+    seen = []
+    for tick in range(24):
+        given = heard(surfaces=KERB if tick else ROAD, impact=0.0 if tick else 5.0)
+        seen.append((model.step(given).kerb, judge.step(given).kerb))
+    assert seen == [(False, False)] + [(False, True)] * 22 + [(True, True)]  # 接触の音（23 tick）が終わるまで、走行の音だけが、止めている
 
 
 # --- 定義データ ---

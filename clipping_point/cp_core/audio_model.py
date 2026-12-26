@@ -16,6 +16,9 @@
             歩くほどの速さ（min_speed_m_s 未満）と、2輪以上が路外の間は、鳴り止みに戻し、鳴り始めも見ない
   効果音    変速と、接触。接触の音が残っている間は、変速の音を出さない（正面から当たると、次のtickに、ATが下げる）。ほかは、後の音が前の音を切る
   縁石      乗っている間の真偽。効果音と同じチャンネルなので、効果音が残っている間は替えず、終わったtickに、いまの値へ合わせる
+2つに分かれている：値を受けて、何を鳴らすかの結論（Judged。スキールの鳴り始めと鳴り止み、縁石に乗っているか、接触を音にするか）を出す SoundJudge と、
+  結論から、音の要求（高さ、大きさ、効果音の優先、縁石の止め）を作る AudioModel。リプレイには、結論を残すので、録る係（cp_core/replay.py）も、
+  SoundJudge を1つ持つ。録る係のほうは、ポーズでも、始まりに戻さない（ポーズの直後の鳴り方が、走行中と、少し違う）
 大きさは、音量の設定を掛ける前の値で、Pyxel の Channel.gain の単位。高さは、セントの整数（Channel.detune は、整数しか受けない）。
 値は、定義データの表 audio の項目から作る（values_from_entry）。項目をまたぐ検査（audio_problems）は、読み込み検査が呼ぶ。
 MML（音の並びの文字列）は、ここでは、字と、指している音色の番号だけを見る。構文は、起動時に cp_app/audio.py が、Pyxel に解析させて見る。
@@ -220,21 +223,72 @@ def slip_use(car, surfaces: tuple) -> float:
     return max((max(abs(side), abs(along)) for side, along, name in zip(car.wheel_sy, car.wheel_util, surfaces) if name in ON_ROAD), default=0.0)
 
 
-class AudioModel:
-    """音の要求を作る。更新のたびに step() を1回呼ぶ。"""
+class Judged(NamedTuple):
+    """音の判定の結論。1 tick分（SoundJudge が作る）。"""
+
+    tyre: str | None  # タイヤの音の種類（SKID、ROUGH。無ければ None）。走行音の大きさは、速さから決まるので、ここには無い
+    amount: float  # スキールの量（0〜1）。スキールでなければ0
+    kerb: bool  # 縁石に乗っているか（速さと輪の数の線）。効果音の間の止めは、まだ掛けていない
+    contact: bool  # このtickの当たり始めを、音にするか（下の速さの線と、前の接触からの間隔）
+
+
+class SoundJudge:
+    """音の判定。1 tick分の値から、何を鳴らすかの結論を出す。走行の音（AudioModel）と、録る係（cp_core.replay の Recorder）が、1つずつ持つ。
+
+    状態は、スキールの鳴り始めと鳴り止み、接触の間隔の数えだけ。効果音の残りと、縁石の止めは、AudioModel が持つ。
+    """
 
     def __init__(self, values: AudioValues) -> None:
         self.values = values
+        self.start_over()
+
+    def start_over(self) -> None:
+        """状態を、始まりに戻す（鳴っていない。間隔の数えも0）。"""
+        self._skidding = False  # スキールが鳴っているか
+        self._low_ticks = 0  # 鳴り止みの線を下回っている長さ（tick）
+        self._contact_wait = 0  # 次の接触の音を出せるまで（tick）
+
+    def step(self, heard: Heard) -> Judged:
+        """1 tick分の値から、結論を出す。世界を進めたtickに1回。"""
+        values, car = self.values, heard.car
+        kerb = car.speed >= values.kerb_min_speed and heard.surfaces.count(SURFACE_KERB) >= values.kerb_wheels
+        tyre, amount = self._tyre(car, heard.surfaces)
+        self._contact_wait = max(0, self._contact_wait - 1)
+        contact = heard.impact >= values.contact_min_speed and self._contact_wait == 0
+        if contact:
+            self._contact_wait = values.contact_gap_ticks
+        return Judged(tyre, amount, kerb, contact)
+
+    def _tyre(self, car, surfaces: tuple) -> tuple:
+        """タイヤの音の (種類, スキールの量)。"""
+        values, speed = self.values, car.speed
+        off_road = sum(name not in ON_ROAD for name in surfaces) >= values.rough_wheels
+        if off_road or speed < values.skid_min_speed:
+            self._skidding, self._low_ticks = False, 0
+            return ROUGH if off_road and speed >= values.rough_min_speed else None, 0.0
+        use = slip_use(car, surfaces)
+        if not self._skidding:
+            self._skidding, self._low_ticks = use >= values.skid_on, 0
+        else:
+            self._low_ticks = self._low_ticks + 1 if use < values.skid_off else 0
+            self._skidding = self._low_ticks < values.skid_off_ticks
+        return (SKID, _share((use - values.skid_off) / values.skid_span)) if self._skidding else (None, 0.0)
+
+
+class AudioModel:
+    """音の要求を作る。更新のたびに step() を1回呼ぶ。何を鳴らすかの結論は、SoundJudge が出す。"""
+
+    def __init__(self, values: AudioValues) -> None:
+        self.values = values
+        self._judge = SoundJudge(values)
         self._effect_ticks = dict(zip(EFFECTS, values.effect_ticks))
         self._start_over()
 
     def _start_over(self) -> None:
         """状態を、始まりに戻す（何も鳴っていない）。"""
-        self._skidding = False  # スキールが鳴っているか
-        self._low_ticks = 0  # 鳴り止みの線を下回っている長さ（tick）
+        self._judge.start_over()
         self._effect = ""  # 直近の効果音の名
         self._effect_left = 0  # その残り（tick）
-        self._contact_wait = 0  # 次の接触の音を出せるまで（tick）
         self._kerb = False  # 縁石のループを鳴らしているか
 
     def step(self, heard: Heard | None) -> AudioFrame:
@@ -242,36 +296,22 @@ class AudioModel:
         if heard is None:
             self._start_over()
             return SILENT
-        values, car = self.values, heard.car
+        values, car, judged = self.values, heard.car, self._judge.step(heard)
         self._effect_left = max(0, self._effect_left - 1)
-        self._contact_wait = max(0, self._contact_wait - 1)
         if self._effect_left == 0:
-            self._kerb = car.speed >= values.kerb_min_speed and heard.surfaces.count(SURFACE_KERB) >= values.kerb_wheels
+            self._kerb = judged.kerb
         throttle = 0.0 if car.shift_left > 0 else heard.command.throttle
-        return AudioFrame(engine_sound(values, heard.spec, car.rpm, throttle), self._tyre(car, heard.surfaces), self._effect_of(heard), self._kerb)
+        return AudioFrame(engine_sound(values, heard.spec, car.rpm, throttle), self._tyre(judged, car.speed), self._effect_of(heard, judged), self._kerb)
 
-    def _tyre(self, car, surfaces: tuple) -> Tyre | None:
-        values, speed = self.values, car.speed
-        off_road = sum(name not in ON_ROAD for name in surfaces) >= values.rough_wheels
-        if off_road or speed < values.skid_min_speed:
-            self._skidding, self._low_ticks = False, 0
-            if off_road and speed >= values.rough_min_speed:
-                return Tyre(ROUGH, 0, values.rough_gain * min(speed / values.rough_full_speed, 1.0))
-            return None
-        use = slip_use(car, surfaces)
-        if not self._skidding:
-            self._skidding, self._low_ticks = use >= values.skid_on, 0
-        else:
-            self._low_ticks = self._low_ticks + 1 if use < values.skid_off else 0
-            self._skidding = self._low_ticks < values.skid_off_ticks
-        return skid_sound(values, _share((use - values.skid_off) / values.skid_span)) if self._skidding else None
+    def _tyre(self, judged: Judged, speed: float) -> Tyre | None:
+        if judged.tyre == ROUGH:
+            return Tyre(ROUGH, 0, self.values.rough_gain * min(speed / self.values.rough_full_speed, 1.0))
+        return skid_sound(self.values, judged.amount) if judged.tyre == SKID else None
 
-    def _effect_of(self, heard: Heard) -> Effect | None:
+    def _effect_of(self, heard: Heard, judged: Judged) -> Effect | None:
         """このtickに鳴らし始める効果音。無ければ None。同じtickなら、接触を採る。"""
-        values = self.values
-        if heard.impact >= values.contact_min_speed and self._contact_wait == 0:
-            self._contact_wait = values.contact_gap_ticks
-            return self._start(CONTACT, min(heard.impact / values.contact_full_speed, 1.0))
+        if judged.contact:
+            return self._start(CONTACT, min(heard.impact / self.values.contact_full_speed, 1.0))
         if heard.shifts and not (self._effect == CONTACT and self._effect_left > 0):
             return self._start(SHIFT, SHIFT_STRENGTH)
         return None

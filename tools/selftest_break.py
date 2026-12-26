@@ -905,7 +905,7 @@ CAR_CAP_FORWARD = "if forward else (low_left, low_right, high_right, high_left)"
 CAR_FLOOR = "    _add_floor(faces, rings)\n"  # 床を作る所
 CAR_MIRRORED_SPLIT = "                faces.quad(face, behind[k + 1], ahead[k + 1], ahead[k], behind[k])\n"  # 右の側面の、割る対角線を、左と鏡写しにする所
 CAR_BURIES = "            if not section[key] < outer:\n"  # 断面の半幅が、車輪の外の面より小さいことを見る所
-CAR_LAMP = "brake=sim.command.brake > BRAKE_LAMP_FROM"  # 世界から、ブレーキランプの値を作る所
+CAR_LAMP = "brake=brake_lamp_on(sim.command)"  # 世界から、ブレーキランプの値を作る所
 CAR_SPIN = "spin=(sim.laps.progress / shape.wheel_radius) % TWO_PI"  # 同じく、車輪の回転
 CAR_SWAY_PITCH, CAR_SWAY_ROLL = "_limited(sway.pitch_per_g * car.axf", "_limited(sway.roll_per_g * car.ayf"  # 同じく、車体の揺れ（前後、左右）
 CAR_CHECKS = "    return vehicle.spec_problems(entry) + car_shape.shape_problems(entry) or car_setup.setup_problems(\n"  # 読み込み検査が、車の項目をまたぐ検査を、続けて呼ぶ所
@@ -1108,6 +1108,26 @@ SIM_IMPACT = "        self.impact = 0.0 if self.on_wall else impact"  # 世界�
 AUDIO_LOST = "    if lost:\n        print(f\"  audio: 録れていない所がある"  # 道具が、録れていない回を、調べずに終える所
 AUDIO_LOST_LIST = '    lost = ["length"] if recorded < RECORDED_MIN_SHARE * fed * RATE else []\n'
 RECORDS_TO_NOWHERE = rep(AUDIO_TOOL_PY, 'SDL_AUDIODRIVER="disk"', 'SDL_AUDIODRIVER="dummy"')  # 録らない音の出口（鳴らす側は、同じに動く）
+# --- リプレイを録ること（段2 区切り1） ---
+REPLAY_PY = "clipping_point/cp_core/replay.py"
+REPLAY_GATHERS = "        self._marks = [before or mark for before, mark in zip(self._marks, now)]\n"  # 真偽の印を、3 tickの分、まとめる所
+REPLAY_USES_UP = "        self._marks, self._jump = [False] * 5, False\n"  # 録った後に、溜めた印を消す所
+REPLAY_JUMP_FIELD = "            lamp, self._jump, abs_active,"  # 回分に、補間しない印を入れる所
+REPLAY_RETURNS = "        self._marks, self._jump = [False] * 5, True\n"  # コース中央へ戻した後の、印の扱い
+REPLAY_APPLIES = "            self._head = advance(self._head, self._events[gone])\n"  # 捨てる出来事を、頭の状態へ当てる所
+REPLAY_LIMITS = "        while self.count > COUNT_MAX or len(self._events) > EVENT_MAX:\n"  # 回分の数と、出来事の数の上限
+REPLAY_KEEPS_HALF = "self.count - dropped < COUNT_KEEP"  # 周で捨てると、残りが少なすぎるかを見る所
+REPLAY_AHEAD = "for event in self._events if event.kind in LAP_STARTS)"  # 上限を超えたときに、次の周の始まりを探す所
+REPLAY_VOIDS = "    if event.kind == RECOVER and head.lap_start is not None:\n"  # 頭の状態が、コース中央へ戻した周を、無効にする所
+REPLAY_ACCEL_LAT = '{"name": "accel_lat", "type": "b", "step": 125, "unit": "1e-4 g", "low": -127, "high": 127}'  # 形の表の、左右の加速度の行
+REPLAY_CONTACT = "        if judged.contact:\n"  # 音にすると決めた接触だけを、録る所
+REPLAY_CLAMP = "            tick, sub = min((event.tick, event.sub), last)\n"  # 最後の回分より後の出来事を、寄せる所
+REPLAY_CROSSING = "ceil(event.time_s * TICK_HZ * SUBS - 1e-6)"  # ラインを越えた時刻を、切り上げる所
+JUDGE_KERB = "        kerb = car.speed >= values.kerb_min_speed and heard.surfaces.count(SURFACE_KERB) >= values.kerb_wheels\n"  # 音の判定が、縁石を見る所
+FLOW_OPENS_PAUSE = "            self._open(SCREEN_RACE, SCREEN_PAUSE)\n"  # 画面の状態が、ポーズを開く所
+FLOW_TO_TITLE = "        elif item == ITEM_TITLE:  # 録っていたものは、捨てる\n"  # ポーズの TITLE
+FLOW_LAST_RUN = "self._recorder.finish() or self._last_replay"  # FINISH で、直前の走りを決める所
+FLOW_TELLS_RETURN = "                self._recorder.after_recover(self.session)\n"  # RETURN TO TRACK を、録る係へ伝える所
 # --- スワイプの舵（スマホ） ---
 TOUCH_PY, ADAPTER_PY = "clipping_point/cp_app/input_touch.py", "clipping_point/cp_app/input_pyxel.py"
 WEB_SWIPE = tool("web_smoke", "--only", "swipe")  # スマホの形で開いて、画面をなぞる筋書きだけを回す
@@ -3528,7 +3548,7 @@ CASES = [
     # 音なしで、状態を戻さない（前の走行のスキールと、効果音の残りが、次へ続く）。
     ("test_audio_model_state_is_not_cleared", [rep(AUDIO_MODEL_PY, MODEL_STARTS_OVER, "        if heard is None:\n")], tool("test", "-k", "audio_model and back_to_the_start"), {1}, "reason=failed"),
     # 接触の間隔が無い。
-    ("test_audio_model_contacts_have_no_gap", [rep(AUDIO_MODEL_PY, CONTACT_WAITS, "")], tool("test", "-k", "audio_model and ten_ticks_apart"), {1}, "reason=failed"),
+    ("test_audio_model_contacts_have_no_gap", [rep(AUDIO_MODEL_PY, CONTACT_WAITS, "            pass\n")], tool("test", "-k", "audio_model and ten_ticks_apart"), {1}, "reason=failed"),
     # 接触の音を、変速の音が消す。本物の世界で、壁に当てて拾う。
     ("test_audio_model_shift_cuts_the_contact", [rep(AUDIO_MODEL_PY, SHIFT_AFTER_CONTACT, "        if heard.shifts:\n")], tool("test", "-k", "audio_model and real_hit"), {1}, "reason=failed"),
     # 効果音の途中で、縁石の真偽を替える（止めると、効果音も切れる）。
@@ -3711,6 +3731,56 @@ CASES = [
         WEB_STICK, {1}, "problems=1 failed=r_stick.direct_reads",
     ),
     ("web_stick_up_and_down_are_swapped", [rep(PYXEL_INPUT_PY, "            stick = btnv(self._pedal_stick_axis)", "            stick = -btnv(self._pedal_stick_axis)")], WEB_STICK, {1}, "failed=r_stick.pad_stage_3,r_stick.pad_stage_4,"),
+    # --- リプレイを録ること（cp_core/replay.py。段2 区切り1）：test ---
+    # 真偽の印が、録るtickの値だけになる（1〜2 tickだけの作動が、消える）。表の刻みを変えても、量子化が付いてくる（ずれた値を、別に書いた式が拾う）。
+    ("test_replay_marks_are_only_of_the_recorded_tick", [rep(REPLAY_PY, REPLAY_GATHERS, "        self._marks = list(now)\n")], tool("test", "-k", "test_replay and every_field"), {1}, "reason=failed"),
+    ("test_replay_step_of_the_wheel_is_changed", [rep(REPLAY_PY, '"name": "steer", "type": "b", "step": 5', '"name": "steer", "type": "b", "step": 4')], tool("test", "-k", "test_replay and every_field"), {1}, "passed=0 failed=4 "),
+    # 前後と左右の加速度は、同じ刻み。左右の行だけを変えても、量子化が付いてくること（前後の行で代わりにしていると、通る）と、表だけの誤りを、数で書いた表が拾うこと。
+    ("test_replay_step_of_one_acceleration_is_changed", [rep(REPLAY_PY, REPLAY_ACCEL_LAT, REPLAY_ACCEL_LAT.replace("125", "250"))], tool("test", "-k", "test_replay and every_field"), {1}, "passed=0 failed=4 "),
+    ("test_replay_range_of_one_acceleration_is_changed", [rep(REPLAY_PY, REPLAY_ACCEL_LAT, REPLAY_ACCEL_LAT.replace('"high": 127', '"high": 126'))], tool("test", "-k", "test_replay and table_of_the_design"), {1}, "passed=0 failed=1 "),
+    # 補間しない印が、次の次の回分に付く。戻す前に溜めた灯が、戻した後の回分に残る。
+    (
+        "test_replay_the_mark_of_a_return_is_one_sample_late",
+        [rep(REPLAY_PY, REPLAY_USES_UP, "        self._late = self._jump\n" + REPLAY_USES_UP), rep(REPLAY_PY, REPLAY_JUMP_FIELD, REPLAY_JUMP_FIELD.replace("self._jump", 'getattr(self, "_late", False)'))],
+        tool("test", "-k", "test_replay and not_to_blend"), {1}, "passed=0 failed=6 ",
+    ),
+    ("test_replay_marks_before_a_return_are_kept", [rep(REPLAY_PY, REPLAY_RETURNS, "        self._jump = True\n")], tool("test", "-k", "test_replay and not_to_blend"), {1}, "passed=2 failed=4 "),
+    # 頭を捨てるときに、出来事を、頭の状態へ当てない（7周目から後の、周の数とベストが、走行中と違う）。
+    ("test_replay_dropped_events_do_not_reach_the_head", [rep(REPLAY_PY, REPLAY_APPLIES, "")], tool("test", "-k", "test_replay and last_five_laps"), {1}, "passed=0 failed=2 "),
+    # ライン待ちの間に、コース中央へ戻しても、無効にする（実物の周回判定は、何もしない）。
+    ("test_replay_a_return_before_the_line_voids_the_head", [rep(REPLAY_PY, REPLAY_VOIDS, "    if event.kind == RECOVER:\n")], tool("test", "-k", "test_replay and waits_for_the_line"), {1}, "passed=0 failed=1 "),
+    # 長さの上限が効かない。出来事の数の上限が効かない。10分を超える周を終えたら、その周を、まるごと捨てる。残す長さの線が、1回分だけ低い。
+    ("test_replay_limit_does_nothing", [rep(REPLAY_PY, REPLAY_LIMITS, "        while False:\n")], tool("test", "-k", "test_replay and never_starts_a_lap"), {1}, "passed=0 failed=2 "),
+    ("test_replay_limit_of_events_does_nothing", [rep(REPLAY_PY, REPLAY_LIMITS, "        while self.count > COUNT_MAX:\n")], tool("test", "-k", "test_replay and limit_of_events"), {1}, "passed=0 failed=2 "),
+    ("test_replay_a_long_lap_is_dropped_whole", [rep(REPLAY_PY, REPLAY_KEEPS_HALF, "False")], tool("test", "-k", "test_replay and more_than_ten_minutes"), {1}, "passed=0 failed=1 "),
+    ("test_replay_keeps_one_sample_less_than_half", [rep(REPLAY_PY, "COUNT_KEEP = 6_000 ", "COUNT_KEEP = 5_999 ")], tool("test", "-k", "test_replay and wait_before_the_first_lap"), {1}, "passed=2 failed=1 "),
+    # 周の始まり（ラインを初めて越えた所）を、「次の周の始まり」に数えない。スタート前に長く止まっていた回が、周の始まりまで捨てられない。
+    ("test_replay_the_first_start_is_not_a_place_to_cut", [rep(REPLAY_PY, REPLAY_AHEAD, REPLAY_AHEAD.replace("LAP_STARTS", "LAP_ENDS"))], tool("test", "-k", "test_replay and wait_before_the_first_lap"), {1}, "passed=1 failed=2 "),
+    # 音の判定を見ずに、当たり始めを、全部録る。最後の回分より後の出来事を、寄せない。
+    ("test_replay_every_hit_is_recorded", [rep(REPLAY_PY, REPLAY_CONTACT, "        if sim.impact > 0.0:\n")], tool("test", "-k", "test_replay and would_be_heard"), {1}, "passed=0 failed=1 "),
+    ("test_replay_events_stay_after_the_end", [rep(REPLAY_PY, REPLAY_CLAMP, "            tick, sub = event.tick, event.sub\n")], tool("test", "-k", "test_replay and move_to_it"), {1}, "passed=0 failed=1 "),
+    # ラインを越えた時刻を、四捨五入する（tickの境目のすぐ後に越えると、再生で、周が1 tick早く替わる）。
+    ("test_replay_crossing_time_is_rounded", [rep(REPLAY_PY, REPLAY_CROSSING, "round(event.time_s * TICK_HZ * SUBS)")], tool("test", "-k", "test_replay and same_tick_as_in_the_race"), {1}, "passed=3 failed=1 "),
+    # 録る係が、世界に触れる。視点の回す角の上限が、量子化の範囲を超える（出荷するデータと、試験用データを重ねた組の、両方で落ちる）。
+    ("test_replay_recording_moves_the_car", [rep(REPLAY_PY, REPLAY_GATHERS, REPLAY_GATHERS + "        sim.car.x += 1e-4\n")], tool("test", "-k", "test_replay and does_not_touch"), {1}, "passed=0 failed=3 "),
+    ("test_replay_a_view_turns_beyond_the_range", [rep(CAMERAS_JSON, '"slip_max_deg": 30.0', '"slip_max_deg": 35.0')], tool("test", "-k", "test_replay and fits_in_the_range"), {1}, "passed=0 failed=2 "),
+    # 音の判定が、効果音の止めの後の、縁石の値を返す（再生で、同じ止めが2度掛かる）。
+    (
+        "test_audio_model_judge_gives_the_kerb_after_the_hold", [rep(AUDIO_MODEL_PY, JUDGE_KERB, JUDGE_KERB.replace(">= values.kerb_wheels", ">= values.kerb_wheels and self._contact_wait == 0"))],
+        tool("test", "-k", "audio_model_judge and before_the_hold"), {1}, "passed=0 failed=1 ",
+    ),
+    # 画面の状態へのつなぎ込み：ポーズを開くと、録る係の判定が、始まりに戻る。TITLE で捨てた走りが、直前の走りに入る。1秒たたない走りが、
+    # 直前の走りを消す。コース中央へ戻したことを、伝えない。
+    ("test_flow_replay_pause_starts_the_judge_over", [rep(FLOW_PY, FLOW_OPENS_PAUSE, FLOW_OPENS_PAUSE + "            self._recorder._judge.start_over()\n")], tool("test", "-k", "flow_records and through_a_pause"), {1}, "passed=0 failed=1 "),
+    (
+        "test_flow_replay_title_replaces_the_last_run", [rep(FLOW_PY, FLOW_TO_TITLE, FLOW_TO_TITLE + "            self._last_replay = self._recorder.finish() or self._last_replay\n")],
+        tool("test", "-k", "flow_title_and_restart"), {1}, "passed=0 failed=1 ",
+    ),
+    ("test_flow_replay_short_run_erases_the_last_one", [rep(FLOW_PY, FLOW_LAST_RUN, "self._recorder.finish()")], tool("test", "-k", "flow_the_last_run"), {1}, "passed=0 failed=1 "),
+    ("test_flow_replay_return_is_not_told", [rep(FLOW_PY, FLOW_TELLS_RETURN, "")], tool("test", "-k", "flow_return_to_track_is_recorded"), {1}, "passed=0 failed=1 "),
+    # コースの範囲が、左の壁だけを見る（左回りのコースの、外側の壁が、範囲の外）。もう無いコースの版を引くと、例外になる。
+    ("test_track_bounds_miss_the_right_wall", [rep(TRACK_PY, "max(*left_z, *right_z)", "max(left_z)")], tool("test", "-k", "track_bounds"), {1}, "reason=failed"),
+    ("test_data_version_of_a_missing_table_is_an_error", [rep(DATADEFS_PY, "self._entries.get(table, {})", "self._entries[table]")], tool("test", "-k", "datadefs_data_version"), {1}, "passed=0 failed=1 "),
 ]
 
 

@@ -21,6 +21,7 @@ TRACK = "コース"
 INPUT = "操作補正と入力"
 RENDER = "描画"
 FLOW = "カメラと画面の状態"
+REPLAY = "リプレイ"
 UI = "画面（2D）"
 AUDIO = "音"
 WEB = "ブラウザ連携"
@@ -138,7 +139,18 @@ def test_verify_palette_mesh_and_car_shape_files_map_to_the_render_area():
     for path in ("tools/scene_reference.py", "tests/test_scene_reference.py", "tools/claude/make_palette.py"):
         assert names_of(path) == [TOOLS_AREA], path
     # 並びは、計画の表の順。
-    assert [a.name for a in verify.AREAS] == [VEHICLE, TRACK, INPUT, SETUP, RACE, RENDER, FLOW, UI, AUDIO, WEB, LOOP, RECORDS, TOOLS_AREA]
+    assert [a.name for a in verify.AREAS] == [VEHICLE, TRACK, INPUT, SETUP, RACE, RENDER, FLOW, REPLAY, UI, AUDIO, WEB, LOOP, RECORDS, TOOLS_AREA]
+
+
+def test_verify_replay_files_map_to_the_replay_area():
+    # 計画の表の「リプレイ」：テストの絞りは、リプレイ、保存、指紋。足す手順は run、web-smoke。録る係を持つ画面の状態と、結論を残す音の判定、
+    # 車が走る回と、中央へ戻す、終える、始め直す回を、足してある。
+    for path in ("clipping_point/cp_core/replay.py", "tests/test_replay.py"):
+        assert names_of(path) == [REPLAY], path
+    plan, kind, not_yet = verify.plan_for([area(REPLAY)], [], focused=True)
+    assert kind == "focused" and not_yet == [] and area(REPLAY).selftest is False
+    assert step_names(plan) == ["check", "test", "run", "run-drive", "run-flow-drive", "run-flow-menu", "web-smoke"]
+    assert plan[1][1][-2:] == ["-k", "replay or storage or fingerprint or audio_model or flow"]
 
 
 def test_verify_audio_files_map_to_the_audio_area():

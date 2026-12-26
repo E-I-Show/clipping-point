@@ -30,6 +30,7 @@ paths:
 - 車の向きから見た傾き：`Track.slopes(照会の結果, 向き)`。前が高い、左が高い、が正
 - 壁へのめり込み：`Track.wall_contact()`。壁の反発と摩擦は、コースの項目の `wall`。車体の半長と半幅は、車の値
 - 表の全長、点の数、刻み、1周の向きの変化：`Track.length`、`n`、`ds`、`turning`。点1つは `Track.sample(番号)`。スタートラインと通過点：`line_s`、`checkpoints`
+- コースの範囲：`Track.bounds()`（左右の壁の点の外接箱＋余白2 m。呼ぶたびに計算する。リプレイの、位置の量子化が使う）。左右の壁の点の並び：`wall_lines()`
 - 照会が歩く点の数の上限：`QUERY_MAX_WALK`
 
 ## Xを足したらYも

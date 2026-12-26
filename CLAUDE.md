@@ -184,6 +184,7 @@ Pyxel 3.0の3D機能（Pyxel Cube）で作る、初代PS時代風ローポリゴ
 | `.claude/rules/track-data.md` | コースの定義データ（`data/tracks/`）と形の検査（`cp_core/track.py`）、景観物の置き場所の検査（`cp_core/scenery.py`）、理想ライン、コースのファイルを作る補助（`tools/claude/make_akane.py`、`make_test_loop.py` など）、そのテスト |
 | `.claude/rules/race.md` | 周回判定とラップ（`cp_core/race.py`）、理想ラインの読みと目標速度（`cp_core/ideal_line.py`）、そのテストと、車の項目の固定の写し（`tests/reference_cars.py`） |
 | `.claude/rules/render.md` | 3Dの場面、座標の変換、描く口（`cp_app/render.py`）、車の姿勢、視点とカメラ（`cp_core/camera.py`、`data/cameras.json`）、色の役割とパレット（`cp_core/palette.py`、`data/palettes.json`）、メッシュ用の数値の型と面の向き（`cp_core/mesh.py`）、パレットを作る補助（`tools/claude/make_palette.py`）、そのテスト |
+| `.claude/rules/replay.md` | リプレイを録ること：録る係、回分の形と量子化、出来事、頭の状態（`cp_core/replay.py`）、そのテスト |
 | `.claude/rules/car-look.md` | 車の見た目：断面の表から作る形、色、灯火、舵と車輪の回転、車体の揺れ、影（`cp_core/car_shape.py`、`data/cars.json` の `shape`）、そのテスト |
 | `.claude/rules/scene-judge.md` | 3Dの絵の判定：柱と印、判定用の実描画（`cp_app/render.py`）、道具の確かめと下限（`tools/scene_reference.py`）、そのテスト |
 | `.claude/rules/audio.md` | 走行音：音の要求（`cp_core/audio_model.py`、`data/audio.json`）、鳴らす側（`cp_app/audio.py`）、道具 audio と参照（`tools/audio_check.py`、`audio_reference.py`）、タブが隠れた形（`tools/web/hide_tab.js`、`capture_audio.js`）、そのテスト |

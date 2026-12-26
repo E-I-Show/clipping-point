@@ -2,7 +2,7 @@
 
 Flow：タイトルから、選択、走行、ポーズ、操作設定、リザルトまで、入力フレームだけで回す。画面の移り変わりの全部、1押しで2つ起きないこと、離すまで0、
 端で止まるカーソル、世界を進めるtickと進めないtick、出来事、視点、保存の係を呼ぶ時、開始の指定。操作設定（行と値、PRESET、替えた値が効く時、開いたときの扱い）。
-HUDのために Flow が持つ物（終えた周のタイム、逆向きの数え、略図）。
+HUDのために Flow が持つ物（終えた周のタイム、逆向きの数え、略図）。リプレイ（録る係へのつなぎ込みと、直前の走り）。
 開発用の表示 debug の値（cp_core.views）：表示用の値の型、世界から車の値を作る所、測った値を、表示の桁に収める所。ほかの画面の、表示用の値は
 tests/test_views.py。
 既定の開始の指定（default_start）は tests/test_options.py。
@@ -13,10 +13,11 @@ import math
 
 import pytest
 
+import audio_reference
 import input_reference
 import scripted
 from cp_app.input_pyxel import BRAKE_KEYS, BUTTON_KEYS, THROTTLE_KEYS
-from cp_core import camera, controls, flow, race, views
+from cp_core import audio_model, camera, controls, flow, race, replay, views
 from cp_core.flow import SCREEN_NAMES, Flow, GearEvent
 from cp_core.input_frame import BUTTONS, NEUTRAL, InputFrame
 from cp_core.options import PEDALS
@@ -1091,6 +1092,96 @@ def test_flow_the_drift_camera_can_be_switched_off_and_on_in_the_middle_of_a_rac
     assert options_of(made).drift_camera is True and made.view_turn > 0.1
     pick(made, "drift_camera", "right")
     assert made.view_turn == 0.0
+
+
+# --- リプレイ（録る係へのつなぎ込みと、直前の走り）。録った値そのものは tests/test_replay.py ---
+def recorded_directly(recipe) -> tuple:
+    """画面の状態を通さずに、世界と録る係だけで録ったもの。返すのは (リプレイ, スキールが、鳴り止みと鳴り始めの線の間で鳴り続ける6 tickの、始めのtick)。"""
+    sim, script = input_reference.make_sim(scripted.WORLD_SEED, None, recipe.start), scripted.script_of(recipe)[1]
+    values = audio_reference.audio_values()
+    chase = camera.spec_from_entry(DATA.entry("cameras", camera.CHASE))
+    recorder, judge, turn, between = replay.Recorder(sim, DATA), audio_model.SoundJudge(values), 0.0, []
+    for tick in range(recipe.ticks):
+        sim.step(script.frame_at(tick))
+        turn = camera.follow_slip(chase, turn, sim.car.vx, sim.car.vy)
+        recorder.after_tick(sim, turn)
+        skidding = judge.step(audio_model.heard_from(sim, ())).tyre == audio_model.SKID
+        between.append(skidding and values.skid_off < audio_model.slip_use(sim.car, sim.wheel_surfaces) < values.skid_on)
+    return recorder.finish(), next(tick for tick in range(len(between)) if all(between[tick:tick + 6]))
+
+
+def test_flow_records_what_the_world_does_and_goes_on_through_a_pause():
+    # 画面の状態を通した録りが、世界と録る係を直に回した録りと、全部同じ（カメラを回す角も。DRIFT CAM が OFF でも、入り切りを見る前の値を録る）。
+    # 途中で、スキールが鳴っている間に、ポーズを開いて閉じる。録る係の判定は、始まりに戻らず、鳴り続ける（戻すと、鳴り始めの線に届くまで、切れる）。
+    want, pause_at = recorded_directly(scripted.AKANE)
+    made, script = make(Settings(drift_camera=False), start=scripted.AKANE.start), scripted.script_of(scripted.AKANE)[1]
+    for tick in range(scripted.AKANE.ticks):
+        made.step(script.frame_at(tick))
+        if tick == pause_at:
+            hold(tap(made, "pause"), NEUTRAL, 4)
+            made.step(pressing("confirm"))
+            assert made.screen == "race" and made.session.tick == tick + 1 and made.view_turn == 0.0
+    tap(made, *FINISH)
+    got = made.last_replay
+    assert got == want and got.content_crc == want.content_crc and got.count == scripted.AKANE.ticks // 3 + 1
+    after = [replay.unpack_sample(got.grid, got.samples[0], (pause_at + 1) // 3 + index) for index in (1, 2)]
+    assert [sample.tyre for sample in after] == [audio_model.SKID] * 2  # ポーズの後の回分
+    assert max(abs(replay.unpack_sample(got.grid, got.samples[0], index).turn) for index in range(got.count)) > math.radians(1.0)
+
+
+def test_flow_the_last_run_stays_until_the_next_one_is_a_second_long():
+    made = tap(hold(at("race"), GAS, 100), *FINISH)
+    first = made.last_replay
+    assert type(first) is replay.Replay and first.count > 30 and first.track_id == "akane_short"
+    with pytest.raises(AttributeError):
+        made.last_replay = None
+    tap(made, "back", "back", "down", "confirm", "back", "up", "confirm", "confirm")  # 選択、タイトル、操作設定を通って、次の走行へ
+    assert made.screen == "race" and made.last_replay is first
+    # 1秒たたずに終えても、残る。続けて押した AGAIN でも、消えない。
+    hold(made, GAS, 50)
+    tap(made, *FINISH)
+    assert made.last_replay is first
+    tap(made, "confirm")
+    hold(made, GAS, 59 - made.session.tick)
+    assert made.last_replay is first  # 20回分まで
+    made.step(GAS)
+    assert made.session.tick == 60 and made.last_replay is None  # 21回分目で、手放す
+    # 20回分ちょうどで終えたら、新しい走りに替わる。
+    made = tap(hold(at("race"), GAS, 100), *FINISH, "confirm")
+    first = made.last_replay
+    tap(hold(made, GAS, 57 - made.session.tick), *FINISH)
+    assert made.last_replay is not first and made.last_replay.count == 20
+
+
+def test_flow_title_and_restart_throw_the_recording_away():
+    made = tap(hold(at("race"), GAS, 100), *FINISH, "confirm")
+    first = made.last_replay
+    hold(made, GAS, 30)
+    tap(made, *TO_TITLE)
+    assert made.screen == "title" and made.last_replay is first  # 録っていたものは、残さない。直前の走りは、そのまま
+    tap(made, "confirm", "confirm")
+    hold(made, GAS, 100)
+    tap(made, *TO_TITLE)
+    assert made.last_replay is None  # 1秒を超えて走ったので、直前の走りは、もう無い。TITLE で捨てた走りも、入らない
+    tap(made, "confirm", "confirm")
+    hold(made, GAS, 100)
+    tap(made, "pause", "down", "down", "confirm")  # RESTART
+    hold(made, GAS, 63 - made.session.tick)
+    tap(made, *FINISH)
+    assert made.last_replay.count == 22  # 始め直した後の分だけ
+
+
+def test_flow_return_to_track_is_recorded_as_a_mark_and_an_event():
+    made = hold(sliding(), NEUTRAL, 5)
+    assert made.session.tick == 5 and made.view_turn > 0.1
+    tap(made, "pause", "down", "confirm")
+    assert made.session.recoveries == 1
+    tap(hold(made, NEUTRAL, 80), *FINISH)
+    got = made.last_replay
+    samples = [replay.unpack_sample(got.grid, got.samples[0], index) for index in range(got.count)]
+    assert [index for index, sample in enumerate(samples) if sample.jump] == [2]  # 5 tick 目で戻した。次に録るのは、6 tick 目
+    assert [tuple(event) for event in got.events] == [(5, 0, replay.RECOVER, 0, 0, 0)]
+    assert samples[1].turn > 0.1 and samples[2].turn == 0.0  # 戻した後の、カメラを回す角
 
 
 # --- 逆向き（WRONG WAY） ---

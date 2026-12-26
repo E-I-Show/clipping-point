@@ -287,7 +287,7 @@ game-dev-pilotの初日のチェックリストは、次のように区切りへ
 
 運転役の周回（drive）とAIだけのレース（race-sim）には、短い版と長い版を持たせます。短い版は全体の検証に入れます。通過条件を測る長い版は、全体の検証に入りません。driveの長い版（`python3 tools/drive.py --long`）は、走りか周回か、コースのファイル（`clipping_point/data/tracks/`）に触れた区切りの最後と、段の仕上げで、手で回します。race-simの長い版を回す時は、段3の設計で決めます。
 
-次の表は、分野ごとに回す組の、元にした組です（段1で足した行もあります）。いまの組は `python3 tools/verify.py --list` が正で、この表に無い手順（run-default、run-akane、run-flow-drive、run-flow-menuなど）も足してあります。まだ無い分野（AI、リプレイ）は、作る区切りで、この表の行を元に、`tools/verify.py` の `AREAS` へ足します。
+次の表は、分野ごとに回す組の、元にした組です（段1で足した行もあります）。いまの組は `python3 tools/verify.py --list` が正で、この表に無い手順（run-default、run-akane、run-flow-drive、run-flow-menuなど）も足してあります。リプレイは、段2の区切り1で足しました。まだ無い分野（AI）は、作る区切りで、この表の行を元に、`tools/verify.py` の `AREAS` へ足します。
 
 触れた分野は申告ではなく、変更したファイルから `tools/verify` が引きます。出荷するコードとテストのすべてのファイルが、どれかの分野か「全部」に当たることをcheckで見張ります。セッティングの順のテストは、操作補正を通して測る分を含むので、車両と操作補正のどちらに触れても回します。
 

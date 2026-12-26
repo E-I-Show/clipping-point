@@ -40,6 +40,10 @@ Flow が、いまの画面（積み重ね）、カーソル、選択の値、世
 カメラのために、もう1つ持つ（これも、世界と要約に入れない）：車の滑りに合わせて、カメラを進む向きへ回す角（cp_core/camera.py の follow_slip()）。世界を
   進めたtickだけ動かし、設定が OFF でも、数えておく（読む口 view_turn が、OFF なら0を返す。走行の途中で ON にしても、すぐ、いまの滑りに合う）。車を、走りの
   続きでない所へ置いたら、0に戻す
+リプレイ：録る係（cp_core/replay.py の Recorder）を、走行ごとに1つ持つ（世界を作るときに作る。これも、世界と要約に入れない）。世界を進めたtickと、コース中央へ
+  戻したときだけ、渡す。FINISH で録り終えて、「直前の走り」（last_replay）として持つ（1秒に満たなければ、替えずに、前の走りのまま。いま終えた走行のものとは
+  限らない）。TITLE と RESTART では、録っていたものを捨てる（直前の走りは、残る）。
+  直前の走りは、次の走行が、1秒ぶん録れるまで残す（続けて押した AGAIN と、1秒たたない FINISH で、消えないため）
 描くのは、アプリ（cp_app/app.py）。view() の並びの順に、画面の名で cp_ui.screens の SCREENS を引いて組み立てる。3Dの絵は、並びに走行があるときだけ描く
 （ポーズから操作設定を開いている間は、世界があっても、描かない）。
 
@@ -51,7 +55,7 @@ from dataclasses import replace
 from math import cos
 from typing import NamedTuple
 
-from cp_core import camera, controls
+from cp_core import camera, controls, replay
 from cp_core.fixed_loop import TICK_HZ
 from cp_core.input_frame import InputFrame
 from cp_core.options import LEVEL_MAX, LEVEL_MIN, PEDALS, PEDALS_TRIGGER, TRANSMISSIONS, RunOptions, StartSpec
@@ -183,6 +187,8 @@ class Flow:
         self._backwards = 0  # 逆向きに走っている長さ（tick）
         self._chase = camera.spec_from_entry(data.entry("cameras", camera.CHASE))  # 後方追従のカメラの値（滑りに合わせて回す角の計算に使う）
         self._turn = 0.0  # 滑りに合わせて、カメラを回す角（rad）。入り切りを見る前の値
+        self._recorder = None  # 録る係（replay.Recorder）。世界と一緒に作り、一緒に手放す
+        self._last_replay = None  # 直前の走り（replay.Replay）。無ければ None
         self.viewpoint = saved.settings.view  # いまの視点の名（profile.VIEWS）。アプリを閉じるまで残す（走行を始め直しても、戻さない）
         self.events = ()  # 直近の step() の出来事（周回の LapEvent と、変速の GearEvent）。世界を進めなかったtickは、空
         self.held_ticks = 0  # 世界を進めなかった step() の回数
@@ -210,6 +216,14 @@ class Flow:
     def view_turn(self) -> float:
         """滑りに合わせて、カメラを、車の向きから回す角（rad。左が正）。DRIFT CAM が OFF なら0。アプリが、車の姿勢（camera.car_pose_of）へ渡す。"""
         return self._turn if self._drift_camera else 0.0
+
+    @property
+    def last_replay(self) -> replay.Replay | None:
+        """直前の走り：FINISH で終えた、1秒以上の走行のうち、直近のリプレイ。無ければ None。次の走行が、1秒ぶん録れるまで残る。
+
+        いま終えた走行のものとは限らない：1秒に満たない FINISH では、前の走りのまま（リザルトは、新しい走行の値なのに、ここは、前の走り）。
+        """
+        return self._last_replay
 
     def view(self) -> tuple:
         """描く画面。下から順の、(画面の名, 表示用の値) の並び。操作設定を開いている間は、それだけ（下の画面は、積み重ねに残すが、描かない）。"""
@@ -271,6 +285,7 @@ class Flow:
         self.session = Sim(WORLD_SEED, self._data, start.car, start.track, start.options)
         if self._course is None or self._course.track_id != self.session.track_id:
             self._course = CourseMap(self.session.track)
+        self._recorder = replay.Recorder(self.session, self._data)
         self._forget_the_run()
 
     def _forget_the_run(self) -> None:
@@ -309,6 +324,9 @@ class Flow:
         backwards = session.laps.progress < progress and cos(session.car.heading - session.track.pose_at(session.s)[2]) < 0.0
         self._backwards = self._backwards + 1 if backwards else 0
         self._turn = camera.follow_slip(self._chase, self._turn, session.car.vx, session.car.vy)
+        self._recorder.after_tick(session, self._turn)
+        if self._recorder.count > replay.COUNT_MIN:  # 次の走行が録れたので、直前の走りを手放す
+            self._last_replay = None
 
     # --- メニュー ---
     def _open(self, *stack: str) -> None:
@@ -414,10 +432,11 @@ class Flow:
     def _step_pause(self, item: str) -> None:
         if item == ITEM_FINISH:
             self._result = result_view(self.session, self._notice)
-            self.session = None
+            self._last_replay = self._recorder.finish() or self._last_replay  # 短すぎる走りなら、前の、直前の走りを残す
+            self.session = self._recorder = None
             self._open(SCREEN_RESULT)
-        elif item == ITEM_TITLE:
-            self.session = None
+        elif item == ITEM_TITLE:  # 録っていたものは、捨てる
+            self.session = self._recorder = None
             self._open(SCREEN_TITLE)
         elif item == ITEM_OPTIONS:
             self._open_options()
@@ -425,6 +444,7 @@ class Flow:
             if item == ITEM_RETURN:
                 self.session.return_to_center()
                 self._forget_the_run()
+                self._recorder.after_recover(self.session)
             elif item == ITEM_RESTART:
                 self._make_world(self._start)  # 同じ開始の指定で、新しい世界
             self._go_race()

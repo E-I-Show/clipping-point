@@ -210,6 +210,15 @@ AREAS = (
         ("run", "run-default", "run-flow-drive", "run-flow-menu", "screen-check"),
     ),
     Area(
+        # 計画の表の「リプレイ」（段2 区切り1）。録る係と、回分の形（cp_core/replay.py）。持つのは、上の「カメラと画面の状態」の flow.py。
+        "リプレイ",
+        ("clipping_point/cp_core/replay.py", "tests/test_replay.py"),
+        # 計画の表のテストの絞りは「リプレイ、保存、指紋」。録るのは、画面の状態（flow）で、音の判定（audio_model）の結論を残すので、その2つを足した。
+        "replay or storage or fingerprint or audio_model or flow",
+        # 計画の表は run、web-smoke。run-drive（車が走る回）と、run-flow-drive、run-flow-menu（中央へ戻す、終える、始め直す、を、アプリに通す回）を足した。
+        ("run", "run-drive", "run-flow-drive", "run-flow-menu", "web-smoke"),
+    ),
+    Area(
         "画面（2D）",
         # はみ出しの検査（check.py）と見本データ（fixtures.py）は、下の「検証の道具と検査の決まり」にも並べる。
         (
