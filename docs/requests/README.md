@@ -46,6 +46,7 @@
 
 | 文書 | 区切り | 状態 |
 | --- | --- | --- |
+| [stage2-k1.md](stage2-k1.md) | 段2 区切り1：記録 | 書いた（2回に分ける。2回目は、ふるまいの写しだけ）。頼みの文のレビュー（結果は [stage2-k1-request.txt](../reviews/stage2-k1-request.txt)。通った5件）を反映した |
 | [stage2-k0.md](stage2-k0.md) | 段2 準備 | 実装済み。主が、読み込みの時間の内訳を測り、`road_at` の飛び方を試してから頼んだ。区切りのレビューの結果は [stage2-k0.txt](../reviews/stage2-k0.txt) |
 | [stage1-k0.md](stage1-k0.md) | 段1 準備 | 実装済み。区切りのレビューの結果は [stage1-k0.txt](../reviews/stage1-k0.txt) |
 | [stage1-k6.md](stage1-k6.md) | 段1 区切り6：走行画面 | 書いた（2回に分ける）。頼みの文のレビュー（結果は [stage1-k6-request.txt](../reviews/stage1-k6-request.txt)）を反映した。2回とも済み、区切りのレビュー（結果は [stage1-k6.txt](../reviews/stage1-k6.txt)）の直しも済み。区切り6を閉じた |
