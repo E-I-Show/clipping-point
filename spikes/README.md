@@ -16,7 +16,7 @@
 | `spikes/audio/` | エンジン音の方式、チャンネル、BGM | `proto/`、`exp/wav/*.wav`（試聴用） |
 | `spikes/harness/` | 検証の道具9本と、わざと壊す検査 | `repo/tools/` |
 | `spikes/stage1/` | 段1の設計で使った、挙動の場面の計算（2026-12-22） | `scenes.py`、`out.txt` |
-| `spikes/stage2/` | 段2の設計で使った測り：記録の大きさとずれ、TVカメラとヘリの試し描き、棚の読み、ファイル選択、ドロップ、録画（2026-12-26） | `record.py`、`tv_proto.py`、`web_run.js`、`web_app.py`、`out.txt` |
+| `spikes/stage2/` | 段2の設計で使った測り：記録の大きさとずれ、TVカメラとヘリの試し描き、棚の読み、ファイル選択、ドロップ、録画（2026-12-26） | `record.py`、`lines.py`、`tv_proto.py`、`web_run.js`、`web_app.py`、`out.txt` |
 | `spikes/brief/BRIEF.md` | 試作の担当に渡した共通の前提 | |
 | `spikes/wf/` | 調査、批評、確かめのワークフローの台本 | `spikes2.js`、`critique.js`、`confirm.js` |
 
