@@ -218,7 +218,8 @@ CAR_FIELDS = {
     "steering": Obj({"max_steer_rad": Num(0.1, 1.2)}),
     "engine": Obj({
         "power_ps": Num(10.0, 2000.0), "idle_rpm": Num(300.0, 3000.0), "redline_rpm": Num(2000.0, 20000.0), "launch_rpm": Num(300.0, 20000.0),
-        "torque_step_rpm": Num(5.0, 200.0), "engine_brake_k": Num(0.0, 1.0), "rpm_smooth_s": Num(0.001, 1.0),
+        "torque_step_rpm": Num(5.0, 200.0), "engine_brake_k": Num(0.0, 1.0), "coast_brake_k": Num(0.0, 1.0), "coast_pedal": Num(0.05, 1.0),
+        "rpm_smooth_s": Num(0.001, 1.0),
         "torque_curve": ListOf(Obj({"rpm": Num(0.0, 20000.0), "ratio": Num(0.01, 2.0)}), 2, 32),
         # ターボ。必須（ターボの無い車は base を1にする）。遅れの下限は、1 tick（約0.017秒）より長い値（短いと、過給が行き過ぎる）。
         "turbo": Obj({

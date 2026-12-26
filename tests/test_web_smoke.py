@@ -2007,10 +2007,10 @@ def test_web_smoke_clean_drive_passes():
 
 
 def test_web_smoke_drive_is_the_head_of_the_fingerprint_scenario_on_the_course_of_the_app():
-    # アプリが走るコースの、指紋の筋書き akane_2400 の、頭の947 tick。
+    # アプリが走るコースの、指紋の筋書き akane_2400 の、頭の973 tick。
     whole = fingerprint.scenario_named(web_smoke.DRIVE_SCENARIO)
     assert web_smoke.DRIVE_SCENARIO == "akane_2400" and whole.recipe is scripted.AKANE
-    assert DRIVE_TICKS == web_smoke.DRIVE_TICKS == 947 == DRIVE_SCRIPT.total_ticks < whole.ticks
+    assert DRIVE_TICKS == web_smoke.DRIVE_TICKS == 973 == DRIVE_SCRIPT.total_ticks < whole.ticks
     assert DRIVE.start == whole.start and DRIVE.start.track == input_reference.APP_TRACK_ID
     # 短く作った台本は、長い台本の頭と、全tickで同じ。
     full = fingerprint.script_of(whole)[1]

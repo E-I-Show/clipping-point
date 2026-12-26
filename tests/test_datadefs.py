@@ -152,7 +152,7 @@ def test_datadefs_shipped_data_loads_with_no_warnings():
     assert data.ids("cameras") == ("chase", "bumper") and data.ids("palettes") == ("evening",)
     car, loop, assist = data.entry("cars", "kazane"), data.entry("tracks", "test_loop"), data.entry("assists", "default")
     chase, evening = data.entry("cameras", "chase"), data.entry("palettes", "evening")
-    assert (car["id"], car["name"], car["data_version"]) == ("kazane", "KAZANE", 2)
+    assert (car["id"], car["name"], car["data_version"]) == ("kazane", "KAZANE", 3)
     assert (loop["id"], loop["name"], loop["data_version"]) == ("test_loop", "TEST LOOP", 2)
     akane = data.entry("tracks", "akane_short")
     assert (akane["id"], akane["name"], akane["data_version"]) == ("akane_short", "AKANE SHORT", 2)
@@ -234,7 +234,9 @@ def test_datadefs_the_four_cars_have_the_same_keys_in_the_same_order_and_the_val
     assert {entry["aero"]["front_share"] for entry in cars.values()} == {0.3} and [entry["tires"]["ellipse_k"] for entry in cars.values()] == [0.85, 0.94, 0.94, 0.94]
     # 4台で同じにする値。前の制動配分は、どの車も、前軸の重量配分 ＋ 1.25 × 重心の高さ ÷ ホイールベース ＋ 0.02。
     assert all(entry[group] == cars["kazane"][group] for entry in cars.values() for group in ("steering", "lsd", "rest", "outputs"))
-    assert {(entry["drivetrain"]["shift_ticks"], entry["drivetrain"]["shift_cue_k"], entry["suspension"]["bump_loss"], entry["data_version"]) for entry in cars.values()} == {(13, 0.93, 0.2, 2)}
+    assert {(entry["drivetrain"]["shift_ticks"], entry["drivetrain"]["shift_cue_k"], entry["suspension"]["bump_loss"], entry["data_version"]) for entry in cars.values()} == {(13, 0.93, 0.2, 3)}
+    # エンジンブレーキと、惰行の上乗せ（両方のペダルを離しているときだけ足す分）。4台で同じ。
+    assert {(entry["engine"]["engine_brake_k"], entry["engine"]["coast_brake_k"], entry["engine"]["coast_pedal"]) for entry in cars.values()} == {(0.18, 0.18, 0.3)}
     # 車の形：断面の表は、試作の箱形クーペ（COUPE）から作る。半幅は、（車輪の外の面 − 0.015）÷ 0.86 倍（小数3桁）。屋根の2つの断面の上面は、全高から。
     coupe = (
         (-2.10, 0.70, 0.60, 0.70, 0.58), (-1.95, 0.84, 0.70, 0.82, 0.66), (-1.30, 0.86, 0.76, 0.86, 0.68), (-0.70, 0.86, 0.78, None, 0.56), (0.05, 0.86, 0.78, None, 0.57),
@@ -408,7 +410,7 @@ def test_datadefs_values_that_would_divide_by_zero_cannot_be_zero():
     car = TABLES["cars"].fields
     for group, keys in (
         ("body", ("mass_kg", "wheelbase_m", "track_m", "front_weight", "yaw_inertia_k")),
-        ("engine", ("power_ps", "redline_rpm", "torque_step_rpm", "rpm_smooth_s")),
+        ("engine", ("power_ps", "redline_rpm", "torque_step_rpm", "rpm_smooth_s", "coast_pedal")),
         ("drivetrain", ("reverse_gear", "final_gear", "wheel_radius_m")),
         ("pace", ("lateral_g", "brake_g", "traction_g")),
         ("tires", ("mu", "peak_slip_rad", "curve_c", "low_speed_reg_m_s")),
@@ -1889,8 +1891,8 @@ def test_datadefs_generated_broken_cases_are_built_from_the_key_paths_and_fixed_
     # 区切り9で、音の20（音色の大きさ1、エンジン4、スキール6、走行音3、縁石2、効果音2、接触2。番号、長さ、輪の数、高さは、整数）を足した。
     # 区切り10で、車に1（駆動の許容の倍率 lsd.drive_use_k）、スワイプの舵で、操作補正の項目に1（指の動き。離した後の長さは、整数）を足した。
     # 段1の2回目の試走の後に、カメラに4（滑りに合わせて回す値 slip_…）を足した。
-    # 続けて、コースに4（路面の種類ごとの、速いときの抵抗 roll_fast）を足した。
-    assert len(numbers) == 80 + 59 + 42 + 8 + 20 + 1 + 4 + 4
+    # 続けて、コースに4（路面の種類ごとの、速いときの抵抗 roll_fast）と、車に2（惰行の上乗せ engine.coast_…）を足した。
+    assert len(numbers) == 80 + 59 + 42 + 8 + 20 + 1 + 4 + 4 + 2
     # 段階の値の並び（調整項目の17と、セッティングの14）は、並びとして壊す（中の値の件は、上の BROKEN に、手で書いてある）。
     lists = {table: [path for path in key_paths(TABLES[table].fields) if type(rules_along(TABLES[table].fields, path)[-1][1]) is ListOf] for table in ("assists", "cars")}
     assert len(lists["assists"]) == 17 and len([path for path in lists["cars"] if path.startswith("setup.")]) == 14
@@ -2120,8 +2122,8 @@ def test_datadefs_broken_case_guard_collects_the_key_paths_down_to_the_nested_ke
     ]
     car_paths = key_paths(TABLES["cars"].fields)
     # 車の形（shape）と、その11の鍵と、断面の中の6つ。目標速度の限界（pace）と、その3つ。ターボと、その5つ。荒れで下がる割合。上げ時の合図。駆動の許容の倍率。
-    # セッティング（setup）と、6項目と、14の並び。
-    assert car_paths[:5] == ["id", "name", "data_version", "body", "body.mass_kg"] and len(car_paths) == 72 + 18 + 4 + 6 + 1 + 1 + 1 + 21
+    # セッティング（setup）と、6項目と、14の並び。惰行の上乗せの2つ。
+    assert car_paths[:5] == ["id", "name", "data_version", "body", "body.mass_kg"] and len(car_paths) == 72 + 18 + 4 + 6 + 1 + 1 + 1 + 21 + 2
     assert [path for path in car_paths if path.startswith("setup")] == [
         "setup", "setup.gear_ratio", "setup.gear_ratio.final_gear_k", "setup.gear_ratio.efficiency_k",
         "setup.wing", "setup.wing.lift_area_k", "setup.wing.drag_area_add_m2", "setup.wing.front_share_add",

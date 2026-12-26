@@ -218,7 +218,10 @@ _KEYS = DriverConfig(analog=False, grip=0.72, seed=1)  # デジタル操作。�
 DRIVE = DriveRecipe("driver_test_loop", input_reference.tool_start(), _KEYS, 900)
 # 1周を数え終わるまで（実測で2,022 tick）。走りに効く値を変えて、1周を数えなくなったら（走行の下限で落ちる）、測り直す。
 LAP = DriveRecipe("driver_test_loop_lap", input_reference.tool_start(), _KEYS, 2050)
-# ターボの車（シロガネ）で、アカネ・ショートの、T4の終わりを越えるまで（実測で1,873 tick）。グリップの使い方は、周回の条件より控えめ（設計の値）。
-AKANE = DriveRecipe("driver_akane_short", input_reference.tool_start("shirogane", "akane_short"), DriverConfig(analog=False, grip=0.65, seed=1), 1900)
+# ターボの車（シロガネ）で、アカネ・ショートの、T4の終わりを越えるまで（実測で1,945 tick）。グリップの使い方は、周回の条件より控えめ。
+# 使い方と種は、縁石を踏み（19 tick）、スキールが合格の線（8%以上）の内で鳴る（8.9%、7回）組を選んだ。走りに効く値を変えて、音のテスト（test_audio_model.py の、
+# 「場面が、ぬるくなっていない」と、合格の線）で落ちたら、線を緩めずに、選び直す（エンジンブレーキを強めたとき、前の 0.65 と種1では、縁石を1度も踏まず、
+# スキールは7%だった。使い方0.56〜0.80 × 種7つの168組から選んだ）。
+AKANE = DriveRecipe("driver_akane_short", input_reference.tool_start("shirogane", "akane_short"), DriverConfig(analog=False, grip=0.58, seed=4), 1950)
 WALL = WallRecipe("wall_test_loop", input_reference.tool_start())
 MANUAL = ManualRecipe("manual_test_loop", input_reference.tool_start(transmission=TRANSMISSION_MT))

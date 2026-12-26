@@ -18,7 +18,8 @@ KAZANE = {
     "steering": {"max_steer_rad": 0.55},
     "engine": {
         "power_ps": 145.0, "idle_rpm": 850.0, "redline_rpm": 7200.0, "launch_rpm": 4500.0,
-        "torque_step_rpm": 25.0, "engine_brake_k": 0.18, "rpm_smooth_s": 0.06,
+        "torque_step_rpm": 25.0, "engine_brake_k": 0.18, "coast_brake_k": 0.0, "coast_pedal": 0.3,  # 惰行の上乗せ（coast_）は、係数が0なら、足さない
+        "rpm_smooth_s": 0.06,
         "torque_curve": [
             {"rpm": 1000.0, "ratio": 0.72}, {"rpm": 2500.0, "ratio": 0.88}, {"rpm": 4500.0, "ratio": 1.0},
             {"rpm": 5500.0, "ratio": 0.98}, {"rpm": 6500.0, "ratio": 0.9}, {"rpm": 7200.0, "ratio": 0.78},

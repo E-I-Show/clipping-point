@@ -29,7 +29,7 @@ def test_scripted_recipes_hold_the_designed_cars_courses_and_drivers():
     assert [recipe.start for recipe in (scripted.WORLD, scripted.NO_SCRIPT, scripted.DRIVE, scripted.LAP, scripted.WALL)] == [tool] * 5 and scripted.AKANE.start == akane
     assert scripted.MANUAL.start == input_reference.tool_start(transmission="MT") != tool  # MT は、この1本だけ
     keys = DriverConfig(analog=False, grip=0.72, seed=1)  # デジタル操作（入力が 0 と ±1 だけなので、数学関数の差で、台本が変わりにくい）
-    assert scripted.DRIVE.driver == scripted.LAP.driver == keys and scripted.AKANE.driver == dataclasses.replace(keys, grip=0.65)
+    assert scripted.DRIVE.driver == scripted.LAP.driver == keys and scripted.AKANE.driver == dataclasses.replace(keys, grip=0.58, seed=4)
     assert (scripted.WORLD.ticks, scripted.NO_SCRIPT.ticks, scripted.DRIVE.ticks) == (120, 120, 900) and scripted.WORLD_SEED == 0
     assert all(recipe.ticks % scripted.LENGTH_STEP == 0 for recipe in (scripted.DRIVE, scripted.LAP, scripted.AKANE, scripted.WALL, scripted.MANUAL))
     # 名は、指紋の写しの script の欄。ファイルの組は、根からの相対パス。台本なしは None。

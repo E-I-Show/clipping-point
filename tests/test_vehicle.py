@@ -7,6 +7,7 @@
 試作のファイルは、読み込まない（spikes/ は、テストの外）。試作を、同じ値と同じ入力で回した値は、数字で写してある（STRAIGHT、TURBO_STRAIGHT、TURN_4WD）。
 設計の表の値からの幅は、道具の値（tools/budgets.json の vehicle_ で始まる値）。
 """
+import dataclasses
 import functools
 import math
 
@@ -530,11 +531,64 @@ def test_vehicle_engine_braking_goes_to_the_driven_wheels_as_a_braking_demand():
     assert car.drive_force > 0.0 and car.engine_brake_force == 0.0 and car.ax > coasting
 
 
+def without_the_coasting_extra(car_id: str, speed: float) -> Car:
+    """実物の車から、惰行の上乗せだけを抜いた車。"""
+    car = Car(dataclasses.replace(spec(car_id), coast_brake=0.0))
+    car.reset(0.0, 0.0, 0.0, speed)
+    return car
+
+
+@pytest.mark.parametrize("car_id", CAR_IDS)
+def test_vehicle_letting_go_of_both_pedals_doubles_the_engine_braking(car_id):
+    # 人の試走のご意見（アクセルオフのエンジンブレーキを、もう少し効かせる）。離したときの、エンジンブレーキの分が、上乗せの無い車の、ちょうど2倍。
+    for kmh in (60.0, 100.0, 140.0):
+        car, plain = new_car(kmh / KMH, car_id=car_id), without_the_coasting_extra(car_id, kmh / KMH)
+        for each in (car, plain):
+            each.step(0.0, 0.0, 0.0, 1.0)
+        assert car.gear == plain.gear and car.engine_brake_force == pytest.approx(2.0 * plain.engine_brake_force, rel=1e-9), kmh
+    # 時速100 kmから70 kmまで。実測は 7.0〜8.6秒（上乗せの無い車は 10.6〜12.8秒）。空気抵抗と転がり抵抗だけなら、23秒より長い。
+    seconds = []
+    for each in (new_car(100.0 / KMH, car_id=car_id), without_the_coasting_extra(car_id, 100.0 / KMH)):
+        ticks = 0
+        while each.speed > 70.0 / KMH:
+            each.step(0.0, 0.0, 0.0, 1.0)
+            ticks += 1
+        seconds.append(ticks * DT)
+    assert 6.0 < seconds[0] < 9.5 and seconds[0] < 0.75 * seconds[1], seconds
+
+
+@pytest.mark.parametrize("car_id", CAR_IDS)
+def test_vehicle_the_coasting_extra_fades_with_either_pedal_and_is_gone_at_three_tenths(car_id):
+    # 上乗せは、アクセルかブレーキを、0.3まで踏むと消える。そこから先は、上乗せの無い車と、1ビットも違わない（制動しながらの挙動と、立ち上がりを変えない）。
+    def extra(throttle: float, brake: float) -> float:
+        car, plain = new_car(100.0 / KMH, car_id=car_id), without_the_coasting_extra(car_id, 100.0 / KMH)
+        for each in (car, plain):
+            each.step(0.0, throttle, brake, 1.0)
+        if car.state() == plain.state():
+            return 0.0
+        return car.engine_brake_force - plain.engine_brake_force
+
+    full = extra(0.0, 0.0)
+    assert full > 100.0
+    for brake, share in ((0.075, 0.75), (0.15, 0.5), (0.27, 0.1), (0.3, 0.0), (0.31, 0.0), (1.0, 0.0)):
+        assert extra(0.0, brake) == pytest.approx(share * full, rel=1e-6), brake
+    assert extra(0.03, 0.15) == pytest.approx(0.9 * 0.5 * full, rel=1e-6)  # 両方を踏むと、掛け合わせて消える
+    assert extra(0.3, 0.0) == extra(0.5, 0.0) == extra(1.0, 0.0) == 0.0
+    # ペダルの途中に、踏むほど遅くならない所や、踏むほど進まなくなる所が、できていない。
+    def pull(throttle: float, brake: float) -> float:
+        car = new_car(100.0 / KMH, car_id=car_id)
+        car.step(0.0, throttle, brake, 1.0)
+        return car.ax
+
+    by_brake, by_throttle = [pull(0.0, step * 0.02) for step in range(26)], [pull(step * 0.02, 0.0) for step in range(26)]
+    assert all(after < before for before, after in zip(by_brake, by_brake[1:])) and all(after > before for before, after in zip(by_throttle, by_throttle[1:]))
+
+
 @pytest.mark.parametrize("car_id", CAR_IDS)
 def test_vehicle_differential_slows_the_outer_driven_wheel_while_engine_braking(car_id):
     # アクセルを離して曲がっている間も、デフは、速い輪（外側）から、遅い輪（内側）へ力を渡す。エンジンブレーキだけなら、左右の輪への要求は同じで、
-    # 荷重の軽い内側の使用率のほうが、負に大きい。移しが働くと、逆になる（外側のほうが、強く引かれる）。旋回を抑える向き。
-    # 舵角は、60 tickの後が、変速の間（エンジンブレーキが掛からない）に、どの車も当たらない値。
+    # 引く力（使用率 × 荷重）も、ほぼ同じ（外側が1.1〜1.2倍）。移しが働くと、外側のほうが、ずっと強く引かれる（実測は 2.3〜3.2倍）。旋回を抑える向き。
+    # 使用率どうしでは比べない：エンジンブレーキが強くなると、移しが同じでも、荷重の軽い内側の使用率が、外側に並ぶ。舵角は、60 tickの後が、変速の間（エンジンブレーキが掛からない）に、どの車も当たらない値。
     for turn, inner, outer in ((0.06, 0, 1), (-0.06, 1, 0)):  # 左へ曲がると、左が内側
         car = new_car(20.0, car_id=car_id)
         for _ in range(60):
@@ -542,9 +596,9 @@ def test_vehicle_differential_slows_the_outer_driven_wheel_while_engine_braking(
         assert car.engine_brake_force > 100.0 and car.drive_force == 0.0 and car.yaw_rate * turn > 0.0
         assert car.wheel_load[inner] < car.wheel_load[outer]
         for first, driven in ((0, car.spec.front_drive > 0.0), (2, car.spec.front_drive < 1.0)):
-            inside, outside = car.wheel_util[first + inner], car.wheel_util[first + outer]
+            inside, outside = (car.wheel_util[index] * car.wheel_load[index] for index in (first + inner, first + outer))
             if driven:
-                assert outside < inside - 0.02 and outside < -0.05, (first, turn)
+                assert inside < 0.0 and outside < 1.8 * inside and car.wheel_util[first + outer] < -0.05, (first, turn, inside, outside)
             else:
                 assert inside == outside == 0.0, (first, turn)  # 駆動しない軸には、何も掛からない
 
@@ -969,7 +1023,7 @@ def test_vehicle_a_car_that_stops_on_a_slope_stays_there():
 @pytest.mark.parametrize("car_id", CAR_IDS)
 def test_vehicle_rear_brake_scale_takes_only_the_pedal_part_off_the_rear_wheels(car_id):
     def braked(brake: float, scale: float) -> Car:
-        car = new_car(30.0, car_id=car_id)
+        car = without_the_coasting_extra(car_id, 30.0)  # 惰行の上乗せは、踏むと消えるので、離した車と比べられない
         car.step(0.0, 0.0, brake, 1.0, rear_brake_scale=scale)
         return car
 

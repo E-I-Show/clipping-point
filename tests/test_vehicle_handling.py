@@ -80,13 +80,13 @@ def corner_exit(car_id: str, pedal: float) -> tuple:
 
 @pytest.mark.parametrize("car_id", CAR_IDS)
 def test_handling_a_turning_in_at_180_kmh_with_the_throttle_almost_closed_keeps_the_rear_in_line(car_id):
-    assert fast_turn_in(car_id) <= 15.0  # 実測は 6.6〜7.1度
+    assert fast_turn_in(car_id) <= 15.0  # 実測は 7.0〜7.5度
 
 
 @pytest.mark.parametrize("car_id", CAR_IDS)
 def test_handling_b1_letting_go_of_the_throttle_near_the_limit_does_not_swing_the_rear_out(car_id):
     peak, used, lost = lift_off(car_id)
-    # 実測は 1.6〜2.7度。線は、デフが惰行中に働かない車（カザネで3.5度）を拾う所に置く（グリップを1.25倍に上げる前は、4.5）。
+    # 実測は 1.7〜2.9度（惰行の上乗せの前は 1.6〜2.7度。上乗せの係数が0.32だと、カザネが超える）。線は、デフが惰行中に働かない車（カザネで3.5度）を拾う所に置く（グリップを1.25倍に上げる前は、4.5）。
     assert peak <= 3.2
     assert lost > 1.0 and (used > 0.0) is (spec(car_id).front_drive > 0.0)  # ブレーキは踏んでいない（前に掛かるのは、前輪も駆動する車の、エンジンブレーキだけ）
 

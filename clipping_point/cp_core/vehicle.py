@@ -24,6 +24,7 @@
   (e) 輪ごとの路面、荒れ、路面の抵抗、傾き、後輪ブレーキの倍率、空気抵抗の倍率を受ける（試作は、平地で、4輪とも同じ路面だけ）
   (f) 路面の抵抗は、動いている向きの逆へ働く（前後だけでなく、横滑りも、向きの変わりも止める）。深くロックした輪の力は、輪の向きでなく、滑っている向きの
       逆へ働く（人の試走のご意見：コースアウトすると、前後ばかりが止まり、横の慣性だけが残る。段1の依頼）。どちらも、舗装のふつうの走りは変えない
+  (g) 惰行の上乗せ。アクセルもブレーキも離している間だけ、エンジンブレーキを強める（人の試走のご意見。段1の依頼）。係数が0なら、前の式と、1ビットも違わない
 セッティングの段階は、ここでは見ない。段階を当てた後の車の項目（cp_core/setup.py の apply_setup）から、同じ spec_from_entry() で、車の値を作る。
 入れていないもの：空気抵抗の倍率（前走車の真後ろ）を渡すのは、段3の「車同士の接触」の区切り。MTの上げ下げを受けるか断るか（変速の口だけは、ここにある）は、
 操作補正（cp_core/controls.py）が決める。
@@ -125,6 +126,8 @@ class CarSpec:
     spool_low_rpm: float  # 過給がかかり始める回転数
     spool_inv: float  # 1 ÷（過給がいっぱいまでかかる回転数 − かかり始める回転数）
     engine_brake: float  # エンジンブレーキ（N·m ÷ rpm）
+    coast_brake: float  # 惰行の上乗せ：アクセルもブレーキも離しているときだけ、エンジンブレーキに足す分（N·m ÷ rpm）
+    coast_pedal_inv: float  # 1 ÷（上乗せが0になる、ペダルの量）。アクセルとブレーキの、どちらも、この量まで踏むと、上乗せが消える
     rpm_blend: float  # 1 tickで、回転数の表示の値を、いまの値へ寄せる割合（0〜1）
     lsd_lock: float  # LSDのロック率（0〜1）
     lsd_coupling: float  # 左右の車輪の速さの差に対する、力の移し方（N ÷ (m/s)）
@@ -302,6 +305,8 @@ def spec_from_entry(entry: dict) -> CarSpec:
         spool_low_rpm=turbo["spool_low_rpm"],
         spool_inv=1.0 / (turbo["spool_high_rpm"] - turbo["spool_low_rpm"]),
         engine_brake=engine["engine_brake_k"] * max(torque_table) / redline,
+        coast_brake=engine["coast_brake_k"] * max(torque_table) / redline,
+        coast_pedal_inv=1.0 / engine["coast_pedal"],
         rpm_blend=DT / rpm_smooth if DT < rpm_smooth else 1.0,
         lsd_lock=lsd["lock"],
         lsd_coupling=lsd["coupling_n_s_per_m"],
@@ -608,6 +613,12 @@ class Car:
         torque *= throttle
         if not slipping:
             torque -= (1.0 - throttle) * spec.engine_brake * rpm_engine  # エンジンブレーキ
+            # 惰行の上乗せ。アクセルもブレーキも離しているときが、いちばん強く、どちらかを踏むと、踏んだ量に応じて消える。踏んでいる間も足すと、
+            # 駆動輪の制動だけが増えて、制動しながら舵を切ったときに、後ろが流れる（段1の依頼で測った）。
+            off_throttle = 1.0 - throttle * spec.coast_pedal_inv
+            off_brake = 1.0 - brake * spec.coast_pedal_inv
+            if off_throttle > 0.0 and off_brake > 0.0:
+                torque -= off_throttle * off_brake * spec.coast_brake * rpm_engine
         drive = 0.0
         engine_brake = 0.0
         if engaged:

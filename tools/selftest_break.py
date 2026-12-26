@@ -504,8 +504,9 @@ EXPORT_TOOL_PY = "tools/export.py"
 COMMON_PY = "tools/_common.py"
 CAR_NAME = '      "name": "KAZANE",\n'  # 実物の車の、表示名の行
 CAR_NAME_VALUE = '"name": "KAZANE"'
-CAR_VERSION = CAR_NAME + '      "data_version": 2,\n'  # 頭の車（カザネ）の、表示名とデータの版の行（版の行だけだと、4台に当たる）
-CAR_VERSION_ZERO, CAR_VERSION_TRUE = (CAR_VERSION.replace(": 2,", f": {value},") for value in ("0", "true"))
+KAZANE_VERSION = data_versions.current()["cars"]["kazane"]["data_version"]  # いまのデータの版（走りの値を変えるたびに上がるので、数を直に書かない）
+CAR_VERSION = CAR_NAME + f'      "data_version": {KAZANE_VERSION},\n'  # 頭の車（カザネ）の、表示名とデータの版の行（版の行だけだと、4台に当たる）
+CAR_VERSION_ZERO, CAR_VERSION_TRUE = (CAR_VERSION.replace(f": {KAZANE_VERSION},", f": {value},") for value in ("0", "true"))
 CAR_TABLE_END = "    }\n  ]"  # 実物の車の表の、並びの終わり
 CAR_TABLE_HEAD = '  "cars": [\n'  # 実物の車の表の、並びの頭
 CAR_ENTRY_GAP = "\n    },\n"  # 実物の車の表の、項目と項目の間（項目の中の入れ子は、字下げが深い）
@@ -573,6 +574,7 @@ TIRE_SIDE_CLAMP = "        if fy > lim:\n            fy = lim\n"  # タイヤの
 STEER_CLAMP = "        steer = max_steer if steer_cmd > max_steer else -max_steer if steer_cmd < -max_steer else steer_cmd\n"  # 車両モデルが、舵角の指令を最大舵角で切る所
 # 車両モデルが、舵の速さも制限する（毎秒1 rad。試作の形）。
 STEER_RATE_LIMITED = STEER_CLAMP + "        steer = max(self.steer - DT, min(self.steer + DT, steer))\n"
+COAST_EXTRA = "                torque -= off_throttle * off_brake * spec.coast_brake * rpm_engine\n"  # 両方のペダルを離している間だけ、エンジンブレーキに足す所
 ENGINE_BRAKE_BRANCH = "            if torque >= 0.0:\n"  # 車両モデルが、正味のトルクの符号で、駆動とエンジンブレーキを分ける所
 WHEEL_SPEED_GAP = "            wheel_dv = r * half_track * 2.0"  # 車両モデルのデフが、左右の車輪の速さの差を作る所（移す力の向きは、これで決まる）
 COASTING_DIFF_FRONT = "            elif engine_front > 0.0:\n"  # エンジンブレーキの間も、デフの左右の移しを働かせる枝（前軸、後軸）
@@ -1131,7 +1133,7 @@ VERSIONS_JSON = data_versions.SNAPSHOT  # データの版の写し
 CHECK_VERSIONS = tool("check", "--only", "versions")
 HEAVIER_CAR = rep(CARS_JSON, CAR_MASS, '"mass_kg": 961.0')  # 走りに効く値を、1つだけ変える（車）
 GRIPPIER_TRACK = rep(AKANE_JSON, '"asphalt": {"mu": 1.0,', '"asphalt": {"mu": 1.01,')  # 同じく、コース
-VERSION_RAISED = rep(CARS_JSON, CAR_VERSION, CAR_VERSION.replace(": 2,", ": 3,"))  # カザネの、データの版を上げる
+VERSION_RAISED = rep(CARS_JSON, CAR_VERSION, CAR_VERSION.replace(f": {KAZANE_VERSION},", f": {KAZANE_VERSION + 1},"))  # カザネの、データの版を上げる
 VERSIONS_STALE = "            elif old != new:\n"  # 見張りが、版の違いを見る所
 UPDATE_REFUSES = "    if forgotten:\n"  # 写しの取り直しが、版の上げ忘れを断る所
 UPDATE_NAMES_KEYS = "    kept = keys_with_the_same_version(read_schema_snapshot(root), current_schema())\n"  # 写しの取り直しが、形式バージョンの同じ鍵を探す所
@@ -2151,6 +2153,10 @@ CASES = [
         "test_vehicle_engine_brake_as_negative_drive", [rep(VEHICLE_PY, ENGINE_BRAKE_BRANCH, "            if True:\n")],
         tool("test", "-k", "vehicle and rolling_backwards"), {1}, "reason=failed",
     ),
+    # 惰行の上乗せを、足さない（離しても、前と同じ弱さ）。ブレーキを踏んでも消えない（制動しながら舵を切ると、後ろが流れる）。アクセルを踏んでも消えない。
+    ("test_vehicle_coasting_extra_is_lost", [rep(VEHICLE_PY, COAST_EXTRA, "                pass\n")], tool("test", "-k", "vehicle and letting_go_of_both"), {1}, "passed=0 failed=4 "),
+    ("test_vehicle_coasting_extra_stays_under_the_brake", [rep(VEHICLE_PY, COAST_EXTRA, COAST_EXTRA.replace(" * off_brake", ""))], tool("test", "-k", "vehicle and the_coasting_extra_fades"), {1}, "passed=0 failed=4 "),
+    ("test_vehicle_coasting_extra_stays_under_the_throttle", [rep(VEHICLE_PY, COAST_EXTRA, COAST_EXTRA.replace("off_throttle * ", ""))], tool("test", "-k", "vehicle and the_coasting_extra_fades"), {1}, "passed=0 failed=4 "),
     # 車両モデルが、舵の速さを制限する（試作の形）。舵の速さを決めるのは、操作補正の1か所だけ。
     ("test_vehicle_rate_limits_the_steer", [rep(VEHICLE_PY, STEER_CLAMP, STEER_RATE_LIMITED)], tool("test", "-k", "vehicle and never_rate_limited"), {1}, "reason=failed"),
     # デフの左右の移しの向きを、逆にする（遅い輪から、速い輪へ渡す。旋回を強める）。
