@@ -1,6 +1,6 @@
 {
   "_notes": "正本（docs/canon/）の内容の要約値（sha256）の写し。check と守りのテストが照らす。取り直しは tools/claude/canon_digest.py --update。人が採った改訂案を当てる単独のコミットでだけ行う。",
   "files": {
-    "docs/canon/planning.md": "e4236798ecd19bef2652cb471c7c8f6216ff5d5058bf77aaf30b9c795a6e0b26"
+    "docs/canon/planning.md": "97a79fcb5ef574b69e02923531ee55ea341c767cdd4bc8cc60e74c84884c1e4a"
   }
 }
