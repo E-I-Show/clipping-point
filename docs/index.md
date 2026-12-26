@@ -20,7 +20,7 @@
 | [proposals/](proposals/README.md) | 改訂案。正本とのずれと、方向を決める材料 | 1件ごとの状態は `proposals/README.md` の一覧 |
 | [design/overview.md](design/overview.md) | 実装設計。全体の設計 | 確定（2026-11-11）。批評と確かめを反映済み |
 | [design/stage1.md](design/stage1.md) | 段1（走りの核）の設計。準備と11の区切りの、名、署名、値、合格の線。実装設計と食い違えば、段1の中ではこちらが優先 | 確かめの直し済み（2026-12-22）。批評は [reviews/stage1-design.txt](reviews/stage1-design.txt)、確かめは [reviews/stage1-design-confirm.txt](reviews/stage1-design-confirm.txt)。元にした領域の地図は [reviews/stage1-maps.txt](reviews/stage1-maps.txt) |
-| [design/stage2.md](design/stage2.md) | 段2（リプレイとシアター）の設計。準備と10の区切りの、名、署名、値、合格の線。実装設計と食い違えば、段2の中ではこちらが優先 | 批評の直し済み（2026-12-26）。批評は [reviews/stage2-design.txt](reviews/stage2-design.txt)。元にした領域の地図は [reviews/stage2-maps.txt](reviews/stage2-maps.txt)、測った値は `spikes/stage2/out.txt` |
+| [design/stage2.md](design/stage2.md) | 段2（リプレイとシアター）の設計。準備と10の区切りの、名、署名、値、合格の線。実装設計と食い違えば、段2の中ではこちらが優先 | 確かめの直し済み（2026-12-26）。批評は [reviews/stage2-design.txt](reviews/stage2-design.txt)、確かめは [reviews/stage2-design-check.txt](reviews/stage2-design-check.txt)。元にした領域の地図は [reviews/stage2-maps.txt](reviews/stage2-maps.txt)、測った値は `spikes/stage2/out.txt` |
 
 段ごとの設計と批評は、段の開始時に `design/` へ足します。
 
