@@ -796,11 +796,12 @@ def test_sim_controls_get_the_surface_grip_too(monkeypatch):
 
 def test_sim_gives_the_whole_command_to_the_car_and_keeps_the_last_one(monkeypatch):
     # 後輪ブレーキの倍率も、車へ渡す（渡し忘れると、アシストが絞ったつもりで、後輪が効いたまま、旋回中のブレーキで巻き込む）。
+    # 惰行の上乗せの割合も、同じ（違う値を渡すと、ブレーキ中も、曲がり込みでも、エンジンブレーキが強いまま）。
     given = []
     car_step = vehicle.Car.step
 
     def recording_step(car, steer, throttle, brake, mu, **ground):
-        given.append((steer, throttle, brake, ground["rear_brake_scale"]))
+        given.append((steer, throttle, brake, ground["rear_brake_scale"], ground["coast"]))
         car_step(car, steer, throttle, brake, mu, **ground)
 
     monkeypatch.setattr(vehicle.Car, "step", recording_step)
@@ -811,7 +812,8 @@ def test_sim_gives_the_whole_command_to_the_car_and_keeps_the_last_one(monkeypat
     for index in range(100):
         sim.step(InputFrame(steer_analog=1.0) if index < 20 else InputFrame(steer_analog=1.0, brake_analog=1.0))
         commands.append(sim.command)
-    assert given == [command[:4] for command in commands]
+    assert given == [command[:5] for command in commands]
+    assert {0.0, 1.0} < {command.coast for command in commands}  # 惰行の始め（1）、曲がり込みで消える途中、ブレーキ（0）を、全部通っている
     assert min(command.rear_brake for command in commands) < 0.8 and any(command.abs_active for command in commands)  # 後輪が横に使われて、倍率が下がった
     place(sim, 40.0, 0.0)
     assert sim.command is controls.IDLE  # 車を置き直すと、何もしない指令に戻る

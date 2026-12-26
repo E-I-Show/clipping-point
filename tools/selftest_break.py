@@ -578,6 +578,8 @@ COAST_SHARE = "    return off_throttle * off_brake if off_throttle > 0.0 and off
 COAST_PEDALS = "coast_share(spec, max(pedal_throttle, throttle), max(pedal_brake, brake))"  # 操作補正が、人のペダルから、その割合を決める所
 COAST_SCALED = "        coast *= assist.coast_scale(params, car)\n"  # アシストが、曲がり込みで、その割合を下げる所
 COAST_PASSED = "            coast=command.coast,\n"  # 世界が、その割合を、車へ渡す所
+COAST_GIVEN = "share = coast_share(spec, throttle, brake) if coast is None else coast\n"  # 車が、渡された割合を使う所
+COAST_RANGE = "if coast is not None and not 0.0 <= coast <= 1.0:"  # 車が、割合の範囲を見る所
 COAST_EXTRA = "                torque -= share * (extra if extra < most else most)\n"  # 両方のペダルを離している間だけ、エンジンブレーキに足す所
 ENGINE_BRAKE_BRANCH = "            if torque >= 0.0:\n"  # 車両モデルが、正味のトルクの符号で、駆動とエンジンブレーキを分ける所
 WHEEL_SPEED_GAP = "            wheel_dv = r * half_track * 2.0"  # 車両モデルのデフが、左右の車輪の速さの差を作る所（移す力の向きは、これで決まる）
@@ -2166,6 +2168,10 @@ CASES = [
     ("test_controls_coasting_extra_comes_back_when_the_assist_cuts", [rep(CONTROLS_PY, COAST_PEDALS, "coast_share(spec, throttle, brake)")], tool("test", "-k", "controls and follows_the_pedals_of"), {1}, "passed=0 failed=1 "),
     ("test_controls_coasting_extra_stays_in_the_corner", [rep(CONTROLS_PY, COAST_SCALED, "        pass\n")], tool("test", "-k", "controls and drops_the_coasting_extra"), {1}, "passed=0 failed=1 "),
     ("test_sim_does_not_pass_the_coasting_extra", [rep(SIM_PY, COAST_PASSED, "")], tool("test", "-k", "sim_surface_grip_follows"), {1}, "passed=0 failed=1 "),
+    # 世界が、いつも1を渡す（ブレーキ中も強いまま）。車が、渡された割合を捨てて、ペダルから決め直す（曲がり込みで消えない）。範囲の外の割合を、そのまま使う。
+    ("test_sim_passes_the_full_coasting_extra", [rep(SIM_PY, COAST_PASSED, "            coast=1.0,\n")], tool("test", "-k", "sim_gives_the_whole_command"), {1}, "passed=0 failed=1 "),
+    ("test_vehicle_ignores_the_given_coast_share", [rep(VEHICLE_PY, COAST_GIVEN, "share = coast_share(spec, throttle, brake)\n")], tool("test", "-k", "vehicle and the_given_coast_share"), {1}, "passed=0 failed=4 "),
+    ("test_vehicle_takes_any_coast_share", [rep(VEHICLE_PY, COAST_RANGE, "if False:")], tool("test", "-k", "vehicle_ground_and_scales_outside"), {1}, "failed=3 "),
     # 上乗せの上限を外す（低いギアで曲がりながら離すと、スピンする）。
     ("test_vehicle_handling_coasting_extra_has_no_limit", [rep(VEHICLE_PY, COAST_EXTRA, COAST_EXTRA.replace("(extra if extra < most else most)", "extra"))], tool("test", "-k", "handling_b3"), {1}, "reason=failed"),
     # 車両モデルが、舵の速さを制限する（試作の形）。舵の速さを決めるのは、操作補正の1か所だけ。
@@ -2499,9 +2505,10 @@ CASES = [
     ("control_drive", [], DRIVE, {0}, f"drive: OK runs={DRIVE_RUNS} laps={DRIVE_LAPS}/{DRIVE_LAPS} spins=0 off=0 walls=0 recoveries=0 worst_ratio="),
     # 車を1台に絞る。測れても、2（一部だけの回を、合格と読み違えない）。
     ("drive_only_one_car_is_not_a_pass", [], tool("drive", "--car", "kazane", "--input", "digital"), {2}, " reason=partial mode=short"),
-    # 駆動の絞りを外す（アシスト。test の側は test_control_scenes_assist_never_limits_the_throttle）。コーナーの出口で、外へ出る。横滑り防止が、スピンは
-    # 止めるので、短い回（計時1周）では、事故にならない。長い回で見る（脱輪6、壁3。段1 区切り4の実測）。
-    ("drive_assist_never_limits_the_throttle", [rep(ASSIST_PY, THROTTLE_LIMIT, "")], tool("drive", "--long"), {1}, "failed=incidents mode=long"),
+    # アラシの後輪のグリップを弱める（曲がり込みで、後ろが先に負けて、T1で外へ出る）。長い回が、事故を拾うこと（脱輪4、壁4。1.03で1と1、0.97で5と2）。
+    # 前は、駆動の絞りを外す形だった。グリップを上げ、アラシの後輪を1.05にした後は、アシストの働きを1つか2つ外しても、事故が出ない（種7つ × 31周 ×
+    # 4車種で0）。アシストの働きは、test_control_scenes_ の件が見る。
+    ("drive_long_run_meets_a_loose_rear", [rep(CARS_JSON, '"grip_rear": 1.05,', '"grip_rear": 1.0,')], tool("drive", "--long"), {1}, "failed=incidents mode=long"),
     # 周回判定が、周を終えた出来事を、通過点の出来事として出す。走れていても、決めた周を数え終わらないので、2（合格にしない）。
     ("drive_laps_are_never_counted", [rep(RACE_PY, LAP_EVENT, "            event = LapEvent(EVENT_GATE, self.laps, time_s)\n")], DRIVE, {2}, f"laps=0/{DRIVE_LAPS} spins="),
     # 平均ラップの線を、届かない値にする。

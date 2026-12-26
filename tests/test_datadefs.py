@@ -228,8 +228,8 @@ def test_datadefs_the_four_cars_have_the_same_keys_in_the_same_order_and_the_val
     assert [entry["body"]["cg_height_m"] for entry in cars.values()] == pytest.approx([height / 1.25 for height in (0.46, 0.5, 0.5, 0.52)], abs=1e-12)
     assert [entry["brakes"]["force_g"] for entry in cars.values()] == pytest.approx([1.25 * force for force in (1.25, 1.25, 1.3, 1.3)], abs=1e-12)
     assert {entry["pace"]["brake_g"] for entry in cars.values()} == {1.15}
-    # 挙動の「始めの値」（段1の設計の「挙動の課題」）：後輪のグリップの倍率（カザネだけ、2回目の試走の後に0.015足した）、ダウンフォースの前軸の取り分、
-    # カザネだけの摩擦楕円。
+    # 挙動の「始めの値」（段1の設計の「挙動の課題」）：後輪のグリップの倍率（2回目の試走の後に、カザネへ0.015、4回目の後に、アラシへ
+    # 0.02足した。曲がり込みで、後ろが先に負けるのを抑える）、ダウンフォースの前軸の取り分、カザネだけの摩擦楕円。
     assert [entry["tires"]["grip_rear"] for entry in cars.values()] == pytest.approx([1.065, 1.03, 1.02 * 1.03, 1.05], abs=1e-12)
     assert {entry["aero"]["front_share"] for entry in cars.values()} == {0.3} and [entry["tires"]["ellipse_k"] for entry in cars.values()] == [0.85, 0.94, 0.94, 0.94]
     # 4台で同じにする値。前の制動配分は、どの車も、前軸の重量配分 ＋ 1.25 × 重心の高さ ÷ ホイールベース ＋ 0.02。

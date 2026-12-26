@@ -435,7 +435,7 @@ relocate(x, z, wvx, wvz, yaw_rate=None)
 
 ```
 controls.step(params, state, frame, car, spec, surface_mu, steer_scale=1.0) -> Command   # アシストの有無と遊びは、resolve() が params に入れる
-Command(steer, throttle, brake, rear_brake, shift, abs_active, tcs_active, counter)
+Command(steer, throttle, brake, rear_brake, coast, shift, abs_active, tcs_active, counter)   # coast は、惰行の上乗せの割合（段1の終わりの依頼で足した）
 controls.limit_steer_rate(current, target, max_rate) -> float   # AI車も使う
 controls.resolve(entry, options) -> ControlParams
 ```

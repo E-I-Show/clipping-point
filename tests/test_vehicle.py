@@ -590,6 +590,21 @@ def test_vehicle_the_coasting_extra_fades_with_either_pedal_and_is_gone_at_three
 
 
 @pytest.mark.parametrize("car_id", CAR_IDS)
+def test_vehicle_the_given_coast_share_wins_over_the_pedals(car_id):
+    # 操作補正が渡す割合（coast）が、そのまま効く。車が、ペダルの量から決め直すと、アシストがアクセルかブレーキを絞ったときと、曲がり込みで、上乗せが戻る。
+    def braking(throttle: float, brake: float, **given) -> float:
+        car = new_car(100.0 / KMH, car_id=car_id)
+        car.step(0.0, throttle, brake, 1.0, **given)
+        return car.engine_brake_force
+
+    for throttle, brake in ((0.0, 0.0), (0.0, 1.0), (0.01, 0.2)):  # 離し切り、上乗せが消える深さのブレーキ、途中
+        none = braking(throttle, brake, coast=0.0)
+        extra = braking(throttle, brake, coast=1.0) - none
+        assert none > 0.0 and extra > 100.0 and braking(throttle, brake, coast=0.5) == pytest.approx(none + 0.5 * extra, rel=1e-9), (throttle, brake)
+    assert braking(0.0, 0.0) == braking(0.0, 0.0, coast=1.0) and braking(0.0, 1.0) == braking(0.0, 1.0, coast=0.0)  # 渡さなければ、ペダルから決める
+
+
+@pytest.mark.parametrize("car_id", CAR_IDS)
 def test_vehicle_differential_slows_the_outer_driven_wheel_while_engine_braking(car_id):
     # アクセルを離して曲がっている間も、デフは、速い輪（外側）から、遅い輪（内側）へ力を渡す。エンジンブレーキだけなら、左右の輪への要求は同じで、
     # 引く力（使用率 × 荷重）も、ほぼ同じ（外側が1.1〜1.2倍）。移しが働くと、外側のほうが、ずっと強く引かれる（実測は 2.3〜3.2倍）。旋回を抑える向き。
@@ -1078,6 +1093,7 @@ NAN, INF = float("nan"), float("inf")
         {"wheel_bump": (0.0, NAN, 0.0, 0.0)}, {"roll_extra": -0.01}, {"roll_extra": 1.01}, {"roll_extra": NAN},
         {"slope_long": 0.51}, {"slope_long": -0.51}, {"slope_long": NAN}, {"slope_lat": 0.51}, {"slope_lat": -INF}, {"slope_lat": NAN},
         {"rear_brake_scale": 1.01}, {"rear_brake_scale": -0.01}, {"rear_brake_scale": NAN}, {"drag_scale": 1.01}, {"drag_scale": -0.01}, {"drag_scale": NAN},
+        {"coast": 1.01}, {"coast": -0.01}, {"coast": NAN},
     ],
 )
 def test_vehicle_ground_and_scales_outside_the_range_are_value_errors_and_change_nothing(ground):
@@ -1096,7 +1112,7 @@ def test_vehicle_edges_of_the_ranges_are_accepted():
     for ground in (
         {"wheel_mu": (0.0,) * 4, "wheel_bump": (1.0,) * 4, "roll_extra": 1.0}, {"wheel_mu": [1, 1, 1, 1], "wheel_bump": [0, 1, 0, 1]},
         {"slope_long": SLOPE_MAX, "slope_lat": -SLOPE_MAX}, {"slope_long": -SLOPE_MAX, "slope_lat": SLOPE_MAX}, {"rear_brake_scale": 0.0, "drag_scale": 0.0},
-        {"rear_brake_scale": 1, "drag_scale": 1},
+        {"rear_brake_scale": 1, "drag_scale": 1}, {"coast": 0.0}, {"coast": 1},
     ):
         car.step(0.0, 0.5, 0.5, 1.0, **ground)
     assert math.isfinite(car.x + car.z + car.heading + car.speed)

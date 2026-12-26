@@ -6,6 +6,7 @@
 場面の計算（spikes/stage1/scenes.py）と同じ（試作のファイルは、読み込まない。spikes/ は、テストの外）。どれも、操作補正とアシストを通さない。
   (a)  時速180 km、アクセル0.12、舵をアナログの段階3の上限いっぱいへ切って、3秒
   (b1) 半径60 m・1.06 G（control_rig の TURN_G）の円から、舵はその円の舵角のまま、アクセルを離して、2秒
+  (b3) (b1) と同じに離すが、ギアを2速か1速（崩れやすいセッティングの組では、2速か3速）に落としてから。惰行の上乗せが、低いギアで強すぎないこと
   (b2) (b1) と同じに離し、同時に、一定の踏み量でブレーキ。後輪ブレーキの倍率は0。踏み量は、前の2輪の制動の使用率が、どのtickでも1を超えない、いちばん大きい値
   (c)  半径30 m・0.94 G（control_rig の EXIT_G）の円から、舵はその円の舵角のまま、アクセルを踏んで、2.5秒。スピンは、滑り角が25度を超えること
 グラベルからの脱出は、世界（cp_core.sim）で、アシストONとOFFの両方で回す（ONは、アクセルを絞るので、出られなくなることがある）。アカネ・ショートの、T1の外側の
@@ -100,11 +101,12 @@ def lift_off_in_gear(car_id: str, levels: tuple, radius: float, lateral_g: float
     car, steer, throttle = on_the_circle(made, radius, lateral_g)
     if car.speed * made.rpm_per_m_s * made.gear_total[gear] > made.redline_rpm:
         return None
-    car.gear, peak = gear, 0.0
+    car.auto, car.gear, peak = False, gear, 0.0  # AT のままだと、上げる回転数を超えた組が、すぐ上のギアへ逃げて、低いギアを測らない
     for _ in range(120):
         throttle = max(0.0, throttle - DT / 0.12)
         car.step(steer, throttle, 0.0, 1.0)
         peak = max(peak, slip_deg(car))
+    assert car.gear == gear
     return peak
 
 
@@ -121,8 +123,9 @@ def test_handling_b3_letting_go_of_the_throttle_in_a_low_gear_does_not_spin_the_
 
 @pytest.mark.parametrize("car_id, radius, gear", [("shirogane", 60.0, 2), ("arashi", 80.0, 3)])
 def test_handling_b3_the_loosest_setup_slides_in_a_low_gear_but_does_not_spin(car_id, radius, gear):
-    # セッティングを、全部、後ろが流れやすい側へ振った車。357通り（4車種 × 4つの組 × 半径と横の強さ8つ × ギア）で、いちばん流れた2つ。
-    # 実測は 8.2度と 9.9度（上乗せの前は 2.7度と 4.9度。上限が無いと、37度と 16度）。
+    # セッティングを、全部、後ろが流れやすい側へ振った車。357通り（4車種 × 4つの組 × 半径と横の強さ8つ × ギア）で、いちばん流れた組と、
+    # アラシでいちばん流れた組。
+    # 実測は 8.2度と 6.1度（上乗せが無いと 2.7度と 4.1度。上限が無いと、37度と 10度）。
     assert lift_off_in_gear(car_id, LOOSE, radius, control_rig.TURN_G, gear) <= 12.0
 
 
