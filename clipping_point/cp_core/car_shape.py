@@ -13,7 +13,8 @@ Pyxelの3Dへは、そのまま渡す（z の反転も、頂点の順の入れ�
 車輪は、車体の子にしない（車の根の下に置く。車体の揺れで、車輪が浮かないため）。
 寸法は、車の項目の body（半長、ホイールベース、トレッド、前軸の重量配分）、drivetrain（タイヤの半径）、shape。
 寸法の矛盾の検査（shape_problems）は、読み込み検査（cp_core/datadefs.py）が呼ぶ。ここからは datadefs を読み込まない。
-見た目の値（CarLook）は、舵、車輪の回転、ブレーキランプ、車体の揺れ。世界の値だけから作る（car_look_of。前の呼び出しの値を持たない）。
+見た目の値（CarLook）は、舵、車輪の回転、ブレーキランプ、車体の揺れ。世界と、車の前へ動いた距離の積み上げだけから作る（car_look_of。前の呼び出しの値を持たない。
+  積み上げを持つのは、走行では画面の状態（cp_core/flow.py）、再生では cp_core/playback.py）。
 判定用の印（mark_parts）は、検証の口があるときにだけ使う、左右と前後の向きの目印。模型の座標で、車の根の下に置く。
 """
 from dataclasses import dataclass
@@ -152,18 +153,19 @@ def brake_lamp_on(command) -> bool:
     return command.brake > BRAKE_LAMP_FROM
 
 
-def car_look_of(sim, shape: CarShape) -> CarLook:
-    """世界（cp_core.sim の Sim）の、いまの車の見た目。shape は、その車の形。世界は、読むだけ（何も変えない）。
+def car_look_of(sim, shape: CarShape, rolled: float) -> CarLook:
+    """世界（cp_core.sim の Sim）の、いまの車の見た目。shape は、その車の形。世界は、読むだけ（何も変えない）。再生では、世界の代わりに、その時点の値
+    （cp_core/playback.py の Moment）を渡す。
 
-    回転は、進行距離（後退で減る）÷ タイヤの半径。揺れは、ならした車体加速度（荷重移動と同じ値）から：制動で前が下がり、加速で後ろが下がり、
-    左旋回で右が下がる。どれも、いまの世界だけで決まる（同じ世界を、もう1度描いても、同じ絵になる）。
+    rolled は、車の前へ動いた距離の積み上げ（m。後退で減る。走行では Flow.rolled、再生では Moment.rolled）。省けない（渡し忘れると、車輪が回らないのが、
+    見えない）。回転は、それを、タイヤの半径で割って、1回転で折り返した値。コースと逆を向いて前進しても、前へ回る。
+    揺れは、ならした車体加速度（荷重移動と同じ値）から：制動で前が下がり、加速で後ろが下がり、左旋回で右が下がる。
+    どれも、渡された値だけで決まる（同じ値から、もう1度描いても、同じ絵になる）。
     """
     car, sway = sim.car, shape.sway
-    # 割り切り：回転は、コースに沿った進行距離から決めるので、コースと逆を向いて前進すると、逆に回って見える。
-    # 見直す時：車輪が大きく写る、段2の「TVカメラとヘリ」。
     return CarLook(
         steer=car.steer,
-        spin=(sim.laps.progress / shape.wheel_radius) % TWO_PI,
+        spin=(rolled / shape.wheel_radius) % TWO_PI,
         brake=brake_lamp_on(sim.command),
         pitch=_limited(sway.pitch_per_g * car.axf / GRAVITY, sway.pitch_max),
         roll=_limited(sway.roll_per_g * car.ayf / GRAVITY, sway.roll_max),

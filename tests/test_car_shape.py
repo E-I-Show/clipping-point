@@ -373,7 +373,7 @@ def world(car_id: str = "kazane", s: float = 1700.0, speed: float = 0.0):
     x, z, heading = sim.track.pose_at(s)
     sim.place_car(x, z, heading, speed)
     if speed:
-        sim.step(InputFrame())  # 周回判定が、置き直した所を見る（進行距離が、ここから数え直しになる）
+        sim.step(InputFrame())  # 周回判定が、置き直した所を見る
     return sim
 
 
@@ -386,23 +386,25 @@ def run(sim, ticks: int, **inputs):
 def test_car_look_of_a_standing_car_is_at_rest_but_for_the_spin():
     sim = world()
     before = sim.summary()
-    look = car_look_of(sim, shape())
-    assert type(look) is CarLook and dataclasses.replace(look, spin=0.0) == REST == CarLook(0.0, 0.0, False, 0.0, 0.0)
-    assert sim.summary() == before and car_look_of(sim, shape()) == look  # 世界は、読むだけ。何度作っても、同じ
+    look = car_look_of(sim, shape(), 0.1)
+    assert type(look) is CarLook and dataclasses.replace(look, spin=0.0) == REST == CarLook(0.0, 0.0, False, 0.0, 0.0) == car_look_of(sim, shape(), 0.0) != look
+    assert sim.summary() == before and car_look_of(sim, shape(), 0.1) == look  # 世界は、読むだけ。何度作っても、同じ
     with pytest.raises(dataclasses.FrozenInstanceError):
         look.brake = True
+    with pytest.raises(TypeError):  # 前へ動いた距離は、省けない
+        car_look_of(sim, shape())
 
 
 @pytest.mark.parametrize("car_id", CAR_IDS)
 def test_car_look_lights_the_lamps_and_sinks_the_nose_under_braking(car_id):
     made = shape(car_id)
     sim = run(world(car_id, speed=30.0), 40, brake_analog=1.0)
-    look = car_look_of(sim, made)
+    look = car_look_of(sim, made, 0.0)
     # 制動：ランプが点き、前が沈む（前が高い、が正なので、負）。大きさは、1 g あたり1.5度。
     assert look.brake is True and sim.command.brake > 0.5 and sim.car.axf < -5.0
     assert look.pitch == pytest.approx(math.radians(1.5) * sim.car.axf / GRAVITY) and math.degrees(look.pitch) < -0.8 and look.roll == pytest.approx(0.0, abs=1e-3)
     # 離せば、消える。踏めば、加速で、後ろが沈む。
-    look = car_look_of(run(sim, 60, throttle_analog=1.0), made)
+    look = car_look_of(run(sim, 60, throttle_analog=1.0), made, 0.0)
     assert look.brake is False and look.pitch > 0.0
 
 
@@ -413,15 +415,15 @@ def test_car_look_lamps_light_from_the_command_beyond_a_small_amount():
 
     sim = world()
     sim.command = Command()
-    assert car_look_of(sim, shape()).brake is False
+    assert car_look_of(sim, shape(), 0.0).brake is False
     Command.brake = 0.051
-    assert car_look_of(sim, shape()).brake is True
+    assert car_look_of(sim, shape(), 0.0).brake is True
 
 
 def test_car_look_leans_out_of_the_turn_and_turns_the_front_wheels_into_it():
     for steer, side in ((1.0, 1.0), (-1.0, -1.0)):
         sim = run(world(speed=20.0), 30, steer_analog=steer, throttle_analog=0.3)
-        look = car_look_of(sim, shape())
+        look = car_look_of(sim, shape(), 0.0)
         # 左旋回：舵が正、左右の揺れも正（左が高い＝右が沈む）。右旋回は、逆。
         assert look.steer == sim.car.steer and side * look.steer > 0.02
         # 大きさは、1 g あたり5度（限界の旋回で、5度を超える）。
@@ -431,10 +433,10 @@ def test_car_look_leans_out_of_the_turn_and_turns_the_front_wheels_into_it():
 def test_car_look_sway_stops_at_its_limits():
     sim = world()
     sim.car.axf, sim.car.ayf = -30.0, 30.0
-    look = car_look_of(sim, shape())
+    look = car_look_of(sim, shape(), 0.0)
     assert (math.degrees(look.pitch), math.degrees(look.roll)) == pytest.approx((-2.0, 6.5))
     sim.car.axf, sim.car.ayf = 30.0, -30.0
-    look = car_look_of(sim, shape())
+    look = car_look_of(sim, shape(), 0.0)
     assert (math.degrees(look.pitch), math.degrees(look.roll)) == pytest.approx((2.0, -6.5))
 
 
@@ -456,25 +458,37 @@ def test_car_look_sway_at_the_limits_keeps_the_body_off_the_road(car_id):
     assert lowest(sway.pitch_max, sway.roll_max) > 0.0
 
 
-def test_car_look_spin_follows_the_distance_along_the_course_and_reverses_when_backing_up():
+def test_car_look_spin_follows_the_distance_the_car_moved_forwards_and_reverses_when_backing_up():
+    # 走行で積み上げを持つのは、画面の状態（tests/test_flow.py）。ここでは、位置の動きを、車の向きへ写して、足し上げる。
     radius = shape().wheel_radius
 
     def turned(before: CarLook, after: CarLook) -> float:
         """2つの見た目の間に、前へ回った角度（−π〜π）。"""
         return (after.spin - before.spin + math.pi) % (2.0 * math.pi) - math.pi
 
-    # 前進：進んだ距離 ÷ 半径だけ、正へ。1回転で折り返す（0以上、2π未満）。
-    sim = world(speed=5.0)
-    for _ in range(40):
-        before, start = car_look_of(sim, shape()), sim.laps.progress
-        run(sim, 1, throttle_analog=0.3)
-        after = car_look_of(sim, shape())
-        assert 0.0 <= after.spin < 2.0 * math.pi and turned(before, after) == pytest.approx((sim.laps.progress - start) / radius, abs=1e-9) and turned(before, after) > 0.2
-    # 後退：負へ。
-    sim = run(world(), 90, brake_analog=1.0)
-    before, start = car_look_of(sim, shape()), sim.laps.progress
-    run(sim, 2, brake_analog=1.0)
-    assert sim.laps.progress < start - 0.02 and turned(before, car_look_of(sim, shape())) == pytest.approx((sim.laps.progress - start) / radius, abs=1e-9)
+    def spins(sim, ticks: int, **inputs) -> list:
+        """1 tickごとの (前へ動いた距離, 前へ回った角度)。"""
+        rolled, found = 0.0, []
+        for _ in range(ticks):
+            before, x, z = car_look_of(sim, shape(), rolled), sim.car.x, sim.car.z
+            run(sim, 1, **inputs)
+            moved = (sim.car.x - x) * math.cos(sim.car.heading) + (sim.car.z - z) * math.sin(sim.car.heading)
+            rolled += moved
+            after = car_look_of(sim, shape(), rolled)
+            assert 0.0 <= after.spin < 2.0 * math.pi and turned(before, after) == pytest.approx(moved / radius, abs=1e-9)
+            found.append((moved, turned(before, after)))
+        return found
+
+    # 前進：前へ動いた距離 ÷ 半径だけ、正へ。1回転で折り返す（0以上、2π未満）。後退：負へ。
+    assert min(turn for _, turn in spins(world(speed=5.0), 40, throttle_analog=0.3)) > 0.2
+    assert max(turn for _, turn in spins(run(world(), 90, brake_analog=1.0), 10, brake_analog=1.0)) < -0.05
+    # コースと逆を向いて前進しても、前へ回る（進行距離は、減っている）。
+    sim = world()
+    x, z, heading = sim.track.pose_at(1700.0)
+    sim.place_car(x, z, heading + math.pi, 10.0)
+    run(sim, 1)
+    progress = sim.laps.progress
+    assert min(turn for _, turn in spins(sim, 20, throttle_analog=0.3)) > 0.4 and sim.laps.progress < progress - 3.0
 
 
 # --- 判定用の印（模型の座標） ---

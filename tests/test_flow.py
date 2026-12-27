@@ -1094,6 +1094,56 @@ def test_flow_the_drift_camera_can_be_switched_off_and_on_in_the_middle_of_a_rac
     assert made.view_turn == 0.0
 
 
+# --- 車の前へ動いた距離の積み上げ（車輪の回転） ---
+def moved_forwards(made: Flow, frame: InputFrame, ticks: int) -> float:
+    """ticks 進める間に、車の前へ動いた距離（m）。位置の動きを、1 tickごとに、車の向きへ写して足す。"""
+    total, car = 0.0, made.session.car
+    for _ in range(ticks):
+        x, z = car.x, car.z
+        made.step(frame)
+        total += (car.x - x) * math.cos(car.heading) + (car.z - z) * math.sin(car.heading)
+    return total
+
+
+def test_flow_the_rolled_distance_goes_up_and_down_with_the_car_and_holds_while_the_world_waits():
+    # 位置の動きとの差は、速さの変わり方の分だけ（車は、1 tickを割った刻みごとの速さで動く。積み上げは、tickの終わりの速さで足す）。
+    made = make(start=input_reference.app_start())
+    assert made.rolled == 0.0 and moved_forwards(made, GAS, 120) == pytest.approx(made.rolled, abs=0.1) and made.rolled > 10.0
+    # ポーズと操作設定の間は、そのまま。閉じれば、続きから。
+    before = made.rolled
+    hold(tap(made, "pause"), NEUTRAL, 30)
+    tap(made, *TO_OPTIONS[1:])
+    assert hold(made, NEUTRAL, 10).screen == "options" and made.rolled == before
+    tap(made, "back", "back")
+    assert made.screen == "race" and made.rolled == pytest.approx(before, abs=1.0) and made.rolled > before  # 閉じた後に、1〜2 tick 走っている
+    # 後退で減る。横へ滑った分は、数えない。
+    while made.session.car.gear != REVERSE or made.session.car.vx > -2.0:
+        made.step(BRAKE)
+        assert made.session.tick < 2000
+    before = made.rolled
+    assert moved_forwards(made, BRAKE, 30) == pytest.approx(made.rolled - before, abs=0.1) and made.rolled < before - 1.0
+    made = sliding(slip_deg=60.0)
+    made.step(NEUTRAL)
+    assert 0.0 < made.rolled < 0.7 * made.session.car.speed / 60.0
+
+
+def test_flow_the_rolled_distance_starts_from_zero_in_a_new_world_only():
+    made = hold(make(start=input_reference.app_start()), GAS, 60)
+    before = made.rolled
+    # コース中央へ戻しても、そのまま（見えるのは、車輪の向きだけ）。
+    tap(made, "pause", "down")
+    assert cursor(made) == "return_to_track" and made.rolled == pytest.approx(before, abs=1.0)
+    before = made.rolled
+    made.step(pressing("confirm"))
+    assert (made.screen, made.session.car.speed, made.rolled) == ("race", 0.0, before) and before > 1.0
+    tap(made, "pause", "down", "down")
+    made.step(pressing("confirm"))
+    assert (made.screen, made.session.tick, made.rolled) == ("race", 0, 0.0)  # RESTART
+    hold(made, GAS, 60)
+    tap(made, *FINISH, "confirm")
+    assert made.screen == "race" and made.rolled < 0.1  # AGAIN
+
+
 # --- リプレイ（録る係へのつなぎ込みと、直前の走り）。録った値そのものは tests/test_replay.py ---
 def recorded_directly(recipe) -> tuple:
     """画面の状態を通さずに、世界と録る係だけで録ったもの。返すのは (リプレイ, スキールが、鳴り止みと鳴り始めの線の間で鳴り続ける6 tickの、始めのtick)。"""

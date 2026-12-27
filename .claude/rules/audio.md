@@ -14,13 +14,13 @@ paths:
 
 # 走行音（音の要求、鳴らす側、道具 audio、タブが隠れたとき）
 
-式と、鳴らし方の訳は、`audio_model.py` と `audio.py` の頭の注。値の意味は `data/audio.json` の `_notes`。
+式の訳は、`audio_model.py` と `audio.py` の頭の注。値の意味は `data/audio.json` の `_notes`。
 
 ## 約束
 
 - 3つに分ける：音の要求を作る `cp_core/audio_model.py`、鳴らす `cp_app/audio.py`、つなぐ `App.update()`（`Flow.step()` の後、更新1回の時間を測る内側。速い経路でも同じ道）。Pyxelの音に触れるのは `cp_app/audio.py` だけ（Pyxelは引数で受ける）。世界へは、何も戻さない。
 - `AudioModel.step()` は、更新のたびに1回。世界を進めなかった更新は `None`（音なし）を渡す。決めるのは `Flow.held_ticks` が増えたかで、画面の名では見ない（ポーズを閉じた更新は、画面は走行で、前の接触の速さが残る）。`None` は、状態も始まりに戻す。
-- 何を鳴らすかの判定は `SoundJudge`（録る係も1つ持ち、ポーズでも戻さない）。効果音の残りと縁石の止めは `AudioModel`。
+- 何を鳴らすかの判定は `SoundJudge`（録る係も1つ持ち、ポーズでも戻さない）。`step()` は、結論を `Sounds` にして `request()` へ渡す。再生（`playback.md`）は、録った結論を、直に `request()` へ。効果音の残り、縁石の止め、接触と変速の優先は `request()` だけが持つ。2つは、間に `None` を挟めば、混ぜてよい。
 - 音へ渡す出来事は、変速（`GEAR_EVENTS`）だけ（並びに、周回の出来事も混ざる）。
 - 使用率は、大きさで見る（滑る向きと制動で、符号が変わる）。スキールの鳴り始めと鳴り止みは、別の線（1本だと、アシストが行き来させて、鳴り始めを繰り返す）。
 - 音の要求の大きさは、`Channel.gain` の単位で、音量の設定を掛ける前の値。鳴らす側で掛けるのは「設定 ÷ 10」だけ。
@@ -39,21 +39,21 @@ paths:
 - 鳴らした数（結果の `audio`）：`AudioPlayer.report()`。種類ごとの tick 数、スキールの鳴り始め、効果音の数、外から止めた回数（合図1つで1回）
 - その参照：`tools/audio_reference.py` の `Listener`。`input_reference.sim_summary()` と `flow_scenarios.reference()` へ渡す（`samples` は、筋書きが数で持つ）
 - 音の要求1つ分の式（道具も使う）：`engine_sound()`、`skid_sound()`、`effect_sound()`
-- 音量の設定：`cp_core/profile.py` の `sfx_volume`（0〜10。既定8）。アプリが、更新のたびに `Flow.sfx_volume` を鳴らす側へ渡す（`set_volume()`）。使っている値：`AudioPlayer.volume`（掛けている倍率から戻す。結果の `sfx_volume`）
+- 音量の設定：`cp_core/profile.py` の `sfx_volume`（0〜10。既定8）。アプリが、更新のたびに `Flow.sfx_volume` を鳴らす側へ渡す（`set_volume()`）。使っている値：`AudioPlayer.volume`（結果の `sfx_volume`）
 - 道具の線：`tools/budgets.json` の `audio_` と `web_tab_`
 
 ## Xを足したらYも
 
 - 効果音を足したら：`EFFECTS`、`AudioValues`、`MML_PATHS`、表の定義 `AUDIO_FIELDS`、`audio.json`、`AudioModel._effect_of()`（優先）、`tests/test_audio.py` の `MML` と `SECONDS`。
 - MML を変えたら、`ticks` を直す（秒 × 60 の切り上げ）。
-- 音の値か、走りの式を変えたら、合格の線（`test_audio_model_line_…`）を見る。線を緩めず、値を直す。スキールの長さは、運転役の種7つで、ブレーキの時間に対して見る（走っている時間に対しては、車の調整で動く）。合格する走りを選ばない。
+- 音の値か、走りの式を変えたら、合格の線（`test_audio_model_line_…`）を見る。線を緩めず、値を直す。スキールの長さは、運転役の種7つで、ブレーキの時間に対して見る。合格する走りを選ばない。
 - 画面を進める筋書きの台本を変えたら、`flow_scenarios.py` の `earlier`（手放した世界の進み方）も数え直す。
 - 重ねて鳴る音を足したら、大きさの合計が1を超えないことを、道具 audio の `clipped` で見る。
 
 ## テストと道具
 
-- テスト `test_audio_model.py`：式、境目のtick、効果音の優先、壁へ当てた世界、筋書きで世界から渡る値（`heard_from()` は参照も使うので、渡し間違いは、道具 run では見えない）、合格の線（筋書き2本の割合、制動と発進の鳴り始め、スピン）。`test_audio.py`：偽の Pyxel で、呼び方。`test_audio_tool.py`：録れた音の調べ方（作り物の波）と、参照。`test_web_bridge.py`：隠れた合図。
-- 道具 `python3 tools/audio_check.py`（手順 `audio`。約15秒）：別のプロセスで鳴らし、録れた音の、高さ（2つの音色。1オクターブの違いは、半分と2倍の所の強さで見る）、エンジンの山、スキールの大きさ、音なしの無音、頭打ちを見る。録れていなければ2。
+- テスト `test_audio_model.py`：式、境目のtick、効果音の優先、壁へ当てた世界、筋書きで世界から渡る値（`heard_from()` は参照も使うので、渡し間違いは、道具 run では見えない）、合格の線（筋書き2本の割合、制動と発進の鳴り始め、スピン）。`test_audio.py`：偽の Pyxel で、呼び方。`test_audio_tool.py`：録れた音の調べ方と、参照。`test_web_bridge.py`：隠れた合図。
+- 道具 `python3 tools/audio_check.py`（手順 `audio`。約15秒）：別のプロセスで鳴らし、録れた音の、高さ（1オクターブの違いも）、エンジンの山、スキールの大きさ、音なしの無音、頭打ちを見る。録れていなければ2。
 - 道具 run の確かめ `audio`：鳴らした数が、参照と同じ。
 - web-smoke の筋書き `tab`：走行中に隠れた形を作る。隠れる前の音が録れていなければ2。
 - 壊す件：`test_audio_`、`audio_`、`run_audio_`、`run_flow_menu_audio_`、`run_akane_audio_`、`check_data_audio_`、`test_data_audio_`、`test_sim_impact_`、`test_flow_scenarios_earlier_`、`web_tab_`、`test_web_bridge_`。道具 audio の件は、1件ずつ回す。
@@ -65,5 +65,5 @@ paths:
 - 録れたファイルは、約0.09秒ずつ書かれる。区切りの頭は、0.2秒外す。
 - 隠れた形は、画面の更新（予約済みの1回も）も止めて作る。止めないと、Pyxelが自分で音を止め、アプリの止め忘れが通る。
 - 速い経路（道具 run の既定）の音は、実時間で進む。録っても、時刻が合わない。
-- キーだけの後退では、使用率が1.08前後のまま続き、スキールが鳴り続ける（アシストの許容が、線のすぐ上）。
+- キーだけの後退では、使用率が1.08前後のまま続き、スキールが鳴り続ける。
 - 音の良し悪しは、道具では分からない。人が聴いて決める。本物のタブも、人が見る。

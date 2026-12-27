@@ -1,12 +1,15 @@
 """音の要求（cp_core.audio_model）のテスト。pyxel は読み込まない。
 
-前半は、作り物の車で、式と、鳴り始めと鳴り止みの境目、効果音の優先、判定だけの型（SoundJudge）を、1 tickずつ見る（値は、実物の定義データのもの）。後半は、本物の車と世界で回す：
+前半は、作り物の車で、式と、鳴り始めと鳴り止みの境目、効果音の優先、判定だけの型（SoundJudge）、結論から音の要求を作る口（request）を、1 tickずつ見る（値は、実物の
+定義データのもの）。後半は、本物の車と世界で回す：
 壁への接触（世界の impact）、ポーズを挟んだとき、筋書きで、世界から渡る値（アクセル、回転数、路面）、スキールの合格の線（段1の設計の「走行音」。鳴らなくなる退行と、符号の取り違えを拾うため、上と下の両方がある）。
 鳴らす側は tests/test_audio.py、録れた音は、道具 audio（tools/audio_check.py）。
 """
+import collections
 import copy
 import dataclasses
 import math
+import random
 from types import SimpleNamespace
 
 import pytest
@@ -16,7 +19,7 @@ import control_rig
 import input_reference
 import scripted
 from cp_core import audio_model, vehicle
-from cp_core.audio_model import CONTACT, ENGINE_NA, ENGINE_TURBO, ROUGH, SHIFT, SILENT, SKID, AudioFrame, AudioModel, Effect, Heard, Judged, SoundJudge, Tyre
+from cp_core.audio_model import CONTACT, ENGINE_NA, ENGINE_TURBO, ROUGH, SHIFT, SILENT, SKID, AudioFrame, AudioModel, Effect, Heard, Judged, SoundJudge, Sounds, Tyre
 from cp_core.controls import IDLE
 from cp_core.datadefs import TABLES
 from cp_core.flow import GearEvent, gear_events
@@ -259,6 +262,49 @@ def test_audio_model_judge_gives_the_amount_and_the_kerb_before_the_hold(model):
         given = heard(surfaces=KERB if tick else ROAD, impact=0.0 if tick else 5.0)
         seen.append((model.step(given).kerb, judge.step(given).kerb))
     assert seen == [(False, False)] + [(False, True)] * 22 + [(True, True)]  # 接触の音（23 tick）が終わるまで、走行の音だけが、止めている
+
+
+# --- 結論から、音の要求を作る口（request）。再生が使う ---
+def sounds(**changes) -> Sounds:
+    """鳴らすものの無い、毎秒20 mの車の、音の値。"""
+    return Sounds(KAZANE, 4000.0, 0.0, 20.0, None, 0.0, False, 0.0, False)._replace(**changes)
+
+
+def test_audio_model_request_makes_the_same_sound_from_the_judged_values():
+    # 判定を自分で済ませて、結論だけを渡しても、世界の値を渡したとき（step）と、全部同じ。乱数の値を、4,000 tick。途中に、音なし（どちらも、始まりに戻る）。
+    rng, judge = random.Random(5), SoundJudge(VALUES)
+    whole, half, kinds = AudioModel(VALUES), AudioModel(VALUES), collections.Counter()
+    for _ in range(4000):
+        if rng.random() < 0.01:
+            judge.start_over()
+            assert whole.step(None) == half.request(None) == SILENT
+            continue
+        car = a_car(rng.choice((0.5, 1.2, 1.9, 8.0, 40.0)), rng.uniform(800.0, 7500.0), rng.uniform(-1.3, 1.3), rng.uniform(-1.3, 1.3), rng.choice((0, 0, 0, 5)))
+        given = heard(
+            car, rng.random(), tuple(rng.choice(("asphalt", "asphalt", "asphalt", "kerb", "grass", "gravel")) for _ in range(4)), rng.choice((0.0,) * 12 + (0.4, 0.5, 6.0, 30.0)),
+            UP if rng.random() < 0.3 else (), SPECS[rng.choice(control_rig.CAR_IDS)],
+        )
+        judged = judge.step(given)
+        values = Sounds(
+            given.spec, car.rpm, 0.0 if car.shift_left else given.command.throttle, car.speed, judged.tyre, judged.amount, judged.kerb, given.impact if judged.contact else 0.0, given.shifts != (),
+        )
+        frame = half.request(values)
+        assert whole.step(given) == frame
+        kinds.update((kind_of(frame), frame.effect and frame.effect.name, frame.kerb, judged.kerb is not frame.kerb and "held"))
+    assert min(kinds[kind] for kind in (SKID, ROUGH, SHIFT, CONTACT, True, "held")) > 20, kinds
+
+
+def test_audio_model_request_keeps_the_kerb_and_the_shift_back_while_an_effect_remains(model):
+    assert model.request(sounds(contact=5.0, shifted=True)).effect.name == CONTACT  # 同じtickなら接触
+    during = [model.request(sounds(kerb=True, shifted=True)) for _ in range(23)]
+    assert [(frame.kerb, frame.effect and frame.effect.name) for frame in during] == [(False, None)] * 22 + [(True, SHIFT)]
+    # 2つの口を、1つの AudioModel に、混ぜて呼んでよい。None は、どちらの口でも、判定（スキール、接触の間隔）も含めて、始まりに戻す。
+    for silence in (model.step, model.request):
+        assert model.step(heard(a_car(side=1.2), impact=5.0)).effect.name == CONTACT and tyres(model, [1.0]) == [SKID]
+        assert silence(None) == SILENT and tyres(model, [1.0]) == [None]
+        assert model.request(sounds(shifted=True, kerb=True)) == AudioFrame(audio_model.engine_sound(VALUES, KAZANE, 4000.0, 0.0), None, Effect(SHIFT, pytest.approx(0.20)), True)
+        assert silence(None) == SILENT
+        assert model.step(heard(impact=5.0)).effect.name == CONTACT and silence(None) == SILENT
 
 
 # --- 定義データ ---

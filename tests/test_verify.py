@@ -144,13 +144,13 @@ def test_verify_palette_mesh_and_car_shape_files_map_to_the_render_area():
 
 def test_verify_replay_files_map_to_the_replay_area():
     # 計画の表の「リプレイ」：テストの絞りは、リプレイ、保存、指紋。足す手順は run、web-smoke。録る係を持つ画面の状態と、結論を残す音の判定、
-    # 車が走る回と、中央へ戻す、終える、始め直す回を、足してある。
-    for path in ("clipping_point/cp_core/replay.py", "tests/test_replay.py"):
+    # 再生の値を渡す車の見た目とHUD、車が走る回と、中央へ戻す、終える、始め直す回を、足してある。
+    for path in ("clipping_point/cp_core/replay.py", "clipping_point/cp_core/playback.py", "tests/test_replay.py", "tests/test_playback.py"):
         assert names_of(path) == [REPLAY], path
     plan, kind, not_yet = verify.plan_for([area(REPLAY)], [], focused=True)
     assert kind == "focused" and not_yet == [] and area(REPLAY).selftest is False
     assert step_names(plan) == ["check", "test", "run", "run-drive", "run-flow-drive", "run-flow-menu", "web-smoke"]
-    assert plan[1][1][-2:] == ["-k", "replay or storage or fingerprint or audio_model or flow"]
+    assert plan[1][1][-2:] == ["-k", "replay or playback or storage or fingerprint or audio_model or flow or car_shape or views"]
 
 
 def test_verify_audio_files_map_to_the_audio_area():

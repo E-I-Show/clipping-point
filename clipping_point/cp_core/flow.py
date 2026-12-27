@@ -40,6 +40,8 @@ Flow が、いまの画面（積み重ね）、カーソル、選択の値、世
 カメラのために、もう1つ持つ（これも、世界と要約に入れない）：車の滑りに合わせて、カメラを進む向きへ回す角（cp_core/camera.py の follow_slip()）。世界を
   進めたtickだけ動かし、設定が OFF でも、数えておく（読む口 view_turn が、OFF なら0を返す。走行の途中で ON にしても、すぐ、いまの滑りに合う）。車を、走りの
   続きでない所へ置いたら、0に戻す
+車輪の回転のために、もう1つ持つ（これも、世界と要約に入れない）：車の前へ動いた距離の積み上げ（rolled。m。後退で減る）。世界を進めたtickだけ、車体の前への速さ × 1 tick を
+  足す。新しい世界を作ったら、0に戻す。コース中央へ戻したときは、そのまま（見えるのは、車輪の向きだけ）
 リプレイ：録る係（cp_core/replay.py の Recorder）を、走行ごとに1つ持つ（世界を作るときに作る。これも、世界と要約に入れない）。世界を進めたtickと、コース中央へ
   戻したときだけ、渡す。FINISH で録り終えて、「直前の走り」（last_replay）として持つ（1秒に満たなければ、替えずに、前の走りのまま。いま終えた走行のものとは
   限らない）。TITLE と RESTART では、録っていたものを捨てる（直前の走りは、残る）。
@@ -187,6 +189,7 @@ class Flow:
         self._backwards = 0  # 逆向きに走っている長さ（tick）
         self._chase = camera.spec_from_entry(data.entry("cameras", camera.CHASE))  # 後方追従のカメラの値（滑りに合わせて回す角の計算に使う）
         self._turn = 0.0  # 滑りに合わせて、カメラを回す角（rad）。入り切りを見る前の値
+        self._rolled = 0.0  # 車の前へ動いた距離の積み上げ（m）
         self._recorder = None  # 録る係（replay.Recorder）。世界と一緒に作り、一緒に手放す
         self._last_replay = None  # 直前の走り（replay.Replay）。無ければ None
         self.viewpoint = saved.settings.view  # いまの視点の名（profile.VIEWS）。アプリを閉じるまで残す（走行を始め直しても、戻さない）
@@ -216,6 +219,11 @@ class Flow:
     def view_turn(self) -> float:
         """滑りに合わせて、カメラを、車の向きから回す角（rad。左が正）。DRIFT CAM が OFF なら0。アプリが、車の姿勢（camera.car_pose_of）へ渡す。"""
         return self._turn if self._drift_camera else 0.0
+
+    @property
+    def rolled(self) -> float:
+        """いまの走行で、車の前へ動いた距離の積み上げ（m。後退で減る）。アプリが、車の見た目（car_shape.car_look_of）へ渡す。車輪の回転の元。"""
+        return self._rolled
 
     @property
     def last_replay(self) -> replay.Replay | None:
@@ -286,6 +294,7 @@ class Flow:
         if self._course is None or self._course.track_id != self.session.track_id:
             self._course = CourseMap(self.session.track)
         self._recorder = replay.Recorder(self.session, self._data)
+        self._rolled = 0.0
         self._forget_the_run()
 
     def _forget_the_run(self) -> None:
@@ -324,6 +333,7 @@ class Flow:
         backwards = session.laps.progress < progress and cos(session.car.heading - session.track.pose_at(session.s)[2]) < 0.0
         self._backwards = self._backwards + 1 if backwards else 0
         self._turn = camera.follow_slip(self._chase, self._turn, session.car.vx, session.car.vy)
+        self._rolled += session.car.vx / TICK_HZ
         self._recorder.after_tick(session, self._turn)
         if self._recorder.count > replay.COUNT_MIN:  # 次の走行が録れたので、直前の走りを手放す
             self._last_replay = None

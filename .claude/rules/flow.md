@@ -19,6 +19,7 @@ paths:
 - `debug`（開発用の表示。`ui.md`）は、`Flow` の画面ではない。アプリが、`view()` の並びの中の `race` を、同じ所で差し替える。値も、アプリが作る。
 - 出来事（`events`）は、世界を進めたtickだけ。進めなければ、空。
 - HUDのために `Flow` が持つ物は3つ：コース略図の元（`CourseMap`。同じコースなら作り直さない）、終えた周（`FinishedLap`。180 tickの間、タイムに出す）、逆向きに走っている長さ。世界と要約に入れない。後の2つは、世界を作ったときと、コース中央へ戻したときに消す（終えた周は、ライン待ちに戻ったときも）。
+- 見た目のために `Flow` が持つ物は2つ（世界と要約に入れない。どちらも、世界を進めたtickだけ動く）：カメラを回す角（`view_turn`。`options.md`）と、車の前へ動いた距離の積み上げ（`rolled`。車体の前への速さ ÷ 60 を足す。車輪の回転の元）。積み上げを0に戻すのは、新しい世界を作ったときだけで、コース中央へ戻したときは、そのまま。
 - 録る係（`Recorder`。`replay.md`）を、世界と一緒に作り、一緒に手放す。世界を進めたtickの終わりと、コース中央へ戻した直後にだけ渡す。直前の走り（`Flow.last_replay`）は、FINISH で替わり、次の走行が21回分録れた時に消える。短すぎる FINISH（20回分未満）では、前の走りのまま。いま終えた走りのものとは限らないので、リザルトの項目を出す条件に、これだけを使わない（条件の口は、段2 区切り3で足す）。TITLE と RESTART では、録っていたものを捨て、直前の走りには触れない。
 - 終えた周は、出来事で知り、値は `LapCounter.history` の末尾から取る（`lap_start` と `history` だけから作ると、ライン待ちの後の周で、前の周のタイムが出る）。
 - WRONG WAY は、車の向きとコースの向きの差の余弦が負で、かつ、進行距離が減ったtickが60続いたら。向きを引いて比べない（バックの直線は、コースの向きが ±π）。ポーズ中は、数えを保ち、出さない。
@@ -28,7 +29,7 @@ paths:
 
 - 画面の名：`cp_core/flow.py` の `FLOW_SCREENS` と、`SCREEN_NAMES`（`debug` を足した、描く画面の全部）
 - 結果に出す値（`screen`、`held_ticks`、`sim`、`start`、`recoveries`）：`cp_app/app.py` の `world_report()`。世界が無い画面で終わると、あとの3つは null
-- いまの画面、下から順の表示用の値、視点、入力アダプタへ渡す割り当て、進めなかった更新の数：`Flow` の `screen`、`view()`、`viewpoint`、`pedals`、`held_ticks`
+- いまの画面、下から順の表示用の値、視点、入力アダプタへ渡す割り当て、進めなかった更新の数、前へ動いた距離：`Flow` の `screen`、`view()`、`viewpoint`、`pedals`、`held_ticks`、`rolled`
 - 画面ごとの項目の名と並び：`cp_core/views.py` の `TITLE_ITEMS`、`SELECT_ROWS`、`option_rows()`、`PAUSE_ITEMS`、`RESULT_ITEMS`
 - 既定の開始の指定、操作設定、世界の種、車とコース：`flow.py` の `default_start()`、`default_controls()`、`WORLD_SEED`、`CAR_ID`、`TRACK_ID`
 

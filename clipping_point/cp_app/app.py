@@ -451,8 +451,11 @@ class App:
         return camera.car_pose_of(session, self.flow.view_turn)
 
     def car_look(self, session) -> car_shape.CarLook:
-        """いまの世界の、車の見た目。ふだんの実描画と、判定用の実描画が、どちらもここから取る（別に作ると、食い違う）。形は、いま見せている車のもの。"""
-        return car_shape.car_look_of(session, self.scene.car.shape)
+        """いまの世界の、車の見た目。ふだんの実描画と、判定用の実描画が、どちらもここから取る（別に作ると、食い違う）。形は、いま見せている車のもの。
+
+        車輪の回転は、画面の状態が持つ、車の前へ動いた距離の積み上げから。
+        """
+        return car_shape.car_look_of(session, self.scene.car.shape, self.flow.rolled)
 
     # --- 判定用の実描画。検証の口があるときだけ、結果を書く直前に呼ぶ ---
     def scene_report(self) -> dict | None:

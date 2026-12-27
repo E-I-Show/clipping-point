@@ -906,8 +906,8 @@ CAR_FLOOR = "    _add_floor(faces, rings)\n"  # 床を作る所
 CAR_MIRRORED_SPLIT = "                faces.quad(face, behind[k + 1], ahead[k + 1], ahead[k], behind[k])\n"  # 右の側面の、割る対角線を、左と鏡写しにする所
 CAR_BURIES = "            if not section[key] < outer:\n"  # 断面の半幅が、車輪の外の面より小さいことを見る所
 CAR_LAMP = "brake=brake_lamp_on(sim.command)"  # 世界から、ブレーキランプの値を作る所
-CAR_SPIN = "spin=(sim.laps.progress / shape.wheel_radius) % TWO_PI"  # 同じく、車輪の回転
-CAR_SWAY_PITCH, CAR_SWAY_ROLL = "_limited(sway.pitch_per_g * car.axf", "_limited(sway.roll_per_g * car.ayf"  # 同じく、車体の揺れ（前後、左右）
+CAR_SPIN = "spin=(rolled / shape.wheel_radius) % TWO_PI"  # 前へ動いた距離から、車輪の回転を作る所
+CAR_SWAY_PITCH, CAR_SWAY_ROLL = "_limited(sway.pitch_per_g * car.axf", "_limited(sway.roll_per_g * car.ayf"  # 世界から、車体の揺れ（前後、左右）を作る所
 CAR_CHECKS = "    return vehicle.spec_problems(entry) + car_shape.shape_problems(entry) or car_setup.setup_problems(\n"  # 読み込み検査が、車の項目をまたぐ検査を、続けて呼ぶ所
 RING_RATE = "        return (self.count - 1) / span_s if span_s > 0 else None\n"  # 処理時間の輪が、区間が0以下なら「測れていない」を返す所
 CAP_TENTHS = "    if value * 10 >= top:  # 無限大も、ここで頭打ちになる（丸める前に比べる。無限大は、整数に丸められない）\n        return top\n"  # 表示の桁の頭打ち
@@ -984,7 +984,7 @@ BODY_UVS = "model_primitive(cube, shape.body, _skin_uvs)"  # 車体の UV を、
 SHADOW_ELLIPSE = "            self.elli(flat, car_shape.SHADOW_LENGTH_M, car_shape.SHADOW_WIDTH_M, palette.BLACK)\n"  # 影の楕円を描く所
 SHADOW_FIRST = "        root.add_child(shadow)\n"  # 影を、車の根の最初の子にする所
 CAR_ROOT_ADDED = "        self.root.add_child(root)\n"  # 車の根を、場面に足す所（車輪を足した後）
-APP_LOOK = "        return car_shape.car_look_of(session, self.scene.car.shape)\n"  # アプリが、世界から、車の見た目を作る所
+APP_LOOK = "        return car_shape.car_look_of(session, self.scene.car.shape, self.flow.rolled)\n"  # アプリが、世界から、車の見た目を作る所
 APP_LOOK_ALWAYS_AT_REST = rep(APP_PY, APP_LOOK, "        return car_shape.REST\n")
 TOUR_LOOK = "SCENE_LOOKS.get(name, REST)"  # 巡回が、見本の、車の見た目を引く所
 SHOW_CAR = "            node.visible = CAR in layers\n"  # 描く口が、車を見せるか隠すかを決める所
@@ -1080,9 +1080,9 @@ SHIFTING_THROTTLE = "        throttle = 0.0 if car.shift_left > 0 else heard.com
 SLIP_SIZE = "max(abs(side), abs(along))"  # 使用率の、大きさを見る所
 SKID_STOPS = "            self._skidding = self._low_ticks < values.skid_off_ticks\n"  # スキールが、鳴り止みを決める所
 OFF_ROAD_FIRST = "        if off_road or speed < values.skid_min_speed:\n"  # 路外か、遅いときに、スキールを止める所
-MODEL_STARTS_OVER = "        if heard is None:\n            self._start_over()\n"  # 音なしで、状態を始まりに戻す所
+MODEL_STARTS_OVER = "        if sounds is None:\n            self._start_over()\n"  # 音なしで、状態を始まりに戻す所
 CONTACT_WAITS = "            self._contact_wait = values.contact_gap_ticks\n"
-SHIFT_AFTER_CONTACT = "        if heard.shifts and not (self._effect == CONTACT and self._effect_left > 0):\n"  # 接触の音の間は、変速の音を出さない所
+SHIFT_AFTER_CONTACT = "        if sounds.shifted and not (self._effect == CONTACT and self._effect_left > 0):\n"  # 接触の音の間は、変速の音を出さない所
 KERB_HOLDS = "        if self._effect_left == 0:\n"  # 効果音の間は、縁石の真偽を替えない所
 HEARD_FROM = "    return Heard(sim.car, sim.spec, sim.command, sim.wheel_surfaces, sim.impact, shifts)\n"  # 世界から、音に要る値を作る所（アプリも、参照も使う）
 ENGINE_NOTE = "@4 V127 @GLI1{*,*} O0 L24 C"  # 過給の無い車の、エンジンの音符
@@ -1135,6 +1135,32 @@ REPLAY_FORMAT_RAISED = rep(REPLAY_PY, "FORMAT = (0, 1)", "FORMAT = (0, 2)")
 REPLAYS_COMPARED = "    replay_lines = replay_snapshot.compare(recorded_replays, replays, unmade)\n"  # 道具が、録ったリプレイを、写しと照らす所
 SNAPSHOTS_MISSING = "    if missing:\n"  # 道具が、写しが無いときに、照らさずに終える所
 REPLAY_NOT_RAISED = '    if recorded is None or now["format"] > recorded["format"]:\n'  # 形式バージョンの上げ忘れを見ない場合
+# --- リプレイの再生（段2 区切り2） ---
+PLAYBACK_PY = "clipping_point/cp_core/playback.py"
+PLAYBACK_FOLDS = "    return (after - before + HEADING_COUNT // 2) % HEADING_COUNT - HEADING_COUNT // 2\n"  # 向きの差を、近い側へ折り返す所
+PLAYBACK_CUTS = '*(bool(flags >> JUMP_BIT & 1) for flags in columns["flags"][1:])'  # 補間しない印を、切れ目にする所
+PLAYBACK_SPEED = "            speeds.append(hypot(xs[after] - xs[before], zs[after] - zs[before]) / span_s if after > before else 0.0)\n"  # 録ったtickの速さ
+PLAYBACK_BOTH_SIDES = (  # 切れ目を見ずに、いつも前後1回分の差を使う
+    "            left, right = max(index - 1, 0), min(index + 1, self._count - 1)\n"
+    "            speeds.append(hypot(xs[right] - xs[left], zs[right] - zs[left]) * TICK_HZ / (max(right - left, 1) * replay.rate))\n"
+)
+PLAYBACK_ROLLS = "                total += (xs[index] - xs[before]) * cos(middle) + (zs[index] - zs[before]) * sin(middle)\n"  # 前へ動いた距離を足す所
+PLAYBACK_HEADS = "-(-at // AT_PER_POS)"  # 周の頭の時刻を、再生位置へ切り上げる所
+PLAYBACK_STOPS = "        self._paused = self._at_the_edge()\n        self._sounding = "  # 進めた後に、端で止まる所
+PLAYBACK_STARTS = "        self._speed = max(0, min(len(SPEEDS) - 1, self._speed + step))\n        self._paused = self._at_the_edge()\n"  # 速さを替えて、動かす所
+PLAYBACK_SOUNDS = "        self._sounding = self._speed == NORMAL and self._pos - before == POS_PER_TICK\n"  # 音を鳴らすtickかを決める所
+PLAYBACK_PAUSES = "        self._paused, self._sounding = True, False\n"  # 外から止める所
+PLAYBACK_KEEPS_GEAR = "between(here.rpm, there.rpm), here.gear, "  # 間のtickのギアを、手前の回分から取る所
+PLAYBACK_KEEPS_COMMAND = "CommandState(here.throttle, 1.0 if here.lamp else 0.0, here.abs_active, here.tcs_active, here.counter)"  # 同じく、灯、印、アクセル
+PLAYBACK_APPLIED = "self._lap_states[bisect_right(self._event_ats, at)]"  # 時刻までの出来事を、当てた状態を引く所
+PLAYBACK_CLEARS = "            elif event.kind in (RESYNC, RECOVER):\n"  # 終えた周を、消す所
+PLAYBACK_ENTERS = "index != before // self._gap and not self._cuts[index]"  # 変速の音のために、新しい回分に入ったかを見る所
+PLAYBACK_CONTACTS = "self._contacts[bisect_right(self._event_ats, before):"  # 前の位置より後の、接触を引く所
+PLAYBACK_HINT = " if self._near is not None and abs(at - self._near[0]) <= self._gap else None\n"  # 照会へ、前回の区間を渡すかを決める所
+PLAYBACK_SETUP = 'car_setup.apply_setup(data.entry("cars", car.car_id), car.setup)'  # 録ったセッティングを、車の値に当てる所
+FLOW_ROLLS = "        self._rolled += session.car.vx / TICK_HZ\n"  # 画面の状態が、前へ動いた距離を足す所
+FLOW_WAITS = "        self.held_ticks += 1\n"  # 画面の状態が、世界を進めなかった更新を数える所
+FLOW_ROLLED_AGAIN = "        self._rolled = 0.0\n        self._forget_the_run()\n"  # 新しい世界で、前へ動いた距離を0に戻す所
 # --- スワイプの舵（スマホ） ---
 TOUCH_PY, ADAPTER_PY = "clipping_point/cp_app/input_touch.py", "clipping_point/cp_app/input_pyxel.py"
 WEB_SWIPE = tool("web_smoke", "--only", "swipe")  # スマホの形で開いて、画面をなぞる筋書きだけを回す
@@ -3143,7 +3169,7 @@ CASES = [
     # 世界から作る見た目の値：ランプがいつも点いている、いつも消えている、回転が逆、揺れの前後が逆、左右が逆。絵の判定には出ない（描き直しも、同じ値で描く）。
     ("test_car_look_lamps_are_always_on", [rep(CAR_SHAPE_PY, CAR_LAMP, "brake=True")], tool("test", "-k", "car_look and lamps"), {1}, "reason=failed"),
     ("test_car_look_lamps_are_always_off", [rep(CAR_SHAPE_PY, CAR_LAMP, "brake=False")], tool("test", "-k", "car_look and lamps"), {1}, "reason=failed"),
-    ("test_car_look_wheels_spin_backwards", [rep(CAR_SHAPE_PY, CAR_SPIN, CAR_SPIN.replace("(sim", "(-sim"))], tool("test", "-k", "car_look and spin_follows"), {1}, "reason=failed"),
+    ("test_car_look_wheels_spin_backwards", [rep(CAR_SHAPE_PY, CAR_SPIN, CAR_SPIN.replace("(rolled", "(-rolled"))], tool("test", "-k", "car_look and spin_follows"), {1}, "reason=failed"),
     ("test_car_look_nose_rises_under_braking", [rep(CAR_SHAPE_PY, CAR_SWAY_PITCH, CAR_SWAY_PITCH.replace("(sway", "(-sway"))], tool("test", "-k", "car_look and sinks_the_nose"), {1}, "reason=failed"),
     ("test_car_look_leans_into_the_turn", [rep(CAR_SHAPE_PY, CAR_SWAY_ROLL, CAR_SWAY_ROLL.replace("(sway", "(-sway"))], tool("test", "-k", "car_look and leans_out"), {1}, "reason=failed"),
     # 読み込み検査が、車の形の、寸法の矛盾の検査を呼ばない。
@@ -3555,11 +3581,11 @@ CASES = [
         tool("test", "-k", "audio_model and off_the_road_roll"), {1}, "reason=failed",
     ),
     # 音なしで、状態を戻さない（前の走行のスキールと、効果音の残りが、次へ続く）。
-    ("test_audio_model_state_is_not_cleared", [rep(AUDIO_MODEL_PY, MODEL_STARTS_OVER, "        if heard is None:\n")], tool("test", "-k", "audio_model and back_to_the_start"), {1}, "reason=failed"),
+    ("test_audio_model_state_is_not_cleared", [rep(AUDIO_MODEL_PY, MODEL_STARTS_OVER, "        if sounds is None:\n")], tool("test", "-k", "audio_model and back_to_the_start"), {1}, "reason=failed"),
     # 接触の間隔が無い。
     ("test_audio_model_contacts_have_no_gap", [rep(AUDIO_MODEL_PY, CONTACT_WAITS, "            pass\n")], tool("test", "-k", "audio_model and ten_ticks_apart"), {1}, "reason=failed"),
     # 接触の音を、変速の音が消す。本物の世界で、壁に当てて拾う。
-    ("test_audio_model_shift_cuts_the_contact", [rep(AUDIO_MODEL_PY, SHIFT_AFTER_CONTACT, "        if heard.shifts:\n")], tool("test", "-k", "audio_model and real_hit"), {1}, "reason=failed"),
+    ("test_audio_model_shift_cuts_the_contact", [rep(AUDIO_MODEL_PY, SHIFT_AFTER_CONTACT, "        if sounds.shifted:\n")], tool("test", "-k", "audio_model and real_hit"), {1}, "reason=failed"),
     # 効果音の途中で、縁石の真偽を替える（止めると、効果音も切れる）。
     ("test_audio_model_kerb_changes_during_an_effect", [rep(AUDIO_MODEL_PY, KERB_HOLDS, "        if True:\n")], tool("test", "-k", "audio_model and kerb_does_not_change"), {1}, "reason=failed"),
     # 世界の、当たり始めの速さ：押し付けている間も入る。車を置き直しても、残る。
@@ -3822,6 +3848,62 @@ CASES = [
     # コースの範囲が、左の壁だけを見る（左回りのコースの、外側の壁が、範囲の外）。もう無いコースの版を引くと、例外になる。
     ("test_track_bounds_miss_the_right_wall", [rep(TRACK_PY, "max(*left_z, *right_z)", "max(left_z)")], tool("test", "-k", "track_bounds"), {1}, "reason=failed"),
     ("test_data_version_of_a_missing_table_is_an_error", [rep(DATADEFS_PY, "self._entries.get(table, {})", "self._entries[table]")], tool("test", "-k", "datadefs_data_version"), {1}, "passed=0 failed=1 "),
+    # --- リプレイの再生（cp_core/playback.py。段2 区切り2）と、車輪の回転の元、結論から音を作る口：test ---
+    # 向きを折り返さずにつなぐ（向き0をまたぐ所で、逆に1周回る）。前へ動いた距離が、後退で増える。
+    ("test_playback_heading_is_not_folded", [rep(PLAYBACK_PY, PLAYBACK_FOLDS, "    return after - before\n")], tool("test", "-k", "playback_is_made_of_the_recorded"), {1}, "reason=failed"),
+    (
+        "test_playback_rolls_forwards_in_reverse", [rep(PLAYBACK_PY, PLAYBACK_ROLLS, PLAYBACK_ROLLS.replace("+= ", "+= abs(").replace("\n", ")\n"))],
+        tool("test", "-k", "playback_is_made_of_the_recorded"), {1}, "passed=3 failed=1 ",
+    ),
+    # 補間しない印を見ない（戻す前と後の間を、直線でつなぐ）。印の所の速さを、片側だけで出さない。印の所の、ギアの差で、変速の音を鳴らす。
+    ("test_playback_blends_across_a_return", [rep(PLAYBACK_PY, PLAYBACK_CUTS, '*(False for _ in columns["flags"][1:])')], tool("test", "-k", "playback_does_not_blend"), {1}, "passed=0 failed=3 "),
+    ("test_playback_speed_uses_both_sides_of_a_return", [rep(PLAYBACK_PY, PLAYBACK_SPEED, PLAYBACK_BOTH_SIDES)], tool("test", "-k", "playback_does_not_blend"), {1}, "passed=0 failed=3 "),
+    (
+        "test_playback_a_return_sounds_like_a_shift", [rep(PLAYBACK_PY, PLAYBACK_ENTERS, "index != before // self._gap")],
+        tool("test", "-k", "playback_does_not_blend"), {1}, "passed=0 failed=3 ",
+    ),
+    # 間のtickで、次の回分の、ギアと、灯、印、アクセルを、先に出す（録ったtickでは、同じ値）。
+    (
+        "test_playback_the_next_sample_shows_early",
+        [rep(PLAYBACK_PY, PLAYBACK_KEEPS_GEAR, PLAYBACK_KEEPS_GEAR.replace("here.gear", "there.gear")), rep(PLAYBACK_PY, PLAYBACK_KEEPS_COMMAND, PLAYBACK_KEEPS_COMMAND.replace("here.", "there."))],
+        tool("test", "-k", "playback_looks_like"), {1}, "passed=0 failed=4 ",
+    ),
+    # 外から止めても、直前のtickの音の値が残る（止めている間、同じ効果音が鳴り直す）。
+    ("test_playback_pause_leaves_the_sound", [rep(PLAYBACK_PY, PLAYBACK_PAUSES, "        self._paused = True\n")], tool("test", "-k", "playback_pause_silences"), {1}, "passed=0 failed=1 "),
+    # 端に着いても、一時停止にならない。終わりで止まった後、速さを替えても、動かない。
+    ("test_playback_does_not_pause_at_the_end", [rep(PLAYBACK_PY, PLAYBACK_STOPS, "        self._sounding = ")], tool("test", "-k", "playback_moves_by_its_speed"), {1}, "passed=0 failed=6 "),
+    (
+        "test_playback_a_new_speed_does_not_start_it", [rep(PLAYBACK_PY, PLAYBACK_STARTS, PLAYBACK_STARTS.split("\n")[0] + "\n")],
+        tool("test", "-k", "playback_changing_the_speed"), {1}, "passed=0 failed=1 ",
+    ),
+    # 出来事を、ちょうどの時刻で当てない（1つ前の状態のまま）。周の頭を、切り捨てる（止めたまま頭出しすると、1つ前の周が出続ける）。終えた周を、戻しても消さない。
+    ("test_playback_an_event_is_applied_late", [rep(PLAYBACK_PY, PLAYBACK_APPLIED, PLAYBACK_APPLIED.replace(", at)", ", at - 1)"))], tool("test", "-k", "playback_applies_the_events"), {1}, "passed=0 failed=1 "),
+    ("test_playback_heads_of_the_laps_are_cut_down", [rep(PLAYBACK_PY, PLAYBACK_HEADS, "at // AT_PER_POS")], tool("test", "-k", "playback_a_jump_while_it_stands"), {1}, "passed=0 failed=1 "),
+    ("test_playback_the_finished_lap_stays_after_a_return", [rep(PLAYBACK_PY, PLAYBACK_CLEARS, "            elif event.kind == RESYNC:\n")], tool("test", "-k", "playback_shows_the_laps"), {1}, "passed=0 failed=1 "),
+    # 等速でないときも、音を返す。接触を、続く2 tickで、2度鳴らす。
+    ("test_playback_is_heard_at_every_speed", [rep(PLAYBACK_PY, PLAYBACK_SOUNDS, "        self._sounding = self._pos != before\n")], tool("test", "-k", "playback_is_heard_only"), {1}, "passed=0 failed=1 "),
+    ("test_playback_a_contact_sounds_twice", [rep(PLAYBACK_PY, PLAYBACK_CONTACTS, PLAYBACK_CONTACTS.replace("before)", "before - 1)"))], tool("test", "-k", "playback_hears_each_contact"), {1}, "passed=0 failed=1 "),
+    # 照会へ、前回の区間を、離れていても渡す。いつも渡さない（遅い）。録ったセッティングを、車の値に当てない。
+    (
+        "test_playback_hint_is_given_from_far_away", [rep(PLAYBACK_PY, PLAYBACK_HINT, " if self._near is not None else None\n")],
+        tool("test", "-k", "playback_asks_the_course"), {1}, "passed=0 failed=1 ",
+    ),
+    ("test_playback_hint_is_never_given", [rep(PLAYBACK_PY, PLAYBACK_HINT, " if False else None\n")], tool("test", "-k", "playback_asks_the_course"), {1}, "passed=0 failed=1 "),
+    ("test_playback_setup_is_ignored", [rep(PLAYBACK_PY, PLAYBACK_SETUP, 'data.entry("cars", car.car_id)')], tool("test", "-k", "playback_uses_the_car"), {1}, "passed=0 failed=1 "),
+    # 画面の状態の積み上げ：ポーズ中も進む、後退と横滑りでも増える、新しい世界で0に戻らない。アプリが、渡さない（車輪が回らない。道具では見えない）。
+    (
+        "test_flow_rolled_goes_on_under_the_pause",
+        [rep(FLOW_PY, FLOW_WAITS, FLOW_WAITS + "        self._rolled += self.session.car.vx / TICK_HZ if self.session is not None else 0.0\n")],
+        tool("test", "-k", "flow_the_rolled_distance and holds_while"), {1}, "passed=0 failed=1 ",
+    ),
+    ("test_flow_rolled_never_goes_down", [rep(FLOW_PY, FLOW_ROLLS, FLOW_ROLLS.replace("car.vx", "car.speed"))], tool("test", "-k", "flow_the_rolled_distance and holds_while"), {1}, "passed=0 failed=1 "),
+    ("test_flow_rolled_stays_in_a_new_world", [rep(FLOW_PY, FLOW_ROLLED_AGAIN, "        self._forget_the_run()\n")], tool("test", "-k", "flow_the_rolled_distance and new_world"), {1}, "passed=0 failed=1 "),
+    ("test_render_app_loses_the_rolled_distance", [rep(APP_PY, APP_LOOK, APP_LOOK.replace("self.flow.rolled", "0.0"))], tool("test", "-k", "render and takes_the_look"), {1}, "passed=0 failed=1 "),
+    # 結論から音を作る口が、縁石の止めを掛けない（再生で、縁石が、効果音を切る）。
+    (
+        "test_audio_model_request_does_not_hold_the_kerb", [rep(AUDIO_MODEL_PY, KERB_HOLDS, "        if True:\n")],
+        tool("test", "-k", "audio_model_request and keeps_the_kerb"), {1}, "passed=0 failed=1 ",
+    ),
 ]
 
 

@@ -6,7 +6,7 @@ paths:
 
 # リプレイを録ること（録る係、回分の形、出来事、頭の状態）
 
-録る係を持つ所と、直前の走りは `.claude/rules/flow.md`、音の判定は `audio.md`、周回判定は `race.md`。形と式の訳は `replay.py` の頭の注と、`docs/design/stage2.md` の4章。再生、`.cpr`、見本ファイルは、後の区切りで足す。
+録る係を持つ所と、直前の走りは `.claude/rules/flow.md`、音の判定は `audio.md`、周回判定は `race.md`。形と式の訳は `replay.py` の頭の注と、`docs/design/stage2.md` の4章。再生は `playback.md`。`.cpr`、見本ファイルは、後の区切りで足す。
 
 ## 約束
 

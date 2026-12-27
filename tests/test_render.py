@@ -1582,11 +1582,11 @@ def test_render_app_takes_the_pose_and_the_turn_of_the_camera_from_the_flow_for_
 
 
 def test_render_app_takes_the_look_of_the_car_from_the_world_for_both_pictures():
-    # 守りのテスト。車の見た目（舵、回転、ランプ、揺れ）を作る口は1つで、進めている世界と、場面の車の形から作る。アプリが、いつも止まった車の値（REST）を
-    # 渡しても、描き直しの絵と、判定用の絵は同じになるので、道具（run、tour、web-smoke）は、全部通る。
+    # 守りのテスト。車の見た目（舵、回転、ランプ、揺れ）を作る口は1つで、進めている世界と、場面の車の形と、画面の状態が持つ、前へ動いた距離の積み上げ（車輪の回転）
+    # から作る。アプリが、いつも止まった車の値（REST）や、回らない車輪（0）を渡しても、描き直しの絵と、判定用の絵は同じになるので、道具（run、tour、web-smoke）は、全部通る。
     look = app_method("car_look")
     returns = [ast.unparse(node.value) for node in ast.walk(look) if isinstance(node, ast.Return)]
-    assert returns == ["car_shape.car_look_of(session, self.scene.car.shape)"]
+    assert returns == ["car_shape.car_look_of(session, self.scene.car.shape, self.flow.rolled)"]
     # 使う所は、ふだんの実描画と、判定用の実描画の2つ。app.py に、止まった車の値は、出てこない。
     assert sorted(name for name, _ in method_calls_in_app("car_look")) == ["picture", "scene_report"]
     assert "REST" not in APP_PY.read_text(encoding="utf-8")
