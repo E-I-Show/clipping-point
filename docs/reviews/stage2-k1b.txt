@@ -1,0 +1,46 @@
+区切り：段2 区切り1「記録」（2回目：録ったリプレイの写しと、道具 fingerprint の見張り）
+
+== snapshot
+■ snapshot-1 [中/確かめた] 所：/home/user/clipping-point/tools/replay_snapshot.py の read_snapshot()（差分の302〜311行）と forgotten()（同351〜360行）、/home/user/clipping-point/tools/fingerprint.py:407
+   直し：上げ忘れの見張りには、format と layout だけを、scenarios の良し悪しと別に読んで渡す。ファイルはあるのに format か layout が読めないときは、黙って書かず、「上げ忘れを照らせなかった」と名を挙げて出す（または断る）。壊れた写しで --update を回すテストを1件足す。
+   場合：写しの一部だけが壊れていると、--update が、形式バージョンの上げ忘れを見ずに書く。read_snapshot() は、format と layout が読めても、scenarios の1本に鍵が1つ足りないだけで、全体を None にする。forgotten() は、recorded が None なら空を返す。
+状態：replay.json の wall_780 から grid が欠けている（手の編集や取り込みの食い違い。または、後の区切りで ENTRY_KEYS に鍵を足し、古い写しにそれが無い）。同時に、LAYOUT の舵の step を5から4に変え、FORMAT は (0, 1) のまま。
+結果：照らしは2（missing=replay.json）で、「取り直す口は --update」と案内する。従って --update を回すと、updated=4 changed=replay.json で0。新しい形が、同じ 0.1 で写しに入り、上げ忘れは以後見えない。
+設計8.2（stage2.md:443）は「版が上がっていなければ、--update は、何も書かずに1」。テストは、ファイルが無い場合の --update（test_fingerprint.py:786）と、壊れた写しの照らし（同664）だけで、壊れた写しでの --update は見ていない。
+   反証：コードを最後まで追うと、指摘のとおりになる。read_snapshot() は scenarios の1項目の欠けで全体を None にし、forgotten(None) は空を返すので、format と layout が読めても、--update は上げ忘れを見ずに0で書く（設計8.2の「何も書かずに1」と食い違う）。写しの破損と上げ忘れが重なる必要があるので、重さは低寄り。起きやすいのは、後の区切りで ENTRY_KEYS を足す場合。直し方の案のうち「断る」を採ると、本当に壊れた写しを書き直す口が無くなる。format と layout を scenarios と別に読み、読めないときは、その旨を出して書く形がよい。
+■ snapshot-4 [中/確かめた] 所：/home/user/clipping-point/.claude/rules/replay.md:41（と38）、/home/user/clipping-point/.claude/rules/audio.md:49
+   直し：replay.md:41 を「テストと replay.py は直さないが、録る値が動くので、写しは取り直す（単独のコミット）」に直す。38行に、録る値を動かす定義データ（audio.json の判定の線、cameras.json の chase の slip_、車体の色）を並べる。audio.md:49 にも、ごく短く足す。
+   場合：規則の文が、写しを足した後の実装と合わない。
+文：replay.md:41「音の判定の線を変えても、ここは直さない（テストは、audio.json から引く）」。38行は、取り直す場合を「録る係か量子化を変えて、録る値が動いたら」に限っている。
+実装：録る係は audio.json の値で判定し（cp_core/replay.py:276）、スキールの量を tyre の欄へ録る（同303行、211行）。写しは、その回分の要約値を持つ。
+起きる場合：段4か2回目の試走で、audio.json の skid.amount_span か use_on を合わせる（_notes に、そこで合わせると書いてある）。スキールを通る筋書きの content_crc が変わり、道具 fingerprint が failed=replay で1、test_fingerprint_replays_match_the_snapshot も落ちる。規則は「直さない」と言うので、録る係の退行と読み違える。出る文は「content_crc: A から B へ変わった」だけで、音の値のせいとは分からない。
+同じく動くもの：cameras.json の chase の slip_ の値（turn の欄）、cars.json の shape.paint（写しの cars[].paint。見た目なので、データの版は上がらない）。どれも、直す人の読む規則に replay.json の名が無い。
+   反証：replay.md:41 の「音の判定の線を変えても、ここは直さない」と、38行の「録る係か量子化を変えて」だけでは、audio.json の値で content_crc が動き、写しの取り直しが要ることが読めない。録る係は audio.json の判定の結論を tyre の欄へ録り、skid の値は2回目の試走と段4で合わせると書かれているので、必ず通る道。cameras.json の chase の slip_ と shape.paint も、同じく写しに入る。直すときの注意：audio.md は上限8,000バイトの間際（頼みの文で残り31バイト）なので、足すなら、clipping_point/data/ 全体に当たる data.md に書くほうが収まりやすい。
+■ snapshot-6 [低/確かめた] 所：/home/user/clipping-point/tools/selftest_break.py:3798（control_fingerprint_replay_shape_changed_with_a_new_format）
+   直し：期待の語を f"fingerprint: OK updated={SNAPSHOT_COUNT} changed=" までにする。replay.json だけが変わることは、一時の置き場で回すテスト（test_fingerprint.py:765）が見ている。2110行も、same_format_version= の側だけを見る形にそろえるとよい。
+   場合：壊さない件が、環境の違いだけで外れる。
+破る行：期待の語 f"updated={SNAPSHOT_COUNT} changed=replay.json"。
+決まりの文：同じファイルの1371〜1372行「期待の語に、変わったファイルの名を入れない（環境の値が、写しを取ったときと違うと、fingerprint.json だけが変わる）」。
+起きる場合：新しいコンテナの Python が、写しの 3.13.18 と違う版になる。--update は環境の値を書き直すので、最後の1行は updated=4 changed=fingerprint.json,replay.json。期待の語を含まないので、道具は正しいのに wrong=1 になる。前からある2110行の件（changed=profile_schema.json …）も、同じ形。
+   反証：同じファイルの1371〜1372行（と1350〜1351行）が「環境の値の違いだけで、この道具を落とさない。変わったファイルの名を期待の語に入れない」と決めているのに、3798行は changed=replay.json まで入れている。Python の版が写しの 3.13.18 と違うコンテナでは changed=fingerprint.json,replay.json になり、期待の語が最後の1行に含まれず、正しい道具が外れになる。2110行も同じ形で、そちらは期待の語を same_format_version=settings だけにすれば足りる。
+■ snapshot-8 [低/確かめた] 所：/home/user/clipping-point/docs/glossary.md:261（と22）、/home/user/clipping-point/docs/design/overview.md:902
+   直し：用語集の261行に「録ったリプレイ」を足し、22行の内訳に「録ったリプレイの写し」を足す。「形の表」は、1行足すか、245行の「形式バージョン」の説明に入れる。overview.md:902 も同じく直す（文書は主の担当なので、区切りを閉じるコミットで）。
+   場合：用語集と実装設計の、道具 fingerprint の説明が、実装と合わなくなった。
+用語集261行：「要約（指紋）と、保存する項目の一覧を、ふるまいの写しと照らす道具」「合否は、要約と一覧だけで決め」。overview.md:902 も、照らすものを指紋と一覧の2つと書く。
+実装：tools/fingerprint.py:37「合否は、世界の要約と、保存する項目の一覧と、録ったリプレイだけで決める」。
+新しい語「録ったリプレイの写し」と「形の表」は、規則、道具の注、テストで使っているが、用語集に無い（22行の「ふるまいの写し」の内訳にも出ない）。根の CLAUDE.md は「新しい語を使うときは、先に表へ足す」。
+   反証：用語集261行の「合否は、要約と一覧だけで決め」は、録ったリプレイも合否に入れた実装（fingerprint.py:37）と食い違い、22行の内訳と overview.md:902 にも録ったリプレイが無い。根の CLAUDE.md:62 は直してあるが、控えの残りの作業に用語集と overview.md の直しは挙がっておらず、忘れると残る（文書は主の担当なので、区切りを閉じるコミットでよい）。直すときの注意：「形の表」は、正本と用語集46行で、車や景観物の形の表の意味で既に使っている。足すなら「回分の形の表」のように区別する。
+
+== 退けた指摘
+□ snapshot-2 [低] 人が形式バージョンをわざと下げ、理由を添えた単独のコミットで取り直し、その後に形を変えて元の番号へ戻す、という3段の操作が要り、起きない場面。下げた時点で照らしは1になり、「形式バージョン: … から … へ変わった」と名も出る。手本のデータの版の見張り（compare()）も、値が同じで版だけ下がった場合は断らない作りで、設計8.2の「同じやり方」に合っている。テストの780〜781行は、次の場合の下ごしらえにすぎない。
+□ snapshot-3 [中] 既に別の所で決めてある。data.md:44 が「同じコミットに入れてよい」と言うのは、名を挙げた data_versions.json だけ。いつも読み込まれる根の CLAUDE.md:62 が、録ったリプレイを含むふるまいの写しは単独のコミット、データの版の写しだけは同じコミットでよい、と分けて書いている。最後の1行にも changed=replay.json と名が出て、replay.json の _notes にも単独のコミットとある。走りに効く値で fingerprint.json が動く場合も、前から同じ決まりで扱っている。
+□ snapshot-5 [低] log が試し値に無いのは事実だが、このテストが見るのは「リプレイだけが違い、環境の違いが1件でもあれば、先に出す」という分かれ道で、その役目は果たしている。実在する試し値の違いを拾うことは、別のテスト（sin、atan2）が見ている。試し値が7つであることも、道具の頭の注と2つのテストに書いてあり、読み違えの害は薄い。log だけが変わる環境は、指摘自身が見込みは小さいと認めている。
+□ snapshot-7 [低] SCENARIOS から replay=True を3本とも外し、さらに --update で空の写しを書く、という意図した操作が要り、起きない場面。外しただけなら、照らしは「写しにあるが、いまは無い」が3件で1になる。3本の名と、写しの中身が3本そろっていることは守りのテストが見ていて、区切りで必ず回す全体の検証で落ちる。最後の1行にも replays=0 と出る。
+
+== 役が書いた、見られなかった所
+・snapshot（レビュー役）: 道具もテストも回していない（頼みの決まり）。壊す件が、期待の語のとおりに落ちるかは、コードを追った読み。とくに fingerprint_replay_values_changed の「筋書き3本とも要約値が変わる」、fingerprint_track_query_ignores_the_previous_segment と fingerprint_lap_counter_is_never_updated の failed= の並びは、実行の結果を見ていない。
+・snapshot（レビュー役）: tests/snapshots/replay.json の値（要約値、出来事、範囲）は、録り直していない。回分の数がtick数と合うことと、lap_2700 のラップ32,107 msが、出来事の時刻の差と合うことだけを、手で見た。
+・snapshot（レビュー役）: gitの履歴を読む道具が無いので、写しと実装のコミットの分け方が、実際にそうなっているかは、控えと作業記録の文だけで見た。
+・snapshot（レビュー役）: 作業ツリーでは、区切り2の途中の変更が、tools/selftest_break.py、tools/verify.py、.claude/rules/ に入り始めている。この3つの行番号は作業ツリーで読んだ時のもので、ずれることがある。中身は、差分にある分だけを対象にした。
+・snapshot（レビュー役）: tools/run.py、tools/check.py、tests/test_selftest_tool.py、tests/test_profile.py は、全文を読んでいない。fingerprint と data_versions を呼ぶ所を、Grepで見ただけ。
+review_summary: OK lenses=1 findings=8 passed=4 rejected=4 unevaluated=0 role_notes=5

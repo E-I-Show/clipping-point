@@ -42,6 +42,7 @@ paths:
 - 項目（鍵）を足したら、表の定義、実物のファイル、試験用データの項目に足す。
 - `BROKEN` は、鍵の道（`engine.idle_rpm`）ごとに1件以上。数、入れ子、並びの鍵の件は、鍵の道から作られる。並びの中の値（操作補正の段階など）の件は、手で書く。
 - 車かコースの、走りに効く値を変えたら、その項目のデータの版（`data_version`）を1つ上げて、`python3 tools/fingerprint.py --update` で、写し（`tests/snapshots/data_versions.json`）を取り直す（同じコミットに入れてよい）。上げ忘れても、取り直し忘れても、道具 check の `versions` の節が落とす。要約から除く鍵は `tools/data_versions.py` の `EXCLUDED`（後から足した鍵は、要約に入る）。`assists.json` は、版を持たないので、見張らない。試験用データも見ない。
+- 版を上げるか、音の判定の線、視点の `slip_…`、車体の色を変えると、録ったリプレイの写し（`replay.json`）も変わる。これは、ふるまいの写しなので、定義データと同じコミットに入れず、次の単独のコミットに分ける（`replay.md`）。
 - 実物の `id` と表示名を変えたら、`tools/selftest_break.py` の、定義データを壊す件（文字を置き換える所）を確かめる。
 - 検査の決まりを足したら、`tools/selftest_break.py` に壊す件を足す。
 

@@ -783,6 +783,32 @@ def test_fingerprint_a_raised_format_alone_is_a_difference_and_can_be_written(tm
     assert fingerprint.update(tmp_path, WALL_ONLY) == 0
 
 
+def test_fingerprint_update_sees_a_forgotten_format_even_when_the_scenarios_of_the_snapshot_are_broken(tmp_path, capsys, monkeypatch):
+    # 筋書きの値だけが壊れた写し。照らしは2で、取り直すことになる。そこで、上げ忘れを見逃さない。版を上げれば、書ける。
+    monkeypatch.setattr(replay, "FORMAT", (0, 1))
+    fingerprint.update(tmp_path, WALL_ONLY)
+    edit_replays(tmp_path, lambda data: data["scenarios"]["wall_780"].pop("grid"))
+    broken = (tmp_path / replay_snapshot.SNAPSHOT).read_bytes()
+    another_shape(monkeypatch, (0, 1))
+    capsys.readouterr()
+    assert fingerprint.check(tmp_path, WALL_ONLY) == 2 and "missing=replay.json" in last_line(capsys)
+    assert fingerprint.update(tmp_path, WALL_ONLY) == 1 and "reason=version_not_raised versions=1" in last_line(capsys)
+    assert (tmp_path / replay_snapshot.SNAPSHOT).read_bytes() == broken
+    another_shape(monkeypatch, (0, 2))
+    assert fingerprint.update(tmp_path, WALL_ONLY) == 0 and fingerprint.check(tmp_path, WALL_ONLY) == 0
+
+
+def test_fingerprint_update_says_that_it_could_not_look_for_a_forgotten_format(tmp_path, capsys):
+    # 形の表も読めない写しは、書き直す（断ると、直す口が無くなる）。照らせなかったことは、知らせる。
+    fingerprint.update(tmp_path, WALL_ONLY)
+    assert "照らせなかった" not in capsys.readouterr().out
+    (tmp_path / replay_snapshot.SNAPSHOT).write_text("{not json", encoding="utf-8")
+    assert fingerprint.update(tmp_path, WALL_ONLY) == 0
+    out = capsys.readouterr().out
+    assert "形式バージョンの上げ忘れを、照らせなかった" in out and "updated=4 changed=replay.json" in out.strip().splitlines()[-1]
+    assert fingerprint.check(tmp_path, WALL_ONLY) == 0
+
+
 def test_fingerprint_update_makes_the_first_replay_snapshot(tmp_path, capsys):
     # 写しがまだ無いときは、照らす相手が無いので、断らずに書く。
     fingerprint.update(tmp_path, WALL_ONLY)

@@ -404,7 +404,11 @@ def update(root: Path = ROOT, scenario_list=SCENARIOS, versions=None) -> int:
     recorded = data_versions.read_snapshot(root)
     forgotten = data_versions.compare(recorded, versions)[0] if recorded is not None else []
     replays = current_replays(scenario_list)
-    reshaped = replay_snapshot.forgotten(replay_snapshot.read_snapshot(root), replays)
+    shape = replay_snapshot.read_shape(root)
+    if shape is None and (Path(root) / replay_snapshot.SNAPSHOT).exists():
+        # 断らない（断ると、壊れた写しを、書き直す口が無くなる）。上げ忘れを見ていないことは、知らせる。
+        print(f"  fingerprint: リプレイの写し（{replay_snapshot.SNAPSHOT}）の、形の表が読めないので、形式バージョンの上げ忘れを、照らせなかった。前のコミットの写しと比べてから、コミットする")
+    reshaped = replay_snapshot.forgotten(shape, replays)
     if forgotten or reshaped:
         # 写しだけを新しくすると、版の上げ忘れが、見えなくなる。
         for line in forgotten + reshaped:

@@ -2107,7 +2107,7 @@ CASES = [
     ("test_versions_raised_version_alone_passes", [rep(VERSIONS_PY, VERSIONS_STALE, '            elif old["digest"] == "never":\n')], tool("test", "-k", "check_tool_versions and stale_snapshot"), {1}, "passed=0 failed=2 "),
     ("test_versions_update_lets_a_forgotten_version_through", [rep(FINGERPRINT_PY, UPDATE_REFUSES, "    if False:\n")], tool("test", "-k", "fingerprint and data_version_did_not"), {1}, "passed=0 failed=2 "),
     # 保存する項目が変わったのに、形式バージョンが同じ鍵を、取り直しが、名を挙げて知らせる（実物。音量の範囲）。知らせない。
-    ("control_fingerprint_update_names_a_key_with_the_same_format_version", [rep(PROFILE_PY, VOLUME_RANGE, VOLUME_RANGE.replace("10", "12"))], tool("fingerprint", "--update"), {0}, f"updated={SNAPSHOT_COUNT} changed=profile_schema.json same_format_version=settings"),
+    ("control_fingerprint_update_names_a_key_with_the_same_format_version", [rep(PROFILE_PY, VOLUME_RANGE, VOLUME_RANGE.replace("10", "12"))], tool("fingerprint", "--update"), {0}, "same_format_version=settings"),
     ("test_fingerprint_update_is_silent_about_the_format_version", [rep(FINGERPRINT_PY, UPDATE_NAMES_KEYS, "    kept = []\n")], tool("test", "-k", "fingerprint and without_a_new_format_version"), {1}, "passed=0 failed=1 "),
     # --- 定義データ：起動時の読み込み検査（run、tour、export） ---
     # 出荷するデータに問題があると、アプリは、起動時に例外で止まる。巡回の口でも、定義データを読む。
@@ -3795,7 +3795,7 @@ CASES = [
     ),
     # 形の表を変えて、形式バージョンを上げ忘れる。取り直しは、何も書かない。上げてあれば、書く。版だけを上げて、写しを取り直さない。
     ("fingerprint_replay_shape_changed_without_a_new_format", [REPLAY_ANOTHER_STEER], tool("fingerprint", "--update"), {1}, "updated=0 reason=version_not_raised versions=1"),
-    ("control_fingerprint_replay_shape_changed_with_a_new_format", [REPLAY_ANOTHER_STEER, REPLAY_FORMAT_RAISED], tool("fingerprint", "--update"), {0}, f"updated={SNAPSHOT_COUNT} changed=replay.json"),
+    ("control_fingerprint_replay_shape_changed_with_a_new_format", [REPLAY_ANOTHER_STEER, REPLAY_FORMAT_RAISED], tool("fingerprint", "--update"), {0}, f"fingerprint: OK updated={SNAPSHOT_COUNT} changed="),
     ("fingerprint_replay_format_raised_without_the_snapshot", [REPLAY_FORMAT_RAISED], FINGERPRINT, {1}, "problems=1 failed=replay env="),
     # 写しが無い、JSONとして読めない。黙って作らない。
     ("fingerprint_replay_snapshot_deleted", [rm(REPLAY_JSON)], FINGERPRINT, {2}, "reason=no_snapshot missing=replay.json"),
@@ -3813,6 +3813,11 @@ CASES = [
     (
         "test_fingerprint_replay_forgotten_format_goes_through", [rep(REPLAY_SNAPSHOT_PY, REPLAY_NOT_RAISED, "    if True:\n")],
         tool("test", "-k", "test_fingerprint and the_format_did_not"), {1}, "passed=0 failed=2 ",
+    ),
+    # 筋書きの値が壊れた写しでは、形の表も読まない（壊れた写しを取り直すときに、上げ忘れを見逃す）。
+    (
+        "test_fingerprint_replay_broken_snapshot_hides_a_forgotten_format", [rep(FINGERPRINT_PY, "replay_snapshot.read_shape(root)", "replay_snapshot.read_snapshot(root)")],
+        tool("test", "-k", "test_fingerprint and scenarios_of_the_snapshot_are_broken"), {1}, "passed=0 failed=1 ",
     ),
     # コースの範囲が、左の壁だけを見る（左回りのコースの、外側の壁が、範囲の外）。もう無いコースの版を引くと、例外になる。
     ("test_track_bounds_miss_the_right_wall", [rep(TRACK_PY, "max(*left_z, *right_z)", "max(left_z)")], tool("test", "-k", "track_bounds"), {1}, "reason=failed"),

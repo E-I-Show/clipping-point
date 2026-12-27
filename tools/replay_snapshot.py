@@ -67,16 +67,36 @@ def current(replays: dict) -> dict:
     return json.loads(json.dumps(value))
 
 
+def _read(root: Path):
+    """写しのファイルの中身。無いか、JSONとして読めなければ None。"""
+    try:
+        return json.loads((Path(root) / SNAPSHOT).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def read_shape(root: Path):
+    """写しの、形式バージョンと、形の表だけを読む。{"format", "layout"}。無いか、形が違えば None。
+
+    筋書きの値とは別に読む：筋書きの値だけが壊れているときにも、版の上げ忘れを見つけるため（壊れた写しは、取り直すことになるので、そこで見逃しやすい）。
+    """
+    data = _read(root)
+    form, layout = (data.get(key) for key in ("format", "layout")) if type(data) is dict else (None, None)
+    sound = type(form) is list and len(form) == 2 and all(type(part) is int for part in form) and type(layout) is dict and bool(layout)
+    return {"format": form, "layout": layout} if sound else None
+
+
 def read_snapshot(root: Path):
     """写しを読む。返すのは current() と同じ形。無いか、形が違えば None。"""
-    try:
-        data = json.loads((Path(root) / SNAPSHOT).read_text(encoding="utf-8"))
-        form, layout, scenarios = (data[key] for key in ("format", "layout", "scenarios"))
-        sound = type(form) is list and len(form) == 2 and all(type(part) is int for part in form) and type(layout) is dict and bool(layout)
-        sound = sound and all(type(entry[key]) is kind for entry in scenarios.values() for key, kind in ENTRY_KEYS.items())
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+    shape = read_shape(root)
+    if shape is None:
         return None
-    return {"format": form, "layout": layout, "scenarios": scenarios} if sound else None
+    try:
+        scenarios = _read(root)["scenarios"]
+        sound = all(type(entry[key]) is kind for entry in scenarios.values() for key, kind in ENTRY_KEYS.items())
+    except (KeyError, TypeError, AttributeError):
+        return None
+    return {**shape, "scenarios": scenarios} if sound else None
 
 
 # --- 比べる ---
@@ -119,7 +139,7 @@ def compare(recorded: dict, now: dict, skipped=()) -> list:
 def forgotten(recorded, now: dict) -> list:
     """形の表が変わったのに、形式バージョンが、写しより上がっていなければ、文の一覧（1つ目が、上げ忘れの文。後ろが、変わった欄）。ほかは空。
 
-    recorded は、写し（無ければ None。照らす相手が無いので、空）。
+    recorded は、写しの形（read_shape()。無ければ None。照らす相手が無いので、空）。
     """
     if recorded is None or now["format"] > recorded["format"]:
         return []
