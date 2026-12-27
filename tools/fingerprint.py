@@ -1,15 +1,17 @@
-"""指紋の照合。決まった筋書きで世界を回した要約（指紋）と、保存する項目の一覧を、ふるまいの写しと照らす。
+"""指紋の照合。決まった筋書きで世界を回した要約（指紋）と、保存する項目の一覧と、録ったリプレイを、ふるまいの写しと照らす。
 
-  python3 tools/fingerprint.py            2つのふるまいの写しと照らす
-  python3 tools/fingerprint.py --update   2つのふるまいの写しと、データの版の写しを取り直す
+  python3 tools/fingerprint.py            3つのふるまいの写しと照らす
+  python3 tools/fingerprint.py --update   3つのふるまいの写しと、データの版の写しを取り直す
 
-ふるまいの写しは2つ。取り直す口は、ここの --update だけ（3つとも書き、変わったものの名を出す）。
+ふるまいの写しは3つ。取り直す口は、ここの --update だけ（データの版の写しと合わせて、4つとも書き、変わったものの名を出す）。
 取り直しは、単独のコミットで、理由を添える（cp_core や cp_ui の変更と、同じコミットにしない）。
   tests/snapshots/fingerprint.json     指紋の写し。筋書きごとの世界の要約と、環境の値（Pythonの版、数学関数の試し値）
   tests/snapshots/profile_schema.json  保存する項目の一覧の写し（cp_core/profile.py の schema()。鍵ごとの、形式バージョンと、項目の型、範囲、選べる値）
+  tests/snapshots/replay.json          録ったリプレイの写し。筋書き3本を録ったものと、回分の形の表と、形式バージョン（中身と比べ方は tools/replay_snapshot.py）
 もう1つ、ふるまいの写しではない写しも、同じ口で書く。照らすのは、ここではなく、道具 check の versions の節（tools/data_versions.py）。
   tests/snapshots/data_versions.json   データの版の写し。定義データの変更と、同じコミットに入れてよい
 走りに効く値が変わったのに、データの版が上がっていなければ、--update は、何も書かずに1（最後の1行に reason=version_not_raised）。
+リプレイの形の表（cp_core/replay.py の LAYOUT）が変わったのに、その形式バージョン（FORMAT）が上がっていないときも、同じ。
 保存する項目が変わったのに、形式バージョンが上がっていない鍵があれば、--update は、書いて0で終わるが、名を挙げて知らせる（最後の1行に
 same_format_version=鍵の名）。人にHTMLを渡す前の鍵なら、上げなくてよいため。
 筋書き（SCENARIOS）は、名と、台本を作る組（tools/scripted.py）と、走行の下限。台本、回すtick数、車、コース、走らせ方は、組から引く。いまは7本：
@@ -27,17 +29,20 @@ lap_2700 と manual_650 のほかは、全体の検証の run が回す形と同
 運転役の台本は、世界を走らせて作るので、世界の式や値を変えると、台本も変わる（要約の input_digest も動く）。
 --update は、下限を満たさない筋書きが1本でもあれば、何も書かずに1（最後の1行に reason=floor_not_met）。
 世界は、純Pythonで回す（tools/input_reference.py。定義データは、アプリと同じ読み方で読む。pyxel は読み込まない）。
-終了コード：0＝ふるまいの写しと同じ、1＝違う（どの筋書きの、どの項目が、何から何へ変わったか。保存する項目の一覧なら、どの項目が変わったか）・
-走行の下限を満たさない、2＝ふるまいの写しが無い・読めない、筋書きが0本、台本が作れない・読めない、定義データが読めない。無いときに、黙って作らない。
-回せない筋書きがあっても、残りの筋書きと、保存する項目の一覧は照らして、違いを出す（終了コードは2のまま。最後の1行の unmade= に、回せない筋書きの
+終了コード：0＝ふるまいの写しと同じ、1＝違う（どの筋書きの、どの項目が、何から何へ変わったか。保存する項目の一覧なら、どの項目が変わったか。リプレイなら、
+どの筋書きの、どの値か、何番目の出来事か、形の表のどの欄か）・走行の下限を満たさない、2＝ふるまいの写しが無い・読めない、筋書きが0本、台本が作れない・読めない、
+定義データが読めない。無いときに、黙って作らない。
+回せない筋書きがあっても、残りの筋書きと、そのリプレイと、保存する項目の一覧は照らして、違いを出す（終了コードは2のまま。最後の1行の unmade= に、回せない筋書きの
 名、reason= に、手順（壁、MT）が終わらない steps_not_finished か、読めない script_unreadable）。--update は、1本でも回せなければ、何も書かない。
-合否は、世界の要約と、保存する項目の一覧だけで決める。環境の値は、合否を変えず、最後の1行に env=same か env=changed で出す。
-要約が違い、環境の値も違えば、「環境が変わった」と先に出す（退行ではなく、Pythonか数学関数が変わったのかもしれない）。
+合否は、世界の要約と、保存する項目の一覧と、録ったリプレイだけで決める。違ったものの名は、最後の1行の failed= に出す（world、schema、replay、floor の順）。
+環境の値は、合否を変えず、最後の1行に env=same か env=changed で出す。
+要約かリプレイが違い、環境の値も違えば、「環境が変わった」と先に出す（退行ではなく、Pythonか数学関数が変わったのかもしれない）。
 数学関数の試し値は、sin、cos、tan、atan2、exp、sqrt、hypot を、決まった入力の列で回した結果の要約値（関数ごと）。
 世界の要約は、浮動小数の計算の結果を量子化した整数で決まる（要約そのものは、整数と文字列だけ。小数は入れない）。
 環境の値は、環境の違いと退行を見分けるための値。
 """
 import argparse
+import functools
 import hashlib
 import json
 import math
@@ -48,6 +53,7 @@ from pathlib import Path
 
 import data_versions
 import input_reference
+import replay_snapshot
 import scripted
 from _common import FAIL, INCOMPLETE, OK, ROOT, finish
 
@@ -79,6 +85,7 @@ class Scenario:
     # 走行の下限。(要約の項目の名, 比べ方（FLOOR_OPS の名）, 値) の並び。要約の値だけで判定する。無ければ、空
     floors: tuple = ()
     seed: int = scripted.WORLD_SEED  # 世界の種
+    replay: bool = False  # 録ったリプレイも、写し（tests/snapshots/replay.json）と照らすか
 
     @property
     def ticks(self) -> int:
@@ -143,9 +150,9 @@ SCENARIOS = (
     Scenario("script_120", scripted.WORLD),  # run の既定（世界用の台本を渡す）と同じ
     Scenario("no_script_120", scripted.NO_SCRIPT),  # run --realtime の既定（台本を渡さない）と同じ
     Scenario("drive_900", scripted.DRIVE, DRIVE_FLOORS),  # 全体の検証の run-drive と同じ
-    Scenario("wall_780", scripted.WALL, WALL_FLOORS),  # 全体の検証の run-wall と同じ
-    Scenario("lap_2700", scripted.LAP, LAP_FLOORS),  # ここだけで回す
-    Scenario("akane_2400", scripted.AKANE, AKANE_FLOORS),  # 全体の検証の run-akane と同じ
+    Scenario("wall_780", scripted.WALL, WALL_FLOORS, replay=True),  # 全体の検証の run-wall と同じ。リプレイは、接触、走行音、後退のギア
+    Scenario("lap_2700", scripted.LAP, LAP_FLOORS, replay=True),  # ここだけで回す。リプレイは、周の始まりとラップ
+    Scenario("akane_2400", scripted.AKANE, AKANE_FLOORS, replay=True),  # 全体の検証の run-akane と同じ。リプレイは、ほかのコースと車（範囲、データの版、車体の色）
     Scenario("manual_650", scripted.MANUAL, MANUAL_FLOORS),  # ここだけで回す（手で run --scenario に渡せば、アプリにも通る）
 )
 
@@ -163,6 +170,17 @@ def script_of(scenario: Scenario) -> tuple:
 def summary_of(scenario: Scenario) -> dict:
     """筋書きを回した、世界の要約（指紋）。台本が作れないか、定義データが読めなければ ValueError。"""
     return input_reference.sim_summary(script_of(scenario)[1], scenario.ticks, scenario.seed, None, scenario.start)
+
+
+@functools.lru_cache(maxsize=None)
+def replay_of(scenario: Scenario):
+    """筋書きを録ったリプレイ（cp_core.replay の Replay）。要約（summary_of）とは別に、もう1度回す。書き換えられない値なので、覚えておいて、同じ物を返す。"""
+    script = script_of(scenario)[1]
+    sim = input_reference.make_sim(scenario.seed, None, scenario.start)
+    made = replay_snapshot.record(sim, lambda world: input_reference.frame_at(script, world.tick), scenario.ticks)
+    if made is None:
+        raise ValueError(f"{scenario.name} is too short to be a replay ({scenario.ticks} ticks)")
+    return made
 
 
 def floor_problems(scenario: Scenario, summary) -> list:
@@ -242,6 +260,11 @@ def made_scenarios(scenarios=SCENARIOS) -> tuple:
             print(f"  fingerprint: 筋書き {scenario.name} を回せない（台本が作れないか、定義データが読めない）：{exc}")
             unmade[scenario.name] = exc
     return made, unmade
+
+
+def current_replays(scenarios=SCENARIOS, skipped=()) -> dict:
+    """いまのコードで録ったリプレイと、形の表と、形式バージョン。写し（replay_snapshot.read_snapshot()）と同じ形。skipped は、回せない筋書きの名。"""
+    return replay_snapshot.current({scenario.name: replay_of(scenario) for scenario in scenarios if scenario.replay and scenario.name not in skipped})
 
 
 def unmade_words(unmade: dict) -> str:
@@ -361,10 +384,10 @@ def snapshot_text(note: str, body: dict) -> str:
 
 
 def update(root: Path = ROOT, scenario_list=SCENARIOS, versions=None) -> int:
-    """2つのふるまいの写しと、データの版の写しを書く。変わったものの名を出す。versions は、データの版と要約値（既定は、いまの定義データから作る）。
+    """3つのふるまいの写しと、データの版の写しを書く。変わったものの名を出す。versions は、データの版と要約値（既定は、いまの定義データから作る）。
 
-    走行の下限を満たさない筋書きが1本でもあるか、走りに効く値が変わったのに、データの版が上がっていなければ、何も書かずに1。
-    回せない筋書きが1本でもあれば、何も書かずに2。
+    走行の下限を満たさない筋書きが1本でもあるか、走りに効く値が変わったのに、データの版が上がっていないか、リプレイの形の表が変わったのに、形式バージョンが
+    上がっていなければ、何も書かずに1。回せない筋書きが1本でもあれば、何も書かずに2。
     """
     scenarios, unmade = made_scenarios(scenario_list)
     if unmade:
@@ -380,11 +403,13 @@ def update(root: Path = ROOT, scenario_list=SCENARIOS, versions=None) -> int:
     versions = data_versions.current() if versions is None else versions  # 定義データは、読める（筋書きの世界を、もう作ってある）
     recorded = data_versions.read_snapshot(root)
     forgotten = data_versions.compare(recorded, versions)[0] if recorded is not None else []
-    if forgotten:
+    replays = current_replays(scenario_list)
+    reshaped = replay_snapshot.forgotten(replay_snapshot.read_snapshot(root), replays)
+    if forgotten or reshaped:
         # 写しだけを新しくすると、版の上げ忘れが、見えなくなる。
-        for line in forgotten:
+        for line in forgotten + reshaped:
             print(f"  fingerprint: {line}")
-        return finish("fingerprint", FAIL, f"updated=0 reason=version_not_raised versions={len(forgotten)}")
+        return finish("fingerprint", FAIL, f"updated=0 reason=version_not_raised versions={len(forgotten) + bool(reshaped)}")  # 上げ忘れている版の数
     kept = keys_with_the_same_version(read_schema_snapshot(root), current_schema())
     for name in kept:
         # 断らない：人にHTMLを渡す前の鍵なら、上げなくてよい（cp_core/profile.py の頭の表）。渡したかどうかは、ここでは分からない。
@@ -392,6 +417,7 @@ def update(root: Path = ROOT, scenario_list=SCENARIOS, versions=None) -> int:
     texts = {
         FINGERPRINT_SNAPSHOT: snapshot_text(FINGERPRINT_NOTE, {"environment": environment(), "scenarios": scenarios}),
         SCHEMA_SNAPSHOT: snapshot_text(SCHEMA_NOTE, {"keys": current_schema()}),
+        replay_snapshot.SNAPSHOT: snapshot_text(replay_snapshot.NOTE, replays),
         data_versions.SNAPSHOT: snapshot_text(data_versions.NOTE, versions),
     }
     changed = []
@@ -412,34 +438,38 @@ def update(root: Path = ROOT, scenario_list=SCENARIOS, versions=None) -> int:
 
 
 def check(root: Path = ROOT, scenario_list=SCENARIOS) -> int:
-    """2つのふるまいの写しと照らす。走行の下限も見る（写しと同じでも、満たさなければ1）。
+    """3つのふるまいの写しと照らす。走行の下限も見る（写しと同じでも、満たさなければ1）。
 
-    台本を作れない筋書きがあれば2（合格にしない）。それでも、残りの筋書きと、保存する項目は照らして、違いを出す。
+    台本を作れない筋書きがあれば2（合格にしない）。それでも、残りの筋書きと、そのリプレイと、保存する項目は照らして、違いを出す。
     """
-    snapshot, schema = read_fingerprint_snapshot(root), read_schema_snapshot(root)
-    missing = [Path(rel).name for rel, value in ((FINGERPRINT_SNAPSHOT, snapshot), (SCHEMA_SNAPSHOT, schema)) if value is None]
+    snapshot, schema, recorded_replays = read_fingerprint_snapshot(root), read_schema_snapshot(root), replay_snapshot.read_snapshot(root)
+    kept = ((FINGERPRINT_SNAPSHOT, snapshot), (SCHEMA_SNAPSHOT, schema), (replay_snapshot.SNAPSHOT, recorded_replays))
+    missing = [Path(rel).name for rel, value in kept if value is None]
     if missing:
         for name in missing:
             print(f"  fingerprint: ふるまいの写し（tests/snapshots/{name}）が無いか、読めない。黙って作らない。取り直す口は --update")
-        return finish("fingerprint", INCOMPLETE, f"scenarios=0 fields=0 reason=no_snapshot missing={','.join(missing)}")
+        return finish("fingerprint", INCOMPLETE, f"scenarios=0 fields=0 replays=0 reason=no_snapshot missing={','.join(missing)}")
     scenarios, unmade = made_scenarios(scenario_list)
     if not scenarios and not unmade:
-        return finish("fingerprint", INCOMPLETE, "scenarios=0 fields=0 reason=no_scenarios")
-    fields = current_schema()
+        return finish("fingerprint", INCOMPLETE, "scenarios=0 fields=0 replays=0 reason=no_scenarios")
+    fields, replays = current_schema(), current_replays(scenario_list, unmade)
     world_lines = compare_scenarios({name: entry for name, entry in snapshot["scenarios"].items() if name not in unmade}, scenarios)
     schema_lines = compare_schema(schema, fields)
+    replay_lines = replay_snapshot.compare(recorded_replays, replays, unmade)
     below = floor_lines(scenarios, scenario_list)
     env_lines = environment_changed(snapshot["environment"], environment())
-    if world_lines and env_lines:
-        # 先に出す。世界の要約の違いは、退行ではなく、環境が変わったためかもしれない。
+    if (world_lines or replay_lines) and env_lines:
+        # 先に出す。世界の要約とリプレイの違いは、退行ではなく、環境が変わったためかもしれない。
         print("  fingerprint: 環境が変わった（Pythonの版か、数学関数の結果が、指紋の写しを取ったときと違う）。下の違いは、退行とは限らない。")
     for line in env_lines:
         print(f"  fingerprint: 環境：{line}")
-    for line in world_lines + schema_lines + below:
-        print(f"  fingerprint: {line}")
-    problems = len(world_lines) + len(schema_lines) + len(below)
-    summary = f"scenarios={len(scenarios)} fields={field_count(fields)} problems={problems}"
-    failed = [name for name, lines in (("world", world_lines), ("schema", schema_lines), ("floor", below)) if lines]
+    found = (("world", world_lines), ("schema", schema_lines), ("replay", replay_lines), ("floor", below))
+    for _, lines in found:
+        for line in lines:
+            print(f"  fingerprint: {line}")
+    problems = sum(len(lines) for _, lines in found)
+    summary = f"scenarios={len(scenarios)} fields={field_count(fields)} replays={len(replays['scenarios'])} problems={problems}"
+    failed = [name for name, lines in found if lines]
     if failed:
         summary += " failed=" + ",".join(failed)
     if unmade:
@@ -449,8 +479,8 @@ def check(root: Path = ROOT, scenario_list=SCENARIOS) -> int:
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="指紋と、保存する項目の一覧を、ふるまいの写しと照らす")
-    ap.add_argument("--update", action="store_true", help="2つのふるまいの写し（単独のコミットで、理由を添える）と、データの版の写しを取り直す")
+    ap = argparse.ArgumentParser(description="指紋と、保存する項目の一覧と、録ったリプレイを、ふるまいの写しと照らす")
+    ap.add_argument("--update", action="store_true", help="3つのふるまいの写し（単独のコミットで、理由を添える）と、データの版の写しを取り直す")
     args = ap.parse_args()
     return update() if args.update else check()
 

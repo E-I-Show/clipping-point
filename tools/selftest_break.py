@@ -1128,6 +1128,13 @@ FLOW_OPENS_PAUSE = "            self._open(SCREEN_RACE, SCREEN_PAUSE)\n"  # 画�
 FLOW_TO_TITLE = "        elif item == ITEM_TITLE:  # 録っていたものは、捨てる\n"  # ポーズの TITLE
 FLOW_LAST_RUN = "self._recorder.finish() or self._last_replay"  # FINISH で、直前の走りを決める所
 FLOW_TELLS_RETURN = "                self._recorder.after_recover(self.session)\n"  # RETURN TO TRACK を、録る係へ伝える所
+REPLAY_SNAPSHOT_PY, REPLAY_JSON = "tools/replay_snapshot.py", fingerprint.replay_snapshot.SNAPSHOT  # 録ったリプレイの写しと照らす所と、その写し
+REPLAY_STEER_ROW = '"name": "steer", "type": "b", "step": 5'  # 形の表の、舵の行
+REPLAY_ANOTHER_STEER = rep(REPLAY_PY, REPLAY_STEER_ROW, REPLAY_STEER_ROW.replace("5", "4"))  # 舵の刻みを変える（形の表も、録る値も変わる）
+REPLAY_FORMAT_RAISED = rep(REPLAY_PY, "FORMAT = (0, 1)", "FORMAT = (0, 2)")
+REPLAYS_COMPARED = "    replay_lines = replay_snapshot.compare(recorded_replays, replays, unmade)\n"  # 道具が、録ったリプレイを、写しと照らす所
+SNAPSHOTS_MISSING = "    if missing:\n"  # 道具が、写しが無いときに、照らさずに終える所
+REPLAY_NOT_RAISED = '    if recorded is None or now["format"] > recorded["format"]:\n'  # 形式バージョンの上げ忘れを見ない場合
 # --- スワイプの舵（スマホ） ---
 TOUCH_PY, ADAPTER_PY = "clipping_point/cp_app/input_touch.py", "clipping_point/cp_app/input_pyxel.py"
 WEB_SWIPE = tool("web_smoke", "--only", "swipe")  # スマホの形で開いて、画面をなぞる筋書きだけを回す
@@ -1170,7 +1177,7 @@ HEAVIER_CAR = rep(CARS_JSON, CAR_MASS, '"mass_kg": 961.0')  # 走りに効く値
 GRIPPIER_TRACK = rep(AKANE_JSON, '"asphalt": {"mu": 1.0,', '"asphalt": {"mu": 1.01,')  # 同じく、コース
 VERSION_RAISED = rep(CARS_JSON, CAR_VERSION, CAR_VERSION.replace(f": {KAZANE_VERSION},", f": {KAZANE_VERSION + 1},"))  # カザネの、データの版を上げる
 VERSIONS_STALE = "            elif old != new:\n"  # 見張りが、版の違いを見る所
-UPDATE_REFUSES = "    if forgotten:\n"  # 写しの取り直しが、版の上げ忘れを断る所
+UPDATE_REFUSES = "    if forgotten or reshaped:\n"  # 写しの取り直しが、版の上げ忘れを断る所（データの版と、リプレイの形式バージョン）
 UPDATE_NAMES_KEYS = "    kept = keys_with_the_same_version(read_schema_snapshot(root), current_schema())\n"  # 写しの取り直しが、形式バージョンの同じ鍵を探す所
 # --- 操作設定の画面（段1 区切り11の2回目） ---
 FLOW_PRESET = "            self._edited = replace(self._edited, **{group: getattr(self._presets, group)})\n"  # PRESET が、見せている扱いの組を戻す所
@@ -1207,11 +1214,12 @@ WEBRUN_RELOAD = "    await page.reload({ waitUntil: \"load\", timeout: opt.timeo
 SCENARIO_COUNT = len(fingerprint.SCENARIOS)  # 指紋の筋書きの数
 FIELD_COUNT = fingerprint.field_count(fingerprint.current_schema())  # 保存する項目の数（全部の鍵の合計）
 VERSION_COUNT = sum(len(entries) for entries in data_versions.current().values())  # データの版を見張る、車とコースの数
-SNAPSHOT_COUNT = 3  # 道具 fingerprint の --update が書く写しの数（ふるまいの写し2つと、データの版の写し）
-# 壁の手順だけ、MTの手順だけ、その両方が終わらないときの、fingerprint の最後の1行（残りの筋書きと、保存する項目は、照らしてあって、違いが無い）。
-WALL_NOT_FINISHED = f"scenarios={SCENARIO_COUNT - 1} fields={FIELD_COUNT} problems=0 unmade=wall_780 reason=steps_not_finished env="
-MANUAL_NOT_FINISHED = f"scenarios={SCENARIO_COUNT - 1} fields={FIELD_COUNT} problems=0 unmade=manual_650 reason=steps_not_finished env="
-REVERSE_NOT_REACHED = f"scenarios={SCENARIO_COUNT - 2} fields={FIELD_COUNT} problems=0 unmade=wall_780,manual_650 reason=steps_not_finished env="
+REPLAY_COUNT = sum(scenario.replay for scenario in fingerprint.SCENARIOS)  # 録ったリプレイも、写しと照らす筋書きの数
+SNAPSHOT_COUNT = 4  # 道具 fingerprint の --update が書く写しの数（ふるまいの写し3つと、データの版の写し）
+# 壁の手順だけ、MTの手順だけ、その両方が終わらないときの、fingerprint の最後の1行（残りの筋書きと、そのリプレイと、保存する項目は、照らしてあって、違いが無い）。
+WALL_NOT_FINISHED = f"scenarios={SCENARIO_COUNT - 1} fields={FIELD_COUNT} replays={REPLAY_COUNT - 1} problems=0 unmade=wall_780 reason=steps_not_finished env="
+MANUAL_NOT_FINISHED = f"scenarios={SCENARIO_COUNT - 1} fields={FIELD_COUNT} replays={REPLAY_COUNT} problems=0 unmade=manual_650 reason=steps_not_finished env="
+REVERSE_NOT_REACHED = f"scenarios={SCENARIO_COUNT - 2} fields={FIELD_COUNT} replays={REPLAY_COUNT - 1} problems=0 unmade=wall_780,manual_650 reason=steps_not_finished env="
 WEB_SCENARIO_WORDS = f"scenarios={len(web_smoke.SCENARIOS)} " + " ".join(f"{name}=ok" for name in web_smoke.SCENARIOS)
 # 画面の描画命令の数。変種ごと（ふつうの値、極端な値）と、合わせた数。
 COMMANDS = {
@@ -1341,9 +1349,9 @@ CASES = [
     ("control_tour_only_the_scenes", [], TOUR_SCENES, {0}, f"tour: OK shots=0/0 commands=0 scenes={SCENE_COUNT}/{SCENE_COUNT} problems=0"),
     # 期待の語は `env=` で止める（下の、世界の式や設定の項目を変える件も同じ）。環境の値（Pythonの版、数学関数の試し値）が、
     # 指紋の写しと違うだけで、この道具を落とさない。env=same になることは、一時の置き場で取り直して照らすテスト（tests/test_fingerprint.py）が見る。
-    ("control_fingerprint", [], FINGERPRINT, {0}, f"fingerprint: OK scenarios={SCENARIO_COUNT} fields={FIELD_COUNT} problems=0 env="),
+    ("control_fingerprint", [], FINGERPRINT, {0}, f"fingerprint: OK scenarios={SCENARIO_COUNT} fields={FIELD_COUNT} replays={REPLAY_COUNT} problems=0 env="),
     # 環境の値（Pythonの版、数学関数の試し値）だけが、指紋の写しと違っても、合否は変えない。最後の1行に出すだけ。
-    ("control_fingerprint_passes_when_only_the_environment_changed", OTHER_ENVIRONMENT, FINGERPRINT, {0}, f"fingerprint: OK scenarios={SCENARIO_COUNT} fields={FIELD_COUNT} problems=0 env=changed"),
+    ("control_fingerprint_passes_when_only_the_environment_changed", OTHER_ENVIRONMENT, FINGERPRINT, {0}, f"fingerprint: OK scenarios={SCENARIO_COUNT} fields={FIELD_COUNT} replays={REPLAY_COUNT} problems=0 env=changed"),
     ("control_test_fingerprint_passes_when_only_the_environment_changed", OTHER_ENVIRONMENT, TEST_FINGERPRINT, {0}, "test: OK"),
     ("control_web_smoke_storage_blocked", [], WEB_BLOCKED, {0}, "web_smoke: OK scenarios=1 storage_blocked=ok blocked_save=memory"),
     # 指紋の筋書きに無い回し方（回すtick数が違う）。指紋の確かめを外して、通る。
@@ -1974,8 +1982,8 @@ CASES = [
     # --- 指紋：test（指紋のテストだけに絞る）、fingerprint、run ---
     # 世界の式を変える（入力の要約値へ入れる、入力フレームの量子化）。参照（いまのコードで計算し直す値）との確かめは通り、指紋の写しとの確かめだけが落ちる。
     ("test_world_formula_changed", [WORLD_FORMULA], TEST_FINGERPRINT, {1}, "reason=failed"),
-    # 問題は、筋書きごとに1件（入力の要約値）。
-    ("fingerprint_world_formula_changed", [WORLD_FORMULA], FINGERPRINT, {1}, f"scenarios={SCENARIO_COUNT} fields={FIELD_COUNT} problems={SCENARIO_COUNT} failed=world env="),
+    # 問題は、筋書きごとに1件（入力の要約値）。車は動かないので、録ったリプレイは、同じまま。
+    ("fingerprint_world_formula_changed", [WORLD_FORMULA], FINGERPRINT, {1}, f"scenarios={SCENARIO_COUNT} fields={FIELD_COUNT} replays={REPLAY_COUNT} problems={SCENARIO_COUNT} failed=world env="),
     ("run_world_formula_changed", [WORLD_FORMULA], RUN, {1}, "failed=fingerprint not_yet="),
     ("run_realtime_world_formula_changed", [WORLD_FORMULA], RUN_RT, {1}, "failed=fingerprint not_yet="),
     # 乱数の式を変える。流れの状態（要約の rng_ai）が変わる。
@@ -1983,7 +1991,7 @@ CASES = [
     # 世界の式を変え、指紋の写しの環境の値も違う。環境が変わったことを、最後の1行に出す（退行とは限らない）。
     ("fingerprint_world_and_environment_changed", [WORLD_FORMULA, *OTHER_ENVIRONMENT], FINGERPRINT, {1}, f"problems={SCENARIO_COUNT} failed=world env=changed"),
     # 設定に項目を足して、保存する項目の一覧の写しを直さない。
-    ("fingerprint_settings_item_added_without_the_snapshot", [rep(PROFILE_PY, LAST_SETTING, ONE_MORE_SETTING)], FINGERPRINT, {1}, f"fields={FIELD_COUNT + 1} problems=1 failed=schema env="),
+    ("fingerprint_settings_item_added_without_the_snapshot", [rep(PROFILE_PY, LAST_SETTING, ONE_MORE_SETTING)], FINGERPRINT, {1}, f"fields={FIELD_COUNT + 1} replays={REPLAY_COUNT} problems=1 failed=schema env="),
     # 指紋の写しを消す。黙って作り直さない。
     ("test_fingerprint_snapshot_deleted", [rm(FINGERPRINT_JSON)], TEST_FINGERPRINT, {1}, "reason=failed"),
     ("fingerprint_snapshot_deleted", [rm(FINGERPRINT_JSON)], FINGERPRINT, {2}, "reason=no_snapshot missing=fingerprint.json"),
@@ -2454,7 +2462,7 @@ CASES = [
     ("test_sim_ground_of_the_old_place_after_a_return", [rep(SIM_PY, SIM_SETTLE_GROUND, SIM_SETTLE_WALL)], tool("test", "-k", "sim and leaves_the_ground_of_the_old_place"), {1}, "reason=failed"),
     # 世界の要約から、車の項目を1つ落とす（位置の x）。指紋の写しとも、違う（筋書きごとに1件）。
     ("test_sim_summary_drops_a_car_item", [rep(SIM_PY, SIM_FIELD_X, "")], tool("test", "-k", "sim and field_table"), {1}, "reason=failed"),
-    ("fingerprint_summary_drops_a_car_item", [rep(SIM_PY, SIM_FIELD_X, "")], FINGERPRINT, {1}, f"scenarios={SCENARIO_COUNT} fields={FIELD_COUNT} problems={SCENARIO_COUNT} failed=world env="),
+    ("fingerprint_summary_drops_a_car_item", [rep(SIM_PY, SIM_FIELD_X, "")], FINGERPRINT, {1}, f"scenarios={SCENARIO_COUNT} fields={FIELD_COUNT} replays={REPLAY_COUNT} problems={SCENARIO_COUNT} failed=world env="),
     # 要約に、小数をそのまま入れる（量子化しない）。
     (
         "test_sim_summary_holds_floats", [rep(SIM_PY, SIM_QUANTIZE, SIM_QUANTIZE.replace("round(values[name] * scale)", "values[name] * scale"))],
@@ -2485,8 +2493,8 @@ CASES = [
     ("test_sim_return_to_center_keeps_the_lap_valid", [rep(SIM_PY, SIM_VOID_LAP, "")], tool("test", "-k", "sim and return_to_center_puts"), {1}, "reason=failed"),
     # --- 世界への組み込み：fingerprint（指紋の写しと、筋書きの走行の下限） ---
     # 周回判定を進めない（test の側は、上の test_sim_lap_counter_is_never_updated）。車が動く筋書きの、進行距離と門が違う。1周の筋書きの下限
-    # （数えた周）と、アカネ・ショートの筋書きの下限（進行距離）も、満たさない。
-    ("fingerprint_lap_counter_is_never_updated", [rep(SIM_PY, SIM_LAPS, "        pass\n")], FINGERPRINT, {1}, "failed=world,floor env="),
+    # （数えた周）と、アカネ・ショートの筋書きの下限（進行距離）も、満たさない。録ったリプレイの出来事（周の始まりとラップ）も、無くなる。
+    ("fingerprint_lap_counter_is_never_updated", [rep(SIM_PY, SIM_LAPS, "        pass\n")], FINGERPRINT, {1}, "failed=world,replay,floor env="),
     # 1 tickの中を、1回だけで積分する（test の側は test_vehicle_one_substep）。
     ("fingerprint_vehicle_one_substep", [rep(VEHICLE_PY, "SUBSTEPS = 2\n", "SUBSTEPS = 1\n")], FINGERPRINT, {1}, "failed=world"),
     # 壁の押し戻しを外す（test の側は test_track_wall_does_not_push_out）。壁の手順が、壁に当たるのを待ったまま、上限まで終わらない。台本を
@@ -2512,18 +2520,19 @@ CASES = [
     # 毎tick、全部を探して取り直す。走る筋書きの下限（照会を取り直した回数が0）を、満たさない。
     (
         "fingerprint_track_query_ignores_the_previous_segment", [rep(TRACK_PY, QUERY_FROM_HINT, QUERY_FROM_HINT.replace("hint % n", "0"))],
-        FINGERPRINT, {1}, "failed=world,floor env=",
+        # 1周の筋書きは、区間0の近くへ戻った所で、違う道の答えになり、走りも、録ったリプレイも変わる。
+        FINGERPRINT, {1}, "failed=world,replay,floor env=",
     ),
-    # 運転役が、アクセルを踏まない。指紋の写しとも違い、走行の下限も満たさない。
-    ("fingerprint_driver_never_presses_the_gas", [DRIVER_NEVER_PRESSES_THE_GAS], FINGERPRINT, {1}, "failed=world,floor env="),
+    # 運転役が、アクセルを踏まない。指紋の写しとも、リプレイの写しとも違い、走行の下限も満たさない。
+    ("fingerprint_driver_never_presses_the_gas", [DRIVER_NEVER_PRESSES_THE_GAS], FINGERPRINT, {1}, "failed=world,replay,floor env="),
     # そのまま、指紋の写しを取り直そうとする。走行が成り立っていない筋書きの要約を、写しにしない（何も書かずに、1）。
     ("fingerprint_update_refuses_a_driver_that_does_not_drive", [DRIVER_NEVER_PRESSES_THE_GAS], tool("fingerprint", "--update"), {1}, "updated=0 reason=floor_not_met"),
     # ターボの車の、過給が上がる時間を変える。ターボの車を走らせる筋書き（akane_2400）だけが、拾う。
-    ("fingerprint_turbo_lag_changed", [rep(CARS_JSON, TURBO_LAG, '"lag_up_s": 0.56')], FINGERPRINT, {1}, "failed=world env="),
+    ("fingerprint_turbo_lag_changed", [rep(CARS_JSON, TURBO_LAG, '"lag_up_s": 0.56')], FINGERPRINT, {1}, "failed=world,replay env="),
     # 走行の下限を、届かない値に上げる。世界の要約は、指紋の写しと同じ。それでも、下限を満たさなければ、落とす。
     (
         "fingerprint_floor_not_met_with_the_same_snapshot", [rep(FINGERPRINT_PY, DRIVE_FLOOR_ODOMETER, '("odometer_mm", ">=", 999_000)')],
-        FINGERPRINT, {1}, f"scenarios={SCENARIO_COUNT} fields={FIELD_COUNT} problems=1 failed=floor env=",
+        FINGERPRINT, {1}, f"scenarios={SCENARIO_COUNT} fields={FIELD_COUNT} replays={REPLAY_COUNT} problems=1 failed=floor env=",
     ),
     # 車の値を1つ変える（質量。走りに効く値）。道具 run は、参照（いまのデータで計算し直す値）とは合い、指紋の写しとの確かめだけが落ちる。
     ("fingerprint_car_value_changed", [rep(CARS_JSON, CAR_MASS, '"mass_kg": 1000.0')], FINGERPRINT, {1}, "failed=world"),
@@ -3734,7 +3743,7 @@ CASES = [
     # --- リプレイを録ること（cp_core/replay.py。段2 区切り1）：test ---
     # 真偽の印が、録るtickの値だけになる（1〜2 tickだけの作動が、消える）。表の刻みを変えても、量子化が付いてくる（ずれた値を、別に書いた式が拾う）。
     ("test_replay_marks_are_only_of_the_recorded_tick", [rep(REPLAY_PY, REPLAY_GATHERS, "        self._marks = list(now)\n")], tool("test", "-k", "test_replay and every_field"), {1}, "reason=failed"),
-    ("test_replay_step_of_the_wheel_is_changed", [rep(REPLAY_PY, '"name": "steer", "type": "b", "step": 5', '"name": "steer", "type": "b", "step": 4')], tool("test", "-k", "test_replay and every_field"), {1}, "passed=0 failed=4 "),
+    ("test_replay_step_of_the_wheel_is_changed", [REPLAY_ANOTHER_STEER], tool("test", "-k", "test_replay and every_field"), {1}, "passed=0 failed=4 "),
     # 前後と左右の加速度は、同じ刻み。左右の行だけを変えても、量子化が付いてくること（前後の行で代わりにしていると、通る）と、表だけの誤りを、数で書いた表が拾うこと。
     ("test_replay_step_of_one_acceleration_is_changed", [rep(REPLAY_PY, REPLAY_ACCEL_LAT, REPLAY_ACCEL_LAT.replace("125", "250"))], tool("test", "-k", "test_replay and every_field"), {1}, "passed=0 failed=4 "),
     ("test_replay_range_of_one_acceleration_is_changed", [rep(REPLAY_PY, REPLAY_ACCEL_LAT, REPLAY_ACCEL_LAT.replace('"high": 127', '"high": 126'))], tool("test", "-k", "test_replay and table_of_the_design"), {1}, "passed=0 failed=1 "),
@@ -3778,6 +3787,33 @@ CASES = [
     ),
     ("test_flow_replay_short_run_erases_the_last_one", [rep(FLOW_PY, FLOW_LAST_RUN, "self._recorder.finish()")], tool("test", "-k", "flow_the_last_run"), {1}, "passed=0 failed=1 "),
     ("test_flow_replay_return_is_not_told", [rep(FLOW_PY, FLOW_TELLS_RETURN, "")], tool("test", "-k", "flow_return_to_track_is_recorded"), {1}, "passed=0 failed=1 "),
+    # --- 録ったリプレイの写し：fingerprint、fingerprint --update、test ---
+    # 録る値だけが変わる（真偽の印が、録るtickの値だけになる）。世界も、形の表も同じなので、落とすのは、リプレイの写しだけ。問題は、筋書きごとに1件（回分の要約値）。
+    (
+        "fingerprint_replay_values_changed", [rep(REPLAY_PY, REPLAY_GATHERS, "        self._marks = list(now)\n")],
+        FINGERPRINT, {1}, f"replays={REPLAY_COUNT} problems={REPLAY_COUNT} failed=replay env=",
+    ),
+    # 形の表を変えて、形式バージョンを上げ忘れる。取り直しは、何も書かない。上げてあれば、書く。版だけを上げて、写しを取り直さない。
+    ("fingerprint_replay_shape_changed_without_a_new_format", [REPLAY_ANOTHER_STEER], tool("fingerprint", "--update"), {1}, "updated=0 reason=version_not_raised versions=1"),
+    ("control_fingerprint_replay_shape_changed_with_a_new_format", [REPLAY_ANOTHER_STEER, REPLAY_FORMAT_RAISED], tool("fingerprint", "--update"), {0}, f"updated={SNAPSHOT_COUNT} changed=replay.json"),
+    ("fingerprint_replay_format_raised_without_the_snapshot", [REPLAY_FORMAT_RAISED], FINGERPRINT, {1}, "problems=1 failed=replay env="),
+    # 写しが無い、JSONとして読めない。黙って作らない。
+    ("fingerprint_replay_snapshot_deleted", [rm(REPLAY_JSON)], FINGERPRINT, {2}, "reason=no_snapshot missing=replay.json"),
+    ("fingerprint_replay_snapshot_is_not_json", [first_char(REPLAY_JSON)], FINGERPRINT, {2}, "reason=no_snapshot missing=replay.json"),
+    # 道具の側を壊す：リプレイを写しと照らさない。写しが無くても、合格にする（照らす相手の代わりに、いまの値を使う）。上げ忘れを見ない。守りのテストが、写しを見ない道具を拾う。
+    ("test_fingerprint_replay_is_not_compared", [rep(FINGERPRINT_PY, REPLAYS_COMPARED, "    replay_lines = []\n")], tool("test", "-k", "test_fingerprint_check_fails_on_a_replay_change"), {1}, "passed=0 failed=1 "),
+    (
+        "test_fingerprint_replay_missing_snapshot_passes",
+        [
+            rep(FINGERPRINT_PY, SNAPSHOTS_MISSING, '    if [name for name in missing if name != "replay.json"]:\n'),
+            rep(FINGERPRINT_PY, REPLAYS_COMPARED, REPLAYS_COMPARED.replace("recorded_replays, ", "recorded_replays or replays, ")),
+        ],
+        tool("test", "-k", "test_fingerprint and with_a_missing_snapshot"), {1}, "passed=2 failed=1 ",
+    ),
+    (
+        "test_fingerprint_replay_forgotten_format_goes_through", [rep(REPLAY_SNAPSHOT_PY, REPLAY_NOT_RAISED, "    if True:\n")],
+        tool("test", "-k", "test_fingerprint and the_format_did_not"), {1}, "passed=0 failed=2 ",
+    ),
     # コースの範囲が、左の壁だけを見る（左回りのコースの、外側の壁が、範囲の外）。もう無いコースの版を引くと、例外になる。
     ("test_track_bounds_miss_the_right_wall", [rep(TRACK_PY, "max(*left_z, *right_z)", "max(left_z)")], tool("test", "-k", "track_bounds"), {1}, "reason=failed"),
     ("test_data_version_of_a_missing_table_is_an_error", [rep(DATADEFS_PY, "self._entries.get(table, {})", "self._entries[table]")], tool("test", "-k", "datadefs_data_version"), {1}, "passed=0 failed=1 "),

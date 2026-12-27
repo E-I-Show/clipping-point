@@ -59,7 +59,7 @@ Pyxel 3.0の3D機能（Pyxel Cube）で作る、初代PS時代風ローポリゴ
 | 絞った検証。`--touched` は、変更したファイルから触れた分野を引いて回す（基点の既定は、直近の区切りのコミット）。`--steps` は、名を挙げた手順だけを回す（途中の確かめ用。区切りの検証には使わない）。`--list` は、分野ごとの組の表を出す | `python3 tools/verify.py --touched [--base REV]`、`--steps 名,名`、`--list` |
 | 静的な検査（構文、層の分離、規則ファイルの見張り、正本の見張り、分野の見張り、定義データの読み込み検査、データの版の見張り） | `python3 tools/check.py [--only syntax\|arch\|rules\|canon\|areas\|data\|versions]` |
 | テスト（ファイルを組に分けて、同時に回す） | `python3 tools/test.py [-k "語 or 語"] [--jobs N]` |
-| ふるまいの写し（指紋、保存する項目の一覧）と照らす。`--update` は取り直し（理由を添えた単独のコミットでだけ）。データの版の写しも、この口で書く（こちらは、定義データの変更と同じコミットに入れてよい） | `python3 tools/fingerprint.py [--update]` |
+| ふるまいの写し（指紋、保存する項目の一覧、録ったリプレイ）と照らす。`--update` は取り直し（理由を添えた単独のコミットでだけ）。データの版の写しも、この口で書く（こちらは、定義データの変更と同じコミットに入れてよい） | `python3 tools/fingerprint.py [--update]` |
 | 2Dの全画面を、見本データで組み立てて、はみ出しを数える | `python3 tools/screen_check.py [--only 画面の名]` |
 | 各画面と、3Dの絵の画像を保存し、描画命令と画素を照らし、3Dの絵を判定する（画像は `out/tour/`。目で見る。`scene` は、3Dの絵だけ） | `python3 tools/tour.py [--only 画面の名\|scene]` |
 | 画面なしで回す（速い経路。道具の台本と、道具の走らせ方を渡す。`--pack` は、試験用データを重ねる。`--app-default` は、開始の指定を渡さず、タイトルから、決定を2度押す台本で走行まで進めて、アプリの既定で回す。台本、車、コースの引数とは、一緒に使えない）。`--realtime` は、本番と同じ経路で、入力アダプタから読む | `python3 tools/run.py [--ticks N] [--script FILE\|--no-script] [--car ID] [--track ID] [--app-default] [--pack 名]`、`--realtime [--ticks N]` |
@@ -164,7 +164,7 @@ Pyxel 3.0の3D機能（Pyxel Cube）で作る、初代PS時代風ローポリゴ
 | `.claude/rules/verify.md` | 全体の検証（`tools/verify.py`）、道具をわざと壊す道具（`tools/selftest_break.py`）、そのテスト |
 | `.claude/rules/drive.md` | 運転役（`tools/driver.py`）、周回の道具 drive（`tools/drive.py`）、筋書きの台本（`tools/scripted.py`）、そのテスト |
 | `.claude/rules/sim-core.md` | 固定刻みの間引き（`cp_core/fixed_loop.py`）、世界（`cp_core/sim.py`）、乱数（`cp_core/rng.py`）、そのテスト |
-| `.claude/rules/fingerprint.md` | 指紋の照合と、筋書き、走行の下限（`tools/fingerprint.py`）、そのテスト |
+| `.claude/rules/fingerprint.md` | 指紋の照合と、筋書き、走行の下限（`tools/fingerprint.py`）、録ったリプレイの写し（`tools/replay_snapshot.py`）、そのテスト |
 | `.claude/rules/ui.md` | `cp_ui/`（描画命令、画面、大きい字、はみ出しの検査、見本データ）、描画命令の実行（`cp_app/canvas_pyxel.py`）、道具 screen-check、そのテスト |
 | `.claude/rules/flow.md` | 画面の状態（`cp_core/flow.py`）、画面ごとの表示用の値（`cp_core/views.py`）、そのテスト |
 | `.claude/rules/tour.md` | 画面を進める筋書き（`tools/flow_scenarios.py`）、巡回の口（`cp_app/tour.py`）、道具 tour、そのテスト |

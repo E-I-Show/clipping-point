@@ -34,7 +34,8 @@ paths:
 
 ## Xを足したらYも
 
-- `LAYOUT` を変えたら、`FORMAT` のマイナーを1つ上げる。テストの、別に書いた式と、数で書いた表（`tests/test_replay.py` の `FIELDS`）も直す。新しい単位は、`UNITS` にも足す。
+- `LAYOUT` を変えたら、`FORMAT` のマイナーを1つ上げてから、写し（`tests/snapshots/replay.json`）を取り直す（`python3 tools/fingerprint.py --update`。上げ忘れると、何も書かずに1。録る係と同じコミットにしない）。テストの、別に書いた式と、数で書いた表（`tests/test_replay.py` の `FIELDS`）も直す。新しい単位は、`UNITS` にも足す。
+- 録る係か量子化を変えて、録る値が動いたら、形の表が同じでも、写しを取り直す（単独のコミットで、理由を添える）。
 - 出来事の種類を足したら、`LAYOUT` の `kinds` と `values`（a と b の単位）、`advance()`（周回の状態が変わるなら）、`Event` の注の a と b。
 - 車、コース、視点を足すか、範囲に効く値（最大の舵、ギアの数、回転数、`slip_max_deg`、コースの大きさ）を変えたら、範囲のテスト（`test_replay_every_course_car_and_view_fits_…`）が見る。収まらなければ、形を変える（端で切れて、黙って違う値になる）。
 - 音の判定の線を変えても、ここは直さない（テストは、`audio.json` から引く）。
@@ -44,7 +45,8 @@ paths:
 - テスト `tests/test_replay.py`：本物の世界4本（筋書き `lap_2700`、`akane_2400`、`wall_780` と、縁石とカウンターを通す周回）で、全部の回分の全部の欄と、出来事の全部を、tickごとの控えから別に書いた式で作った整数と、`==` で比べる。式は `replay.py` を呼ばない（呼ぶと、同じ誤りを写す）。4本は、1度だけ回して使い回す。
 - 同じファイルの後半：作り物の世界 `FakeWorld`（周回判定だけが実物。向きに、回分の番号が入っている）で、残す範囲、上限、印、`finish()`。
 - つなぎ込みは `tests/test_flow.py`（直に回した録りと同じ、ポーズで切れない、直前の走り）。
-- 壊す件は `test_replay_`、`test_flow_replay_`、`test_audio_model_judge_`。
+- 写しとの照らしは、道具 fingerprint と `tests/test_fingerprint.py`（`fingerprint.md`）。
+- 壊す件は `test_replay_`、`test_flow_replay_`、`test_audio_model_judge_`、`fingerprint_replay_`、`test_fingerprint_replay_`。
 
 ## 落とし穴
 

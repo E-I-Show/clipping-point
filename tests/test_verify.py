@@ -311,7 +311,9 @@ def test_verify_fingerprint_files_map_to_the_tools_area_and_the_test_to_the_worl
 
 def test_verify_the_count_floor_and_the_snapshots_do_not_bring_selftest_break():
     # 計画の表の「件数の下限とふるまいの写し」。テストを1件足すか、写しを取り直すだけでは、selftest-break の全件（約20分）を回さない。
-    records = ("tests/count_floor.txt", "tests/snapshots/fingerprint.json", "tests/snapshots/profile_schema.json", "tests/snapshots/canon_digest.json")
+    records = (
+        "tests/count_floor.txt", "tests/snapshots/fingerprint.json", "tests/snapshots/profile_schema.json", "tests/snapshots/replay.json", "tests/snapshots/canon_digest.json",
+    )
     for path in records:
         assert names_of(path) == [RECORDS], path
     areas, unknown = verify.areas_for(list(records))

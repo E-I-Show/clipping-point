@@ -6,7 +6,9 @@
 文字列の集合の順に頼っていないことは、ハッシュの種（PYTHONHASHSEED）を変えた別プロセスで回して見る。
 保存する項目の一覧の写しのテストは tests/test_profile.py。
 走行の下限（筋書きの、走行が成り立っていることの確かめ）も、ここで見る。満たさなければ、道具は1で、--update は、何も書かない。
+録ったリプレイの写し（tests/snapshots/replay.json）も、ここ。欄ごとの、世界の値との照らしは tests/test_replay.py。
 """
+import copy
 import dataclasses
 import functools
 import json
@@ -19,8 +21,10 @@ import pytest
 import data_versions
 import fingerprint
 import input_reference
+import replay_snapshot
 import scripted
 from conftest import ROOT
+from cp_core import replay
 from cp_core.input_frame import BUTTONS, NEUTRAL, InputFrame
 
 SCRIPT_SCENARIO = fingerprint.scenario_named("script_120")  # 道具の台本を回す筋書き。ボタンを2個押す区間を通る
@@ -349,29 +353,31 @@ def last_line(capsys) -> str:
     return capsys.readouterr().out.strip().splitlines()[-1]
 
 
-def test_fingerprint_update_writes_the_three_snapshots_and_names_what_changed(tmp_path, capsys):
+def test_fingerprint_update_writes_the_four_snapshots_and_names_what_changed(tmp_path, capsys):
     assert fingerprint.update(tmp_path) == 0
-    assert "updated=3 changed=fingerprint.json,profile_schema.json,data_versions.json" in last_line(capsys)
+    assert "updated=4 changed=fingerprint.json,profile_schema.json,replay.json,data_versions.json" in last_line(capsys)
     written = fingerprint.read_fingerprint_snapshot(tmp_path)
     assert written["scenarios"] == fingerprint.current_scenarios() and written["environment"] == fingerprint.environment()
     assert fingerprint.read_schema_snapshot(tmp_path) == fingerprint.current_schema()
+    assert replay_snapshot.read_snapshot(tmp_path) == fingerprint.current_replays()
     assert data_versions.read_snapshot(tmp_path) == data_versions.current()
     # もう一度書いても、変わらない。
     assert fingerprint.update(tmp_path) == 0
-    assert "updated=3 changed=none" in last_line(capsys)
+    assert "updated=4 changed=none" in last_line(capsys)
     # 1つだけが古ければ、その名だけを出す。鍵ごとになる前の、古い形の一覧も、書き直す。
     write_snapshots(tmp_path, schema_text=json.dumps({"version": 1, "fields": {}}))
     assert fingerprint.update(tmp_path) == 0
-    assert "updated=3 changed=profile_schema.json" in last_line(capsys)
+    assert "updated=4 changed=profile_schema.json" in last_line(capsys)
     assert fingerprint.check(tmp_path) == 0
-    assert "problems=0 env=same" in last_line(capsys)
+    assert "replays=3 problems=0 env=same" in last_line(capsys)
 
 
 def test_fingerprint_snapshot_files_explain_themselves(tmp_path, capsys):
     fingerprint.update(tmp_path)
     capsys.readouterr()
     for rel, words in (
-        (fingerprint.FINGERPRINT_SNAPSHOT, "単独のコミット"), (fingerprint.SCHEMA_SNAPSHOT, "単独のコミット"), (data_versions.SNAPSHOT, "同じコミットに入れてよい"),
+        (fingerprint.FINGERPRINT_SNAPSHOT, "単独のコミット"), (fingerprint.SCHEMA_SNAPSHOT, "単独のコミット"), (replay_snapshot.SNAPSHOT, "単独のコミット"),
+        (data_versions.SNAPSHOT, "同じコミットに入れてよい"),
     ):
         data = json.loads((tmp_path / rel).read_text(encoding="utf-8"))
         assert "tools/fingerprint.py --update" in data["_notes"] and words in data["_notes"]
@@ -385,7 +391,7 @@ def changed_version(table: str, ident: str, **changes) -> dict:
 
 @pytest.mark.parametrize("table, ident", [("cars", "kazane"), ("tracks", "akane_short")])
 def test_fingerprint_update_writes_nothing_when_a_value_changed_and_the_data_version_did_not(tmp_path, capsys, table, ident):
-    # 走りに効く値が変わったのに、版が同じ（か、下がっている）。写しだけを新しくすると、上げ忘れが見えなくなるので、3つとも、何も書かずに1。
+    # 走りに効く値が変わったのに、版が同じ（か、下がっている）。写しだけを新しくすると、上げ忘れが見えなくなるので、4つとも、何も書かずに1。
     fingerprint.update(tmp_path)
     write_snapshots(tmp_path, schema_text="{}")  # 書けば変わるもの
     before = {path.name: path.read_bytes() for path in (tmp_path / "tests" / "snapshots").iterdir()}
@@ -399,7 +405,7 @@ def test_fingerprint_update_writes_nothing_when_a_value_changed_and_the_data_ver
     # 版を上げてあれば、書く。
     raised = changed_version(table, ident, digest="0" * 16, data_version=now + 1)
     assert fingerprint.update(tmp_path, versions=raised) == 0
-    assert "updated=3 changed=profile_schema.json,data_versions.json" in last_line(capsys) and data_versions.read_snapshot(tmp_path) == raised
+    assert "updated=4 changed=profile_schema.json,data_versions.json" in last_line(capsys) and data_versions.read_snapshot(tmp_path) == raised
 
 
 def test_fingerprint_update_names_the_key_whose_items_changed_without_a_new_format_version(tmp_path, capsys):
@@ -426,7 +432,7 @@ def test_fingerprint_update_names_the_key_whose_items_changed_without_a_new_form
     assert fingerprint.update(tmp_path) == 0 and "same_format_version" not in last_line(capsys)
 
 
-@pytest.mark.parametrize("missing", ["fingerprint.json", "profile_schema.json"])
+@pytest.mark.parametrize("missing", ["fingerprint.json", "profile_schema.json", "replay.json"])
 def test_fingerprint_check_with_a_missing_snapshot_is_2_and_writes_nothing(tmp_path, capsys, missing):
     fingerprint.update(tmp_path)
     (tmp_path / "tests" / "snapshots" / missing).unlink()
@@ -478,7 +484,7 @@ def test_fingerprint_a_scenario_that_cannot_run_is_2_but_the_rest_is_still_compa
     capsys.readouterr()
     assert fingerprint.check(tmp_path, (SCRIPT_SCENARIO, never)) == 2
     out = capsys.readouterr().out
-    assert "stuck in 'turn'" in out and f"scenarios=1 fields={fields} problems=0 unmade=never reason=steps_not_finished env=same" in out.strip().splitlines()[-1]
+    assert "stuck in 'turn'" in out and f"scenarios=1 fields={fields} replays=0 problems=0 unmade=never reason=steps_not_finished env=same" in out.strip().splitlines()[-1]
     # 残りの筋書きの違いも、出す。終了コードは、2のまま。読めない台本は、別の理由の語（混ざっていれば、こちら）。
     data["scenarios"]["script_120"] = {**data["scenarios"]["script_120"], "ticks": 121}
     path.write_text(json.dumps(data), encoding="utf-8")
@@ -559,7 +565,7 @@ def test_fingerprint_check_fails_on_an_unmet_floor_even_when_the_snapshot_is_the
     assert fingerprint.check(tmp_path, with_an_unmet_floor()) == 1  # 写しと同じでも、走行が成り立っていなければ、落とす
     out = capsys.readouterr().out
     assert "筋書き no_script_120 の走行の下限：odometer_mm が 0（>= 1 のはず）" in out
-    assert "scenarios=7 fields=10 problems=1 failed=floor env=same" in out.strip().splitlines()[-1]
+    assert "scenarios=7 fields=10 replays=3 problems=1 failed=floor env=same" in out.strip().splitlines()[-1]
 
 
 def test_fingerprint_update_writes_nothing_when_a_floor_is_not_met(tmp_path, capsys):
@@ -568,15 +574,15 @@ def test_fingerprint_update_writes_nothing_when_a_floor_is_not_met(tmp_path, cap
     out = capsys.readouterr().out
     assert "updated=0 reason=floor_not_met floors=1" in out.strip().splitlines()[-1] and "no_script_120" in out
     assert not (tmp_path / "tests").exists()
-    # 前の写しがあれば、そのまま残す（2つとも、書き換えない）。
+    # 前の写しがあれば、そのまま残す（どれも、書き換えない）。
     assert fingerprint.update(tmp_path) == 0
-    before = {rel: (tmp_path / rel).read_bytes() for rel in (fingerprint.FINGERPRINT_SNAPSHOT, fingerprint.SCHEMA_SNAPSHOT)}
+    before = {rel: (tmp_path / rel).read_bytes() for rel in (fingerprint.FINGERPRINT_SNAPSHOT, fingerprint.SCHEMA_SNAPSHOT, replay_snapshot.SNAPSHOT)}
     (tmp_path / fingerprint.SCHEMA_SNAPSHOT).write_text(json.dumps({"version": 1, "fields": {}}), encoding="utf-8")
     stale = (tmp_path / fingerprint.SCHEMA_SNAPSHOT).read_bytes()
     capsys.readouterr()
     assert fingerprint.update(tmp_path, with_an_unmet_floor()) == 1
     assert "reason=floor_not_met" in last_line(capsys)
-    assert (tmp_path / fingerprint.FINGERPRINT_SNAPSHOT).read_bytes() == before[fingerprint.FINGERPRINT_SNAPSHOT]
+    assert all((tmp_path / rel).read_bytes() == before[rel] for rel in (fingerprint.FINGERPRINT_SNAPSHOT, replay_snapshot.SNAPSHOT))
     assert (tmp_path / fingerprint.SCHEMA_SNAPSHOT).read_bytes() == stale  # 保存する項目の一覧の写しも、書かない
 
 
@@ -586,7 +592,7 @@ def test_fingerprint_check_never_rewrites_the_snapshots(tmp_path, capsys):
     data = json.loads(path.read_text(encoding="utf-8"))
     data["scenarios"]["script_120"]["summary"]["tick"] = 119
     path.write_text(json.dumps(data), encoding="utf-8")
-    before = {rel: (tmp_path / rel).read_bytes() for rel in (fingerprint.FINGERPRINT_SNAPSHOT, fingerprint.SCHEMA_SNAPSHOT)}
+    before = {rel: (tmp_path / rel).read_bytes() for rel in (fingerprint.FINGERPRINT_SNAPSHOT, fingerprint.SCHEMA_SNAPSHOT, replay_snapshot.SNAPSHOT)}
     assert fingerprint.check(tmp_path) == 1
     capsys.readouterr()
     assert {rel: (tmp_path / rel).read_bytes() for rel in before} == before
@@ -601,6 +607,189 @@ def test_fingerprint_tool_has_one_update_switch_and_check_does_not_take_it(monke
     monkeypatch.setattr(sys, "argv", ["fingerprint.py", "--update"])
     assert fingerprint.main() == 0
     assert calls == ["check", "update"]
+
+
+# --- 録ったリプレイの写し ---
+REPLAYED = ("wall_780", "lap_2700", "akane_2400")  # 設計2.3の3本（筋書きの一覧の順）
+WALL_ONLY = (WALL_SCENARIO,)  # 写しの読み書きと、版の決まりだけを見るときの、筋書きの一覧（いちばん短い1本。時間のため）
+
+
+def recorded_replays() -> dict:
+    """いまのリポジトリの、録ったリプレイの写し。無ければ、失敗にする（黙って作らない）。"""
+    found = replay_snapshot.read_snapshot(ROOT)
+    assert found is not None, f"{replay_snapshot.SNAPSHOT} が無いか、読めない。黙って作らない"
+    return found
+
+
+def edit_replays(root, change) -> None:
+    """一時の置き場の、リプレイの写しを読んで、change で書き換える。"""
+    path = root / replay_snapshot.SNAPSHOT
+    data = json.loads(path.read_text(encoding="utf-8"))
+    change(data)
+    path.write_text(json.dumps(data), encoding="utf-8")
+
+
+def another_shape(monkeypatch, form: tuple) -> None:
+    """いまのコードの、形の表（舵の刻みと、旗のビット1つ）と、形式バージョンだけを替える。録る値は、変わらない（量子化は、読み込みのときに表から作ってある）。"""
+    layout = copy.deepcopy(replay.LAYOUT)
+    layout["sample"][5]["step"] = 4
+    layout["bits"]["flags"]["horn"] = 9
+    monkeypatch.setattr(replay, "LAYOUT", layout)
+    monkeypatch.setattr(replay, "FORMAT", form)
+
+
+def test_fingerprint_replays_match_the_snapshot():
+    # 録る係か、量子化か、形の表を変えると、ここが落ちる。意図した変更なら、形の表なら版を上げてから、単独のコミットで、理由を添えて、取り直す。
+    recorded, now = recorded_replays(), fingerprint.current_replays()
+    assert replay_snapshot.compare(recorded, now) == [] and recorded == now
+
+
+def test_fingerprint_replay_snapshot_holds_the_three_scenarios_of_the_design_and_the_shape():
+    recorded = recorded_replays()
+    assert tuple(scenario.name for scenario in fingerprint.SCENARIOS if scenario.replay) == REPLAYED and sorted(recorded["scenarios"]) == sorted(REPLAYED)
+    assert tuple(recorded["format"]) == replay.FORMAT and recorded["layout"] == replay.LAYOUT
+    for name in REPLAYED:
+        scenario, entry = fingerprint.scenario_named(name), recorded["scenarios"][name]
+        assert set(entry) == set(replay_snapshot.ENTRY_KEYS) and entry["count"] == scenario.ticks // 3 + 1  # 頭を捨てていない
+        assert (entry["track"]["id"], [car["car_id"] for car in entry["cars"]]) == (scenario.start.track, [scenario.start.car]) and set(entry["head"]) == set(replay.Head._fields)
+        assert entry["events"] and all(len(event) == 6 and all(type(part) is int for part in event) for event in entry["events"])
+    # 3本を合わせて、周の始まり、ラップ、接触を通る。
+    assert {event[2] for entry in recorded["scenarios"].values() for event in entry["events"]} == {replay.START, replay.LAP, replay.CONTACT}
+
+
+@pytest.mark.parametrize("text", [
+    "{not json", "[]", "{}", '{"format": [0, 1], "layout": {"a": 1}}', '{"format": [0], "layout": {"a": 1}, "scenarios": {}}', '{"format": [0, true], "layout": {"a": 1}, "scenarios": {}}',
+    '{"format": [0, 1], "layout": {}, "scenarios": {}}', '{"format": [0, 1], "layout": {"a": 1}, "scenarios": []}', '{"format": [0, 1], "layout": {"a": 1}, "scenarios": {"wall_780": {"count": 5}}}',
+])
+def test_fingerprint_broken_replay_snapshot_is_2_and_is_not_rewritten(tmp_path, capsys, text):
+    fingerprint.update(tmp_path, WALL_ONLY)
+    path = tmp_path / replay_snapshot.SNAPSHOT
+    path.write_text(text, encoding="utf-8")
+    capsys.readouterr()
+    assert replay_snapshot.read_snapshot(tmp_path) is None and fingerprint.check(tmp_path) == 2
+    assert "scenarios=0 fields=0 replays=0 reason=no_snapshot missing=replay.json" in last_line(capsys) and path.read_text(encoding="utf-8") == text
+
+
+def test_fingerprint_check_fails_on_a_replay_change_and_names_the_scenario_and_the_item(tmp_path, capsys):
+    fingerprint.update(tmp_path)
+
+    def change(data: dict) -> None:
+        lap, wall, akane = (data["scenarios"][name] for name in ("lap_2700", "wall_780", "akane_2400"))
+        lap["events"][1][5] += 1  # ラップが、1 ms違う
+        lap["content_crc"] += 1
+        wall["events"].append([200, 0, 6, 0, 0, 0])  # いまは無い、出来事
+        wall["head"]["lap_valid"] = 1  # 1 と true を、同じに見ない
+        akane["grid"]["step_x_um"] -= 1
+        akane["cars"][0]["paint"] = "blue"
+
+    edit_replays(tmp_path, change)
+    capsys.readouterr()
+    assert fingerprint.check(tmp_path) == 1
+    out = capsys.readouterr().out
+    lap_ms = fingerprint.replay_of(LAP_SCENARIO).events[1].b
+    for words in (
+        "筋書き lap_2700 のリプレイ.events[1]: [", f", {lap_ms + 1}] から [", "筋書き lap_2700 のリプレイ.content_crc: ", "筋書き wall_780 のリプレイ.events[1]: リプレイの写しにあるが、いまは無い",
+        "筋書き wall_780 のリプレイ.head.lap_valid: 1 から True へ", "筋書き akane_2400 のリプレイ.grid.step_x_um: ", "筋書き akane_2400 のリプレイ.cars[0].paint: 'blue' から 'silver' へ",
+    ):
+        assert words in out, words
+    assert "環境が変わった" not in out and "replays=3 problems=6 failed=replay env=same" in out.strip().splitlines()[-1]
+
+
+def test_fingerprint_check_says_the_environment_changed_first_when_only_a_replay_differs(tmp_path, capsys):
+    fingerprint.update(tmp_path, WALL_ONLY)
+    path = tmp_path / fingerprint.FINGERPRINT_SNAPSHOT
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["environment"]["math"]["log"] = "0" * 16
+    path.write_text(json.dumps(data), encoding="utf-8")
+    edit_replays(tmp_path, lambda data: data["scenarios"]["wall_780"].update(content_crc=1))
+    capsys.readouterr()
+    assert fingerprint.check(tmp_path, WALL_ONLY) == 1
+    lines = capsys.readouterr().out.strip().splitlines()
+    assert "環境が変わった" in lines[0] and "problems=1 failed=replay env=changed" in lines[-1]
+
+
+def test_fingerprint_check_names_a_replay_that_is_only_on_one_side(tmp_path, capsys):
+    fingerprint.update(tmp_path, WALL_ONLY)
+    edit_replays(tmp_path, lambda data: data["scenarios"].update(extra=data["scenarios"].pop("wall_780")))
+    capsys.readouterr()
+    assert fingerprint.check(tmp_path, WALL_ONLY) == 1
+    out = capsys.readouterr().out
+    assert "筋書き extra のリプレイ: リプレイの写しにあるが、いまは無い" in out and "筋書き wall_780 のリプレイ: リプレイの写しに無い" in out
+    assert "problems=2 failed=replay env=same" in out.strip().splitlines()[-1]
+
+
+def test_fingerprint_a_replay_of_a_scenario_that_cannot_run_is_not_counted_as_a_difference(tmp_path, capsys, monkeypatch):
+    # 壁の手順が終わらない。壁のリプレイは、照らさない（写しにだけある、と数えない）。残りの2本は、照らす。
+    fingerprint.update(tmp_path)
+    edit_replays(tmp_path, lambda data: data["scenarios"]["lap_2700"].update(count=1))
+    monkeypatch.setattr(scripted, "WALL_PHASES", tuple((name, NEUTRAL, done) for name, _, done in scripted.WALL_PHASES))
+    never = dataclasses.replace(WALL_SCENARIO, recipe=scripted.WallRecipe("never ends", input_reference.tool_start()))
+    capsys.readouterr()
+    assert fingerprint.check(tmp_path, tuple(never if scenario is WALL_SCENARIO else scenario for scenario in fingerprint.SCENARIOS)) == 2
+    assert "replays=2 problems=1 failed=replay unmade=wall_780 reason=steps_not_finished" in last_line(capsys)
+
+
+@pytest.mark.parametrize("form", [(0, 1), (0, 0)])
+def test_fingerprint_update_writes_nothing_when_the_shape_of_the_replay_changed_and_the_format_did_not(tmp_path, capsys, monkeypatch, form):
+    # 形の表が変わったのに、形式バージョンが同じ（か、下がっている）。照らしは1。写しだけを新しくすると、上げ忘れが見えなくなるので、何も書かずに1。
+    monkeypatch.setattr(replay, "FORMAT", (0, 1))  # 比べる元。いまの版が上がっても、ここは直さない
+    fingerprint.update(tmp_path, WALL_ONLY)
+    write_snapshots(tmp_path, schema_text="{}")  # 書けば変わるもの
+    before = {path.name: path.read_bytes() for path in (tmp_path / "tests" / "snapshots").iterdir()}
+    another_shape(monkeypatch, form)
+    capsys.readouterr()
+    assert fingerprint.update(tmp_path, WALL_ONLY) == 1
+    out = capsys.readouterr().out
+    assert "updated=0 reason=version_not_raised versions=1" in out.strip().splitlines()[-1] and f"形式バージョンを上げ忘れている（いま {form[0]}.{form[1]}、写しは 0.1）" in out
+    assert "リプレイの形.sample[5 steer].step: 5 から 4 へ変わった" in out and "リプレイの形.bits.flags.horn: リプレイの写しに無い（いま 9）" in out  # どの欄か
+    assert {path.name: path.read_bytes() for path in (tmp_path / "tests" / "snapshots").iterdir()} == before
+    # 2つの版を、どちらも上げ忘れていれば、2つと数える。
+    assert fingerprint.update(tmp_path, WALL_ONLY, changed_version("cars", "kazane", digest="0" * 16)) == 1
+    assert "updated=0 reason=version_not_raised versions=2" in last_line(capsys)
+
+
+def test_fingerprint_a_new_shape_of_the_replay_is_a_difference_until_the_snapshot_is_taken_again(tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr(replay, "FORMAT", (0, 1))
+    fingerprint.update(tmp_path, WALL_ONLY)
+    another_shape(monkeypatch, (0, 1))
+    capsys.readouterr()
+    assert fingerprint.check(tmp_path, WALL_ONLY) == 1
+    out = capsys.readouterr().out
+    assert "リプレイの形.sample[5 steer].step: " in out and "problems=2 failed=replay env=same" in out.strip().splitlines()[-1]
+    # 版を上げれば、書ける。上げただけで、取り直さなければ、照らしは1のまま。
+    another_shape(monkeypatch, (0, 2))
+    assert fingerprint.check(tmp_path, WALL_ONLY) == 1
+    out = capsys.readouterr().out
+    assert "リプレイの形式バージョン: [0, 1] から [0, 2] へ変わった" in out and "problems=3 failed=replay env=same" in out.strip().splitlines()[-1]
+    assert fingerprint.update(tmp_path, WALL_ONLY) == 0
+    assert "updated=4 changed=replay.json" in last_line(capsys) and replay_snapshot.read_snapshot(tmp_path)["format"] == [0, 2]
+    assert fingerprint.check(tmp_path, WALL_ONLY) == 0
+
+
+def test_fingerprint_a_raised_format_alone_is_a_difference_and_can_be_written(tmp_path, capsys, monkeypatch):
+    # 表は同じで、版だけを上げた（公開で 1.0 にするとき）。小さいほうの数が下がっても、大きいほうの数が上がっていれば、上がったと見る。
+    monkeypatch.setattr(replay, "FORMAT", (0, 3))
+    fingerprint.update(tmp_path, WALL_ONLY)
+    monkeypatch.setattr(replay, "FORMAT", (1, 0))
+    capsys.readouterr()
+    assert fingerprint.check(tmp_path, WALL_ONLY) == 1
+    out = capsys.readouterr().out
+    assert "リプレイの形式バージョン: [0, 3] から [1, 0] へ変わった" in out and "problems=1 failed=replay env=same" in out.strip().splitlines()[-1]
+    assert fingerprint.update(tmp_path, WALL_ONLY) == 0 and fingerprint.check(tmp_path, WALL_ONLY) == 0
+    # 形の表も一緒に変わっていて、1.0 へ上げた場合も、書ける。
+    monkeypatch.setattr(replay, "FORMAT", (0, 3))
+    fingerprint.update(tmp_path, WALL_ONLY)
+    another_shape(monkeypatch, (1, 0))
+    assert fingerprint.update(tmp_path, WALL_ONLY) == 0
+
+
+def test_fingerprint_update_makes_the_first_replay_snapshot(tmp_path, capsys):
+    # 写しがまだ無いときは、照らす相手が無いので、断らずに書く。
+    fingerprint.update(tmp_path, WALL_ONLY)
+    (tmp_path / replay_snapshot.SNAPSHOT).unlink()
+    capsys.readouterr()
+    assert fingerprint.update(tmp_path, WALL_ONLY) == 0 and "updated=4 changed=replay.json" in last_line(capsys)
+    assert replay_snapshot.read_snapshot(tmp_path) == fingerprint.current_replays(WALL_ONLY)
 
 
 # --- 数学関数の試し値 ---

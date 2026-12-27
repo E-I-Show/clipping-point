@@ -46,7 +46,7 @@ STEPS = {
     "test": [PY, TOOLS / "test.py"],
     # 壊す件の、壊す所が当たるかだけを、全部の件について見る（道具は回さない。数秒）。コードを直して古くなった件を、全件を回す前に見つける。
     "selftest-plants": [PY, TOOLS / "selftest_break.py", "--plant-only"],
-    "fingerprint": [PY, TOOLS / "fingerprint.py"],  # 指紋と、保存する項目の一覧を、ふるまいの写しと照らす
+    "fingerprint": [PY, TOOLS / "fingerprint.py"],  # 指紋と、保存する項目の一覧と、録ったリプレイを、ふるまいの写しと照らす
     "screen-check": [PY, TOOLS / "screen_check.py"],
     "run": [PY, TOOLS / "run.py"],
     # 開始の指定を渡さずに回す。タイトルから、決定を2度押して、選択、走行へ進み、アプリの既定の車、コース、走らせ方で走る。下の run-flow-… のほかの手順は、
@@ -286,7 +286,7 @@ AREAS = (
     Area(
         # 計画の表の「件数の下限とふるまいの写し」。テストを1件足す（件数の下限が上がる）か、写しを取り直すだけで、selftest-break の全件
         # （1時間半から2時間）が回らないように、下の「検証の道具と検査の決まり」から分けた（段1の準備）。テストの絞りは、写しを読むテスト
-        # （指紋の写しと、保存する項目の一覧は fingerprint、正本の要約値の写しは canon_guard）。件数の下限を見るのは、全部を回した test だけ。
+        # （指紋の写しと、保存する項目の一覧と、録ったリプレイは fingerprint、正本の要約値の写しは canon_guard）。件数の下限を見るのは、全部を回した test だけ。
         "件数の下限とふるまいの写し",
         ("tests/count_floor.txt", "tests/snapshots/**"),
         "fingerprint or canon_guard",

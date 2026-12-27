@@ -1,0 +1,358 @@
+{
+  "_notes": "録ったリプレイの写し。指紋の筋書きの3本を、世界と録る係だけで録ったもの（scenarios）と、回分の形の表（layout。cp_core/replay.py の LAYOUT）と、形式バージョン（format）。tools/fingerprint.py と守りのテストが照らす。形の表を変えたら、FORMAT のマイナーを1つ上げてから、python3 tools/fingerprint.py --update で取り直す（単独のコミットで、理由を添える）。",
+  "format": [
+    0,
+    1
+  ],
+  "layout": {
+    "bits": {
+      "flags": {
+        "abs": 5,
+        "counter": 7,
+        "gear": 0,
+        "jump": 4,
+        "lamp": 3,
+        "tcs": 6
+      },
+      "pedal": {
+        "kerb": 4,
+        "throttle": 0
+      }
+    },
+    "event": {
+      "fields": [
+        {
+          "name": "tick",
+          "parts": 1,
+          "type": "I",
+          "unit": "tick"
+        },
+        {
+          "name": "sub",
+          "parts": 256,
+          "type": "B",
+          "unit": "tick"
+        },
+        {
+          "name": "kind",
+          "type": "B"
+        },
+        {
+          "name": "car",
+          "type": "B"
+        },
+        {
+          "name": "pad",
+          "type": "x"
+        },
+        {
+          "high": 65535,
+          "name": "a",
+          "type": "H"
+        },
+        {
+          "high": 4294967295,
+          "name": "b",
+          "type": "I"
+        }
+      ],
+      "kinds": {
+        "contact": 5,
+        "lap": 2,
+        "recover": 6,
+        "resync": 4,
+        "start": 1,
+        "void_lap": 3
+      },
+      "values": {
+        "contact": {
+          "a": {
+            "parts": 100,
+            "unit": "m/s"
+          }
+        },
+        "lap": {
+          "a": {
+            "parts": 1,
+            "unit": "lap"
+          },
+          "b": {
+            "parts": 1000,
+            "unit": "s"
+          }
+        },
+        "start": {
+          "a": {
+            "parts": 1,
+            "unit": "lap"
+          }
+        },
+        "void_lap": {
+          "a": {
+            "parts": 1,
+            "unit": "lap"
+          },
+          "b": {
+            "parts": 1000,
+            "unit": "s"
+          }
+        }
+      }
+    },
+    "sample": [
+      {
+        "high": 65535,
+        "low": 0,
+        "name": "x",
+        "step": 1,
+        "type": "H",
+        "unit": "grid step_x_um"
+      },
+      {
+        "high": 65535,
+        "low": 0,
+        "name": "z",
+        "step": 1,
+        "type": "H",
+        "unit": "grid step_z_um"
+      },
+      {
+        "high": 65535,
+        "low": 0,
+        "name": "heading",
+        "step": 1,
+        "type": "H",
+        "unit": "1/65536 turn"
+      },
+      {
+        "high": 127,
+        "low": -127,
+        "name": "accel_long",
+        "step": 125,
+        "type": "b",
+        "unit": "1e-4 g"
+      },
+      {
+        "high": 127,
+        "low": -127,
+        "name": "accel_lat",
+        "step": 125,
+        "type": "b",
+        "unit": "1e-4 g"
+      },
+      {
+        "high": 127,
+        "low": -127,
+        "name": "steer",
+        "step": 5,
+        "type": "b",
+        "unit": "mrad"
+      },
+      {
+        "high": 255,
+        "low": 0,
+        "name": "rpm",
+        "rpm_high": 8400,
+        "rpm_low": 600,
+        "step": 1,
+        "type": "B",
+        "unit": "1/255 of log(rpm_high / rpm_low)"
+      },
+      {
+        "gear_high": 7,
+        "high": 255,
+        "low": 0,
+        "name": "flags",
+        "step": 1,
+        "type": "B",
+        "unit": "bits"
+      },
+      {
+        "high": 31,
+        "low": 0,
+        "name": "pedal",
+        "step": 1,
+        "throttle_high": 15,
+        "type": "B",
+        "unit": "bits"
+      },
+      {
+        "high": 255,
+        "low": 0,
+        "name": "tyre",
+        "rough": 255,
+        "silent": 0,
+        "skid_high": 254,
+        "skid_low": 1,
+        "step": 1,
+        "type": "B",
+        "unit": "sound"
+      },
+      {
+        "high": 127,
+        "low": -127,
+        "name": "turn",
+        "step": 25,
+        "type": "b",
+        "unit": "1e-2 deg"
+      }
+    ]
+  },
+  "scenarios": {
+    "akane_2400": {
+      "cars": [
+        {
+          "assist": true,
+          "car_id": "shirogane",
+          "paint": "silver",
+          "setup": [
+            3,
+            3,
+            3,
+            3,
+            3,
+            2
+          ],
+          "transmission": "AT",
+          "version": 4
+        }
+      ],
+      "content_crc": 3265688200,
+      "count": 634,
+      "events": [
+        [
+          102,
+          212,
+          1,
+          0,
+          1,
+          0
+        ]
+      ],
+      "grid": {
+        "origin_x_mm": -219237,
+        "origin_z_mm": -302599,
+        "step_x_um": 10238,
+        "step_z_um": 4912
+      },
+      "head": {
+        "best_ms": null,
+        "history": [],
+        "lap_start": null,
+        "lap_valid": true,
+        "laps": 0
+      },
+      "track": {
+        "id": "akane_short",
+        "layout": "forward",
+        "version": 2
+      }
+    },
+    "lap_2700": {
+      "cars": [
+        {
+          "assist": true,
+          "car_id": "kazane",
+          "paint": "red",
+          "setup": [
+            3,
+            3,
+            3,
+            3,
+            3,
+            2
+          ],
+          "transmission": "AT",
+          "version": 4
+        }
+      ],
+      "content_crc": 1573878812,
+      "count": 684,
+      "events": [
+        [
+          100,
+          11,
+          1,
+          0,
+          1,
+          0
+        ],
+        [
+          2026,
+          117,
+          2,
+          0,
+          1,
+          32107
+        ]
+      ],
+      "grid": {
+        "origin_x_mm": -73457,
+        "origin_z_mm": -16001,
+        "step_x_um": 5294,
+        "step_z_um": 1880
+      },
+      "head": {
+        "best_ms": null,
+        "history": [],
+        "lap_start": null,
+        "lap_valid": true,
+        "laps": 0
+      },
+      "track": {
+        "id": "test_loop",
+        "layout": "forward",
+        "version": 2
+      }
+    },
+    "wall_780": {
+      "cars": [
+        {
+          "assist": true,
+          "car_id": "kazane",
+          "paint": "red",
+          "setup": [
+            3,
+            3,
+            3,
+            3,
+            3,
+            2
+          ],
+          "transmission": "AT",
+          "version": 4
+        }
+      ],
+      "content_crc": 4251814711,
+      "count": 151,
+      "events": [
+        [
+          169,
+          0,
+          5,
+          0,
+          912,
+          0
+        ]
+      ],
+      "grid": {
+        "origin_x_mm": -73457,
+        "origin_z_mm": -16001,
+        "step_x_um": 5294,
+        "step_z_um": 1880
+      },
+      "head": {
+        "best_ms": null,
+        "history": [],
+        "lap_start": null,
+        "lap_valid": true,
+        "laps": 0
+      },
+      "track": {
+        "id": "test_loop",
+        "layout": "forward",
+        "version": 2
+      }
+    }
+  }
+}

@@ -18,6 +18,7 @@ import pytest
 import data_reference
 import fingerprint
 import input_reference
+import replay_snapshot
 from cp_core import audio_model, camera, replay, track, vehicle
 from cp_core.controls import IDLE
 from cp_core.input_frame import NEUTRAL
@@ -78,15 +79,17 @@ def row_of(sim, turn: float) -> Row:
 
 
 def recorded(sim, frame_of, ticks: int) -> Run:
-    """世界と録る係だけを ticks 回す。frame_of(世界) は、次のtickの入力フレーム。"""
-    recorder, turn = Recorder(sim, DATA), 0.0
-    rows = [row_of(sim, turn)]
-    for _ in range(ticks):
-        sim.step(frame_of(sim))
-        turn = camera.follow_slip(CHASE, turn, sim.car.vx, sim.car.vy)
-        recorder.after_tick(sim, turn)
-        rows.append(row_of(sim, turn))
-    return Run(rows, recorder.finish(), sim.summary())
+    """世界と録る係だけを ticks 回す（道具 fingerprint が、写しを録るのと同じ関数）。frame_of(世界) は、次のtickの入力フレーム。
+
+    tickごとの値は、世界から直に控える。カメラを回す角も、録る関数からは受け取らず、ここで進める。
+    """
+    rows = []
+
+    def seen(sim) -> None:
+        rows.append(row_of(sim, camera.follow_slip(CHASE, rows[-1].turn, sim.car.vx, sim.car.vy) if rows else 0.0))
+
+    made = replay_snapshot.record(sim, frame_of, ticks, seen)
+    return Run(rows, made, sim.summary())
 
 
 @functools.cache
