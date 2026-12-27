@@ -22,7 +22,10 @@ z の反転と、頂点の順の入れ替えを書くのは、to_cube() の1か�
 描く口は、1つ（Scene.draw）。ふだんの実描画も、判定用の実描画の4枚も、巡回の3Dの絵も、ここで描く。
   背景を写す（描くものに無ければ、黒で消す）→ カメラと車を置く → 見えない塊と景観物と、描かないものを隠す → 根の draw を1回（背景を消さない設定）
 走行の絵が無い画面（メニュー）の、裏画面を黒で消すのも、ここ（Scene.clear）。呼ぶ側は、消す色を持たない。
-視点は、名で受ける（cp_core/camera.py の VIEWS。後方追従と、バンパー）。描く口と判定に、既定の視点は無い（渡し忘れを、黙って後方追従にしない）。
+視点は、名と、計算済みのカメラの位置と向き（cp_core/camera.py の CameraPose）で受ける。名（後方追従と、バンパー）は、視点ごとの
+決まり（描くものの並び、背景の絵、車を隠す景観物を消すか）を引くためだけに使う。
+カメラは、受けた値の所に置く（ここでは、計算しない）。アプリは、どちらも、映すもの（cp_core/shown.py の Shown）から渡す。画面の状態を持たない所（巡回とテスト）は、
+Scene.pose() で作る。描く口と判定に、既定の視点は無い（渡し忘れを、黙って後方追従にしない）。
 視点ごとに、カメラの値、ふだん描くもの（VIEW_LAYERS。バンパーでは、車を描かない）、背景の絵（画角で、1周の幅が違う）を、組むときに作る（View）。
 後方追従では、カメラと車の間に来た景観物を隠す（壁ぎわで大きく横を向くと、カメラが壁の外へ出て、看板や柱が、車を隠すため）。
 深度の記録は、draw の呼び出しごとに消える。3Dは、1回の呼び出しで描く。2Dの画面は、呼ぶ側が、この後に重ねる。
@@ -456,7 +459,7 @@ class SceneCar:
     """場面が持つ、車1台ぶんの物。作るのは Scene._build_car()。車ごとに1度だけ作る。"""
 
     car_id: str  # 車の id
-    shape: car_shape.CarShape  # 車の形。見た目の値（car_look_of）も、これから作る
+    shape: car_shape.CarShape  # 車の形
     half_width: float  # 車の半幅（m）。車を隠す景観物を決めるため
     root: object  # 車の根のノード（車の姿勢）。見せない車は、ここを隠す（子も、描かれない）
     skin: object  # 車の色見本の絵（pyxel.Image）。描くたびに、尾灯を塗る
@@ -623,7 +626,7 @@ class Scene:
 
     # --- 描く ---
     def pose(self, view: str, car: camera.CarPose) -> camera.CameraPose:
-        """視点 view（名）の、カメラの位置と向き。車の姿勢（ロジックの座標）から。無い名は KeyError。"""
+        """視点 view（名）の、カメラの位置と向き。車の姿勢（ロジックの座標）から。無い名は KeyError。画面の状態を持たない所（巡回、テスト）が、draw() へ渡す値を作る口。"""
         return camera.view_pose(self.views[view].spec, car)
 
     def _hides_car(self, item: scenery.Item, view: str, pose: camera.CameraPose, car: camera.CarPose) -> bool:
@@ -670,14 +673,15 @@ class Scene:
         for node, center, front in shown.wheels:
             node.transform = wheel_transform(cube, look, center, front)
 
-    def draw(self, target, view: str, car: camera.CarPose, look: car_shape.CarLook, layers=None) -> None:
-        """描く口。target（pyxel.Image）へ、視点 view（名）から描く。car は車の姿勢（ロジックの座標）、look は車の見た目。
+    def draw(self, target, view: str, eye_pose: camera.CameraPose, car: camera.CarPose, look: car_shape.CarLook, layers=None) -> None:
+        """描く口。target（pyxel.Image）へ、カメラの位置と向き eye_pose から描く。car は車の姿勢、look は車の見た目。位置は、どれも、ロジックの座標。
 
-        layers は、描くもの。省けば、その視点で、ふだん描くもの（VIEW_LAYERS）。無い視点の名は KeyError。
+        view は、視点の名。視点ごとの決まり（描くものの並び、背景の絵、車を隠す景観物を消すか）を引くためだけに使う（無い名は KeyError）。
+        layers は、描くもの。省けば、その視点で、ふだん描くもの（VIEW_LAYERS）。
         背景を写し（無ければ、黒で消す）、カメラと車を置き、見えない塊と、描かないものを隠して、根の draw を1回呼ぶ。
         ふだんの実描画も、判定用の実描画も、巡回の3Dの絵も、ここで描く。
         """
-        cube, pose = self.pyxel.cube, self.pose(view, car)
+        cube = self.pyxel.cube
         layers = self.views[view].layers if layers is None else layers
         unknown = [layer for layer in layers if layer not in LAYERS]
         if unknown:
@@ -687,15 +691,15 @@ class Scene:
                 raise RuntimeError("the probes were not built (they exist only when a verification switch is on)")
             self.pillars.primitives = [logic_primitive(cube, camera.pillar_parts(car))]
         if BACKDROP in layers:
-            self._blit_backdrop(target, self.views[view].backdrop, pose)
+            self._blit_backdrop(target, self.views[view].backdrop, eye_pose)
         else:
             target.cls(CLEAR_COL)
-        (eye, aim), _ = to_cube((pose.eye, pose.target))
+        (eye, aim), _ = to_cube((eye_pose.eye, eye_pose.target))
         self.camera.transform = cube.Mat4.look_at(cube.Vec3(*eye), cube.Vec3(*aim))
-        self.camera.fov, self.camera.near, self.camera.far = pose.fov_deg, pose.near, pose.far
+        self.camera.fov, self.camera.near, self.camera.far = eye_pose.fov_deg, eye_pose.near, eye_pose.far
         self.car.root.transform = car_transform(cube, car)
         self._dress_car(look)
-        self.show(layers, view, pose, car)
+        self.show(layers, view, eye_pose, car)
         self.root.draw(0, 0, SCREEN_W, SCREEN_H, target)
 
     def clear(self, target) -> None:
@@ -717,10 +721,10 @@ class Scene:
             target.blt(left, top, backdrop, 0, 0, period, rows)
 
     # --- 判定用の実描画 ---
-    def judge(self, shown: bytes, rects, view: str, car: camera.CarPose, look: car_shape.CarLook) -> dict:
+    def judge(self, shown: bytes, rects, view: str, eye_pose: camera.CameraPose, car: camera.CarPose, look: car_shape.CarLook) -> dict:
         """判定用の実描画。返すのは、結果の scene（形は tools/scene_reference.py の頭の注。値は、視点の名のほかは、整数と、整数の並び）。
 
-        shown は、ふだんの実描画と同じ道で、同じ視点と車の姿勢と見た目で描いた絵の画素（read_pixels の形。アプリは、3Dと2Dを描いた裏画面）。
+        shown は、ふだんの実描画と同じ道で、同じ視点、カメラの位置と向き、車の姿勢と見た目で描いた絵の画素（read_pixels の形。アプリは、3Dと2Dを描いた裏画面）。
         rects は、その絵に重ねた、2Dの描画命令の矩形の並び（重ねていなければ、空）。view は、視点の名（結果の view に、そのまま入れる）。
         車は、いま見せている1台（set_car()）。判定の後は、柱と印を隠し、コースと車を、見える状態に戻す（途中で例外が出ても戻す）。
         """
@@ -730,10 +734,10 @@ class Scene:
         try:
             pictures = []
             for layers in ((BACKDROP, GROUND), (BACKDROP, GROUND, TRACK), normal, (PROBES,)):
-                self.draw(scratch, view, car, look, layers)
+                self.draw(scratch, view, eye_pose, car, look, layers)
                 pictures.append(read_pixels(scratch))
         finally:
-            self.show(normal, view, self.pose(view, car), car)
+            self.show(normal, view, eye_pose, car)
         first, second, third, fourth = pictures
         inside, outside = split_diff(shown, third, SCREEN_W, rects)
         roles = {**camera.PILLAR_ROLES, **car_shape.MARK_ROLES}

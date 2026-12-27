@@ -2,7 +2,8 @@
 
 Flow：タイトルから、選択、走行、ポーズ、操作設定、リザルトまで、入力フレームだけで回す。画面の移り変わりの全部、1押しで2つ起きないこと、離すまで0、
 端で止まるカーソル、世界を進めるtickと進めないtick、出来事、視点、保存の係を呼ぶ時、開始の指定。操作設定（行と値、PRESET、替えた値が効く時、開いたときの扱い）。
-HUDのために Flow が持つ物（終えた周のタイム、逆向きの数え、略図）。リプレイ（録る係へのつなぎ込みと、直前の走り）。
+HUDのために Flow が持つ物（終えた周のタイム、逆向きの数え、略図）。リプレイ（録る係へのつなぎ込みと、直前の走り）。リプレイの画面の操作は tests/test_replay_screen.py、
+3Dの絵が読む値（Flow.shown()）は tests/test_shown.py。
 開発用の表示 debug の値（cp_core.views）：表示用の値の型、世界から車の値を作る所、測った値を、表示の桁に収める所。ほかの画面の、表示用の値は
 tests/test_views.py。
 既定の開始の指定（default_start）は tests/test_options.py。
@@ -25,7 +26,8 @@ from cp_core.profile import VIEWS, ControlSettings, Settings
 from cp_core.storage import NOTICE_NOT_SAVED, NOTICES
 from cp_core.vehicle import REVERSE
 from cp_core.views import (
-    PERF_FIELDS, PERF_NOT_MEASURED, CarView, DebugView, OptionsView, PauseView, PerfView, RaceView, ResultView, SelectView, TitleView, car_view,
+    PERF_FIELDS, PERF_NOT_MEASURED, CarView, DebugView, OptionsView, PauseView, PerfView, RaceView, ReplayMenuView, ReplayView, ResultView, SelectView, TitleView,
+    car_view,
 )
 
 CAR = CarView(speed_kmh=87, gear=3, rpm=5200, x_dm=1234, z_dm=-56, surface="asphalt", abs_active=False, tcs_active=True, counter=False)
@@ -70,9 +72,12 @@ def key_frame(key: str) -> InputFrame:
 
 
 def at(screen: str) -> Flow:
-    """その画面まで進めた Flow。走行は、選択から始めて、10 tick進めた所。操作設定は、ポーズから開いた所（タイトルから開く道は、操作設定のテスト）。"""
+    """その画面まで進めた Flow。走行は、選択から始めて、10 tick進めた所。操作設定は、ポーズから開いた所（タイトルから開く道は、操作設定のテスト）。リザルトは、
+    1秒に満たない走りの後（REPLAY が並ばない形）。"""
     made = make()
     route = {"title": (), "select": ("confirm",), "race": ("confirm", "confirm"), "pause": ("confirm", "confirm", "pause")}
+    if screen in ("replay", "replay_menu"):  # リプレイは、1秒より長く走ってから
+        return tap(hold(at("race"), GAS, 120), *FINISH, "down", "confirm", *(("pause",) if screen == "replay_menu" else ()))
     if screen in ("result", "options"):
         return tap(at("race"), *{"result": FINISH, "options": TO_OPTIONS}[screen])
     tap(made, *route[screen][:2])
@@ -95,7 +100,7 @@ def test_flow_starts_on_the_title_with_no_world():
     made = make()
     assert (made.screen, made.session, made.events, made.held_ticks, made.pedals) == ("title", None, (), 0, "trigger")
     assert made.view() == (("title", TitleView(cursor="time_attack", notice="")),)
-    assert flow.FLOW_SCREENS == ("title", "select", "options", "race", "pause", "result")
+    assert flow.FLOW_SCREENS == ("title", "select", "options", "race", "pause", "result", "replay", "replay_menu")
     assert SCREEN_NAMES == (*flow.FLOW_SCREENS, "debug")  # debug は、アプリが差し替える。Flow の画面ではない
 
 
@@ -116,8 +121,10 @@ def test_flow_needs_what_was_read_and_the_way_to_keep_it():
 def test_flow_the_notice_goes_to_every_menu_but_the_pause():
     made = make(notice=NOTICES[0])
     seen = {}
-    for name in ("confirm", "confirm", *TO_OPTIONS, "back", "back", *FINISH):
+    for name in ("confirm", "confirm", *TO_OPTIONS, "back", "back", *FINISH, "down", "confirm", "pause"):
         seen.update(made.view())
+        if made.screen == "race":
+            hold(made, GAS, 80)  # リプレイの画面まで進めるように、1秒より長く走る
         tap(made, name)
     seen.update(made.view())
     assert set(seen) == set(flow.FLOW_SCREENS)
@@ -149,6 +156,8 @@ MOVES = {
     ("race", "pause"): "pause",
     ("pause", "confirm"): "race", ("pause", "back"): "race", ("pause", "pause"): "race",
     ("result", "confirm"): "race", ("result", "back"): "select",
+    ("replay", "back"): "result", ("replay", "pause"): "replay_menu",  # ほかのボタンは、再生の操作（tests/test_replay_screen.py）
+    ("replay_menu", "confirm"): "replay", ("replay_menu", "back"): "replay", ("replay_menu", "pause"): "replay",
 }
 
 
@@ -159,10 +168,14 @@ def test_flow_each_button_on_each_screen_goes_where_the_table_says(screen, butto
     made.step(pressing(button))
     assert made.screen == MOVES.get((screen, button), screen)
     assert (made.session is not None) is (made.screen in ("race", "pause", "options"))
-    # 押し続けている間は、何も起きない（見るのは、押した瞬間だけ）。
+    # 押し続けている間は、何も起きない（見るのは、押した瞬間だけ）。1 tickごとに見る（2度起きると、元へ戻る操作がある）。リプレイは、止めてから見る（動いていれば、
+    # 時刻が進む）。
+    if made.screen == "replay":
+        made.request_pause()
     after = made.view() if made.screen != "race" else made.screen
-    hold(made, InputFrame(held=frozenset({button})), 30)
-    assert (made.view() if made.screen != "race" else made.screen) == after
+    for tick in range(30):
+        made.step(InputFrame(held=frozenset({button})))
+        assert (made.view() if made.screen != "race" else made.screen) == after, tick
 
 
 @pytest.mark.parametrize("downs, item, screen, same_world", [
@@ -206,8 +219,23 @@ def test_flow_the_result_offers_again_and_the_title():
     assert made.screen == "title" and made.session is None
 
 
+@pytest.mark.parametrize("key", ["KEY_X", "GAMEPAD1_BUTTON_B", "KEY_ESCAPE"])
+def test_flow_going_back_alone_leaves_every_screen(key):
+    # 詰みの確かめ。どの画面からも、戻るをくり返すだけで、タイトルか走行へ抜けられる。Esc は、ポーズのボタンでもある（走行では、ポーズを開く）。
+    frame, chosen = key_frame(key), tap(hold(at("race"), GAS, 120), *FINISH, "down")
+    assert "back" in frame.pressed and cursor(chosen) == "replay"
+    for made in (*map(at, flow.FLOW_SCREENS), tap(make(), "down", "confirm"), chosen):  # 終わりの2つは、タイトルから開いた操作設定と、REPLAY を選んだリザルト
+        start, seen = made.screen, []
+        while made.screen not in ("title", "race"):
+            assert len(seen) < 12, (start, seen)
+            made.step(frame)
+            made.step(NEUTRAL)
+            seen.append(made.screen)
+        assert len(seen) <= 4, (start, seen)
+
+
 def test_flow_the_first_item_of_every_screen_leads_to_the_race():
-    # 十字キーが届かないコントローラーでも、決定だけで、走行へ進める（詰みの確かめ）。
+    # 十字キーが届かないコントローラーでも、走行へ向かう道の画面では、決定だけで、走行へ進める（詰みの確かめ）。リプレイは、戻るだけで抜ける（上のテスト）。
     for made in (at("title"), at("select"), at("pause"), at("result"), at("options"), tap(make(), "down", "confirm")):  # 最後は、タイトルから開いた操作設定
         screen = made.view()
         for _ in range(3):
@@ -238,7 +266,9 @@ def test_flow_one_press_of_a_shared_key_does_one_thing(key, route):
     assert seen == route
 
 
-@pytest.mark.parametrize("screen, after", [("title", "title"), ("select", "title"), ("race", "pause"), ("pause", "race"), ("options", "pause"), ("result", "select")])
+@pytest.mark.parametrize("screen, after", [
+    ("title", "title"), ("select", "title"), ("race", "pause"), ("pause", "race"), ("options", "pause"), ("result", "select"), ("replay", "result"), ("replay_menu", "replay"),
+])
 def test_flow_escape_goes_back_or_opens_the_pause_but_never_both(screen, after):
     frame = key_frame("KEY_ESCAPE")
     assert frame.pressed == {"pause", "back"}
@@ -276,7 +306,7 @@ def test_flow_opposite_directions_in_one_tick_move_nothing():
 # --- カーソル ---
 @pytest.mark.parametrize("screen, items", [
     ("title", ["time_attack", "options"]), ("select", ["car", "transmission", "assist"]),
-    ("pause", ["resume", "return_to_track", "restart", "options", "finish", "title"]), ("result", ["again", "title"]),
+    ("pause", ["resume", "return_to_track", "restart", "options", "finish", "title"]), ("result", ["again", "title"]), ("replay_menu", ["resume", "exit"]),
     ("options", [
         "back", "control", "steer_curve", "steer_speed", "speed_lock", "counter", "throttle_curve", "brake_curve", "dead_zone", "pedals", "sfx_volume", "bgm_volume",
         "drift_camera", "preset",
@@ -296,6 +326,7 @@ def test_flow_the_cursor_stops_at_both_ends(screen, items):
 
 @pytest.mark.parametrize("screen, leave", [
     ("pause", ("back", "pause")), ("select", ("back", "confirm")), ("result", ("back", "confirm", *FINISH)), ("options", ("back", *TO_OPTIONS[1:])),
+    ("replay_menu", ("back", "pause")),
 ])
 def test_flow_a_screen_opened_again_starts_from_its_first_item(screen, leave):
     # 残すと、前に TITLE で止めた人が、次のポーズで、うっかり走行を消す。
@@ -894,6 +925,8 @@ def test_flow_the_view_button_changes_the_viewpoint_and_the_world_goes_on():
 
 def test_flow_request_pause_opens_the_pause_at_once_and_only_in_the_race():
     for screen in flow.FLOW_SCREENS:
+        if screen == "replay":
+            continue  # 再生を止める（tests/test_replay_screen.py）
         made = at(screen)
         if screen == "pause":
             tap(made, "down")
@@ -1359,8 +1392,10 @@ def test_flow_the_result_shows_the_laps_of_the_race_that_was_finished():
     assert name == "result" and type(view) is ResultView
     assert [(row.number, row.time_ms, row.valid) for row in view.laps] == [(1, laps.last_ms, True)]
     assert (view.cursor, view.best_ms, view.recoveries, view.notice) == ("again", laps.best_ms, 1, NOTICES[2])
-    tap(made, "down")
-    assert made.view()[0][1] == dataclasses.replace(view, cursor="title")  # カーソルを動かしても、値は同じ
+    assert view.replay is True
+    for item in ("replay", "title"):
+        tap(made, "down")
+        assert made.view()[0][1] == dataclasses.replace(view, cursor=item)  # カーソルを動かしても、値は同じ
 
 
 def test_flow_the_result_of_a_race_without_a_lap_is_empty():
@@ -1371,7 +1406,12 @@ def test_flow_the_result_of_a_race_without_a_lap_is_empty():
 # --- 表示用の値の並び ---
 def test_flow_view_lists_the_screens_from_the_bottom_up():
     # 操作設定は、ポーズの上に開いても、それだけを返す（下の画面も描くと、HUDとポーズの字の上に、13行が載って読めない）。
-    kinds = {"title": [TitleView], "select": [SelectView], "options": [OptionsView], "race": [RaceView], "pause": [RaceView, PauseView], "result": [ResultView]}
+    # リプレイは、リザルトの上に開いても、それだけ。操作のメニューは、リプレイの上に重ねる。
+    kinds = {
+        "title": [TitleView], "select": [SelectView], "options": [OptionsView], "race": [RaceView], "pause": [RaceView, PauseView], "result": [ResultView],
+        "replay": [ReplayView], "replay_menu": [ReplayView, ReplayMenuView],
+    }
+    assert tuple(kinds) == flow.FLOW_SCREENS == tuple(flow.COVERS) and [name for name, covers in flow.COVERS.items() if not covers] == ["pause", "replay_menu"]
     for screen, types in kinds.items():
         views = at(screen).view()
         assert [type(view) for _, view in views] == types and views[-1][0] == screen

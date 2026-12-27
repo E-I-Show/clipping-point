@@ -3,7 +3,7 @@
   python3 tools/screen_check.py [--only 画面の名]
 
 予定は、組み立てる名の全部（cp_ui.fixtures の canvas_names()。画面の登録 cp_ui.screens の SCREENS の全部と、重ねた組。race_pause は、走行の上に
-ポーズ）× 見本データ（cp_ui.fixtures）の全部の変種。
+ポーズ、replay_with_menu は、リプレイの上に操作のメニュー）× 見本データ（cp_ui.fixtures）の全部の変種。
 件ごとに、見本データで、1枚の Canvas に組み立て（cp_ui.fixtures の compose()）、はみ出しの検査（cp_ui.check の find_violations）を当てる。
 終了コード：0＝回り切って、はみ出しが無い、1＝はみ出しがある、
 2＝回り切れない（予定が0件、--only の名が無い、画面か見本データが例外を出す、画面が命令を1つも残さない、

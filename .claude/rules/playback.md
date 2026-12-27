@@ -6,7 +6,7 @@ paths:
 
 # リプレイの再生（再生位置、その時点の値、頭出し、音の値）
 
-録ること、回分の形、出来事、頭の状態は `.claude/rules/replay.md`、結論から音の要求を作る口は `audio.md`、見た目は `car-look.md`、HUDの値は `flow.md`。式の訳は `playback.py` の頭の注と、`docs/design/stage2.md` の5章。画面、操作のボタン、カメラとは、まだつながっていない。
+録ること、回分の形、出来事、頭の状態は `.claude/rules/replay.md`、結論から音の要求を作る口は `audio.md`、見た目は `car-look.md`、HUDの値は `flow.md`。式の訳は `playback.py` の頭の注と、`docs/design/stage2.md` の5章。使う所（画面、操作、カメラ）は `replay-view.md`。
 
 ## 約束
 
@@ -19,16 +19,16 @@ paths:
 - 周回の状態は、頭の状態から `replay.advance()` で順に当てた表を引く（式を2つ書かない）。出来事の時刻が `at` と同じなら、当てた後。「終えた周」は lap と void_lap で作り、resync と recover で消す。頭より前に終えた周は、出さない。
 - 周の頭（start、lap、void_lap）の再生位置は、切り上げ（切り捨てると、止めたまま頭出しした時に、1つ前の周が出続ける）。
 - 端に着いたら、止まる。止まっているのを解くのは、再生（`toggle()`。いつも等速で。終わりからは、頭から）と、速さを替えること（その速さで進める所にいるときだけ）。`seek()` と頭出しは、止まっているかを変えない。
-- 外から止めるとき（操作のメニューを開いた、タブが隠れた）は `pause()`。速さと位置は変えず、何度呼んでも同じ。`toggle()` で代わりにしない（等速でなければ、止まらずに、等速で動き出す）。
+- 外から止めるのは `pause()`、同じ速さで続けるのは `resume()`（端で、先へ進めないなら、止まったまま）。速さと位置は変えず、何度呼んでも同じ。`toggle()` で代わりにしない（等速でなければ、等速で動き出す）。
 - 音の値 `heard()` は、直近の `step()` が、等速で、ちょうど1 tick進んだときだけ（終わりにちょうど着いた tick も鳴る）。操作した後は、次の `step()` まで None。判定し直さず、録った結論を渡す。
-- `step()` を呼ばない更新では、`heard()` を読まずに、`request()` へ None を渡す（読むと、前のtickの値がもう1度返り、同じ効果音が鳴り直す）。
+- `step()` も操作もしない更新では、`heard()` を読まずに、`request()` へ None を渡す（読むと、前のtickの値がもう1度返り、同じ効果音が鳴り直す）。
 - 逆向きの表示（WRONG WAY）は、続いた長さで決まり、飛ぶと作れないので、出さない（`race_view()` へ False を渡す）。
 - リプレイの `Replay` は、書き換えない。世界にも、画面の状態にも、触れない。
 
 ## 値を読む口
 
 - 再生：`Playback(リプレイ, 読み込んだ定義)`。`pos`、`end`、`speed`（`SPEEDS` の番号。等速は `NORMAL`）、`paused`
-- 進める口と操作：`step()`（1 tickに1回）、`toggle()`、`pause()`、`change_speed(−1か+1)`、`seek(pos)`、`lap_back()`、`lap_ahead()`
+- 進める口と操作：`step()`（1 tickに1回）、`toggle()`、`pause()`、`resume()`、`change_speed(−1か+1)`、`seek(pos)`、`lap_back()`、`lap_ahead()`
 - 時点の値：`moment()`、`moment_at(at)`。画面の状態が持つ値に当たるものは、`Moment.turn`（DRIFT CAM の入り切りを見る前）、`rolled`、`finished`
 - 音：`heard()` → `audio_model.Sounds`（`AudioModel.request()` へ）
 

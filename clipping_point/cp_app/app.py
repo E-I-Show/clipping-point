@@ -7,27 +7,29 @@
 画面の状態（いまの画面、カーソル、選択の値、世界、視点）は、cp_core/flow.py の Flow が持つ。アプリは、更新のたびに Flow.step() へ入力フレームを渡し、
 描くときに、いまの画面と世界を読むだけ（世界を、自分では持たない）。世界（Flow.session）は、走行とポーズの間だけある。
 実描画（render()）の順：背景 → 3D（根の draw を1回。背景を消さない設定）→ 2Dの描画命令 → （draw() が）裏画面を画面へ写す。
-3Dを描くのは、Flow.view() の並びに、走行の画面があるとき。無ければ、裏画面を黒で消す（どちらも、場面の側の口）。世界の有無では決めない（ポーズから操作設定を開いて
-いる間は、世界があっても、描かない）。条件は、これだけにする（検証の口を、条件に入れない。ふつうの起動でだけ、3Dが出ない、を作らないため）。
+3Dを描くのは、映すもの（Flow.shown()）があるとき（描く画面が、走行かリプレイ）。無ければ、裏画面を黒で消す（どちらも、場面の側の口）。世界の有無では決めない
+（ポーズから操作設定を開いている間は、世界があっても、描かない。リプレイは、世界が無くても、描く）。条件は、これだけにする（検証の口を、条件に入れない。
+ふつうの起動でだけ、3Dが出ない、を作らないため）。
 Pyxelの描画関数を呼ぶ所は、3つに分ける。背景と3Dは cp_app/render.py（Scene.draw、Scene.clear）、2Dの描画命令の実行は cp_app/canvas_pyxel.py、
 裏画面を画面へ写すのは、ここ（draw()）。ここでは、ほかの描画関数を直に呼ばない。
 2Dの絵は必ず cp_ui の描画命令（Canvas）を通し、画面の組み立ては cp_ui.screens に置く。Flow.view() の並び（下から順）を、同じ Canvas へ組み立てる。
 走行の画面に出すのは、HUDか、開発用の表示 debug の、どちらか1つ（既定はHUD。検証の口でも。F2 キーで替える）。debug のときは、アプリが、並びの中の
-走行の画面を、同じ所で debug に差し替える（ポーズは、その上）。debug の値は、アプリが作る。
-実描画1回が描いたものは、1つの値（Picture。更新の数、画面の表示用の値、2Dの描画命令、視点、車の id、姿勢、見た目）にまとめて、覚えておく。
+走行の画面を、同じ所で debug に差し替える（ポーズは、その上）。debug の値は、アプリが作る。リプレイでは、出さない（世界が無い）。
+実描画1回が描いたものは、1つの値（Picture。更新の数、画面の表示用の値、2Dの描画命令、映すもの）にまとめて、覚えておく。
 ファイルを読むときは、必ず Path(__file__) を基準にする（pyxel.init が作業ディレクトリを変える）。
 
-音。更新のたびに、画面の状態を進めた後で、世界の値から音の要求を作り（cp_core/audio_model.py の AudioModel）、音源へ反映する（cp_app/audio.py の AudioPlayer）。
+音。更新のたびに、画面の状態を進めた後で、音の要求を作り（sound()。cp_core/audio_model.py の AudioModel）、音源へ反映する（cp_app/audio.py の AudioPlayer）。
 更新1回の時間を測る、内側で行う。デスクトップ版の速い経路でも、同じ道を通す（音は実時間で進むので、速い経路では、聞こえる長さは合わない）。
-世界を進めなかった更新では、音なし（None）を渡す。世界へは、何も戻さない。結果の audio は、鳴らした数（AudioPlayer.report()）。
+世界を進めた更新は、世界の値から。進めなかった更新は、リプレイの、録ってある音の値から（Flow.replay_heard()）。世界も、等速の再生も進まなかった更新は、
+音なし（None）。世界へは、何も戻さない。結果の audio は、鳴らした数（AudioPlayer.report()）。
 音量は、更新のたびに、Flow の値を鳴らす側へ渡す。替わった更新では、変速の音を1つ、試しに鳴らす（follow_volume()）。結果の sfx_volume は、鳴らす側が、
 いま使っている音量（設定や Flow の値を、写さない）。
-ブラウザ版では、タブが隠れた合図（cp_app/web_bridge.py の HiddenTab）の中で音を止め、次の更新の頭で、走行中ならポーズを開く。
+ブラウザ版では、タブが隠れた合図（cp_app/web_bridge.py の HiddenTab）の中で音を止め、次の更新の頭で、走行中ならポーズを開き、リプレイの再生中なら、止める。
 
 3Dの場面（cp_app/render.py の Scene）は、main() が作って、アプリと、巡回の口へ渡す。Pyxelの物は、Pyxelを始めた後に、Scene.build() で組む
-（パレットを当てる、色見本の絵、背景、コースと車のノード）。描くのは、世界の車の姿勢（cp_core/camera.py の CarPose）と、車の見た目（舵、車輪の回転、
-ブレーキランプ、車体の揺れ。cp_core/car_shape.py の CarLook）。どちらの値も、描くたびに、世界から作る。3Dの描画は、世界へ、何も戻さない。
-見せる車は、世界の車（Scene.set_car()。初めての車だけ、そこで作る）。視点は、Flow が持ついまの視点（Flow.viewpoint）を、描く口と、判定の両方へ渡す。
+（パレットを当てる、色見本の絵、背景、コースと車のノード）。描くのに要る値は、1つの値（映すもの。cp_core/shown.py の Shown。車の id、姿勢、見た目、視点の名、
+カメラの位置と向き）で、描くたびに、画面の状態から引く（Flow.shown()）。世界からも、リプレイからも、ここでは作らない。描く口と、判定の両方へ、同じ口から渡す。
+見せる車も、映すものの車（Scene.set_car()。初めての車だけ、そこで作る）。3Dの描画は、世界へ、何も戻さない。
 
 処理時間。更新1回と実描画1回の時間と、毎秒の回数は、ふつうの起動でも、直近の分だけ測って（cp_app/perf.py の処理時間の輪）、debug に出す。
 起動にかかった時間は、2つ出す。BOOT は、main() の始まりから、最初の更新まで（デスクトップ版もブラウザ版も）。PAGE は、ブラウザ版だけ、
@@ -59,13 +61,14 @@ trace_max が1以上のときだけ、入力の跡を取り（cp_app/input_trace
                                                     draw() の呼び出しごとに、間引きへ渡した時刻と、同じ時計を別に読んだ値などを残し、
                                                     結果の perf の cycles に入れる（形は cp_app/perf.py。読むのは tools/frame_rate.py）
   保存の往復                                        下の「保存」
-  判定用の実描画（scene_report()）                  結果を書く直前に、裏画面を、いまの世界で描き直し、判定用の柱と印を置いて、別の絵へ4枚描いて、
+  判定用の実描画（scene_report()）                  結果を書く直前に、裏画面を、いまの画面の状態で描き直し、判定用の柱と印を置いて、別の絵へ4枚描いて、
                                                     画素を数える（cp_app/render.py の Scene.judge）。結果の scene に入れる。形と確かめは tools/scene_reference.py。
                                                     柱と印と、判定用の絵は、検証の口があるときにだけ作る（Scene.build(probes=self.checked)）
   残っていた裏画面の確かめ（scene_report()）        周期の中の実描画が、直近に描いたもの（Picture）で、もう1度描き、残っていた裏画面との、違う画素の数
                                                     （0のはず）と、それが何回前の更新のものかを、結果の scene の stale と stale_ticks に入れる
 結果の、画面の状態の値（world_report()）：いまの画面の名 screen、世界を進めなかった更新の数 held_ticks、世界の要約 sim、世界が使った開始の指定 start、
-コース中央へ戻した回数 recoveries。世界の無い画面で終わったら、sim、start、recoveries と、scene は null（ポーズから操作設定を開いて終わったら、scene だけ）。
+コース中央へ戻した回数 recoveries。世界の無い画面で終わったら、sim、start、recoveries は null。scene が null なのは、3Dの絵の無い画面（メニューと、ポーズから開いた
+操作設定）で終わったとき（リプレイの画面には、世界が無いが、3Dの絵はある）。
 結果の scene_stats には、場面が見せている車とコースの id（car、track）、場面を組んだときの数（三角形の数、塊の数、組むのにかかった時間）、
 直近に描いた数、直近に作った車の時間（car_ms）、起動にかかった時間、定義データを読んで検査するのにかかった時間（data_ms）を入れる
 （id は、道具が、世界の id と照らす。ほかは、報告のための値。線で見るのは、三角形の最大と、ブラウザ版の data_ms だけ）。
@@ -105,11 +108,12 @@ from dataclasses import dataclass, replace
 
 import pyxel
 
-from cp_core import audio_model, camera, car_shape, controls, input_script, profile
+from cp_core import audio_model, controls, input_script, profile
 from cp_core.fixed_loop import TICK_HZ, RenderGate
 from cp_core.flow import GEAR_EVENTS, SCREEN_DEBUG, SCREEN_RACE, Flow, default_controls, default_start
 from cp_core.input_frame import NEUTRAL, InputFrame, quantize
 from cp_core.options import PEDALS_TRIGGER, StartSpec, start_from_value
+from cp_core.shown import Shown
 from cp_core.storage import SaveStore
 from cp_core.views import DebugView, car_view
 from cp_ui.canvas import SCREEN_H, SCREEN_W, Canvas
@@ -141,23 +145,13 @@ class RunConfig:
 
 
 @dataclass(frozen=True)
-class Shot:
-    """実描画1回が描いた、3Dの絵の値。"""
-
-    view: str  # 視点の名
-    car_id: str  # 見せた車
-    pose: camera.CarPose  # 車の姿勢
-    look: car_shape.CarLook  # 車の見た目
-
-
-@dataclass(frozen=True)
 class Picture:
     """実描画1回が描いたもの。これだけから、同じ絵を描き直せる（App.paint()）。"""
 
     ticks: int  # 描いた時の、更新の数
     views: tuple  # 描いた画面。下から順の、(画面の名, 表示用の値) の並び
     commands: tuple  # 2Dの描画命令
-    shot: Shot | None  # 3Dの絵の値。描いた画面に走行が無ければ None（裏画面を、黒で消す）
+    shown: Shown | None  # 映すもの（3Dの絵の値）。描いた画面に、走行もリプレイも無ければ None（裏画面を、黒で消す）
 
 
 def read_run_config(env) -> RunConfig | None:
@@ -308,15 +302,16 @@ class App:
         }
 
     # --- 音 ---
-    def heard(self, held_before: int) -> audio_model.Heard | None:
-        """直近の更新の、音に要る値。世界を進めなかった更新（held_ticks が、更新の前の held_before から増えた）なら None（音なし）。
+    def sound(self, held_before: int) -> audio_model.AudioFrame:
+        """直近の更新の、音の要求。世界を進めた更新は、世界の値から、判定して作る。進めなかった更新（held_ticks が、更新の前の held_before から増えた）は、
+        リプレイの、録ってある結論から（判定し直さない）。それも無ければ（メニュー、ポーズ、止まっている再生など）、音なし。
 
         画面の名では決めない（ポーズを閉じた更新は、画面は走行でも、世界は進まない。前の接触の速さが残っているので、鳴り直す）。
         出来事のうち、渡すのは、変速だけ（周回の出来事も、同じ並びに入っている）。
         """
         if self.flow.held_ticks != held_before:
-            return None
-        return audio_model.heard_from(self.flow.session, tuple(event for event in self.flow.events if event.kind in GEAR_EVENTS))
+            return self.audio_model.request(self.flow.replay_heard())
+        return self.audio_model.step(audio_model.heard_from(self.flow.session, tuple(event for event in self.flow.events if event.kind in GEAR_EVENTS)))
 
     def follow_volume(self) -> None:
         """いまの音量を、鳴らす側へ渡す（更新のたびに）。替わった更新では、変速の音を1つ、試しに鳴らす（操作設定の画面では、ほかの音が鳴っていない）。
@@ -354,11 +349,11 @@ class App:
         started_s = time.perf_counter()
         if self.boot_s is None and self.boot_started_s is not None:
             self.boot_s = started_s - self.boot_started_s  # 起動にかかった時間。最初の更新で決まる。表示と報告にだけ使う
-        frame = self.tab.frame_for(self.flow, self.read_frame())  # タブが隠れていたら、ここでポーズを開く
+        frame = self.tab.frame_for(self.flow, self.read_frame())  # タブが隠れていたら、ここでポーズを開くか、再生を止める
         self.frame = frame
         held_ticks = self.flow.held_ticks
         self.flow.step(frame)
-        self.audio.step(self.audio_model.step(self.heard(held_ticks)))
+        self.audio.step(self.sound(held_ticks))
         self.follow_volume()
         if self.trace is not None:
             self.trace.on_tick(self.ticks, quantize(frame))
@@ -417,26 +412,23 @@ class App:
         self.drawn = picture
 
     def picture(self) -> Picture:
-        """いま描くもの。画面の状態と世界は、読むだけ（何も戻さない）。3Dの絵があるのは、並びに走行の画面があるとき。"""
-        session, views, shot = self.flow.session, self.flow.view(), None
-        if SCREEN_RACE in dict(views):
-            self.scene.set_car(session.car_id)  # 世界の車を見せる（初めての車なら、ここで作る）
-            shot = Shot(self.flow.viewpoint, session.car_id, self.car_pose(session), self.car_look(session))
-            if self.show_debug:
-                views = tuple((SCREEN_DEBUG, self.debug_view(session)) if name == SCREEN_RACE else (name, view) for name, view in views)
+        """いま描くもの。画面の状態と世界は、読むだけ（何も戻さない）。3Dの絵の値は、画面の状態の、映すもの（Flow.shown()）だけから取る。"""
+        views = self.flow.view()
+        if self.show_debug:  # 差し替えるのは、走行の画面だけ（リプレイと、メニューでは、何も替わらない）
+            views = tuple((SCREEN_DEBUG, self.debug_view(self.flow.session)) if name == SCREEN_RACE else (name, view) for name, view in views)
         canvas = Canvas()
         for name, view in views:
             SCREENS[name](canvas, view)
-        return Picture(self.ticks, views, tuple(canvas.commands), shot)
+        return Picture(self.ticks, views, tuple(canvas.commands), self.flow.shown())
 
     def paint(self, picture: Picture) -> None:
         """裏画面へ、背景 → 3D（根の draw を1回）→ 2Dの描画命令 の順に描く。3Dの絵が無ければ、黒で消す。picture だけから、いつも同じ絵を描く。"""
-        shot = picture.shot
-        if shot is None:
+        shown = picture.shown
+        if shown is None:
             self.scene.clear(self.back)
         else:
-            self.scene.set_car(shot.car_id)
-            self.scene.draw(self.back, shot.view, shot.pose, shot.look)
+            self.scene.set_car(shown.car_id)  # 初めての車なら、ここで作る
+            self.scene.draw(self.back, shown.view, shown.camera, shown.pose, shown.look)
         execute(picture.commands, self.back)
 
     def debug_view(self, session) -> DebugView:
@@ -446,17 +438,6 @@ class App:
             perf=view_of(self.update_ring, self.render_ring, self.boot_s, self.page_s),
         )
 
-    def car_pose(self, session) -> camera.CarPose:
-        """いまの世界の、車の姿勢と、滑りに合わせてカメラを回す角。ふだんの実描画と、判定用の実描画が、どちらもここから取る（別に作ると、食い違う）。"""
-        return camera.car_pose_of(session, self.flow.view_turn)
-
-    def car_look(self, session) -> car_shape.CarLook:
-        """いまの世界の、車の見た目。ふだんの実描画と、判定用の実描画が、どちらもここから取る（別に作ると、食い違う）。形は、いま見せている車のもの。
-
-        車輪の回転は、画面の状態が持つ、車の前へ動いた距離の積み上げから。
-        """
-        return car_shape.car_look_of(session, self.scene.car.shape, self.flow.rolled)
-
     # --- 判定用の実描画。検証の口があるときだけ、結果を書く直前に呼ぶ ---
     def scene_report(self) -> dict | None:
         """結果に足す、3Dの絵の判定の値（結果の scene。形は tools/scene_reference.py の頭の注）。描いた絵に3Dが無ければ None。
@@ -464,19 +445,20 @@ class App:
         結果を書くのは、更新の中。残っている裏画面は、周期の中の実描画（draw()）が、1〜2回前の更新の後に描いた絵。
         先に、その実描画が覚えたもの（drawn）で、もう1度描いて、残っていた絵と照らす（stale。1画素も違わないはず。周期の中で、別の姿勢か視点で描くか、
         途中から描かなくなれば、ここで分かる）。何回前の更新のものかも数える（stale_ticks）。1度も描いていなければ、どちらも None。
-        その後で、いまの世界で描き直して（ふだんの実描画と同じ道 render()）、その絵と、2Dの描画命令の矩形を、判定用の実描画（Scene.judge）へ渡す。
-        判定へ渡す視点、姿勢、見た目は、画面の状態と世界から、あらためて引く。判定の後、柱と印は隠れ、コースと車は、見える状態に戻る。
+        その後で、いまの画面の状態で描き直して（ふだんの実描画と同じ道 render()）、その絵と、2Dの描画命令の矩形を、判定用の実描画（Scene.judge）へ渡す。
+        判定へ渡す値は、描いた値の写しでなく、画面の状態（Flow.shown()）から、あらためて引く。リプレイの画面で終わっても、同じ。
+        判定の後、柱と印は隠れ、コースと車は、見える状態に戻る。
         """
         left, drawn, stale, stale_ticks = render.read_pixels(self.back), self.drawn, None, None
         if drawn is not None:
             self.paint(drawn)
             stale, stale_ticks = render.count_diff(left, render.read_pixels(self.back)), self.ticks - drawn.ticks
         self.render()
-        if self.drawn.shot is None:
-            return None  # 3Dの絵を描いていない（世界が無いか、ポーズから操作設定を開いている）。黒い絵を、判定へ渡さない
-        session = self.flow.session
+        if self.drawn.shown is None:
+            return None  # 3Dの絵を描いていない（メニューか、ポーズから操作設定を開いている）。黒い絵を、判定へ渡さない
+        shown = self.flow.shown()
         rects = [command.bounds for command in self.drawn.commands]
-        judged = self.scene.judge(render.read_pixels(self.back), rects, self.flow.viewpoint, self.car_pose(session), self.car_look(session))
+        judged = self.scene.judge(render.read_pixels(self.back), rects, shown.view, shown.camera, shown.pose, shown.look)
         return {**judged, "stale": stale, "stale_ticks": stale_ticks}
 
     def scene_stats(self) -> dict:
@@ -492,7 +474,7 @@ class App:
         """全tickの後に1度だけ呼ぶ。結果ファイルを書く。"""
         # 画面と裏画面で、色が違う画素の数。裏画面を描き直す前に数える（画面は、直近の draw() が写した絵）。画素は、まとめて読む。
         screen_diff = render.count_diff(render.read_pixels(pyxel.screen), render.read_pixels(self.back))
-        scene = self.scene_report()  # 裏画面を、いまの世界で描き直してから、判定用の実描画
+        scene = self.scene_report()  # 裏画面を、いまの画面の状態で描き直してから、判定用の実描画
         result = {
             "ticks": self.ticks,
             "renders": self.renders,
@@ -524,7 +506,7 @@ class App:
     def finish_probe(self) -> None:
         """決まったtickの後に1度だけ呼ぶ。結果の1行と完了の合図をコンソールへ出す。終了はしない。"""
         self.probe_reported = True
-        scene = self.scene_report()  # 裏画面を、いまの世界で描き直してから、判定用の実描画
+        scene = self.scene_report()  # 裏画面を、いまの画面の状態で描き直してから、判定用の実描画
         result = {
             "ticks": self.ticks,
             "renders": self.renders,

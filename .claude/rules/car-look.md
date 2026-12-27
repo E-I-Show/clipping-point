@@ -30,7 +30,7 @@ paths:
 
 ## 値を読む口
 
-- 形：`build_car_shape()` → `CarShape`（`body`、`wheel`、`wheel_centers`、`wheel_radius`、`sway`、`paint`、三角形の数）。場面では `Scene.car.shape`（いま見せている車）
+- 形：`build_car_shape()` → `CarShape`（`body`、`wheel`、`wheel_centers`、`wheel_radius`、`sway`、`paint`、三角形の数）。場面では `Scene.car.shape`（いま見せている車）。見た目を作る側は、別に1度だけ作って持つ（`shown.py` の `Showing`。`replay-view.md`）
 - 見た目：`car_look_of(世界か Moment, 車の形, 積み上げ)`。止まった車：`REST`。巡回の見本の見た目：`cp_app/tour.py` の `SCENE_LOOKS`
 - 面の名と色：`FACES`、`FACE_ROLES`。面の割り当て：`SEGMENT_FACES`。車輪の面の絵：`WHEEL_DOTS`
 - 描く側：`make_skin()`、`_skin_uvs()`、`body_transform()`、`wheel_transform()`、`Scene._dress_car()`
@@ -49,8 +49,8 @@ paths:
 
 ## 落とし穴
 
-- 見た目の誤り（ランプが点かない、舵が逆、アプリがいつも `REST` を渡す）は、道具 run、tour、web-smoke では落ちない（描き直しも、判定も、同じ値で描く）。拾うのは、テストと、目で見る絵。
+- 見た目の誤り（ランプが点かない、舵が逆、いつも `REST` を渡す）は、道具 run、tour、web-smoke では落ちない（描き直しも、判定も、同じ値で描く）。拾うのは、テストと、目で見る絵。
 - 後方追従では、最大の舵でも、前輪は車体に隠れる。舵と回転は、斜め前、真横、真上から撮って見る。
 - 色の役割 `glass` は、日の当たる面で、陰影が路面と同じ色になる。窓に使うと、後ろの窓が路面に溶ける（いまは `navy`）。
 - 銀の車は、壁の明るい帯へ真横を向くと、羽根とトランクが、壁と同じ色になる。
-- 回転は、いまの世界だけからは決まらない。アプリが積み上げを渡さない（いつも0）と、車輪が回らないのに、道具は全部通る。拾うのは、`test_render.py` の配線の守りだけ。
+- 回転は、いまの世界だけからは決まらない。`Flow.shown()` が積み上げを渡さない（いつも0）と、車輪が回らないのに、道具は全部通る。拾うのは、`test_shown.py` だけ。

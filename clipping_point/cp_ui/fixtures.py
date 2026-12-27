@@ -5,33 +5,39 @@
 build(画面の名, 変種) が、その画面の表示用の値（cp_core.views の型）を返す。知らない画面と変種は KeyError。
 画面を足したら、BUILDERS に足す（画面の登録 cp_ui.screens.SCREENS と同じ集まりであることを、突き合わせのテストが見る）。
 極端な値は、桁の上限（cp_core.views の TIME_MAX_MS、COUNT_MAX、DIFF_MAX_MS、KMH_MAX、REV_FULL、略図の大きさ、cp_ui.screens の桁）、字数の上限
-（cp_core.datadefs の NAME_MAX、ITEM_WORD_MAX）、知らせの文の組（cp_core.storage の NOTICES）から導く。
+（cp_core.datadefs の NAME_MAX、ITEM_WORD_MAX）、知らせの文の組（cp_core.storage の NOTICES）、リプレイの長さの上限（cp_core.replay の COUNT_MAX）から導く。
 
 道具（はみ出しの検査、巡回）と、巡回の口は、compose(名, 変種) が返す Canvas を使う。名は canvas_names()：画面の全部と、重ねた組（OVERLAYS）。
 重ねた組は、アプリが重ねる画面を、1枚の Canvas に、下から順に組み立てたもの。画面を1つずつ組み立てるだけでは、画面どうしの重なりが見えない。
 """
 from dataclasses import replace
 
+from cp_core import replay
+from cp_core.camera import CHASE
 from cp_core.controls import ANALOG_ITEMS
 from cp_core.datadefs import ITEM_WORD_MAX, NAME_MAX
+from cp_core.fixed_loop import TICK_HZ
 from cp_core.input_frame import BUTTONS, InputFrame
 from cp_core.options import LEVEL_MAX, PEDALS_R_STICK, PEDALS_TRIGGER, TRANSMISSION_AT, TRANSMISSION_MT
+from cp_core.playback import NORMAL, SPEEDS
 from cp_core.profile import VOLUME_MAX
 from cp_core.race import HISTORY_MAX
 from cp_core.storage import NOTICES
 from cp_core.track import MAX_LENGTH_M, SURFACE_ASPHALT, SURFACES
 from cp_core.vehicle import REVERSE
 from cp_core.views import (
-    COUNT_MAX, DIFF_MAX_MS, DM_PER_M, ITEM_AGAIN, ITEM_RESUME, ITEM_RETURN, ITEM_TIME_ATTACK, ITEM_TITLE, KMH_MAX, MAP_H, MAP_POINTS, MAP_W, REV_FULL, ROW_CAR,
-    ROW_PRESET, ROW_TRANSMISSION, TIME_MAX_MS, TIME_RUN, TIME_VOID, CarView, DebugView, LapRow, LevelRow, MapView, OptionsView, PauseView, PerfView, RaceView,
-    ResultView, SelectView, TitleView,
+    COUNT_MAX, DIFF_MAX_MS, DM_PER_M, ITEM_AGAIN, ITEM_EXIT, ITEM_RESUME, ITEM_RETURN, ITEM_TIME_ATTACK, ITEM_TITLE, KMH_MAX, MAP_H, MAP_POINTS, MAP_W, REV_FULL,
+    ROW_CAR, ROW_PRESET, ROW_TRANSMISSION, TIME_MAX_MS, TIME_RUN, TIME_VOID, CarView, DebugView, LapRow, LevelRow, MapView, OptionsView, PauseView, PerfView, RaceView,
+    ReplayMenuView, ReplayView, ResultView, SelectView, TitleView,
 )
 from cp_ui.canvas import Canvas
-from cp_ui.screens import MS_DIGITS, RATE_DIGITS, RPM_DIGITS, SCREENS, SECONDS_DIGITS, SPEED_DIGITS
+from cp_ui.screens import CAMERA_TEXTS, MS_DIGITS, PACE_TEXTS, RATE_DIGITS, RPM_DIGITS, SCREENS, SECONDS_DIGITS, SPEED_DIGITS
 
 VARIANTS = ("typical", "extreme")
-# 重ねた組。名 → 重ねる画面（下から順）。アプリが重ねるのは、走行の上のポーズだけ。
-OVERLAYS = {"race_pause": ("race", "pause")}
+# 重ねた組。名 → 重ねる画面（下から順）。アプリが重ねるのは、走行の上のポーズと、リプレイの上の操作のメニューだけ。
+OVERLAYS = {"race_pause": ("race", "pause"), "replay_with_menu": ("replay", "replay_menu")}
+# 上に画面を重ねている間、画面の状態が渡す値の、替わる所。ポーズの下では、逆向きの知らせを出さない。操作のメニューの下では、再生は、いつも止まっている。
+UNDER_A_MENU = {"race": {"wrong_way": False}, "replay": {"paused": True}}
 # 極端な値に使う、debug の tick と実描画の回数（7桁。毎秒60 tickで約46時間ぶん）。開発用の表示なので、頭打ちにはしない。
 BIGGEST_COUNT = 9_999_999
 # 極端な値に使う、速度（km/h）と回転数。debug の桁（cp_ui.screens の SPEED_DIGITS、RPM_DIGITS）を、いっぱいに使う値
@@ -103,9 +109,9 @@ def _pause(variant: str) -> PauseView:
 def _result(variant: str) -> ResultView:
     if variant == "extreme":
         rows = tuple(LapRow(number=COUNT_MAX, time_ms=TIME_MAX_MS, valid=True) for _ in range(HISTORY_MAX))
-        return ResultView(cursor=ITEM_TITLE, best_ms=TIME_MAX_MS, laps=rows, recoveries=COUNT_MAX, notice=longest_notice())
+        return ResultView(cursor=ITEM_TITLE, replay=True, best_ms=TIME_MAX_MS, laps=rows, recoveries=COUNT_MAX, notice=longest_notice())
     rows = (LapRow(number=1, time_ms=81_402, valid=True), LapRow(number=2, time_ms=79_950, valid=False), LapRow(number=3, time_ms=75_234, valid=True))
-    return ResultView(cursor=ITEM_AGAIN, best_ms=75_234, laps=rows, recoveries=1, notice="")
+    return ResultView(cursor=ITEM_AGAIN, replay=True, best_ms=75_234, laps=rows, recoveries=1, notice="")
 
 
 # --- 走行の絵に重ねるもの ---
@@ -144,6 +150,25 @@ def _race(variant: str) -> RaceView:
     )
 
 
+def longest_replay_ms() -> int:
+    """極端な値に使う、リプレイの全体の長さ（ミリ秒）。残す回分の数の上限（cp_core.replay の COUNT_MAX）ぶん。"""
+    return (replay.COUNT_MAX - 1) * replay.RATE * 1000 // TICK_HZ
+
+
+def _replay(variant: str) -> ReplayView:
+    if variant == "extreme":
+        # いちばん長いカメラの名と、いちばん長い速さの字。終わりで止まっている（案内の行と、止まっている印が出て、進みの棒は、幅いっぱい）。HUDも、桁いっぱい。
+        longest_name, longest_pace = (max(texts, key=lambda key: len(texts[key])) for texts in (CAMERA_TEXTS, PACE_TEXTS))
+        end = longest_replay_ms()
+        return ReplayView(camera=longest_name, speed=longest_pace, paused=True, pos_ms=end, length_ms=end, lap=COUNT_MAX, hud=replace(_race(variant), wrong_way=False))
+    # HUDなし。等速で動いていて、始めの3秒は、過ぎている（案内の行は、消えている）。
+    return ReplayView(camera=CHASE, speed=SPEEDS[NORMAL], paused=False, pos_ms=52_350, length_ms=241_650, lap=1, hud=None)
+
+
+def _replay_menu(variant: str) -> ReplayMenuView:
+    return ReplayMenuView(cursor=ITEM_EXIT if variant == "extreme" else ITEM_RESUME)
+
+
 def _perf(variant: str) -> PerfView:
     if variant == "extreme":
         # 処理時間の値は、どれも、debug の桁をいっぱいに使う（99.9 ms、毎秒999.9回、999.9秒）。PAGE も出ている（ブラウザ版）。
@@ -179,7 +204,10 @@ def _debug(variant: str) -> DebugView:
 
 
 # 画面の名ごとの、見本データの作り方。(変種) を受けて、表示用の値を返す。
-BUILDERS = {"title": _title, "select": _select, "options": _options, "race": _race, "pause": _pause, "result": _result, "debug": _debug}
+BUILDERS = {
+    "title": _title, "select": _select, "options": _options, "race": _race, "pause": _pause, "result": _result, "replay": _replay, "replay_menu": _replay_menu,
+    "debug": _debug,
+}
 
 
 def screen_names() -> tuple:
@@ -196,9 +224,9 @@ def build(screen: str, variant: str):
 
 def views_of(name: str, variant: str) -> tuple:
     """画面か、重ねた組の、下から順の (画面の名, 表示用の値)。画面の状態の並び（cp_core.flow の Flow.view()）と、同じ形。"""
-    views = tuple((screen, build(screen, variant)) for screen in OVERLAYS.get(name, (name,)))
-    # ポーズを重ねている間、画面の状態は、逆向きの知らせを消した値を渡す。
-    return tuple((screen, replace(view, wrong_way=False) if screen == "race" and len(views) > 1 else view) for screen, view in views)
+    screens = OVERLAYS.get(name, (name,))
+    views = tuple((screen, build(screen, variant)) for screen in screens)
+    return tuple((screen, view if screen == screens[-1] else replace(view, **UNDER_A_MENU[screen])) for screen, view in views)
 
 
 def canvas_names() -> tuple:

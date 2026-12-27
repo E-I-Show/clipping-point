@@ -17,7 +17,7 @@ Pyxelの3Dへ渡すときの、z の反転は、cp_app/render.py の1つの関�
                           （Pyxelの3Dの fov。試作の記録）。焦点距離（画素）は、(画面の高さ÷2)÷tan(画角÷2)
   判定用の柱（pillar_positions、pillar_parts）  検証の口があるときにだけ使う、左右の向きの目印。車の左前と右前に置く
 カメラの値（CameraSpec）は、定義データの表 cameras の項目から作る（spec_from_entry）。項目の id は、視点の名（VIEWS）。
-走行の視点は、後方追従（CHASE）と、バンパー（BUMPER）。TVカメラとヘリは、段2で足す。
+走行の視点は、後方追従（CHASE）と、バンパー（BUMPER）。リプレイのカメラの並び（REPLAY_CAMERAS）は別に持つ。TVカメラとヘリは、段2の区切り4で、そちらに足す。
 """
 from dataclasses import dataclass
 from math import atan, atan2, copysign, cos, floor, hypot, pi, radians, sin, tan
@@ -29,6 +29,8 @@ TWO_PI = 2.0 * pi
 # 視点の名。表 cameras の項目の id で、保存する設定 view の値（cp_core/profile.py の VIEWS）と同じ。
 CHASE, BUMPER = "chase", "bumper"  # 後方追従と、バンパー
 VIEWS = (CHASE, BUMPER)
+# リプレイで切り替わるカメラの名。走行中に選ぶ視点（VIEWS）とは、別の並び（足しても、走行中の切り替えと、保存する設定は、変わらない）。始めが、開いたときのカメラ。
+REPLAY_CAMERAS = (CHASE, BUMPER)
 # 画面の左右の外の塊を隠す判定（chunk_visible）の決め。調整する値ではなく、隠しすぎないための、式の側の余裕。
 # 見下ろすカメラでは、目より下にある点の写る幅が、平面で測った画角より、少し広い。広がりは、目より下へ d（m）の点で、d × sin(見下ろす角) × tan θ × cos θ まで。
 # 後方追従（見下ろす角5.6度。目より下は、いちばん深い地面でも約8 m）で約0.5 m。見下ろす角が20度でも、目より下が6 mまでなら、約1.2 m。
@@ -141,7 +143,8 @@ class CarPose:
 def car_pose_of(sim, view_turn: float) -> CarPose:
     """世界（cp_core.sim の Sim）の、いまの車の姿勢。世界が毎tick持つ値を、写すだけ（読むだけで、世界は変えない）。
 
-    view_turn は、滑りに合わせてカメラを回す角（画面の状態が持つ。cp_core/flow.py の Flow.view_turn）。省けない（渡し忘れると、設定が効かないのが、見えない）。
+    view_turn は、滑りに合わせてカメラを回す角（走行では cp_core/flow.py の Flow.view_turn、再生では、録った角。どちらも、DRIFT CAM が OFF なら0）。省けない
+    （渡し忘れると、設定が効かないのが、見えない）。sim には、再生の、その時点の値（cp_core/playback.py の Moment）も渡せる。
     """
     car = sim.car
     return CarPose(car.x, sim.height, car.z, car.heading, sim.pitch, sim.roll, view_turn)

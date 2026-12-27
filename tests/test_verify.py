@@ -33,8 +33,10 @@ FULL_STEPS = [
     "run-flow-drive", "run-flow-menu", "drive", "audio", "tour", "export", "web-smoke",
 ]
 UI_WORDS = "canvas or screens or ui_check or fixtures or tour or digits"
-FLOW_WORDS = "camera or flow or views or options or fixtures or screens or fingerprint"
-RENDER_WORDS = "palette or mesh or car_shape or scenery or camera or render or canvas or screens or ui_check or fixtures or tour or digits"
+FLOW_WORDS = "camera or flow or views or replay_screen or shown or options or fixtures or screens or fingerprint"
+RENDER_WORDS = (
+    "palette or mesh or car_shape or scenery or camera or render or shown or replay_picture or canvas or screens or ui_check or fixtures or tour or digits"
+)
 INPUT_WORDS = "input_frame or input_script or input_pyxel or input_trace or controls or control_scenes or options or profile or setup"
 VEHICLE_WORDS = "vehicle or sim or fingerprint or control_scenes or setup"
 SETUP, SETUP_WORDS = "セッティングの対応", "setup or sim or fingerprint or options or datadefs or data_files"
@@ -145,12 +147,19 @@ def test_verify_palette_mesh_and_car_shape_files_map_to_the_render_area():
 def test_verify_replay_files_map_to_the_replay_area():
     # 計画の表の「リプレイ」：テストの絞りは、リプレイ、保存、指紋。足す手順は run、web-smoke。録る係を持つ画面の状態と、結論を残す音の判定、
     # 再生の値を渡す車の見た目とHUD、車が走る回と、中央へ戻す、終える、始め直す回を、足してある。
-    for path in ("clipping_point/cp_core/replay.py", "clipping_point/cp_core/playback.py", "tests/test_replay.py", "tests/test_playback.py"):
+    # リプレイの画面（中身、映すもの、走行の絵との比べ）と、その見本データを見る screen-check と tour も。
+    for path in (
+        "clipping_point/cp_core/replay.py", "clipping_point/cp_core/playback.py", "clipping_point/cp_core/replay_screen.py",
+        "tests/test_replay.py", "tests/test_playback.py", "tests/test_replay_screen.py", "tests/test_replay_picture.py",
+    ):
         assert names_of(path) == [REPLAY], path
+    assert names_of("clipping_point/cp_core/shown.py") == names_of("tests/test_shown.py") == [RENDER, REPLAY]  # 走行の3Dの絵の値でもある
     plan, kind, not_yet = verify.plan_for([area(REPLAY)], [], focused=True)
     assert kind == "focused" and not_yet == [] and area(REPLAY).selftest is False
-    assert step_names(plan) == ["check", "test", "run", "run-drive", "run-flow-drive", "run-flow-menu", "web-smoke"]
-    assert plan[1][1][-2:] == ["-k", "replay or playback or storage or fingerprint or audio_model or flow or car_shape or views"]
+    assert step_names(plan) == ["check", "test", "screen-check", "run", "run-drive", "run-flow-drive", "run-flow-menu", "tour", "web-smoke"]
+    assert plan[1][1][-2:] == [
+        "-k", "replay or playback or shown or storage or fingerprint or audio_model or flow or car_shape or views or screens or fixtures",
+    ]
 
 
 def test_verify_audio_files_map_to_the_audio_area():

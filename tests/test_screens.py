@@ -7,11 +7,13 @@ import pytest
 import input_reference
 import scripted
 from conftest import ROOT
-from cp_core import palette, storage, views
+from cp_core import camera, palette, playback, storage, views
 from cp_core.flow import SCREEN_NAMES
 from cp_core.input_frame import BUTTONS, NEUTRAL, InputFrame
 from cp_core.vehicle import REVERSE
-from cp_core.views import PERF_NOT_MEASURED, CarView, DebugView, LapRow, OptionsView, PauseView, PerfView, RaceView, ResultView, SelectView, TitleView, car_view
+from cp_core.views import (
+    PERF_NOT_MEASURED, CarView, DebugView, LapRow, OptionsView, PauseView, PerfView, RaceView, ReplayMenuView, ReplayView, ResultView, SelectView, TitleView, car_view,
+)
 from cp_ui import fixtures, screens
 from cp_ui.canvas import FONT_H, SCREEN_BOX, SCREEN_H, SCREEN_W, Canvas
 from cp_ui.check import find_violations
@@ -575,12 +577,16 @@ MENUS = {
     "options": fixtures.build("options", "typical"),  # デジタル操作の側。アナログ操作の側は、下の「操作設定」
     "pause": PauseView(cursor="resume"),
     "result": ResultView(
-        cursor="again", best_ms=75_234, laps=(LapRow(number=6, time_ms=80_000, valid=True), LapRow(number=7, time_ms=70_000, valid=False)), recoveries=1, notice="",
+        cursor="again", replay=True, best_ms=75_234, laps=(LapRow(number=6, time_ms=80_000, valid=True), LapRow(number=7, time_ms=70_000, valid=False)), recoveries=1,
+        notice="",
     ),
+    "replay_menu": ReplayMenuView(cursor="resume"),
 }
 MENU_ITEMS = {
-    "title": views.TITLE_ITEMS, "select": views.SELECT_ROWS, "options": views.option_rows(True), "pause": views.PAUSE_ITEMS, "result": views.RESULT_ITEMS,
+    "title": views.TITLE_ITEMS, "select": views.SELECT_ROWS, "options": views.option_rows(True), "pause": views.PAUSE_ITEMS, "result": views.result_items(True),
+    "replay_menu": views.REPLAY_MENU_ITEMS,
 }
+OVER_A_PICTURE = ("pause", "replay_menu")  # 3Dの絵に重ねるメニュー。題と案内の帯が無い
 
 
 @pytest.mark.parametrize("screen, cursor", [(screen, cursor) for screen, items in MENU_ITEMS.items() for cursor in items])
@@ -608,20 +614,25 @@ def test_screens_menu_marks_the_picked_row_with_a_band_and_a_sign(screen, cursor
         "BACK", "CONTROL", "STEER CURVE", "STEER SPEED", "SPEED LOCK", "COUNTER", "PEDAL SPEED", "PEDALS", "SFX VOLUME", "BGM VOLUME", "DRIFT CAM",
         "PRESET (DIGITAL)",
     ]),
-    ("pause", ["RESUME", "RETURN TO TRACK", "RESTART", "OPTIONS", "FINISH", "TITLE"]), ("result", ["AGAIN", "TITLE"]),
+    ("pause", ["RESUME", "RETURN TO TRACK", "RESTART", "OPTIONS", "FINISH", "TITLE"]), ("result", ["AGAIN", "REPLAY", "TITLE"]), ("replay_menu", ["RESUME", "EXIT"]),
 ])
 def test_screens_menu_items_have_their_words(screen, words):
     canvas = screen_canvas(screen, MENUS[screen])
     assert [next(text for text in texts_in(canvas, f"row_{name}") if text != ">") for name in MENU_ITEMS[screen]] == words
-    assert set(MENU_ITEMS) == set(SCREEN_NAMES) - {"race", "debug"}
+    assert set(MENU_ITEMS) == set(SCREEN_NAMES) - {"race", "replay", "debug"}
+
+
+def test_screens_result_without_a_replay_has_no_row_for_it():
+    canvas = screen_canvas("result", dataclasses.replace(MENUS["result"], replay=False))
+    assert [box.name for box in canvas.boxes if box.name.startswith("row_")] == ["row_again", "row_title"] and "REPLAY" not in texts_in(canvas)
 
 
 def test_screens_menu_headings_and_guides():
     # 上に題の帯。下に、使うボタンの案内（キーとコントローラーのボタンの、両方）。
-    assert {screen: texts_in(screen_canvas(screen, view), "title") for screen, view in MENUS.items() if screen != "pause"} == {
+    assert {screen: texts_in(screen_canvas(screen, view), "title") for screen, view in MENUS.items() if screen not in OVER_A_PICTURE} == {
         "title": ["CLIPPING POINT"], "select": ["SELECT"], "options": ["OPTIONS"], "result": ["RESULT"],
     }
-    assert {screen: texts_in(screen_canvas(screen, view), "guide") for screen, view in MENUS.items() if screen != "pause"} == {
+    assert {screen: texts_in(screen_canvas(screen, view), "guide") for screen, view in MENUS.items() if screen not in OVER_A_PICTURE} == {
         "title": ["UP/DOWN ROW  Z/A OK"], "select": ["UP/DOWN ROW  LEFT/RIGHT CHANGE  Z/A START  X/B BACK"],
         "options": ["UP/DOWN ROW  LEFT/RIGHT CHANGE  Z/A OK  X/B BACK"], "result": ["UP/DOWN ROW  Z/A OK  X/B BACK"],
     }
@@ -761,6 +772,92 @@ def test_screens_pause_sits_in_the_middle_over_the_race(cursor):
     assert len(rows) == 6 and not [row.name for row in rows for text in (title, guide) if touching(row.bounds, text.bounds)]
 
 
+# --- リプレイ ---
+REPLAY = ReplayView(camera="chase", speed=4, paused=False, pos_ms=52_350, length_ms=241_650, lap=3, hud=None)
+WIDEST_REPLAY = fixtures.build("replay", "extreme")
+BAND_BOX = (76, 216, 154, 22)  # 再生の帯。案内の行があると、上へ8画素伸びる
+
+
+def replay_canvas(**change) -> Canvas:
+    return screen_canvas("replay", dataclasses.replace(REPLAY, **change))
+
+
+def test_screens_replay_shows_the_camera_the_speed_the_times_and_the_lap_in_the_band():
+    canvas = replay_canvas()
+    assert [(box.name, box.bounds) for box in canvas.boxes] == [("band", BAND_BOX)]  # HUDは、無い
+    assert texts_in(canvas) == ["CHASE", "1X", "0:52.350 / 4:01.650", "LAP 3"]
+    ground = commands_in(canvas, "band")[0]
+    assert (ground.kind, ground.bounds, ground.col) == ("rect", BAND_BOX, screens.COL_PANEL)
+    assert texts_in(replay_canvas(camera="bumper"))[0] == "BUMPER" and set(screens.CAMERA_TEXTS) == set(camera.REPLAY_CAMERAS)
+    assert [texts_in(replay_canvas(speed=speed))[1] for speed in playback.SPEEDS] == ["-2X", "1/4X", "1/2X", "1X", "2X", "4X"]
+    # 帯は、略図の囲みと、速度の囲みの間。下の端が、そろう。
+    assert BAND_BOX[0] >= HUD_BOXES["map"][0] + HUD_BOXES["map"][2] and BAND_BOX[0] + BAND_BOX[2] <= HUD_BOXES["speed"][0]
+    assert {box[1] + box[3] for box in (BAND_BOX, HUD_BOXES["map"], HUD_BOXES["speed"])} == {238}
+
+
+def test_screens_replay_says_when_it_stands_still_and_still_shows_the_speed():
+    paused = replay_canvas(paused=True, speed=-8)
+    assert texts_in(paused) == ["START/ENTER MENU  X/B EXIT", "CHASE", "PAUSE", "-2X", "0:52.350 / 4:01.650", "LAP 3"]
+    mark = next(command for command in paused.commands if getattr(command, "text", "") == "PAUSE")
+    assert mark.col == screens.COL_LIT
+
+
+@pytest.mark.parametrize("pos_ms, paused, guided", [(0, False, True), (2_999, False, True), (3_000, False, False), (241_650, False, False), (3_000, True, True), (0, True, True)])
+def test_screens_replay_guide_is_there_for_three_seconds_and_while_it_stands_still(pos_ms, paused, guided):
+    canvas = replay_canvas(pos_ms=pos_ms, paused=paused)
+    assert ("START/ENTER MENU  X/B EXIT" in texts_in(canvas)) is guided and ("PAUSE" in texts_in(canvas)) is paused
+    (box,) = canvas.boxes
+    assert box.bounds == ((76, 208, 154, 30) if guided else BAND_BOX)
+    # 案内の行が出ても、消えても、ほかの字は、動かない（上へ伸びるだけ）。
+    places = {command.text: command.bounds for command in canvas.commands if command.kind == "text"}
+    assert (places["CHASE"][1], places["1X"][1], places["LAP 3"][1]) == (218, 218, 226)
+
+
+@pytest.mark.parametrize("pos_ms, length_ms, filled", [(0, 100_000, 0), (50_000, 100_000, 77), (99_999, 100_000, 153), (100_000, 100_000, 154), (25_000, 100_000, 38), (0, 0, 0)])
+def test_screens_replay_progress_bar_grows_from_the_left_to_the_whole_width(pos_ms, length_ms, filled):
+    bars = [command for command in replay_canvas(pos_ms=pos_ms, length_ms=length_ms).commands if command.kind == "rect" and command.h == 2]
+    assert (bars[0].bounds, bars[0].col) == ((76, 234, 154, 2), screens.COL_CELL)  # 帯の下の端から、2画素上
+    assert [(bar.bounds, bar.col) for bar in bars[1:]] == ([((76, 234, filled, 2), screens.COL_TEXT)] if filled else [])
+
+
+def test_screens_replay_draws_the_hud_of_the_race_with_the_same_parts():
+    # HUDを出すときは、走行の画面の4つの囲みが、そのまま出る。逆向きの知らせは、値が真でも、出さない。
+    alone, both = screen_canvas("race", RACE), replay_canvas(hud=RACE)
+    assert [box.name for box in both.boxes] == ["lap", "times", "map", "speed", "band"] and both.commands[:len(alone.commands)] == alone.commands
+    assert "wrong_way" not in [box.name for box in replay_canvas(hud=dataclasses.replace(RACE, wrong_way=True)).boxes]
+    assert len(both.commands) <= 145  # 走行の画面の約135に、帯の分
+
+
+def test_screens_replay_the_band_the_hud_and_the_menu_do_not_touch_each_other_with_the_widest_values():
+    # はみ出しの検査は、文字どうしの重なりしか数えない。ここでは、囲みも見る。帯は、案内の行がある、いちばん高い形。
+    assert WIDEST_REPLAY.paused and WIDEST_REPLAY.hud is not None
+    for name, count in (("replay", 5), ("replay_with_menu", 6)):
+        canvas = fixtures.compose(name, "extreme")
+        assert find_violations(canvas) == [] and overlapping_texts(canvas.commands) == []
+        outer = [box for box in canvas.boxes if box.parent == SCREEN_BOX]
+        assert [box.name for box in outer] == ["lap", "times", "map", "speed", "band", "replay_menu"][:count]
+        for index, box in enumerate(outer):
+            assert not [other.name for other in outer[index + 1:] if touching(box.bounds, other.bounds)], box.name
+    # 帯の中の字と、進みの棒も、重ならない。
+    ground, *inside = commands_in(screen_canvas("replay", WIDEST_REPLAY), "band")
+    bars, small = [command for command in inside if command.kind == "rect"], [command for command in inside if command.kind == "text"]
+    assert len(bars) == 2 and not [(a.text, b.bounds) for a in small for b in bars if touching(a.bounds, b.bounds)]
+
+
+def test_screens_replay_menu_lists_the_buttons_of_the_replay():
+    canvas = screen_canvas("replay_menu", MENUS["replay_menu"])
+    assert texts_in(canvas, "replay_menu") == [
+        "REPLAY", "Z/A          PLAY / PAUSE", "LEFT/RIGHT   SPEED", "UP/DOWN      LAP", "C/BACK       CAMERA", "S/X          HUD",
+    ]
+    box = next(box for box in canvas.boxes if box.name == "replay_menu")
+    first = commands_in(canvas, "replay_menu")[0]
+    assert (first.kind, first.bounds, first.col) == ("rect", box.bounds, screens.COL_PANEL) and 2 * box.x + box.w == SCREEN_W
+    # 行の帯が、題と一覧の字に、1画素もかからない。
+    rows = [row for row in canvas.boxes if row.name.startswith("row_")]
+    small = [command for command in commands_in(canvas, "replay_menu") if command.kind == "text"]
+    assert len(rows) == 2 and not [row.name for row in rows for text in small if touching(row.bounds, text.bounds)]
+
+
 # --- 知らせの1行 ---
 @pytest.mark.parametrize("screen", ["title", "select", "options", "result"])
 def test_screens_menus_show_the_notice_as_one_more_line_in_its_own_box(screen):
@@ -791,7 +888,7 @@ def test_screens_notice_box_has_room_for_78_characters_and_no_more():
 def test_screens_registry_holds_the_builders():
     assert SCREENS == {
         "title": screens.build_title, "select": screens.build_select, "options": screens.build_options, "race": screens.build_race, "pause": screens.build_pause,
-        "result": screens.build_result, "debug": build_debug,
+        "result": screens.build_result, "replay": screens.build_replay, "replay_menu": screens.build_replay_menu, "debug": build_debug,
     }
 
 
@@ -874,22 +971,22 @@ def test_screens_app_draws_every_view_of_the_flow_in_order_and_puts_the_debug_in
     # 既定で debug を出す形、順を逆にする形（ポーズが、HUDに隠れる）は、道具では見えない（巡回は、見本データで描く）。
     picture = app_method("picture")
     first = picture.body[1]  # 説明の文の次
-    assert ast.unparse(first) == "session, views, shot = (self.flow.session, self.flow.view(), None)"
-    # 条件は3つだけ：並びに走行の画面があるか（世界の有無では見ない。ポーズから操作設定を開いている間も、世界はある）と、その中の、debug を出すかと、
-    # 差し替えるのは走行の画面か。
+    assert ast.unparse(first) == "views = self.flow.view()"
+    # 条件は2つだけ：debug を出すかと、その中の、差し替えるのは走行の画面か（リプレイと、メニューは、差し替えない。世界の有無では見ない。ポーズから操作設定を
+    # 開いている間も、世界はある）。
     conditions = [node for node in ast.walk(picture) if isinstance(node, (ast.If, ast.IfExp, ast.While, ast.BoolOp))]
-    assert [ast.unparse(node.test) for node in conditions] == ["SCREEN_RACE in dict(views)", "self.show_debug", "name == SCREEN_RACE"]
-    world, shown, _ = conditions
-    assert world in picture.body and shown in world.body and not world.orelse and not shown.orelse
+    assert [ast.unparse(node.test) for node in conditions] == ["self.show_debug", "name == SCREEN_RACE"]
+    shown, _ = conditions
+    assert shown in picture.body and not shown.orelse
     assert [ast.unparse(node) for node in shown.body] == [
-        "views = tuple(((SCREEN_DEBUG, self.debug_view(session)) if name == SCREEN_RACE else (name, view) for name, view in views))",
+        "views = tuple(((SCREEN_DEBUG, self.debug_view(self.flow.session)) if name == SCREEN_RACE else (name, view) for name, view in views))",
     ]
-    assert len(assigned_once(picture, "views")) == 1  # ほかに、並びを変える所は無い
+    assert len(assigned_once(picture, "views")) == 2  # ほかに、並びを変える所は無い
     loops = [node for node in picture.body if isinstance(node, ast.For)]
     assert [ast.unparse(loop) for loop in loops] == ["for name, view in views:\n    SCREENS[name](canvas, view)"]
-    assert [ast.unparse(node.value) for node in assigned_once(picture, "canvas")] == ["Canvas()"] and loops[0].lineno > world.lineno
+    assert [ast.unparse(node.value) for node in assigned_once(picture, "canvas")] == ["Canvas()"] and loops[0].lineno > shown.lineno
     returned = [ast.unparse(node.value) for node in ast.walk(picture) if isinstance(node, ast.Return)]
-    assert returned == ["Picture(self.ticks, views, tuple(canvas.commands), shot)"]
+    assert returned == ["Picture(self.ticks, views, tuple(canvas.commands), self.flow.shown())"]
     # 既定はHUD。検証の口でも、同じ。替えるのは、入力を読む所の1か所（入力アダプタの、入力フレームに入らない口）。
     assert [ast.unparse(value) for value in self_attribute_values(app_method("__init__"), "show_debug")] == ["False"]
     toggles = [node for node in ast.walk(app_method("read_frame")) if isinstance(node, ast.If) and "show_debug" in ast.unparse(node)]
@@ -911,7 +1008,13 @@ def test_screens_app_asks_for_the_sound_after_every_step_and_listens_to_the_tab(
     update, init = app_method("update"), app_method("__init__")
     order = [ast.unparse(node) for node in update.body]
     at = order.index("self.flow.step(frame)")
-    assert order[at - 1:at + 2] == ["held_ticks = self.flow.held_ticks", "self.flow.step(frame)", "self.audio.step(self.audio_model.step(self.heard(held_ticks)))"]
+    assert order[at - 1:at + 2] == ["held_ticks = self.flow.held_ticks", "self.flow.step(frame)", "self.audio.step(self.sound(held_ticks))"]
+    # 音の要求は、世界を進めなかった更新なら、リプレイの、録ってある音の値から（無ければ None で、音なし。判定は、し直さない）。進めた更新なら、世界から。
+    # 画面の名では決めない。どちらの値も、画面の状態から、そのつど引く（前の更新の値を控えると、メニューや一時停止の間も、鳴り続ける）。
+    assert [ast.unparse(node) for node in app_method("sound").body[1:]] == [
+        "if self.flow.held_ticks != held_before:\n    return self.audio_model.request(self.flow.replay_heard())",
+        "return self.audio_model.step(audio_model.heard_from(self.flow.session, tuple((event for event in self.flow.events if event.kind in GEAR_EVENTS))))",
+    ]
     assert order.index("started_s = time.perf_counter()") < at + 1 < order.index("ended_s = time.perf_counter()")
     given = values_given_to(init, "AudioPlayer")
     assert given == {0: "pyxel", 1: "audio_entry", 2: "saved.settings.sfx_volume"}
@@ -979,10 +1082,10 @@ def test_screens_app_holds_no_world_and_shows_the_car_of_the_world_of_the_flow()
     assert [arg.arg for arg in init.args.args][:5] == ["self", "selected", "data", "scene", "start"]
     starts = [call for call in ast.walk(init) if isinstance(call, ast.Call) and is_attribute_of(call.func, "pyxel", "init")]
     assert len(starts) == 1 and self_attribute_values(init, "flow")[0].lineno < starts[0].lineno
-    # (3) debug の車の値と tick を、受け取った世界から作る（小数を、ここで丸めない）。渡すのは、いま描く世界（picture() の session）。
+    # (3) debug の車の値と tick を、受け取った世界から作る（小数を、ここで丸めない）。渡すのは、画面の状態の、いまの世界。
     given = values_given_to(app_method("debug_view"), "DebugView")
     assert (given["car"], given["tick"], given["renders"]) == ("car_view(session)", "session.tick", "self.renders")
-    assert values_given_to(app_method("picture"), "self.debug_view") == {0: "session"}
+    assert values_given_to(app_method("picture"), "self.debug_view") == {0: "self.flow.session"}
 
 
 def ring_adds(function: ast.FunctionDef, ring: str) -> list:

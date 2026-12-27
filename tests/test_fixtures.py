@@ -8,18 +8,21 @@ import dataclasses
 import pytest
 
 import input_reference
-from cp_core import datadefs, race, storage, track, views
+from cp_core import datadefs, race, replay, storage, track, views
 from cp_core.flow import SCREEN_NAMES
 from cp_core.input_frame import BUTTONS, InputFrame, quantize
 from cp_core.vehicle import REVERSE
-from cp_core.views import CarView, DebugView, MapView, OptionsView, PauseView, PerfView, RaceView, ResultView, SelectView, TitleView
+from cp_core.views import (
+    CarView, DebugView, MapView, OptionsView, PauseView, PerfView, RaceView, ReplayMenuView, ReplayView, ResultView, SelectView, TitleView,
+)
 from cp_ui import fixtures, screens
 from cp_ui.canvas import Canvas
 from cp_ui.check import find_violations
 from cp_ui.screens import SCREENS
 
 VIEW_TYPES = {
-    "title": TitleView, "select": SelectView, "options": OptionsView, "race": RaceView, "pause": PauseView, "result": ResultView, "debug": DebugView,
+    "title": TitleView, "select": SelectView, "options": OptionsView, "race": RaceView, "pause": PauseView, "result": ResultView, "replay": ReplayView,
+    "replay_menu": ReplayMenuView, "debug": DebugView,
 }
 NOTICE_SCREENS = ("title", "select", "options", "result")  # 知らせの1行を持つ画面
 
@@ -120,20 +123,23 @@ def test_fixtures_race_maps_are_closed_loops_and_the_extreme_fills_the_figure():
 
 # --- 重ねた組 ---
 def test_fixtures_overlays_are_screens_drawn_one_over_the_other_on_one_canvas():
-    assert fixtures.OVERLAYS == {"race_pause": ("race", "pause")} and fixtures.canvas_names() == (*SCREENS, "race_pause")
+    assert fixtures.OVERLAYS == {"race_pause": ("race", "pause"), "replay_with_menu": ("replay", "replay_menu")}
+    assert fixtures.canvas_names() == (*SCREENS, "race_pause", "replay_with_menu")
     assert not set(fixtures.OVERLAYS) & set(SCREEN_NAMES)  # 画面の名ではない
     for variant in fixtures.VARIANTS:
         for screen in SCREENS:
             alone = Canvas()
             SCREENS[screen](alone, fixtures.build(screen, variant))
             assert fixtures.compose(screen, variant).commands == alone.commands
-        # ポーズを重ねている間、画面の状態は、逆向きの知らせを消した値を渡す（tests/test_flow.py）。見本も、同じ。
-        both = Canvas()
-        SCREENS["race"](both, dataclasses.replace(fixtures.build("race", variant), wrong_way=False))
-        below = len(both.commands)
-        SCREENS["pause"](both, fixtures.build("pause", variant))
-        made = fixtures.compose("race_pause", variant)
-        assert made.commands == both.commands and [box.name for box in made.boxes] == [box.name for box in both.boxes] and 0 < below < len(made.commands)
+        # ポーズを重ねている間、画面の状態は、逆向きの知らせを消した値を渡し、操作のメニューを重ねている間、再生は、止まっている（tests/test_flow.py、
+        # tests/test_replay_screen.py）。見本も、同じ。
+        for name, lower, change, upper in (("race_pause", "race", {"wrong_way": False}, "pause"), ("replay_with_menu", "replay", {"paused": True}, "replay_menu")):
+            both = Canvas()
+            SCREENS[lower](both, dataclasses.replace(fixtures.build(lower, variant), **change))
+            below = len(both.commands)
+            SCREENS[upper](both, fixtures.build(upper, variant))
+            made = fixtures.compose(name, variant)
+            assert made.commands == both.commands and [box.name for box in made.boxes] == [box.name for box in both.boxes] and 0 < below < len(made.commands)
     with pytest.raises(KeyError):
         fixtures.compose("no_such_screen", "typical")
     with pytest.raises(KeyError):
@@ -143,6 +149,21 @@ def test_fixtures_overlays_are_screens_drawn_one_over_the_other_on_one_canvas():
 def test_fixtures_pause_extreme_picks_the_item_with_the_longest_text():
     cursor = fixtures.build("pause", "extreme").cursor
     assert max(views.PAUSE_ITEMS, key=lambda name: len(screens.ITEM_TEXTS[name])) == cursor != fixtures.build("pause", "typical").cursor
+
+
+# --- リプレイ ---
+def test_fixtures_replay_extreme_is_the_tightest_form():
+    # いちばん長いカメラの名と速さの字、出しうるいちばん長い時刻（残す回分の数の上限ぶん）と周の数、止まっている（印と、案内の行が出る）、HUDも桁いっぱい。
+    view = fixtures.build("replay", "extreme")
+    assert (view.camera, view.speed, view.paused, view.lap) == ("bumper", 1, True, 999) and screens.PACE_TEXTS[view.speed] == "1/4X"
+    assert all(len(screens.CAMERA_TEXTS[view.camera]) >= len(text) for text in screens.CAMERA_TEXTS.values())
+    assert view.pos_ms == view.length_ms == (replay.COUNT_MAX - 1) * 50 == 599_950  # 12,000回分。3 tick は 50 ms
+    assert view.hud == dataclasses.replace(fixtures.build("race", "extreme"), wrong_way=False)
+    # ふつうの値は、HUDなしで、等速で動いていて、案内の行も消えている（いちばん長く見る形）。
+    typical = fixtures.build("replay", "typical")
+    assert (typical.camera, typical.speed, typical.paused, typical.hud) == ("chase", 4, False, None) and screens.GUIDE_MS <= typical.pos_ms < typical.length_ms
+    # リザルトは、どちらの変種も、REPLAY が並ぶ形（行の数が、多いほう）。
+    assert all(fixtures.build("result", variant).replay for variant in fixtures.VARIANTS)
 
 
 # --- debug ---
@@ -217,7 +238,7 @@ def test_fixtures_extreme_text_is_not_shorter_than_the_typical_text(screen):
         SCREENS[screen](canvas, fixtures.build(screen, variant))
         return sum(len(command.text) for command in canvas.commands if command.kind == "text")
 
-    assert longest("extreme") > longest("typical") or screen == "pause"  # ポーズは、選んでいる行だけが違う
+    assert longest("extreme") > longest("typical") or screen in ("pause", "replay_menu")  # この2つは、選んでいる行だけが違う
 
 
 # --- 突き合わせ ---
@@ -225,7 +246,7 @@ def test_fixtures_logic_screens_registry_and_fixtures_name_the_same_screens():
     logic, registered, with_fixtures = set(SCREEN_NAMES), set(SCREENS), set(fixtures.screen_names())
     assert logic == registered, f"ロジックだけ：{sorted(logic - registered)}、登録だけ：{sorted(registered - logic)}"
     assert registered == with_fixtures, f"登録だけ：{sorted(registered - with_fixtures)}、見本データだけ：{sorted(with_fixtures - registered)}"
-    assert logic == {"title", "select", "options", "race", "pause", "result", "debug"}  # 重ねる画面（pause、debug）も、入れる
+    assert logic == {"title", "select", "options", "race", "pause", "result", "replay", "replay_menu", "debug"}  # 重ねる画面（pause、replay_menu、debug）も、入れる
     # 同じ名が2度並んでいない。
     assert len(SCREEN_NAMES) == len(logic) and len(fixtures.screen_names()) == len(with_fixtures)
 

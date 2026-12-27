@@ -19,7 +19,7 @@ import pytest
 
 import fingerprint
 import input_reference
-from cp_core import audio_model, camera, car_shape, views
+from cp_core import audio_model, camera, car_shape, race, views
 from cp_core.audio_model import AudioModel, Judged, SoundJudge, Sounds
 from cp_core.flow import gear_events
 from cp_core.input_frame import NEUTRAL
@@ -117,7 +117,7 @@ class Drive:
         self.rolled += car.vx / 60.0
         for event in sim.lap_events:
             if event.kind in ("lap", "void_lap"):
-                self.finished = views.FinishedLap(sim.tick, *sim.laps.history[-1])
+                self.finished = race.FinishedLap(sim.tick, *sim.laps.history[-1])
             elif event.kind == "resync":
                 self.finished = None
         self.recorder.after_tick(sim, self.turn)
@@ -300,16 +300,22 @@ def check_kept(gaps: Gaps, run: Run, tick: int) -> None:
         gaps.same("間のtickの縁石", tick, run.heard[tick][0].kerb, run.heard[at][0].kerb)
 
 
-def check_hud(gaps: Gaps, run: Run, tick: int) -> views.RaceView:
-    """HUDの、周とタイム。いまの周の時間だけは、1 msまで（周の始まりを、256分の1 tick へ切り上げて録るため）。"""
-    row, moment = run.rows[tick], run.moments[tick]
-    got, want = views.race_view(moment, run.course, moment.finished, False), row.view
+def hud_of(run: Run, tick: int) -> views.RaceView:
+    """時点の値から作った、HUDの値。"""
+    moment = run.moments[tick]
+    return views.race_view(moment, run.course, moment.finished, False)
+
+
+def check_hud(gaps: Gaps, run: Run, tick: int, got: views.RaceView) -> None:
+    """HUDの、周とタイム。got は、再生から作った値（リプレイの画面のテスト tests/test_replay_screen.py も使う）。いまの周の時間だけは、1 msまで（周の始まりを、
+    256分の1 tick へ切り上げて録るため）。"""
+    row = run.rows[tick]
+    want = row.view
     gaps.same("HUDの周、時刻の種類、ベスト、差", tick, (got.lap, got.time_state, got.best_ms, got.diff_ms), (want.lap, want.time_state, want.best_ms, want.diff_ms))
     if row.done or want.time_ms is None:
         gaps.same("HUDの、終えた周のラップ", tick, got.time_ms, want.time_ms)
     else:
         gaps.note("HUDの、いまの周の時間", tick, math.inf if got.time_ms is None else got.time_ms - want.time_ms, 1)
-    return got
 
 
 def check_hud_of_the_car(gaps: Gaps, run: Run, tick: int, got: views.RaceView) -> None:
@@ -334,7 +340,9 @@ def with_the_world(run: Run) -> Gaps:
     gaps = Gaps()
     for tick, moment in enumerate(run.moments):
         assert (type(moment), moment.tick, moment.car_id) == (Moment, tick, run.sim.car_id)
-        view = check_hud(gaps, run, tick) if tick not in run.returns else None  # コース中央へ戻したtickには、戻す前と後の、2つの状態がある
+        view = hud_of(run, tick) if tick not in run.returns else None  # コース中央へ戻したtickには、戻す前と後の、2つの状態がある
+        if view is not None:
+            check_hud(gaps, run, tick, view)
         if tick % 3 != 0:
             check_kept(gaps, run, tick)
         if run.held(tick):  # 次の回分までは、戻す前の、録ったtickの値と同じ
@@ -645,7 +653,7 @@ def laps_with_the_world(run: Run) -> Gaps:
     gaps = Gaps()
     for tick in range(run.last):
         if tick not in run.returns:
-            check_hud(gaps, run, tick)
+            check_hud(gaps, run, tick, hud_of(run, tick))
     return gaps
 
 
@@ -829,6 +837,22 @@ def test_playback_pause_stops_it_at_any_speed_and_keeps_the_speed_and_the_place(
             playback, wanted = playing(speed, pos, True), max(0, min(len(SPEEDS) - 1, speed + step))
             playback.change_speed(step)
             assert state_of(playback) == (wanted, pos, pos == (0 if SPEEDS[wanted] < 0 else END))
+
+
+@pytest.mark.parametrize("speed", range(len(SPEEDS)))
+def test_playback_resume_goes_on_at_the_speed_it_was_stopped_at(speed):
+    # 操作のメニューを閉じたときの口。再生のボタン（toggle）と違い、速さを等速へ替えず、終わりから頭へも飛ばない。
+    playback = playing(speed, 1000, True)
+    playback.resume()
+    assert state_of(playback) == (speed, 1000, False) and playback.heard() is None
+    playback.step()
+    assert state_of(playback) == (speed, 1000 + SPEEDS[speed], False)
+    playback.resume()  # 動いているときに呼んでも、同じ
+    assert state_of(playback) == (speed, 1000 + SPEEDS[speed], False) and playback.heard() is None
+    for pos in (0, END):  # 端で、その先へは進めない速さなら、止まったまま
+        playback = playing(speed, pos, True)
+        playback.resume()
+        assert state_of(playback) == (speed, pos, pos == (0 if SPEEDS[speed] < 0 else END))
 
 
 def test_playback_pause_silences_the_tick_that_was_sounding():

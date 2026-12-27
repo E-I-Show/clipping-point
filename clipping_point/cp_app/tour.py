@@ -229,11 +229,12 @@ def shoot_scene(sample, scene, shot, shot_dir: str) -> dict:
     """
     name, view = sample[:2]
     car, look = scene_pose(scene.track, sample), SCENE_LOOKS.get(name, REST)
-    scene.draw(shot, view, car, look)
+    eye_pose = scene.pose(view, car)
+    scene.draw(shot, view, eye_pose, car, look)
     file = f"{SCENE_FILE_HEAD}{name}.png"
     shot.save(os.path.join(shot_dir, file), SHOT_SCALE)
     # 判定。保存した絵の画素を渡す（判定用の3枚目と、同じ絵のはず）。判定は、shot とは別の絵へ描く。
-    judged = scene.judge(read_pixels(shot), (), view, car, look)
+    judged = scene.judge(read_pixels(shot), (), view, eye_pose, car, look)
     return {
         "name": name, "file": file, "x_mm": round(car.x * 1000.0), "z_mm": round(car.z * 1000.0), "heading_mrad": round(car.heading * 1000.0),
         "scene": judged, "chunks_drawn": scene.stats.get("chunks_drawn"), "triangles_drawn": scene.stats.get("triangles_drawn"),

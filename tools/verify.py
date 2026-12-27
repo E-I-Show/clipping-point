@@ -182,12 +182,13 @@ AREAS = (
         "描画",
         (
             "clipping_point/cp_core/palette.py", "clipping_point/cp_core/mesh.py", "clipping_point/cp_core/car_shape.py",
-            "clipping_point/cp_core/scenery.py", "clipping_point/cp_app/render.py",
-            "tests/test_palette.py", "tests/test_mesh.py", "tests/test_car_shape.py", "tests/test_scenery.py", "tests/test_render.py",
+            "clipping_point/cp_core/scenery.py", "clipping_point/cp_core/shown.py", "clipping_point/cp_app/render.py",
+            "tests/test_palette.py", "tests/test_mesh.py", "tests/test_car_shape.py", "tests/test_scenery.py", "tests/test_render.py", "tests/test_shown.py",
         ),
         # 計画の表のテストの絞りは「画面」。画面（2D）の語に、ここのテスト（色の役割、面の向き、車の形、3Dの場面）と、
-        # メッシュ用の数値とカメラ（どちらも、面の向きの決まりと、色の役割の名を使う）を足した。
-        "palette or mesh or car_shape or scenery or camera or render or canvas or screens or ui_check or fixtures or tour or digits",
+        # メッシュ用の数値とカメラ（どちらも、面の向きの決まりと、色の役割の名を使う）を足した。映すもの（shown。3Dの絵が読む値）と、リプレイの絵を、走行の絵と
+        # 画素で比べるテスト（replay_picture）は、段2 区切り3で足した。
+        "palette or mesh or car_shape or scenery or camera or render or shown or replay_picture or canvas or screens or ui_check or fixtures or tour or digits",
         # 計画の表は run、tour、web-smoke。run-flow-drive と run-flow-menu を足した（選んだ車へ替えて描く所と、視点を替えて描く所を、アプリに通す回）。
         ("run", "run-flow-drive", "run-flow-menu", "tour", "web-smoke"),
     ),
@@ -205,20 +206,27 @@ AREAS = (
         # 同じ集まりであること。tests/test_fixtures.py と tests/test_screens.py）は、名に flow を含まない。flow だけでは、
         # flow.py にだけ画面の名を足して、登録と見本データへ足し忘れても、絞った検証が通ってしまう（screen-check は、
         # 画面の登録から予定を作る）。この式が、画面の名を見るテストに当たることは、tests/test_verify.py が見る。
-        "camera or flow or views or options or fixtures or screens or fingerprint",
+        # リプレイの画面（replay_screen）と、映すもの（shown）は、Flow を通して見るテストなので足した（段2 区切り3）。
+        "camera or flow or views or replay_screen or shown or options or fixtures or screens or fingerprint",
         # 計画の表は run、screen-check。run-default（アプリの既定の開始の指定）と、画面を進める筋書きの2つを足した（段1 区切り7）。
         ("run", "run-default", "run-flow-drive", "run-flow-menu", "screen-check"),
     ),
     Area(
         # 計画の表の「リプレイ」（段2 区切り1）。録る係と、回分の形（cp_core/replay.py）。持つのは、上の「カメラと画面の状態」の flow.py。
-        # 再生（cp_core/playback.py）は、段2 区切り2で足した。
+        # 再生（cp_core/playback.py）は、段2 区切り2で、リプレイの画面の中身（cp_core/replay_screen.py）と、映すもの（cp_core/shown.py。上の「描画」にも並べてある）は、
+        # 区切り3で足した。
         "リプレイ",
-        ("clipping_point/cp_core/replay.py", "clipping_point/cp_core/playback.py", "tests/test_replay.py", "tests/test_playback.py"),
+        (
+            "clipping_point/cp_core/replay.py", "clipping_point/cp_core/playback.py", "clipping_point/cp_core/replay_screen.py", "clipping_point/cp_core/shown.py",
+            "tests/test_replay.py", "tests/test_playback.py", "tests/test_replay_screen.py", "tests/test_replay_picture.py", "tests/test_shown.py",
+        ),
         # 計画の表のテストの絞りは「リプレイ、保存、指紋」。録るのは、画面の状態（flow）で、音の判定（audio_model）の結論を残すので、その2つを足した。
-        # 再生の値は、世界の代わりに、車の見た目（car_shape）とHUD（views）の口へ渡すので、再生（playback）と一緒に、その2つも足した。
-        "replay or playback or storage or fingerprint or audio_model or flow or car_shape or views",
+        # 再生の値は、世界の代わりに、車の見た目（car_shape）とHUD（views）の口へ渡すので、再生（playback）と一緒に、その2つも足した。リプレイの画面の組み立て
+        # （screens と fixtures）と、映すもの（shown）は、区切り3で足した。
+        "replay or playback or shown or storage or fingerprint or audio_model or flow or car_shape or views or screens or fixtures",
         # 計画の表は run、web-smoke。run-drive（車が走る回）と、run-flow-drive、run-flow-menu（中央へ戻す、終える、始め直す、を、アプリに通す回）を足した。
-        ("run", "run-drive", "run-flow-drive", "run-flow-menu", "web-smoke"),
+        # リプレイの画面の見本データを、はみ出しと画素で見るのは、screen-check と tour。
+        ("run", "run-drive", "run-flow-drive", "run-flow-menu", "screen-check", "tour", "web-smoke"),
     ),
     Area(
         "画面（2D）",

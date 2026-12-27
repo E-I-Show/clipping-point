@@ -6,21 +6,24 @@
 囲みは `with canvas.box(...):` の形で書く。`with` を付けないと開かれず、はみ出しの検査が、開かれなかった囲みとして数える。
 色の番号は、役割の名（cp_core.palette）で引く。番号を、直に書かない。
 
-画面は7つ。どれも、背景は塗らない（消すのは、描く側。3Dの絵があれば、その上に重なる）。
+画面は9つ。どれも、背景は塗らない（消すのは、描く側。3Dの絵があれば、その上に重なる）。
   title、select、options、result  メニュー。黒1色の背景の上。上に題の帯、項目は縦に並べる。下の帯に、使うボタンの案内と、その上に、保存の知らせの1行。
           options（操作設定）は、値を、目盛りと数（段階、音量）か、選べる値の並び（扱い、割り当て。選んでいる値は、色と下線で示す）で出す
   race    走行（HUD）。3Dの絵の上に、画面の四隅の囲み4つ：lap（周）、times（タイム、ベスト、前周との差）、map（コース略図）、speed（速度、ギア、
           タコメーター、作動の印）。逆向きに走っている間だけ、中央の上に、囲み wrong_way
   pause   ポーズ。走行の絵の中央に、暗い囲みで重ねる
+  replay  リプレイ。3Dの絵の上に、再生の帯 band（下の中央。略図と速度の囲みの間）。HUDを出すときは、走行と同じ四隅の囲み4つも、同じ部品で描く
+  replay_menu  リプレイの、操作のメニュー。ポーズと同じ見た目の囲み。項目の下に、リプレイの操作の一覧
   debug   開発用の表示。アプリが、走行の画面を、HUDの代わりに、これへ差し替える（F2 キー。既定はHUD）
 選んでいる行は、背景の帯と「>」の印で示す（色だけに頼らない）。項目の字は、ここが、項目の名から引く（ITEM_TEXTS、ROW_TEXTS）。
 時刻の字を作る関数は time_text() の1つ（走行も、リザルトも使う）。
 
-重なり方：HUDの囲みは、四隅に置き、道路の真ん中を隠さない。囲みどうし、大きい字と内蔵フォントの字、HUDの囲みとポーズの囲みは、1画素も重ならない
-（どちらも tests/test_screens.py が見る。はみ出しの検査は、文字どうしの重なりしか数えない）。知らせ wrong_way だけは、ポーズの囲みと同じ所に出るので、
-ポーズを重ねている間は、出さない（決めるのは cp_core.flow）。
+重なり方：HUDの囲みは、四隅に置き、道路の真ん中を隠さない。囲みどうし、大きい字と内蔵フォントの字、HUDの囲みとポーズの囲み（リプレイでは、再生の帯、HUDの囲み、
+メニューの囲み）は、1画素も重ならない（どちらも tests/test_screens.py が見る。はみ出しの検査は、文字どうしの重なりしか数えない）。
+知らせ wrong_way だけは、ポーズの囲みと同じ所に出るので、ポーズを重ねている間は、出さない（決めるのは cp_core.flow）。
 """
 from cp_core import palette
+from cp_core.camera import BUMPER, CHASE
 from cp_core.flow import ASSIST_VALUES
 from cp_core.input_frame import BUTTONS, quantize
 from cp_core.options import LEVEL_MAX, PEDALS, PEDALS_BUTTON, PEDALS_R_STICK, PEDALS_TRIGGER, TRANSMISSIONS
@@ -28,9 +31,10 @@ from cp_core.profile import VOLUME_MAX
 from cp_core.race import HISTORY_MAX
 from cp_core.vehicle import REVERSE
 from cp_core.views import (
-    ITEM_AGAIN, ITEM_FINISH, ITEM_OPTIONS, ITEM_RESTART, ITEM_RESUME, ITEM_RETURN, ITEM_TIME_ATTACK, ITEM_TITLE, MAP_W, PAUSE_ITEMS, RESULT_ITEMS, REV_FULL,
-    ROW_ASSIST, ROW_BACK, ROW_BGM, ROW_CAR, ROW_CONTROL, ROW_DRIFT, ROW_PEDALS, ROW_PRESET, ROW_SFX, ROW_TRANSMISSION, SELECT_ROWS, TIME_DONE, TIME_RUN,
-    TIME_VOID, TIME_WAIT, TITLE_ITEMS, VOLUME_ROWS, CarView, DebugView, OptionsView, PauseView, PerfView, RaceView, ResultView, SelectView, TitleView, option_rows,
+    ITEM_AGAIN, ITEM_EXIT, ITEM_FINISH, ITEM_OPTIONS, ITEM_REPLAY, ITEM_RESTART, ITEM_RESUME, ITEM_RETURN, ITEM_TIME_ATTACK, ITEM_TITLE, MAP_W, PAUSE_ITEMS,
+    REPLAY_MENU_ITEMS, REV_FULL, ROW_ASSIST, ROW_BACK, ROW_BGM, ROW_CAR, ROW_CONTROL, ROW_DRIFT, ROW_PEDALS, ROW_PRESET, ROW_SFX, ROW_TRANSMISSION, SELECT_ROWS,
+    TIME_DONE, TIME_RUN, TIME_VOID, TIME_WAIT, TITLE_ITEMS, VOLUME_ROWS, CarView, DebugView, OptionsView, PauseView, PerfView, RaceView, ReplayMenuView, ReplayView,
+    ResultView, SelectView, TitleView, option_rows, result_items,
 )
 from cp_ui.canvas import FONT_H, FONT_W, SCREEN_W, Canvas, text_size
 from cp_ui.digits import GLYPH_H, big_text, big_text_width
@@ -51,7 +55,7 @@ COL_CELL = palette.ASPHALT_DARK
 # --- メニューの字と、置き場所 ---
 ITEM_TEXTS = {  # 項目の名（cp_core.views）→ 画面の字
     ITEM_TIME_ATTACK: "TIME ATTACK", ITEM_RESUME: "RESUME", ITEM_RETURN: "RETURN TO TRACK", ITEM_RESTART: "RESTART", ITEM_OPTIONS: "OPTIONS",
-    ITEM_FINISH: "FINISH", ITEM_TITLE: "TITLE", ITEM_AGAIN: "AGAIN",
+    ITEM_FINISH: "FINISH", ITEM_TITLE: "TITLE", ITEM_AGAIN: "AGAIN", ITEM_REPLAY: "REPLAY", ITEM_EXIT: "EXIT",
 }
 ROW_TEXTS = {ROW_CAR: "CAR", ROW_TRANSMISSION: "TRANSMISSION", ROW_ASSIST: "ASSIST"}  # 仮の選択の、行の名 → 画面の字
 # 操作設定の、調整項目でない行の名 → 画面の字（調整項目の名は、定義データの字。PRESET の行は、どちらを戻すかを、後ろに付ける）。
@@ -93,6 +97,19 @@ REV_BAR = (234, 223, 82, 5)  # タコメーターの棒 (x, y, 幅, 高さ)
 MARK_ITEMS = (("abs_active", "ABS", 234), ("tcs_active", "TCS", 252), ("counter", "CNTR", 270))  # 作動の印。(表示用の値の項目, 字, x)。消えていても、暗い字で出す
 MARKS_TOP = 231  # 作動の印の、字の上端
 WRONG_WAY, WRONG_WAY_TOP, WRONG_WAY_PAD = "WRONG WAY", 56, 4  # 逆向きの知らせの、字、囲みの上端、字のまわりの余白。幅は、字に合わせる
+
+# --- リプレイの字と、置き場所 ---
+BAND_LEFT, BAND_BOTTOM, BAND_W = 76, 238, 154  # 再生の帯の、左端、下端（その画素を含まない）、幅。略図と、速度の囲みの間。高さは、行の数で決まる（上へ伸びる）
+BAND_INSET, BAND_ROW = (4, 2), 8  # 帯の中の字の、左右の余白と、上の余白（進みの棒の、下の余白も）、行の間隔
+PROGRESS_H = 2  # 進みの棒の高さ。帯の幅いっぱいに置く。下に、帯の暗い地を残す（下の端に置くと、塗っていない所が、路面と同じ色で、見えない）
+CAMERA_TEXTS = {CHASE: "CHASE", BUMPER: "BUMPER"}  # リプレイのカメラの名（cp_core.camera の REPLAY_CAMERAS）→ 画面の字
+PACE_TEXTS = {-8: "-2X", 1: "1/4X", 2: "1/2X", 4: "1X", 8: "2X", 16: "4X"}  # 1 tickに進む量（cp_core.playback の SPEEDS）→ 画面の字
+PAUSED = "PAUSE"  # ポーズの題と、止まっている再生の字
+REPLAY_GUIDE, GUIDE_MS = "START/ENTER MENU  X/B EXIT", 3000  # 再生の帯の、案内の行。出すのは、止まっている間と、いまの時刻が、これ（ミリ秒）より小さい間だけ
+REPLAY_MENU_BOX = (96, 60, 128, 94)  # 操作のメニューの囲み。下の端は、案内の行のある帯より、上
+# 操作のメニューに出す、リプレイの操作の一覧（キーボード/ゲームパッドのボタン, すること）。割り当ては cp_core.replay_screen の replay_action() と、cp_app の入力アダプタ。
+REPLAY_KEYS = (("Z/A", "PLAY / PAUSE"), ("LEFT/RIGHT", "SPEED"), ("UP/DOWN", "LAP"), ("C/BACK", "CAMERA"), ("S/X", "HUD"))
+KEYS_CHARS = 13  # 一覧の、ボタンの名の幅（字数）
 
 # --- debug の字と、置き場所 ---
 NO_BUTTON = "-"  # 押しているボタンが無いときに出す字
@@ -281,10 +298,7 @@ def _choices(canvas: Canvas, y: int, texts: tuple, picked: str) -> None:
 
 def build_race(canvas: Canvas, view: RaceView) -> None:
     """走行（HUD）。3Dの絵の上に、四隅の囲みで重ねる。どの囲みも、暗い矩形を敷く。逆向きに走っている間だけ、中央の上に、知らせを出す。"""
-    _hud_lap(canvas, view)
-    _hud_times(canvas, view)
-    _hud_map(canvas, view)
-    _hud_speed(canvas, view)
+    _hud(canvas, view)
     if view.wrong_way:
         width = big_text_width(WRONG_WAY, HUD_WIDE)
         left, pad = (SCREEN_W - width) // 2, WRONG_WAY_PAD
@@ -292,6 +306,14 @@ def build_race(canvas: Canvas, view: RaceView) -> None:
         with canvas.box("wrong_way", *bounds):
             canvas.rect(*bounds, COL_WARN)
             big_text(canvas, left, WRONG_WAY_TOP + pad, WRONG_WAY, COL_TEXT, HUD_WIDE)
+
+
+def _hud(canvas: Canvas, view: RaceView) -> None:
+    """四隅の囲み4つ。走行の画面と、リプレイの画面が使う。"""
+    _hud_lap(canvas, view)
+    _hud_times(canvas, view)
+    _hud_map(canvas, view)
+    _hud_speed(canvas, view)
 
 
 def _hud_lap(canvas: Canvas, view: RaceView) -> None:
@@ -362,9 +384,53 @@ def build_pause(canvas: Canvas, view: PauseView) -> None:
     with canvas.box("pause", *PAUSE_BOX):
         canvas.rect(*PAUSE_BOX, COL_PANEL)
         canvas.rectb(*PAUSE_BOX, COL_EDGE)
-        canvas.text(x + 8, y + 7, "PAUSE", COL_TEXT)
+        canvas.text(x + 8, y + 7, PAUSED, COL_TEXT)
         _menu(canvas, x + 4, y + 18, w - 8, PAUSE_ITEMS, view.cursor)
         canvas.text(x + 8, y + h - 12, "Z/A OK  X/B RESUME", COL_TEXT)
+
+
+def build_replay(canvas: Canvas, view: ReplayView) -> None:
+    """リプレイ。3Dの絵の下の中央に、再生の帯。HUDを出すときは、走行と同じ四隅の囲みも。
+
+    帯は、上から：案内の行（止まっている間と、始めの3秒だけ。消えても、下の行は動かない）、カメラの名、止まっている印、速さ（止まっていても出す。端では、速さだけが
+    替わるため）、いまの時刻と全体の長さ、周の番号、進みの棒（いまの時刻 ÷ 全体の長さ）。
+    """
+    if view.hud is not None:
+        _hud(canvas, view.hud)
+    guided = view.paused or view.pos_ms < GUIDE_MS
+    bar_top = BAND_BOTTOM - BAND_INSET[1] - PROGRESS_H
+    height = BAND_INSET[1] + BAND_ROW * (3 if guided else 2) + BAND_BOTTOM - bar_top
+    top, left, right = BAND_BOTTOM - height, BAND_LEFT + BAND_INSET[0], BAND_LEFT + BAND_W - BAND_INSET[0]
+    with canvas.box("band", BAND_LEFT, top, BAND_W, height):
+        canvas.rect(BAND_LEFT, top, BAND_W, height, COL_PANEL)
+        y = top + BAND_INSET[1]
+        if guided:
+            canvas.text(left, y, REPLAY_GUIDE, COL_LABEL)
+            y += BAND_ROW
+        canvas.text(left, y, CAMERA_TEXTS[view.camera], COL_TEXT)
+        if view.paused:
+            canvas.text(BAND_LEFT + (BAND_W - text_size(PAUSED)[0]) // 2, y, PAUSED, COL_LIT)
+        canvas.text(right - text_size(PACE_TEXTS[view.speed])[0], y, PACE_TEXTS[view.speed], COL_TEXT)
+        y += BAND_ROW
+        lap = f"LAP {view.lap}"
+        canvas.text(left, y, f"{time_text(view.pos_ms)} / {time_text(view.length_ms)}", COL_TEXT)
+        canvas.text(right - text_size(lap)[0], y, lap, COL_TEXT)
+        filled = BAND_W * view.pos_ms // max(1, view.length_ms)
+        canvas.rect(BAND_LEFT, bar_top, BAND_W, PROGRESS_H, COL_CELL)
+        if filled:
+            canvas.rect(BAND_LEFT, bar_top, filled, PROGRESS_H, COL_TEXT)
+
+
+def build_replay_menu(canvas: Canvas, view: ReplayMenuView) -> None:
+    """リプレイの、操作のメニュー。ポーズと同じ見た目の囲み。項目の下に、リプレイの操作の一覧（ほかの画面には、出す所が無い）。"""
+    x, y, w, _ = REPLAY_MENU_BOX
+    with canvas.box("replay_menu", *REPLAY_MENU_BOX):
+        canvas.rect(*REPLAY_MENU_BOX, COL_PANEL)
+        canvas.rectb(*REPLAY_MENU_BOX, COL_EDGE)
+        canvas.text(x + 8, y + 7, "REPLAY", COL_TEXT)
+        _menu(canvas, x + 4, y + 18, w - 8, REPLAY_MENU_ITEMS, view.cursor)
+        for index, (buttons, what) in enumerate(REPLAY_KEYS):
+            canvas.text(x + 8, y + 49 + 8 * index, f"{buttons:<{KEYS_CHARS}}{what}", COL_LABEL)
 
 
 def build_result(canvas: Canvas, view: ResultView) -> None:
@@ -381,7 +447,7 @@ def build_result(canvas: Canvas, view: ResultView) -> None:
             canvas.text(MENU_LEFT + 12 + 9 * FONT_W, y, time_text(row.time_ms) if row.valid else VOID, COL_TEXT if row.valid else COL_VOID)
     with canvas.box("recoveries", MENU_LEFT, 102, MENU_W, 9):
         canvas.text(MENU_LEFT + 12, 104, f"RETURNED TO TRACK  {view.recoveries}", COL_TEXT)
-    _menu(canvas, MENU_LEFT, 128, MENU_W, RESULT_ITEMS, view.cursor)
+    _menu(canvas, MENU_LEFT, 128, MENU_W, result_items(view.replay), view.cursor)
     _bottom(canvas, "UP/DOWN ROW  Z/A OK  X/B BACK", view.notice)
 
 
@@ -442,5 +508,6 @@ def build_debug(canvas: Canvas, view: DebugView) -> None:
 
 # 画面の登録。鍵は cp_core.flow の SCREEN_NAMES と同じ集まり（tests/test_fixtures.py の突き合わせのテストが見る）。
 SCREENS = {
-    "title": build_title, "select": build_select, "options": build_options, "race": build_race, "pause": build_pause, "result": build_result, "debug": build_debug,
+    "title": build_title, "select": build_select, "options": build_options, "race": build_race, "pause": build_pause, "result": build_result,
+    "replay": build_replay, "replay_menu": build_replay_menu, "debug": build_debug,
 }

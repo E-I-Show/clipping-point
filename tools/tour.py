@@ -3,7 +3,7 @@
   python3 tools/tour.py [--only 画面の名|scene] [--timeout 秒]
 
 予定は、2つ。--only に画面の名を渡すと、その画面だけ。scene を渡すと、3Dの絵だけ。
-  画面    組み立てる名の全部（cp_ui.fixtures の canvas_names()。登録した画面の全部と、重ねた組 race_pause）× 見本データの全部の変種
+  画面    組み立てる名の全部（cp_ui.fixtures の canvas_names()。登録した画面の全部と、重ねた組 race_pause、replay_with_menu）× 見本データの全部の変種
   3Dの絵  巡回の口の見本（clipping_point/cp_app/tour.py の SCENE_SHOTS のうち、アプリの既定のコースの全部。決めた車の位置と向き）
 out/tour/ を消して作り直し、アプリの巡回の口（clipping_point/cp_app/tour.py。環境変数 CP_TOUR、CP_TOUR_DIR、CP_TOUR_ONLY）を回す。
 アプリは、画面 × 変種ごとに、画像（out/tour/<画面の名>_<変種>.png。画面の2倍）を保存し、数えた値を結果ファイルに書く。

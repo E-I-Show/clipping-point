@@ -41,6 +41,14 @@ class LapEvent(NamedTuple):
     time_s: float  # 世界の始まりから、越えた時刻まで（秒。tickの中を補間した値）。resync は、そのtickの終わり
 
 
+class FinishedLap(NamedTuple):
+    """直近に終えた周。HUDが、少しの間、そのラップを出すための値。作るのは、走行では画面の状態（cp_core.flow）、再生では cp_core.playback。"""
+
+    tick: int  # 終えたtick（そのtickを数えた後の、世界のtick）
+    time_ms: int  # ラップ
+    valid: bool  # 有効な周か
+
+
 class LapCounter:
     """車1台の、進行距離、門、ラップ。"""
 

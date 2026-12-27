@@ -157,7 +157,7 @@ def test_screen_check_the_shipped_screens_pass():
     rows, not_checked = screen_check.check_screens(planned, compose, check_canvas)
     code, summary = screen_check.summarize(planned, rows, not_checked)
     assert code == OK, summary
-    assert len(rows) == len(planned) == (len(SCREENS) + 1) * len(fixtures.VARIANTS)
+    assert len(rows) == len(planned) == (len(SCREENS) + 2) * len(fixtures.VARIANTS)
 
 
 # --- tour：画像の大きさ ---

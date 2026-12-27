@@ -1,6 +1,7 @@
 """リプレイの再生（純Python）。録り終えたもの（cp_core/replay.py の Replay）を、好きな時刻、好きな速さで読み出す。決まりは docs/design/stage2.md の5章。
 
-使い方：Playback(リプレイ, 読み込んだ定義) を作り、1 tickに1回 step() を呼ぶ。絵とHUDは moment()、音は heard() から作る。画面、操作のボタン、カメラは、ここには無い。
+使い方：Playback(リプレイ, 読み込んだ定義) を作り、1 tickに1回 step() を呼ぶ。絵とHUDは moment()、音は heard() から作る。操作のボタン、カメラ、HUDの入り切りは、
+リプレイの画面（cp_core/replay_screen.py）が持つ。
 時刻は2つの整数：再生位置 pos（1/240秒。1 tickが4、回分の間隔が12）と、時点の値を引く口 moment_at() が受ける at（256分の1 tick。出来事の tick × 256 ＋ sub と同じ
   単位。回分の間隔が768）。どちらも、残っている頭の回分が0。moment() は moment_at(pos × 64)。
 その時点の値（Moment）：世界（cp_core.sim の Sim）と同じ名の属性を持つ、読むだけの物。camera.car_pose_of()、car_shape.car_look_of()、views.race_view() へ、世界の代わりに渡す。
@@ -22,11 +23,11 @@ from cp_core import track, vehicle
 from cp_core import setup as car_setup
 from cp_core.audio_model import Sounds
 from cp_core.fixed_loop import TICK_HZ
+from cp_core.race import FinishedLap
 from cp_core.replay import (
     CAR_SELF, CONTACT, CONTACT_PARTS, HEADING_COUNT, LAP, LAP_ENDS, LAP_STARTS, LAYOUT, RECOVER, RESYNC, SAMPLE, SIZES, SUBS, TWO_PI, Head, Replay, advance,
     unpack_sample,
 )
-from cp_core.views import FinishedLap
 
 POS_PER_TICK = 4  # 再生位置の単位は 1/240 秒
 SPEEDS = (-8, 1, 2, 4, 8, 16)  # 1 tickで進む量。巻き戻し（2倍）、1/4、1/2、等速、2倍、4倍
@@ -200,8 +201,13 @@ class Playback:
         self._speed, self._paused = NORMAL, False
 
     def pause(self) -> None:
-        """止める。速さと再生位置は、変えない。何度呼んでも同じ。外から止める口（操作のメニューを開いた、タブが隠れた）。再開は、toggle()（等速で）か change_speed()。"""
+        """止める。速さと再生位置は、変えない。何度呼んでも同じ。外から止める口（操作のメニューを開いた、タブが隠れた）。再開は、resume()（同じ速さで）、toggle()（等速で）、
+        change_speed()。"""
         self._paused, self._sounding = True, False
+
+    def resume(self) -> None:
+        """いまの速さのまま、動かす。端で、その先へは進めない速さなら、止まったまま。操作のメニューを閉じたときの口（開く前に動いていたかは、呼ぶ側が覚える）。"""
+        self._paused, self._sounding = self._at_the_edge(), False
 
     def change_speed(self, step: int) -> None:
         """速さを、1つ隣へ（step は −1 か +1。並びの端で止まる）。その速さで進める所にいれば、動く。端で、その先へは進めない速さなら、止まる。"""

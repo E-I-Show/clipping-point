@@ -1,0 +1,82 @@
+区切り：段2 区切り3：リプレイ画面（1回目：遊べる形の全部）
+
+== shown
+■ shown-1 [低/確かめた] 所：clipping_point/cp_app/render.py:633（_hides_car）と、render.py:25、render.py:678、clipping_point/cp_core/shown.py:20、.claude/rules/render.md:30
+   直し：隠すかどうかを View の項目（視点ごとの真偽）に持たせて、名で引く表の1つにする。または、上の4か所の文に「車を隠す景観物を消すか」を足し、replay-view.md:36 の一覧にも足す。
+   場合：決まりの文：render.md:30「名は、描くもの（VIEW_LAYERS。バンパーは車なし）と背景（Scene.views）を引くだけ」。render.py:25と678、shown.py:20 も「描くものの並びと、背景を引くためだけに使う」。破る行：render.py:633「return view == camera.CHASE and not item.over_road and camera.blocks_car(…)」。名は、3つ目の用途（カメラと車の間の景観物を隠すか）にも使われている。いまのカメラ2つでは、絵は正しい。起きる場合：区切り4でカメラを足す人が、この文と replay-view.md:36 の「カメラを足したら」の一覧（_hides_car が無い）を信じると、新しい名では、間に来た看板や木が隠れないことに気付かない。逆に、名を chase のまま離れた eye_pose を渡すと、車までの線の上の景観物が全部消える。
+   反証：render.md:30、render.py:25と678、shown.py:20 の「引くだけ／だけに使う」は、この差分で入った文で、render.py:633 が名 view を景観物を隠す判定にも使う事実と食い違う（render.py は25行と29行で、頭の注の中でも合わない）。次の区切り4がカメラを足す区切りで、replay-view.md:36 の一覧にも無いので、読み違えの元になる（重さは低のまま）。ただし、絵の害は言うほど無い：後方追従で隠すことは render.md:39、render.py:29、overview.md:525 に書いてあり、TVで車が隠れないことは設計7.1がデータのテストで見る。名を chase のまま離れた eye_pose を渡す場面も、Showing.shown() が同じ名の値から位置を作るので起きない。直しは文（4か所と replay-view.md:36。設計6.3の335行も同じ文）で足りる。View に真偽を持たせるなら、TVとヘリは偽にする（blocks_car() は高さを見ず、離れた目では線の上の物を全部消す）。
+■ shown-3 [低/確かめた] 所：clipping_point/cp_core/replay.py:274-275
+   直し：2回目までに、再生の音を聴くか、設計4.1のとおり残すと決めたうえで、注の見直す時を新しい時（たとえば段4の音の仕上げ）に直す。
+   場合：決まりの文：CLAUDE.md「限りを承知で残すコードには `# 割り切り：<限り>。<見直す時>` の注を付ける」。この注の見直す時は「再生の音を聴く、段2の『リプレイ画面』」で、いまの区切り3がそれに当たる。しかし replay.py はこの差分で変わらず、頼みの文の1回目にも2回目にも、見直しが無い。起きる場合：走行でポーズを挟むと、走行の音は判定を始まりに戻すが（AudioModel）、録る係の SoundJudge は続きから数える。そのため、ポーズの直後のスキールと接触の鳴り方が、走行と再生で違う。設計4.1と14章は「承知で残す」と決めてあるが、注だけは、過ぎた時を指したまま残り、後で割り切りの一覧を引く人が、見直したのかどうか分からない。
+   反証：replay.py:274-275 の見直す時は「再生の音を聴く、段2の『リプレイ画面』」で、計画の区切り3の名そのもの（plan.md:220）。再生の音はこの1回目でつながったのに、1回目の頼みにも2回目の頼み（stage2-k3b.md）にも見直しが無く、このままだと区切りの後に、時を過ぎた印が一覧に残る（同じ型の指摘は、段0の区切り10で通っている）。重さは低：2回目が残っているのでまだ過ぎ切ってはおらず、残すこと自体は設計4.1（164行）と14章（651行）で決めてある。直すのは注の時だけで足りる（段4の区切り「音の仕上げ」は plan.md:266 に実在する）。
+■ shown-4 [低/確かめた] 所：clipping_point/cp_app/app.py:64、477、509、clipping_point/cp_core/audio_model.py:4
+   直し：app.py の3か所を「いまの画面の状態で」に、audio_model.py:4 を「更新のたびに step() か request() を、どちらか1回呼ぶ」に直す。
+   場合：app.py の3か所の注は「裏画面を、いまの世界で描き直し」のまま。同じファイルの448〜449行は「いまの画面の状態で描き直して」「リプレイの画面で終わっても、同じ」に直してある。リプレイで終わる回には世界が無いので、2回目で道具 run をリプレイの終わりに対応させる人が、頭の注を読むと、判定が世界に頼ると読み違える。audio_model.py:4 の「更新のたびに step(1 tick分の値 か None) を呼ぶ」も古い。いまのアプリは、進まなかった更新では request() を呼び、step() へ None を渡さない（app.py:312-314）。
+   反証：app.py:64、477、509 は「いまの世界で描き直し」のままで、同じ差分が直した448行（いまの画面の状態で）、scene-judge.md の文と食い違う。リプレイで終わる回は世界が無いので、文としても誤り。audio_model.py:4 も、進まない更新で request() を呼ぶ app.py:312-314 と、同じファイルの295行（step() か request() を、どちらか1回）に合わない。477行のある finish_run() は、2回目の実装役が先に読む所に名指しされている（stage2-k3b.md:15）ので、直す値打ちがある（重さは低）。同じ古い言い回しは、tests/test_render.py:1584、1640 と tools/selftest_break.py:1035、3322 にもある（1035行は、この差分で書き直した行）。
+
+== tests
+■ tests-1 [低/確かめた] 所：/home/user/clipping-point/tests/test_replay_screen.py 161〜165行（test_replay_screen_each_button_does_its_one_thing）、/home/user/clipping-point/tests/test_flow.py 171〜176行（test_flow_each_button_on_each_screen_goes_where_the_table_says の replay）
+   直し：hold() の30回を、奇数（31回など）にするか、1 tickごとに state_of()（test_flow.py では view()）が変わらないことを見る形にする。
+   場合：「押し続けても、2度目は起きない」を、押したまま30回進めた後の状態だけで見ている。視点（カメラは2つ）とHUD（入り切り）は、2回で元に戻る。そのため、この2つだけが、押した瞬間（pressed）でなく押している間（held）で効く誤りが入ると、30回＝偶数回替わって始めと同じ状態になり、両方のテストが合格する。実際の画面では、C か S を押している間、カメラかHUDが毎tick入れ替わる。押したままを見るほかのテスト（test_replay_screen_one_press_of_a_shared_key_does_one_thing）は、決定、ポーズ、戻るのキーだけで、この2つのボタンを見ない。決定、上下、左右は、30回でも状態が変わるので、拾える。
+   反証：事実のとおり。REPLAY_CAMERAS は2つ、HUDは入り切りなので、押している間に毎tick効く誤りが view か shift_up だけに入ると、30回（偶数）で元へ戻り、test_replay_screen.py の165行も test_flow.py の176行も合格する。この2つのボタンでは「押し続けても、2度目は起きない」の確かめが、狙った誤りで落ちない（頼みの文136行が求めた確かめ）。全部のボタンに一様に入る誤り（flow.py 328行の pressed を held にするなど）は、決定や上下左右の件が拾うので、重さは低のまま。直し方は31回でも足りるが、1 tickごとに変わらないことを見る形のほうが、カメラの数が変わっても効く。
+■ tests-2 [低/確かめた] 所：/home/user/clipping-point/tools/selftest_break.py 4003〜4006行（件 test_screens_app_repeats_the_last_sound_of_the_replay）
+   直し：前の値を本当に控えて渡す文にする。例：進めなかった更新の枝を、`self.last_sounds = self.flow.replay_heard() or getattr(self, "last_sounds", None)` の後に `return self.audio_model.request(self.last_sounds)` とする形へ差し替える。
+   場合：注は「アプリが、音の値が無い更新に、前の値を渡す（メニューや一時停止の間も、鳴り続ける）」。差し込む文は `self.flow.replay_heard() or getattr(self, "last_sounds", None)` だが、last_sounds を入れる所は、差し込みにも clipping_point/ の下にも無い（Grepで0件）。いつも None なので、壊した後も、ふるまいは壊す前と同じ。この件が合格になるのは、守りのテストが sound() の文を文字どおりに比べているからで、同じ意味の書き換えでも同じように落ちる。鳴り続ける誤りを拾えることの証しに、なっていない。2回目で音の数えを足しても、この件では、その確かめを試せない。
+   反証：last_sounds は、差し込む文の中にしか無く、代入する所が clipping_point/ にも差し込みにも無い。getattr は、いつも None を返すので、壊した後のふるまいは壊す前と同じ。頼みの文142行が求めた「request() へ前の値を渡す（音が鳴り続ける）」件になっておらず、注を信じると、2回目で音の数えを足したときに読み違える。守りのテストは sound() の文を字で比べるので、正しく壊しても同じように落ちる（見張りの穴ではなく、壊す件の中身の誤り）。直すときは、APP_ASKS_REPLAY に return が入っていないので、置き換える元の文字を return まで広げる必要がある。
+
+== docs
+■ docs-1 [中/確かめた] 所：.claude/rules/options.md:26（照らす先 .claude/rules/replay-view.md:25、clipping_point/cp_core/flow.py:260-268、clipping_point/cp_app/app.py:10-12）
+   直し：26行の後半を「3Dの絵は、映すもの（`Flow.shown()`。`replay-view.md`）があるときだけ描く。操作設定が覆っている間は無い（ポーズから開いても、黒い背景）」に直す。
+   場合：破る行：options.md:26「3Dの絵は、並びに `race` があるときだけ描く（ポーズから開いても、黒い背景）」。決まりの文：replay-view.md:25「描く画面のうち、いちばん下が、走行なら世界と…。リプレイなら `Moment` と…。ほかなら None（3Dの絵を描かない）」。コードも、flow.py の shown() が `below == SCREEN_REPLAY` で値を返し、並びに race が無いリプレイの画面で3Dを描く。この区切りの差分は、同じファイルの31行（DRIFT CAM）だけを直し、26行を直し忘れている。規則どうしが逆のことを言うので、操作設定か保存に触れる人が、条件を「race があるときだけ」と読み違える。
+   反証：options.md:26 は「3Dの絵は、並びに `race` があるときだけ描く」と言い切るが、replay-view.md:25 と flow.py の shown() は、race の無いリプレイの画面でも3Dを描くので、規則どうしが食い違う。差分は同じファイルの DRIFT CAM の行だけを直し、26行には触れていない。直し方の案は、shown() が操作設定の間 None を返すことと合う（規則ファイルの上限8,000バイトは、直すときに見ること）。
+■ docs-2 [中/確かめた] 所：docs/design/overview.md:771、792、799（照らす先 docs/design/stage2.md:347、clipping_point/cp_app/app.py:10-11 と 23-24、.claude/rules/audio.md:22）
+   直し：主の文書の更新に、この3か所を足す。771は「世界も、等速の再生も進まなかったtickは、音なし」、792は「描く画面の並びに RACE か REPLAY があるとき。操作のメニューは REPLAY の上に積む」、799は、REPLAY と操作のメニューを足した画面の数と並びに直す。
+   場合：破る行：overview.md:771「世界が進まなかったtick（メニュー、ポーズ、画面が替わったtick）は、音なしです。例外は…試し鳴らし…だけ」、792「3Dの絵を描くのは、描く画面の並びにRACEがあるときです」、799「…RESULT（周ごとのタイム）の6つ」。決まりの文：stage2.md:347「『世界も、等速の再生も進まなかったtickは』に直します」、app.py:10「3Dを描くのは、映すもの（Flow.shown()）があるとき（描く画面が、走行かリプレイ）」。いまのコードは、世界が進まないリプレイの等速再生で音を鳴らし、RACE の無い並びで3Dを描く。audio_model.py と flow.py の頭の注は、overview.md の「サウンド」と「画面とシーン管理」を決まりの出どころに挙げているので、たどった人は、逆の決まりを読む。主が後で直すと書いたのは「overview のモジュール表」で、この3行は入っていない。
+   反証：3か所とも引用どおりで、いまのコード（race の無いリプレイで3Dを描く、世界が進まない等速再生で音を鳴らす、画面は8つ）と逆か、古い。flow.py と audio_model.py の頭の注は overview.md のこの2つの節を決まりの出どころに挙げており、主が直すと書いた「overview のモジュール表」にも入らない。同じ古い文は docs/glossary.md:117「世界が進まなかったtickは『音なし』」にもあるので、直すなら一緒に。
+■ docs-4 [低/確かめた] 所：tools/selftest_break.py:4003-4007（照らす先 docs/requests/stage2-k3.md:142、tests/test_screens.py の test_screens_app_asks_for_the_sound_…）
+   直し：前の値を、本当に控えて渡す形に替える。例：差し替える文を `self.audio_model.request(self.__dict__.__setitem__("last_sounds", self.flow.replay_heard() or self.__dict__.get("last_sounds")) or self.last_sounds)` のように、更新ごとに控えを書く形にする（読みにくければ、sound() の頭に控える1行を足す差し替えにする）。
+   場合：破る行：壊す件 `test_screens_app_repeats_the_last_sound_of_the_replay` は、`self.flow.replay_heard() or getattr(self, "last_sounds", None)` に差し替え、注で「前の値を渡す（メニューや一時停止の間も、鳴り続ける）」と言う。決まりの文：stage2-k3.md:142「`request()` へ前の値を渡す（音が鳴り続ける）」。`last_sounds` に値を入れる所は、clipping_point、tools、tests のどこにも無い（Grepで、この1行だけ）。だから、差し替えたアプリも、いつも None を渡し、ふるまいは元と完全に同じ。落ちるのは、守りのテストがソースの字を比べているからで、「鳴り続ける」誤りを拾えることは、何も示していない。
+   反証：`last_sounds` はリポジトリの中でこの1行にしか無く、App に `__getattr__` も無いので、差し替えた式は `replay_heard() or None` となり、元とふるまいが同じ。注と頼みの文が言う「前の値を渡す（鳴り続ける）」壊し方になっておらず、落ちるのは守りのテストが sound() の文を字で比べるためだけなので、守りをふるまいで見る形に替えると、この件は落ちなくなる。直し方の案は、前の値を本当に控えて渡す形になっている（害は小さく、重さは低のまま）。
+■ docs-5 [低/確かめた] 所：clipping_point/cp_core/flow.py:19 と 32、clipping_point/cp_core/camera.py:146、clipping_point/cp_core/audio_model.py:4、clipping_point/cp_app/app.py:352、tools/selftest_break.py:359
+   直し：(a) は「描くたびに Flow.shown() が view_turn を読む」、(b) は「ポーズと、操作のメニューの画面では」、(c) は「走行では Flow.view_turn、再生では Moment.turn」、(d) は「step() か request() を1回」、(e) は「ここでポーズを開くか、再生を止める」、(f) は「（出す設定のときの、条件の中）」に直す。app.py:352 の行は、selftest_break.py:1110 の TAB_FRAME が字のまま持つので、一緒に直す。
+   場合：この区切りで古くなった注の、直し忘れ（同じ原因なので1件）。
+(a) flow.py:32「（アプリが、…描くたびに view_turn を読む）」→ アプリは view_turn を読まない。読むのは Flow.shown()（同じファイルの240行の注と、options.md:31 は直してある）。test_render.py の守りのテストは、app.py に view_turn が出ることを禁じている。
+(b) flow.py:19「メニューで見るのは…（ポーズの画面では、ポーズも。『閉じる』）」→ CLOSED_BY_PAUSE は replay_menu も含む。
+(c) camera.py:146「view_turn は…画面の状態が持つ。Flow.view_turn」→ 再生では Moment.turn を渡す（対の car_look_of() の注は、両方を書いてある）。
+(d) audio_model.py:4「更新のたびに step(1 tick分の値 か None) を呼ぶ」→ アプリは、進まなかった更新では request() を呼ぶ（295行は「step() か request() を、どちらか1回」）。
+(e) app.py:352「タブが隠れていたら、ここでポーズを開く」→ リプレイの再生中は、止める。
+(f) selftest_break.py:359「（世界があり、出す設定のときの、条件の中）」→ picture() から、世界の条件は無くなった。
+(a) を信じると、カメラの角の渡し方を直す人が、app.py を探す。
+   反証：6か所とも引用どおりで、いまのコードと合わない。とくに (a) は、test_render.py:1619 が app.py に出ることを禁じている view_turn を「アプリが読む」と書いている。(d) は同じ頭の注の22〜23行が request() を説明しているので害はごく小さく、(c) の案は、再生で渡すのが Moment.turn そのものでなく DRIFT CAM が OFF なら0にした値（flow.py:267）なので、そう書くのが正しい。
+
+== 退けた指摘
+□ shown-2 [低] コードの筋（飛んだ更新でも値が返り、接触の音の残りが最大22 tick持ち越される）は指摘のとおりだが、飛んだ更新で鳴ることは既に決めてある。None になるのは「頭出しの後の、まだ step() していない間」だけ（stage2-k2.md 細目15、playback.py:253、playback.md:23）で、操作した更新でも続けて1 tick進める（stage2-k3.md 細目3、replay-view.md:19）。None にする更新の一覧（stage2-k3.md:132）にも頭出しは無く、テストも (up → 音あり) で固定している。設計5.4の「飛んだ」は Playback.heard() 単体の話として読める。残るのは、接触から23 tick以内に↑か↓を押したときの0.4秒弱の音の残りだけで、指摘自身も害は短いずれだけと認めている。
+□ tests-3 [低] cache が例外を控えないのは事実だが、害が出るのは、子が120秒を超えるときだけ。頼みの文は、足すテスト全部で15秒以内と決めており、その何倍も遅れる場面は、起きる見込みを示せていない。起きても reason=timeout の2か失敗になり、合格にはならない。「時間切れだと分からない」も言い過ぎ：pytest は、添えた文が空でも、比べた値（assert None == 0）を出し、run() の None は時間切れと決めてある。同じ形（cache、120秒、assert）は test_fingerprint.py の run_child() に既にある。
+□ tests-4 [低] -k をテストのファイルの名で絞るのは、verify.md が認める形で、期待の語 reason=failed だけの件も、selftest_break.py に多数ある。差し込む turn=0.0 で、子が例外になる道は無い。子が複製の中で別の理由で落ちるなら、壊さない件 control_test（複製の中で全部のテスト）と、ふつうの test が先に落ちる。時間切れなら終了コードが2で、期待の {1} に合わない。この件だけが偽の合格になる場面が、起きない。
+□ tests-5 [低] この絞りで FinishedLap を使うテストが選ばれないのは事実。ただし「レース進行」の絞りは、計画の表で「レース、世界、指紋」と決めてある。画面の状態とHUDは、移す前から race.py の history と出来事の種類を読んでいて、それも絞りの外だった（今回できた種類の穴ではない）。FOCUS_ENABLED は False で、どの分野でも全体を回し、切り替えるかは段の仕上げごとに見直す決まり。切り替えた後も、段の仕上げと、絞った検証を3回重ねたときに、全体を回す。いまは害が無い。
+□ docs-3 [低] 21行が2つだけを挙げているのは事実だが、すぐ下の22行（この差分で足した行）が `resume()` を「同じ速さで続ける」口として、端での条件まで書き、値を読む口の一覧（31行）と playback.py の pause() の注にも並んでいる。request-7 が心配した「resume() が規則に無いまま残る」形は解けていて、見落として手戻りになる場面が考えにくい。
+
+== 役が書いた、見られなかった所
+・stuck（レビュー役）: 実物のブラウザとスマホでの動き（画面上のパッド、タブの切り替え、十字の絵の出し分け）。コードを追っただけで、煙テストもまだリプレイの画面を開いていない（2回目で足す予定）。
+・stuck（レビュー役）: 10分ぶん（12,000回分）のリプレイを開く更新が、ブラウザ版でどれだけ長く止まって見えるか。規則にあるデスクトップ版の約13〜16 ms を読んだだけで、測っていない。
+・stuck（レビュー役）: tests/test_replay_picture.py の中身と、tests/test_playback.py の各テストの本文。後者は名の一覧だけを見たので、頭が削られた走りと RETURN TO TRACK のHUDのテストは、名があることまでしか確かめていない。
+・stuck（レビュー役）: fixtures.py、cp_app/tour.py、tools/ の verify.py、screen_check.py、tour.py、規則 options.md、car-look.md、verify.md、docs/glossary.md は、この観点では読んでいない。
+・stuck（レビュー役）: 作業ツリーの主なファイルは、途中の中断より前に読んだ。中断の後は、差分のファイルの一部と見比べただけで、gitの状態は確かめていない（shell が無いため）。
+・shown（レビュー役）: ブラウザ版（Pyodide）とスマホでの実際の時間：10分＝12,000回分のリプレイを開く1回と、再生中の更新と実描画。道具を回せないので、規則と資料にあるデスクトップ版の実測と、ブラウザ版の比からの見積もりだけ。スマホの比は、資料に見つけられなかった。
+・shown（レビュー役）: 実物の音：等速の再生が、耳で走行と同じに聞こえるか、音源を実際に止めたときの切れ方。コードの上の要求と、呼ぶ口までしか追っていない。
+・shown（レビュー役）: 実物の絵：画素の一致（6.7の線）と、走行の digest が前と同じことは、主の検証の結果に頼り、自分では確かめていない。
+・shown（レビュー役）: 壊す件（tools/selftest_break.py）の中身が、この観点の誤りを本当に落とすか。件の名と、差し替える文の一部しか読んでいない。
+・tests（レビュー役）: テストも道具も回していない（決まりのとおり）。壊す件が、期待の件数のとおりに落ちるかは、コードを読んで数えただけ。期待の語が reason=failed だけの件が、どのテストで落ちるかの実測も見ていない。
+・tests（レビュー役）: 変える前の版は、git show を使えない（道具が Read、Grep、Glob だけ）ので、差分の「-」の行だけで比べた。差分に出ない所の、変える前の形は見ていない。
+・tests（レビュー役）: test_replay_picture.py の子のプロセスにかかる時間と、4件を同時に回したときの伸びは、測れない。120秒の時間切れに届くかどうかは、分からない。
+・tests（レビュー役）: 足したテスト全部の時間（頼みの文の「1つのプロセスで15秒以内」）は、測れない。
+・tests（レビュー役）: 件 tour_text_metrics_too_small の期待の数（文字の命令の数 ＋ HUDのある絵の枚数）が、リプレイの2画面を足した後も合うかは、実際の画素を見ないと分からない。式の作り方だけを読んだ。
+・tests（レビュー役）: test_playback.py の Gaps と check_hud_of_the_car、test_scene_reference.py、test_web_bridge.py の中身は、読んでいない（差分に出た所と、呼び出し方だけ）。
+・tests（レビュー役）: 差分の頭（1〜258行。規則ファイルと CLAUDE.md の変更）は、この観点の外として読んでいない。
+・docs（レビュー役）: 道具もテストも回していない。走行の絵の digest の前後、3Dの絵の違いの割合、足したテストの時間（15秒以内）、壊す件の通り方は、主の検証の報告に頼った。
+・docs（レビュー役）: 規則ファイルのバイト数（8,000まで）は、数える手段が無いので見ていない（道具 check が見る）。
+・docs（レビュー役）: cp_app/render.py は、差分の塊と、Grepで当たった行だけを読んだ。cp_app/tour.py、web_bridge.py、cp_core の race.py と camera.py、cp_ui/fixtures.py も、差分とGrepの範囲だけ。
+・docs（レビュー役）: tests/test_flow.py、test_screens.py、test_render.py などの、差分に出ない部分の注は、Grepの語（音なし、世界の無い、どの画面でも など）に当たった行しか見ていない。語に当たらない古い言い回しは、残っているかもしれない。
+・docs（レビュー役）: out/tour/ の replay と replay_menu の絵は、見ていない（out/ を見ない約束のため）。字の重なりと読みやすさは、座標の計算だけで見た。
+・docs（レビュー役）: docs/glossary.md、overview のモジュール表、stage2.md の6.4と App.heard() の名は、主が後で合わせると書いてあるので、照らしていない。
+review_summary: OK lenses=4 findings=14 passed=9 rejected=5 unevaluated=0 role_notes=22

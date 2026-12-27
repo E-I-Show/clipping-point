@@ -220,7 +220,7 @@ def stale_tour_result() -> str:
 
 def command_kinds() -> Counter:
     """全部の画面 × 変種の、描画命令の数を、種類ごとに数えたもの（実行の側を壊した件の、問題の数）。flat_line は、線のうち、高さが1画素のもの
-    （横の線。下へ1画素ずらすと、矩形の内に、画素が1つも残らない）。
+    （横の線。下へ1画素ずらすと、矩形の内に、画素が1つも残らない）。hud は、命令の数でなく、HUDのある絵の枚数（走行と、HUDを出したリプレイ。重ねた組も）。
 
     1つも無い種類は0。種類を1つ捨てる壊し方をした複製でも、このファイルは読み込まれる（テスト `test_selftest_tool.py`）。引いて例外になると、
     その件は、狙ったテストでなく、読み込みの失敗で落ちる。
@@ -232,6 +232,7 @@ def command_kinds() -> Counter:
         commands = canvas.commands if canvas is not None else ()
         counts.update(command.kind for command in commands)
         counts.update("flat_line" for command in commands if command.kind == "line" and command.bounds[3] == 1)
+        counts["hud"] += canvas is not None and any(box.name == "times" for box in canvas.boxes)
     return counts
 
 
@@ -355,8 +356,8 @@ RELATIVE_SCRIPT = rep("tools/run.py", '        env["CP_SMOKE_SCRIPT"] = str(scri
 ABS_SCRIPT_CHECK = "        if not os.path.isabs(script_path):\n"  # アプリの、台本の絶対パスの検査
 # 開発用の表示 debug の、表示用の値へ、入力フレームと、車の値を入れる所。
 DEBUG_VALUES = "            tick=session.tick, renders=self.renders, frame=self.frame, car=car_view(session),\n"
-# 走行の画面（HUD）を、debug に差し替える所（世界があり、出す設定のときの、条件の中）。
-DEBUG_IN_PLACE = "                views = tuple((SCREEN_DEBUG, self.debug_view(session)) if name == SCREEN_RACE else (name, view) for name, view in views)\n"
+# 走行の画面（HUD）を、debug に差し替える所（出す設定のときの、条件の中）。
+DEBUG_IN_PLACE = "            views = tuple((SCREEN_DEBUG, self.debug_view(self.flow.session)) if name == SCREEN_RACE else (name, view) for name, view in views)\n"
 DEBUG_BY_DEFAULT = "        self.show_debug = False  #"  # 走行の画面に出すものの、始まりの値（HUD）
 DEBUG_TOGGLE = "            self.show_debug = not self.show_debug\n"  # F2 で、替える所
 DEBUG_VIEW_HEAD = "        return DebugView(\n"  # アプリが、debug の値を作る所
@@ -811,10 +812,12 @@ FLOW_GIVEN = "            self._open(SCREEN_RACE)  # 画面の操作で入った
 # 離したペダルを、離すまで0から外す所（まだ離していないのは、デジタル値と、重なっているメニューのボタンの、両方が立ったままのとき）。
 FLOW_STILL_DOWN = "        self._waiting = tuple(name for name in self._waiting if getattr(frame, name) and PEDAL_BUTTONS[name] in frame.held)\n"
 FLOW_ZERO = "dict.fromkeys(self._waiting, 0)"  # デジタル値だけを、0に直す所
-FLOW_MENU_STEP = "            self._step_menu(menu_action(frame.pressed, with_pause=self.screen == SCREEN_PAUSE))\n"  # メニューの画面を進める所
+FLOW_MENU_STEP = "            self._step_menu(menu_action(frame.pressed, with_pause=self.screen in CLOSED_BY_PAUSE))\n"  # メニューの画面を進める所
 FLOW_RESTART = "                self._make_world(self._start)  # 同じ開始の指定で、新しい世界\n"  # やり直しで、世界を作る所
 FLOW_AGAIN = "                self._make_world(self._start)\n                self._go_race()\n"  # もう一度で、世界を作る所
-FLOW_OPEN = "        self._stack = stack\n        self._cursor = 0\n"  # 画面を替えて、カーソルを始めへ戻す所
+FLOW_OPEN = "        self._stack = ((screen, 0),)\n"  # 画面を替えて、カーソルを始めの項目にする所
+FLOW_PUSH = "        self._stack = (*self._stack, (screen, 0))\n"  # いまの画面の上に開いて、カーソルを始めの項目にする所
+FLOW_OLD_CURSOR = "min(self._stack[-1][1], len(MENU_ITEMS.get(screen, TITLE_ITEMS)) - 1)"  # 前の画面のカーソル（新しい画面の、項目の数の内に切る）
 FLOW_MOVED = "    return max(0, min(count - 1, index + step))\n"  # カーソルと値が、端で止まる所
 FLOW_NO_EVENTS = "        self.events = ()\n        if self.screen == SCREEN_RACE and"  # 出来事を、毎tick、空に戻す所
 FLOW_RETURN = "                self.session.return_to_center()\n"  # ポーズの RETURN TO TRACK が、世界の口を呼ぶ所
@@ -962,7 +965,7 @@ SWAP_ORDER = "tuple((a, c, b) for a, b, c in triangles)"  # 座標の変換の�
 CAR_HEADING = ".rotate_y(degrees(car.heading))"  # 車の姿勢の、向き
 CAR_PITCH, CAR_ROLL = ".rotate_z(degrees(car.pitch))", ".rotate_x(degrees(car.roll))"  # 同じく、前後の傾きと、左右の傾き
 CAR_PLACE = "to_cube(((car.x, car.y, car.z),))"  # 同じく、位置（路面の高さつき）
-CAMERA_FLIP = "        (eye, aim), _ = to_cube((pose.eye, pose.target))\n"  # カメラの目と注視点を、座標の変換に通す所
+CAMERA_FLIP = "        (eye, aim), _ = to_cube((eye_pose.eye, eye_pose.target))\n"  # カメラの目と注視点を、座標の変換に通す所
 MODEL_SHAPES = "(part.vertices, part.triangles, uvs_of(part))"  # 模型の座標の形を、そのまま渡す所
 # 車の見た目（cp_app/render.py）。舵、左右の車輪の回転、尾灯の色、揺れ、車輪を車の根に置く所、車体の色と UV、影。
 WHEEL_STEER = "        placed = placed.rotate_y(degrees(look.steer))\n"  # 前輪に、舵を掛ける所
@@ -976,22 +979,24 @@ SHOW_ONE_CAR = "            car.root.visible = car is self.car\n"  # 場面が�
 MAKE_A_CAR_ONCE = "        if car_id not in self.cars:\n"  # 場面が、初めての車だけを作る所
 LAMP_SKIN = "        paint_face(shown.skin, "  # 描く口が、見せている車の絵に、尾灯を塗る所
 PAINTS_OF_THE_CAR = "{paint: car_pixels.count(palette.number(paint)) for paint in self.paints}"  # 判定が、車の画素の中の、車体の色を数える所
-APP_SET_CAR = "            self.scene.set_car(session.car_id)  # 世界の車を見せる（初めての車なら、ここで作る）\n"  # アプリが、いまの世界の車を、場面に見せさせる所
-APP_SET_SHOT_CAR = "            self.scene.set_car(shot.car_id)\n"  # 同じく、描くときに
-APP_NEVER_SETS_THE_CAR = (rep(APP_PY, APP_SET_CAR, ""), rep(APP_PY, APP_SET_SHOT_CAR, ""))  # アプリが、場面の車を、替えない
+APP_SET_CAR = "            self.scene.set_car(shown.car_id)  # 初めての車なら、ここで作る\n"  # アプリが、描くときに、映すものの車を、場面に見せさせる所
+APP_NEVER_SETS_THE_CAR = (rep(APP_PY, APP_SET_CAR, ""),)  # アプリが、場面の車を、替えない
 CAR_PAINT_MOST = "all(count < seen[paint] for name, count in seen.items() if name != paint)"  # 確かめ car_paint が、期待する色が、いちばん多いことを見る所
 BODY_UVS = "model_primitive(cube, shape.body, _skin_uvs)"  # 車体の UV を、車の色見本の絵から取る所
 SHADOW_ELLIPSE = "            self.elli(flat, car_shape.SHADOW_LENGTH_M, car_shape.SHADOW_WIDTH_M, palette.BLACK)\n"  # 影の楕円を描く所
 SHADOW_FIRST = "        root.add_child(shadow)\n"  # 影を、車の根の最初の子にする所
 CAR_ROOT_ADDED = "        self.root.add_child(root)\n"  # 車の根を、場面に足す所（車輪を足した後）
-APP_LOOK = "        return car_shape.car_look_of(session, self.scene.car.shape, self.flow.rolled)\n"  # アプリが、世界から、車の見た目を作る所
-APP_LOOK_ALWAYS_AT_REST = rep(APP_PY, APP_LOOK, "        return car_shape.REST\n")
+SHOWN_PY = "clipping_point/cp_core/shown.py"
+SHOWN_LOOK = "car_look_of(world, self._shape_of(world.car_id), rolled)"  # 映すものの、車の見た目を作る所（走行も、リプレイも）
+SHOWN_ALWAYS_AT_REST = rep(SHOWN_PY, SHOWN_LOOK, "CarLook(0.0, 0.0, False, 0.0, 0.0)")
+APP_TAKES_SHOWN = "tuple(canvas.commands), self.flow.shown())\n"  # アプリの実描画が、映すものを引く所
+FLOW_SHOWS_THE_RACE = "            return self._showing.shown(self.session, self.viewpoint, self.view_turn, self._rolled)\n"  # 画面の状態が、走行の、映すものを作る所
 TOUR_LOOK = "SCENE_LOOKS.get(name, REST)"  # 巡回が、見本の、車の見た目を引く所
 SHOW_CAR = "            node.visible = CAR in layers\n"  # 描く口が、車を見せるか隠すかを決める所
 SHOW_CHUNK = "            visible = TRACK in layers and camera.chunk_visible(*place, ASPECT)\n"  # 同じく、塊
 SHOW_NEAR = "            near = camera.chunk_near(*place, self.track.mesh_near)\n"  # 塊を、近い版で描くか、遠い版で描くかを決める所
 BLIT_BACKDROP = "            target.blt(left, top, backdrop, 0, 0, period, rows)\n"  # 背景の絵を写す所
-VIEW_BACKDROP = "self._blit_backdrop(target, self.views[view].backdrop, pose)"  # 描く口が、視点ごとの背景の絵を選ぶ所
+VIEW_BACKDROP = "self._blit_backdrop(target, self.views[view].backdrop, eye_pose)"  # 描く口が、視点ごとの背景の絵を選ぶ所
 VIEW_SPEC = 'camera.spec_from_entry(self.data.entry("cameras", name))'  # 場面が、視点ごとのカメラの値を引く所
 BUMPER_LAYERS = "    camera.BUMPER: (BACKDROP, GROUND, TRACK),\n"  # バンパーで、ふだん描くもの
 BUMPER_DRAWS_THE_CAR = rep(RENDER_PY, BUMPER_LAYERS, BUMPER_LAYERS.replace("TRACK)", "TRACK, CAR)"))
@@ -1012,21 +1017,22 @@ SPARES_THE_BEAM = "not item.over_road and "  # 車を隠すかの判定から、
 COUNT_SCENERY = "                drawn += item.triangle_count\n"  # 見えている景観物の三角形を、数えに入れる所
 BACKDROP_WAVES = '"waves": 3, '  # 実物のパレットの、遠い尾根の、1周の波の数
 SET_PALETTE = "    pyxel.colors[:] = list(colors.colors)\n"  # パレットを差し替える所
-JUDGE_RESTORE = "        finally:\n            self.show(normal, view, self.pose(view, car), car)\n"  # 判定の後に、柱と印を隠して、コースと車を戻す所
-APP_DRAW_SCENE = "            self.scene.draw(self.back, shot.view, shot.pose, shot.look)\n"  # アプリの実描画が、3Dを描く所
-APP_NO_WORLD = "            self.scene.clear(self.back)\n"  # アプリの実描画が、世界が無いときに、裏画面を黒で消す所
-APP_CAR_POSE = "        return camera.car_pose_of(session, self.flow.view_turn)\n"  # アプリが、車の姿勢と、カメラを回す角を作る所
-APP_JUDGE_VIEW = "rects, self.flow.viewpoint, self.car_pose(session)"  # アプリが、判定用の実描画へ、視点を渡す所
-APP_DRAWS_FROM_THE_BUMPER = rep(APP_PY, APP_DRAW_SCENE, APP_DRAW_SCENE.replace("shot.view", "camera.BUMPER"))
-APP_JUDGES_FROM_THE_BUMPER = rep(APP_PY, APP_JUDGE_VIEW, APP_JUDGE_VIEW.replace("self.flow.viewpoint", "camera.BUMPER"))
+JUDGE_RESTORE = "        finally:\n            self.show(normal, view, eye_pose, car)\n"  # 判定の後に、柱と印を隠して、コースと車を戻す所
+APP_DRAW_SCENE = "            self.scene.draw(self.back, shown.view, shown.camera, shown.pose, shown.look)\n"  # アプリの実描画が、3Dを描く所
+APP_NO_WORLD = "            self.scene.clear(self.back)\n"  # アプリの実描画が、映すものが無いときに、裏画面を黒で消す所
+APP_JUDGE_VIEW = "rects, shown.view, shown.camera, shown.pose"  # アプリが、判定用の実描画へ、視点と、カメラの位置と向きを渡す所
+SHOWN_VIEW, FROM_THE_BUMPER = "shown.view, shown.camera", '"bumper", self.scene.pose("bumper", shown.pose)'  # 視点と、カメラ。どちらも、バンパーに替える
+APP_DRAWS_FROM_THE_BUMPER = rep(APP_PY, APP_DRAW_SCENE, APP_DRAW_SCENE.replace(SHOWN_VIEW, FROM_THE_BUMPER))
+APP_JUDGES_FROM_THE_BUMPER = rep(APP_PY, APP_JUDGE_VIEW, APP_JUDGE_VIEW.replace(SHOWN_VIEW, FROM_THE_BUMPER))
 TOUR_VIEW = "    name, view = sample[:2]\n"  # 巡回が、見本の視点を引く所
-TOUR_DRAW_VIEW = "    scene.draw(shot, view, car, look)\n"  # 巡回が、3Dの絵を描く所
-TOUR_JUDGE_VIEW = "    judged = scene.judge(read_pixels(shot), (), view, car, look)\n"  # 巡回が、3Dの絵を判定用に描く所
+TOUR_DRAW_VIEW = "    scene.draw(shot, view, eye_pose, car, look)\n"  # 巡回が、3Dの絵を描く所
+TOUR_JUDGE_VIEW = "    judged = scene.judge(read_pixels(shot), (), view, eye_pose, car, look)\n"  # 巡回が、3Dの絵を判定用に描く所
+TOUR_CAMERA, FROM_BEHIND = "view, eye_pose", "CHASE, scene.pose(CHASE, car)"  # 見本の視点とカメラ。どちらも、後方追従に替える
 TOUR_PLAN_VIEW = "{sample[0]: sample[1] for sample in "  # 道具 tour が、見本の視点（期待を引く視点）を読む所
 VIEW_CHECK = "    return view in VIEW_WANTS and seen == view, "  # 判定が、結果の視点と、道具の側の視点を比べる所
 SCENE_BUMPER_NO_CAR = "(car >= car_low if want.car else car == 0)"  # 判定が、車の写らない視点で、車の画素が0かを見る所
 NOT_SEEN_PROBE = "            if type(pixels) is not int or pixels != 0:\n"  # 判定が、写らないはずの印の、画素が0かを見る所
-APP_REDRAW = "        self.render()\n        if self.drawn.shot is None:\n"  # 判定の前に、裏画面を、いまの世界で描き直す所
+APP_REDRAW = "        self.render()\n        if self.drawn.shown is None:\n"  # 判定の前に、裏画面を、いまの画面の状態で描き直す所
 APP_BUILD_SCENE = "        self.scene.build(probes=self.checked, clock=time.perf_counter)\n"  # アプリが、場面を組む所
 APP_UPDATE_RING = "        self.update_ring.add(started_s, ended_s)\n"  # アプリが、更新1回の時間を、処理時間の輪へ足す所
 PERF_TEXTS = "        canvas.text(72, 17, times, COL_TEXT)\n        canvas.text(72, 25, rates, COL_TEXT)\n"  # debug の、処理時間の2行
@@ -1039,22 +1045,24 @@ DRAW_RENDER = "            self.render()\n"  # draw() の中の、周期の中�
 RENDERS_ONLY_ONCE = rep(APP_PY, DRAW_RENDER, "            if self.renders == 1:\n                self.render()\n")
 RENDERS_ONLY_WHEN_CHECKED = rep(APP_PY, DRAW_RENDER, "            if self.checked:\n                self.render()\n")
 # 周期の中の実描画だけが、覚えた値と違う絵を描く（描いた後に、別の視点か、0.5 m 先の姿勢で、描き直す）。結果を書く直前の描き直しは、正しい。
-CYCLE_DRAWS_AGAIN = DRAW_RENDER + "            shot = self.drawn.shot\n            self.scene.draw(self.back, {view}, {pose}, shot.look)\n            execute(self.drawn.commands, self.back)\n"
-CYCLE_DRAWS_ANOTHER_VIEW = rep(APP_PY, DRAW_RENDER, CYCLE_DRAWS_AGAIN.format(view="camera.BUMPER", pose="shot.pose"))
-CYCLE_DRAWS_ANOTHER_POSE = rep(
-    APP_PY, DRAW_RENDER,
-    CYCLE_DRAWS_AGAIN.format(view="shot.view", pose="camera.CarPose(shot.pose.x + 0.5, shot.pose.y, shot.pose.z, shot.pose.heading, shot.pose.pitch, shot.pose.roll)"),
+CYCLE_DRAWS_AGAIN = (
+    DRAW_RENDER + "            shown = self.drawn.shown\n            view, pose = {view}, {pose}\n"
+    "            self.scene.draw(self.back, view, self.scene.pose(view, pose), pose, shown.look)\n            execute(self.drawn.commands, self.back)\n"
 )
+CYCLE_DRAWS_ANOTHER_VIEW = rep(APP_PY, DRAW_RENDER, CYCLE_DRAWS_AGAIN.format(view='"bumper"', pose="shown.pose"))
+CYCLE_DRAWS_ANOTHER_POSE = rep(APP_PY, DRAW_RENDER, CYCLE_DRAWS_AGAIN.format(view="shown.view", pose="replace(shown.pose, x=shown.pose.x + 0.5)"))
 # ふつうの起動（検証の口が無い）でだけ、3Dを描かない。
 NO_3D_ON_A_PLAIN_START = rep(APP_PY, APP_DRAW_SCENE, APP_DRAW_SCENE.replace("            self.scene.draw(", "            if self.checked:\n                self.scene.draw("))
 # 世界が無いのに、3Dを描く（スタート位置の絵が、メニューの下に出る）。
 SCENE_WITHOUT_A_WORLD = rep(
-    APP_PY, APP_NO_WORLD, "            self.scene.draw(self.back, camera.CHASE, camera.car_pose_at(self.scene.track, *self.scene.track.start_pose()), car_shape.REST)\n",
+    APP_PY, APP_NO_WORLD,
+    "            from cp_core import camera, car_shape\n\n            car = camera.car_pose_at(self.scene.track, *self.scene.track.start_pose())\n"
+    "            self.scene.draw(self.back, camera.CHASE, self.scene.pose(camera.CHASE, car), car, car_shape.REST)\n",
 )
 # debug を、タイトルにも重ねる（世界が無いので、見本データの値で）。タイトルに、余計な2Dの絵が出る誤りの見本。
 DEBUG_ON_THE_TITLE = rep(
     APP_PY, RENDER_HEAD,
-    '        if session is None:\n            from cp_ui import fixtures\n\n            views = (*views, (SCREEN_DEBUG, fixtures.build("debug", "typical")))\n' + RENDER_HEAD,
+    '        if self.flow.session is None:\n            from cp_ui import fixtures\n\n            views = (*views, (SCREEN_DEBUG, fixtures.build("debug", "typical")))\n' + RENDER_HEAD,
 )
 DRAW_BACKDROP_SHIFT = "        shift = camera.backdrop_shift_px(pose.heading, period)\n"  # 描く口が、背景をずらす量を決める所
 # 背景をずらす量に、度を渡す（単位の取り違え）。
@@ -1062,7 +1070,7 @@ BACKDROP_SHIFT_IN_DEGREES = rep(RENDER_PY, DRAW_BACKDROP_SHIFT, DRAW_BACKDROP_SH
 # 車の向きの符号を、逆にする（描画の試作の決まり。向きが増えると、右旋回）。向き0では、同じ絵になる。
 HEADING_SIGN_FLIPPED = rep(RENDER_PY, CAR_HEADING, ".rotate_y(-degrees(car.heading))")
 # カメラの目と注視点だけ、座標の変換を通さない（z を反転しない）。z=0 では、同じ絵になる。
-CAMERA_NOT_FLIPPED = rep(RENDER_PY, CAMERA_FLIP, "        eye, aim = pose.eye, pose.target\n")
+CAMERA_NOT_FLIPPED = rep(RENDER_PY, CAMERA_FLIP, "        eye, aim = eye_pose.eye, eye_pose.target\n")
 # 車を、いつも隠す。
 CAR_NEVER_SHOWN = rep(RENDER_PY, SHOW_CAR, "            node.visible = False\n")
 
@@ -1096,10 +1104,10 @@ PLAYER_KERB_GAIN = "        elif kerb and ended:\n"  # 効果音が終わったt
 PLAYER_EFFECT = "            channel.play(self._effects[effect.name], resume=True)\n"
 PLAYER_SILENCE = "                for number in (CH_ENGINE, CH_TYRE, CH_EFFECT):\n"  # 音なしで、止めるチャンネル
 PLAYER_STOP_ALL = "        self._pyxel.stop()\n        self._forget()\n"  # 外からの合図で、全部を止める所
-IN_AUDIO = "        self.audio.step(self.audio_model.step(self.heard(held_ticks)))\n"  # アプリが、音の要求を作って、鳴らす所
+IN_AUDIO = "        self.audio.step(self.sound(held_ticks))\n"  # アプリが、音の要求を作って、鳴らす所
 HEARD_ONLY_WHEN_MOVED = "        if self.flow.held_ticks != held_before:\n"  # アプリが、世界を進めなかった更新を、音なしにする所
 ONLY_GEAR_EVENTS = " if event.kind in GEAR_EVENTS)"  # アプリが、周回の出来事を、音へ渡さない所
-TAB_FRAME = "        frame = self.tab.frame_for(self.flow, self.read_frame())  # タブが隠れていたら、ここでポーズを開く\n"  # アプリが、隠れた合図の旗を読む所
+TAB_FRAME = "        frame = self.tab.frame_for(self.flow, self.read_frame())  # タブが隠れていたら、ここでポーズを開くか、再生を止める\n"  # アプリが、隠れた合図の旗を読む所
 TAB_STOPS_SOUND = "        self._stop_sound()\n"  # 合図の中で、音を止める所
 TAB_TAKES_FLAG = "        hidden, self._hidden = self._hidden, False\n"  # 旗を読んで、下ろす所
 TAB_EMPTY_PRESS = "        return replace(frame, pressed=frozenset()) if hidden and flow.request_pause() else frame\n"  # ポーズを開いた更新で、押した瞬間を空にする所
@@ -1124,9 +1132,9 @@ REPLAY_CONTACT = "        if judged.contact:\n"  # 音にすると決めた接�
 REPLAY_CLAMP = "            tick, sub = min((event.tick, event.sub), last)\n"  # 最後の回分より後の出来事を、寄せる所
 REPLAY_CROSSING = "ceil(event.time_s * TICK_HZ * SUBS - 1e-6)"  # ラインを越えた時刻を、切り上げる所
 JUDGE_KERB = "        kerb = car.speed >= values.kerb_min_speed and heard.surfaces.count(SURFACE_KERB) >= values.kerb_wheels\n"  # 音の判定が、縁石を見る所
-FLOW_OPENS_PAUSE = "            self._open(SCREEN_RACE, SCREEN_PAUSE)\n"  # 画面の状態が、ポーズを開く所
+FLOW_OPENS_PAUSE = "            self._push(SCREEN_PAUSE)\n"  # 画面の状態が、ポーズを開く所
 FLOW_TO_TITLE = "        elif item == ITEM_TITLE:  # 録っていたものは、捨てる\n"  # ポーズの TITLE
-FLOW_LAST_RUN = "self._recorder.finish() or self._last_replay"  # FINISH で、直前の走りを決める所
+FLOW_LAST_RUN = "made or self._last_replay"  # FINISH で、直前の走りを決める所
 FLOW_TELLS_RETURN = "                self._recorder.after_recover(self.session)\n"  # RETURN TO TRACK を、録る係へ伝える所
 REPLAY_SNAPSHOT_PY, REPLAY_JSON = "tools/replay_snapshot.py", fingerprint.replay_snapshot.SNAPSHOT  # 録ったリプレイの写しと照らす所と、その写し
 REPLAY_STEER_ROW = '"name": "steer", "type": "b", "step": 5'  # 形の表の、舵の行
@@ -1136,7 +1144,28 @@ REPLAYS_COMPARED = "    replay_lines = replay_snapshot.compare(recorded_replays,
 SNAPSHOTS_MISSING = "    if missing:\n"  # 道具が、写しが無いときに、照らさずに終える所
 REPLAY_NOT_RAISED = '    if recorded is None or now["format"] > recorded["format"]:\n'  # 形式バージョンの上げ忘れを見ない場合
 # --- リプレイの再生（段2 区切り2） ---
+# --- リプレイの画面（段2 区切り3） ---
+REPLAY_SCREEN_PY = "clipping_point/cp_core/replay_screen.py"
+FLOW_OFFERS_REPLAY = "replay=made is not None"  # FINISH で、リザルトに REPLAY を並べるかを決める所
+FLOW_CLOSE = "        self._stack = self._stack[:-1]\n"  # いちばん上の画面を閉じる所（下の画面のカーソルは、残る）
+FLOW_POINTS_FIRST = "        self._point(0)  # 下の画面も、始めの項目から（そのまま決定をくり返せば、走行へ進める）\n"  # 操作設定を閉じたときに、下の画面を、始めの項目へ戻す所
+FLOW_HOLDS_REPLAY = "            self._replay.hold()\n"  # 操作のメニューを開いたときに、再生を止める所
+FLOW_TAB_HOLDS = "        return self.screen == SCREEN_REPLAY and self._replay.hold()\n"  # タブが隠れたときに、再生を止める所
+FLOW_REPLAY_STEP = "            self._step_replay(replay_action(frame.pressed))\n"  # リプレイの画面を進める所
+FLOW_REPLAY_ACTS = "            self._replay.step(action)\n"  # リプレイの画面で、操作1つを行って、再生を進める所
+FLOW_SHOWS_THE_REPLAY = "            return self._showing.shown(moment, self._replay.camera, self._turned(moment.turn), moment.rolled)\n"  # 画面の状態が、リプレイの、映すものを作る所
+FLOW_MAPS_REPLAY = "        self._map_the_course(self._replay.playback.moment().track)  # 世界は、無い。コースの表は、再生が持つものから\n"  # リプレイのコースの略図にする所
+FLOW_COVERS_REPLAY = "SCREEN_RESULT: True, SCREEN_REPLAY: True"  # リプレイが、下のリザルトを覆うか
+REPLAY_ORDER = '("back", "pause", "confirm", "view", "shift_up")'  # リプレイの画面で、先に見るボタンの順
+REPLAY_GOES_ON = "            self._playback.resume()\n"  # 操作のメニューを閉じたときに、同じ速さで続ける所
+REPLAY_HUD = "race_view(moment, course, moment.finished, False)"  # リプレイの画面の、HUDの値を作る所
+APP_ASKS_REPLAY = "            return self.audio_model.request(self.flow.replay_heard())\n"  # アプリが、世界を進めなかった更新の、音の値を引く所
+BAND_GUIDED = "    guided = view.paused or view.pos_ms < GUIDE_MS\n"  # 再生の帯の、案内の行を出す条件
+BAND_FILLED = "BAND_W * view.pos_ms // max(1, view.length_ms)"  # 進みの棒の、塗る長さ
+DRAW_LAYERS = "        layers = self.views[view].layers if layers is None else layers\n"  # 描く口が、受けたカメラの位置を使い始める前の所
 PLAYBACK_PY = "clipping_point/cp_core/playback.py"
+PLAYBACK_RESUMES = "        self._paused, self._sounding = self._at_the_edge(), False\n"  # いまの速さのまま、動かす所
+PLAYBACK_TURN = "turn=between(here.turn, there.turn)"  # その時点の、カメラを回す角
 PLAYBACK_FOLDS = "    return (after - before + HEADING_COUNT // 2) % HEADING_COUNT - HEADING_COUNT // 2\n"  # 向きの差を、近い側へ折り返す所
 PLAYBACK_CUTS = '*(bool(flags >> JUMP_BIT & 1) for flags in columns["flags"][1:])'  # 補間しない印を、切れ目にする所
 PLAYBACK_SPEED = "            speeds.append(hypot(xs[after] - xs[before], zs[after] - zs[before]) / span_s if after > before else 0.0)\n"  # 録ったtickの速さ
@@ -1212,16 +1241,15 @@ FLOW_SWAP_START = "                self._start = replace(self._start, options=re
 FLOW_CHANGED = "        changed, self._controls = self._edited != self._controls, self._edited\n"  # 開いた時と違うかを見る所
 FLOW_CLOSES = "        self._save(replace(self._settings, **self._volumes, drift_camera=self._drift_camera, view=self.viewpoint))\n"  # 閉じたときに、保存の係を呼ぶ所
 FLOW_FOLLOWS_SLIP = "        self._turn = camera.follow_slip(self._chase, self._turn, session.car.vx, session.car.vy)\n"  # 世界を進めたtickに、カメラを回す角を動かす所
-FLOW_VIEW_TURN = "        return self._turn if self._drift_camera else 0.0\n"  # カメラを回す角を、入り切りを見て返す所
+FLOW_VIEW_TURN = "        return turn if self._drift_camera else 0.0\n"  # カメラを回す角を、入り切りを見て返す所（走行も、リプレイも）
 FLOW_FORGETS = "        self._finished, self._backwards, self._turn = None, 0, 0.0\n"  # 車を置き直したときに、走りの続きの値を消す所
 SETTINGS_KEY_LINE = 'SETTINGS = SavedKey("settings", 2, Settings, {1: _settings_from_1})'  # 設定の鍵の、形式バージョンと、移行の表
-FLOW_SHOWN = "        shown = (SCREEN_OPTIONS,) if self.screen == SCREEN_OPTIONS else self._stack\n"  # 操作設定を開いている間、それだけを返す所
+FLOW_SHOWN = "for name, cursor in self._drawn())\n"  # いちばん上の、覆う画面から、上だけを返す所（操作設定を開いている間は、それだけ）
 FLOW_STEERS_DIGITAL = "        if session.control.steer_is_digital:\n            self._digital = True\n"  # 直近の走行の、舵の扱いを控える所
-FLOW_OPENS_OPTIONS = "        self._open(*self._stack, SCREEN_OPTIONS)\n"  # 操作設定を開く所
 FLOW_VOLUMES = "        self._volumes = {row: getattr(saved.settings, row) for row in VOLUME_ROWS}"  # 読み込んだ設定から、音量を受ける所
 FLOW_PEDALS = "        return PEDALS_TRIGGER if self.session is None else self.session.options.pedals\n"  # 入力アダプタへ渡す割り当て
 FLOW_READ_SAVED = "        self._settings, self._controls = saved.settings, saved.controls  # いまの設定（決定した値）と、操作設定\n"  # 読み込んだ保存を受ける所
-APP_RACE_IS_SHOWN = "        if SCREEN_RACE in dict(views):\n"  # アプリが、3Dの絵の値を作る条件
+FLOW_RACE_IS_SHOWN = "        if below == SCREEN_RACE:\n"  # 画面の状態が、走行の、映すものを作る条件
 APP_VOLUME = "        self.audio.set_volume(self.flow.sfx_volume)\n"  # アプリが、更新のたびに、音量を渡す所
 APP_DIRECT = "        direct = self.triggers.read() if pedals == PEDALS_TRIGGER else None  # 直読みは、トリガーで踏む割り当てのときだけ\n"  # アプリが、直読みを呼ぶ所
 PLAYER_SAMPLE = "        channel.play(self._effects[effect.name])\n        self._samples += 1\n"  # 試し鳴らし
@@ -1254,7 +1282,7 @@ COMMANDS = {
 ALL_COMMANDS = sum(COMMANDS.values())
 COMMAND_KINDS = command_kinds()  # 種類ごとの、描画命令の数（全部の画面 × 変種）
 SHOTS = len(json.loads(STALE_TOUR_RESULT)["shots"])  # 巡回の、画面の絵の枚数（画面 × 変種）
-HUD_SHOTS = sum(shot["screen"].startswith("race") for shot in json.loads(STALE_TOUR_RESULT)["shots"])  # そのうち、HUDのある枚数（重ねた組も）
+HUD_SHOTS = COMMAND_KINDS["hud"]  # そのうち、HUDのある枚数（重ねた組も）
 SCREENS_OK = f"screen_check: OK screens={SHOTS}/{SHOTS} violations=0 not_checked=0"
 SCENE_COUNT = len(SCENE_SHOT_VIEWS)  # 巡回の、3Dの絵の枚数
 BUMPER_COUNT = list(SCENE_SHOT_VIEWS.values()).count("bumper")  # そのうち、バンパーの視点の枚数（車を描かない）
@@ -1798,11 +1826,11 @@ CASES = [
         RUN_DEFAULT, {0}, "run: OK driver=flip input=script",
     ),
     (
-        "test_app_draws_the_debug_over_the_hud", [rep(APP_PY, DEBUG_IN_PLACE, "                views = (*views, (SCREEN_DEBUG, self.debug_view(session)))\n")],
+        "test_app_draws_the_debug_over_the_hud", [rep(APP_PY, DEBUG_IN_PLACE, "            views = (*views, (SCREEN_DEBUG, self.debug_view(self.flow.session)))\n")],
         tool("test", "-k", "screens and every_view_of_the_flow"), {1}, "reason=failed",
     ),
     # 画面の組み立て：選んでいる行の印を出さない（色だけになる）。無効の周のタイムの色を変えない。VOID の代わりに、時刻を出す。秒の頭の0を落とす。
-    ("test_screens_picked_row_has_no_sign", [rep(SCREENS_PY, "                canvas.text(left + 4, y + 3, PICK_MARK, COL_TEXT)\n", "")], tool("test", "-k", "screens and picked_row"), {1}, "passed=0 failed=25 "),
+    ("test_screens_picked_row_has_no_sign", [rep(SCREENS_PY, "                canvas.text(left + 4, y + 3, PICK_MARK, COL_TEXT)\n", "")], tool("test", "-k", "screens and picked_row"), {1}, "passed=0 failed=28 "),
     ("test_screens_voided_lap_keeps_its_colour", [rep(SCREENS_PY, "TIME_VOID: COL_VOID", "TIME_VOID: COL_TEXT")], tool("test", "-k", "screens and colour_of_its_kind"), {1}, "passed=4 failed=1 "),
     ("test_screens_result_shows_the_time_of_a_void_lap", [rep(SCREENS_PY, "time_text(row.time_ms) if row.valid else VOID", "time_text(row.time_ms)")], tool("test", "-k", "screens and marks_the_void"), {1}, "reason=failed"),
     ("test_screens_time_text_drops_the_leading_zero", [rep(SCREENS_PY, "{value // 1000 % 60:02d}", "{value // 1000 % 60}")], tool("test", "-k", "screens and time_text"), {1}, "reason=failed"),
@@ -1810,9 +1838,9 @@ CASES = [
     ("test_screens_select_is_narrower_than_the_longest_name", [rep(SCREENS_PY, "VALUE_AT, VALUE_CHARS = 84, 14", "VALUE_AT, VALUE_CHARS = 84, 12")], tool("test", "-k", "screens and every_car_of_the_test_pack"), {1}, "passed=0 failed=1 "),
     # 囲みどうしの重なり。はみ出しの検査は、文字どうしの重なりしか数えないので、テストで拾う：ポーズの囲みを、debug の下の帯に重なる所へ下げる。HUDの
     # タイムの囲みを、ポーズの囲みにだけ重なる所まで広げる（HUDの中の、逆向きの知らせの囲みには、触れない）。周の番号（大きい字）を、LAP の字に重ねる。
-    ("test_screens_pause_box_lies_on_the_debug_band", [rep(SCREENS_PY, "PAUSE_BOX = (96, 52, 128, 117)", "PAUSE_BOX = (96, 92, 128, 117)")], tool("test", "-k", "screens and do_not_touch"), {1}, "passed=0 failed=1 "),
-    ("test_screens_hud_times_lie_on_the_pause_box", [HUD_TIMES_ON_THE_PAUSE], tool("test", "-k", "screens and do_not_touch"), {1}, "passed=0 failed=1 "),
-    ("test_screens_hud_lap_number_lies_on_its_label", [rep(SCREENS_PY, HUD_LAP_PLACE, HUD_LAP_PLACE.replace("20", "12"))], tool("test", "-k", "screens and do_not_touch"), {1}, "passed=0 failed=1 "),
+    ("test_screens_pause_box_lies_on_the_debug_band", [rep(SCREENS_PY, "PAUSE_BOX = (96, 52, 128, 117)", "PAUSE_BOX = (96, 92, 128, 117)")], tool("test", "-k", "screens_race and do_not_touch"), {1}, "passed=0 failed=1 "),
+    ("test_screens_hud_times_lie_on_the_pause_box", [HUD_TIMES_ON_THE_PAUSE], tool("test", "-k", "screens_race and do_not_touch"), {1}, "passed=0 failed=1 "),
+    ("test_screens_hud_lap_number_lies_on_its_label", [rep(SCREENS_PY, HUD_LAP_PLACE, HUD_LAP_PLACE.replace("20", "12"))], tool("test", "-k", "screens_race and do_not_touch"), {1}, "passed=0 failed=1 "),
     ("control_screen_check_passes_when_the_hud_lies_on_the_pause_box", [HUD_TIMES_ON_THE_PAUSE], SCREEN, {0}, SCREENS_OK),
     # 無効の周で、タイムのほかの字の色も変える（周の番号）。
     (
@@ -1832,7 +1860,7 @@ CASES = [
     # 分野「カメラと画面の状態」のテストの絞りが、突き合わせのテストに当たらない（絞りを、カメラと flow だけに戻す）。
     (
         "test_flow_area_does_not_select_the_registry_tests",
-        [rep("tools/verify.py", '"camera or flow or views or options or fixtures or screens or fingerprint"', '"camera or flow"')],
+        [rep("tools/verify.py", '"camera or flow or views or replay_screen or shown or options or fixtures or screens or fingerprint"', '"camera or flow"')],
         tool("test", "-k", "test_verify"), {1}, "reason=failed",
     ),
     # --- 巡回の口：test（保存する絵の中身。道具 tour は、画像の大きさまでしか見ない） ---
@@ -1980,12 +2008,12 @@ CASES = [
         tool("test", "-k", "flow_options and without_what_was_not_decided"), {1}, "passed=0 failed=1 ",
     ),
     # view() が、下の画面も返す。割り当てが、入力アダプタへ届かない。いつも ANALOG で開く。開いた時に、世界の操作補正の状態から読む（やり直しの直後は、アナログ）。
-    ("test_flow_options_show_the_screen_below_too", [rep(FLOW_PY, FLOW_SHOWN, "        shown = self._stack\n")], tool("test", "-k", "flow and from_the_bottom_up"), {1}, "passed=0 failed=1 "),
+    ("test_flow_options_show_the_screen_below_too", [rep(FLOW_PY, FLOW_SHOWN, "for name, cursor in self._stack)\n")], tool("test", "-k", "flow and from_the_bottom_up"), {1}, "passed=0 failed=1 "),
     ("test_flow_pedals_do_not_reach_the_adapter", [rep(FLOW_PY, FLOW_PEDALS, "        return PEDALS_TRIGGER\n")], tool("test", "-k", "flow and pedals_of_the_adapter"), {1}, "passed=0 failed=1 "),
     ("test_flow_options_always_open_with_analog", [rep(FLOW_PY, FLOW_STEERS_DIGITAL, FLOW_STEERS_DIGITAL.replace("session.control.steer_is_digital", "False"))], tool("test", "-k", "flow_options and handling_of_the_last_race"), {1}, "passed=5 failed=5 "),
     (
         "test_flow_options_read_the_handling_when_they_open",
-        [rep(FLOW_PY, FLOW_OPENS_OPTIONS, FLOW_OPENS_OPTIONS + "        self._digital = self.session is not None and self.session.control.steer_is_digital\n")],
+        [rep(FLOW_PY, FLOW_PUSH, FLOW_PUSH + "        if screen == SCREEN_OPTIONS:\n            self._digital = self.session is not None and self.session.control.steer_is_digital\n")],
         tool("test", "-k", "flow_options and handling_of_the_last_race"), {1}, "passed=5 failed=5 ",
     ),
     # 画面に出す項目に、替えても何も変わらない項目を入れる。選んでいる値を、色だけで示す。ポーズの囲みが低く、いちばん下の行の帯が、案内の字にかかる。
@@ -2718,8 +2746,12 @@ CASES = [
     # やり直しが、前の世界のまま。もう一度が、既定の開始の指定で始まる。前の画面の、カーソルを残す。端で、折り返す。
     ("test_flow_restart_keeps_the_old_world", [rep(FLOW_PY, FLOW_RESTART, "                pass\n")], tool("test", "-k", "flow and same_start_in_a_new_world"), {1}, "reason=failed"),
     ("test_flow_again_uses_the_default_start", [rep(FLOW_PY, FLOW_AGAIN, FLOW_AGAIN.replace("self._start", "default_start(self._settings, self._controls)"))], tool("test", "-k", "flow and same_start_in_a_new_world"), {1}, "reason=failed"),
-    ("test_flow_cursor_is_kept_when_a_screen_opens", [rep(FLOW_PY, FLOW_OPEN, "        self._stack = stack\n        self._cursor = min(self._cursor, len(MENU_ITEMS.get(stack[-1], SELECT_ROWS)) - 1)\n")], tool("test", "-k", "flow and opened_again_starts"), {1}, "reason=failed"),
-    ("test_flow_cursor_wraps_around", [rep(FLOW_PY, FLOW_MOVED, "    return (index + step) % count\n")], tool("test", "-k", "flow and stops_at_both_ends"), {1}, "passed=0 failed=5 "),
+    (
+        "test_flow_cursor_is_kept_when_a_screen_opens",
+        [rep(FLOW_PY, old, old.replace("screen, 0", f"screen, {FLOW_OLD_CURSOR}")) for old in (FLOW_OPEN, FLOW_PUSH)],
+        tool("test", "-k", "flow and opened_again_starts"), {1}, "reason=failed",
+    ),
+    ("test_flow_cursor_wraps_around", [rep(FLOW_PY, FLOW_MOVED, "    return (index + step) % count\n")], tool("test", "-k", "flow and stops_at_both_ends"), {1}, "passed=0 failed=6 "),
     # ポーズ中に、直前の出来事を渡し続ける（同じ音が、鳴り続ける）。視点を、走行を始めるたびに、設定の値へ戻す。
     ("test_flow_events_are_repeated_while_paused", [rep(FLOW_PY, FLOW_NO_EVENTS, FLOW_NO_EVENTS.split("\n")[1])], tool("test", "-k", "flow and events_are_empty"), {1}, "reason=failed"),
     ("test_flow_view_goes_back_with_a_new_race", [rep(FLOW_PY, FLOW_WAIT, FLOW_WAIT + "        self.viewpoint = VIEWS[0]\n")], tool("test", "-k", "flow and changes_the_viewpoint"), {1}, "reason=failed"),
@@ -2980,14 +3012,19 @@ CASES = [
     ),
     # 画面の状態と、アプリ。角を動かさない、設定を見ない、車を置き直しても残る、アプリが渡さない。
     ("test_flow_drift_camera_never_moves", [rep(FLOW_PY, FLOW_FOLLOWS_SLIP, "")], tool("test", "-k", "flow_the_camera_turns or flow_the_drift_camera"), {1}, "passed=0 failed=2 "),
-    ("test_flow_drift_camera_ignores_the_setting", [rep(FLOW_PY, FLOW_VIEW_TURN, "        return self._turn\n")], tool("test", "-k", "flow_the_drift_camera"), {1}, "passed=0 failed=1 "),
+    ("test_flow_drift_camera_ignores_the_setting", [rep(FLOW_PY, FLOW_VIEW_TURN, "        return turn\n")], tool("test", "-k", "flow_the_drift_camera"), {1}, "passed=0 failed=1 "),
     (
         "test_flow_drift_camera_stays_turned_after_the_car_is_put_back", [rep(FLOW_PY, FLOW_FORGETS, FLOW_FORGETS.replace(", self._turn = None, 0, 0.0", " = None, 0"))],
         tool("test", "-k", "flow_the_camera_is_straight_again"), {1}, "passed=0 failed=2 ",
     ),
+    # 映すものへ、回す角を渡さない（設定が効かない。道具では見えない）。アプリが、受けた値の1つだけを、差し替える（同じく、見えない）。
     (
-        "test_render_app_loses_the_turn_of_the_camera", [rep(APP_PY, APP_CAR_POSE, APP_CAR_POSE.replace("self.flow.view_turn", "0.0"))],
-        tool("test", "-k", "render_app_takes_the_pose"), {1}, "passed=0 failed=1 ",
+        "test_shown_in_the_race_loses_the_turn_of_the_camera", [rep(FLOW_PY, FLOW_SHOWS_THE_RACE, FLOW_SHOWS_THE_RACE.replace("self.view_turn", "0.0"))],
+        tool("test", "-k", "shown_in_the_race"), {1}, "passed=0 failed=1 ",
+    ),
+    (
+        "test_render_app_changes_a_part_of_what_is_shown", [rep(APP_PY, APP_TAKES_SHOWN, APP_TAKES_SHOWN.replace("shown())", "shown() and self.flow.shown()._replace(view=\"chase\"))"))],
+        tool("test", "-k", "render_app_takes_every_value"), {1}, "passed=0 failed=1 ",
     ),
     # 前にお渡ししたHTMLの設定を、読めない値として退避する（移行を書き忘れる）。
     (
@@ -3276,14 +3313,14 @@ CASES = [
     ("control_run_passes_when_the_cycle_render_needs_a_verification_switch", [RENDERS_ONLY_WHEN_CHECKED], RUN, {0}, "run: OK driver=flip input=script"),
     # ふつうの起動（検証の口が無い）でだけ、3Dを描かない。道具（run）は、通る。守りのテストで拾う（ブラウザ版の、何も渡さずに開く筋書き shipped は、
     # タイトルで終わるので、ここは見えない）。
-    ("test_render_app_3d_needs_a_verification_switch", [NO_3D_ON_A_PLAIN_START], tool("test", "-k", "render and whenever_the_race_is_shown"), {1}, "reason=failed"),
+    ("test_render_app_3d_needs_a_verification_switch", [NO_3D_ON_A_PLAIN_START], tool("test", "-k", "render and there_is_something_to_show"), {1}, "reason=failed"),
     ("control_run_passes_when_the_3d_needs_a_verification_switch", [NO_3D_ON_A_PLAIN_START], RUN, {0}, "run: OK driver=flip input=script"),
     # 背景をずらす量に、度を渡す。向き0のスタート位置では、ずらす量が同じ（既定の run は、通る）。写す x を、数で固定したテストで拾う。
     # 曲がっている回でも、同じ場面が、同じ値で描くので、道具では落ちない。符号を逆にした誤りも、同じ。
     ("test_render_backdrop_shift_takes_degrees", [BACKDROP_SHIFT_IN_DEGREES], tool("test", "-k", "render and shifts_the_backdrop"), {1}, "reason=failed"),
     ("control_run_passes_when_the_backdrop_shift_takes_degrees", [BACKDROP_SHIFT_IN_DEGREES], RUN, {0}, "run: OK driver=flip input=script"),
-    # 判定の前に、裏画面を、いまの世界で描き直さない（1〜2 tick前の世界の絵と比べる）。車が走っている回で、落ちる。
-    ("run_drive_judges_a_stale_back_buffer", [rep(APP_PY, APP_REDRAW, "        if self.drawn.shot is None:\n")], RUN_DRIVE, {1}, "problems=1 failed=scene_same not_yet="),
+    # 判定の前に、裏画面を、いまの画面の状態で描き直さない（1〜2 tick前の絵と比べる）。車が走っている回で、落ちる。
+    ("run_drive_judges_a_stale_back_buffer", [rep(APP_PY, APP_REDRAW, "        if self.drawn.shown is None:\n")], RUN_DRIVE, {1}, "problems=1 failed=scene_same not_yet="),
     # 地面を、コースより先に描く（絵は同じで、遅くなるだけ。道具の時間の線では、分からない）。
     (
         "test_render_ground_is_drawn_before_the_course",
@@ -3295,14 +3332,14 @@ CASES = [
     ),
     # 世界が無いのに、3Dを描く（メニューの下に、スタート位置の絵が出る）。世界のある画面で終わる回は、通る。守りのテストで拾う
     # （ブラウザ版の件は web_shipped_draws_the_3d_without_a_world）。
-    ("test_render_app_draws_the_3d_without_a_world", [SCENE_WITHOUT_A_WORLD], tool("test", "-k", "render and whenever_the_race_is_shown"), {1}, "reason=failed"),
-    # 3Dを描く条件を、世界の有無にする（ポーズから操作設定を開くと、メニューの後ろに、走行の絵が出る）。操作設定の画面で終わる回は、無いので、守りのテストで拾う。
-    # 描かなかった絵を、判定へ渡さない所も、同じ（世界の有無で見ると、黒い絵を渡す）。
-    ("test_render_app_draws_the_3d_behind_the_options", [rep(APP_PY, APP_RACE_IS_SHOWN, "        if session is not None:\n")], tool("test", "-k", "render and whenever_the_race_is_shown"), {1}, "reason=failed"),
+    ("test_render_app_draws_the_3d_without_a_world", [SCENE_WITHOUT_A_WORLD], tool("test", "-k", "render and there_is_something_to_show"), {1}, "reason=failed"),
+    # 3Dを描く条件（映すものが、あるか）を、世界の有無にする（ポーズから操作設定を開くと、メニューの後ろに、走行の絵が出る）。操作設定の画面で終わる回は、無いので、
+    # テストで拾う。描かなかった絵を、判定へ渡さない所も、同じ（世界の有無で見ると、黒い絵を渡す）。
+    ("test_shown_draws_the_3d_behind_the_options", [rep(FLOW_PY, FLOW_RACE_IS_SHOWN, "        if self.session is not None:\n")], tool("test", "-k", "shown_is_there_only"), {1}, "passed=0 failed=1 "),
     ("test_render_app_judges_a_picture_without_the_3d", [rep(APP_PY, APP_REDRAW, "        self.render()\n        if self.flow.session is None:\n")], tool("test", "-k", "render and every_due_cycle"), {1}, "reason=failed"),
     ("control_run_default_passes_when_the_3d_is_drawn_without_a_world", [SCENE_WITHOUT_A_WORLD], RUN_DEFAULT, {0}, "run: OK driver=flip input=script"),
     # 車の切り替え（set_car）。アプリが、いまの世界の車を、場面に見せさせない（最初の車のまま）。選択の画面で車を替えない回は、通る。守りのテストで拾う。
-    ("test_render_app_never_sets_the_car_of_the_world", list(APP_NEVER_SETS_THE_CAR), tool("test", "-k", "render and whenever_the_race_is_shown"), {1}, "reason=failed"),
+    ("test_render_app_never_sets_the_car_of_the_world", list(APP_NEVER_SETS_THE_CAR), tool("test", "-k", "render and there_is_something_to_show"), {1}, "reason=failed"),
     # 選択の画面で車を替える回は、落ちる（run_flow_drive_app_never_sets_the_car）。
     ("control_run_default_passes_when_the_app_never_sets_the_car", list(APP_NEVER_SETS_THE_CAR), RUN_DEFAULT, {0}, "run: OK driver=flip input=script"),
     # 前の車を、見せたままにする（2台とも見えている）。替えた車を、見せない（前の車のまま）。
@@ -3316,7 +3353,7 @@ CASES = [
     ),
     # 世界の車と、場面の車の id が違う（場面が、いつもアプリの定数の車を見せる）。3Dの絵の車の色と、結果の id で拾う。
     (
-        "run_scene_shows_another_car", [rep(APP_PY, APP_SET_CAR, APP_SET_CAR.replace("session.car_id", "\"kazane\"")), rep(APP_PY, APP_SET_SHOT_CAR, APP_SET_SHOT_CAR.replace("shot.car_id", "\"kazane\""))],
+        "run_scene_shows_another_car", [rep(APP_PY, APP_SET_CAR, APP_SET_CAR.replace("shown.car_id", "\"kazane\""))],
         tool("run", "--car", "shirogane"), {1}, f"checks={CHECKS_PACK} problems=2 failed=car_paint,scene_ids fingerprint=skipped",
     ),
     # 判定の側。車の色が、いちばん多いことを見ない。車の画素でなく、絵の全部から、色を数える。
@@ -3396,9 +3433,9 @@ CASES = [
         "test_render_shadow_is_drawn_over_the_wheels", [rep(RENDER_PY, SHADOW_FIRST, ""), rep(RENDER_PY, CAR_ROOT_ADDED, SHADOW_FIRST + CAR_ROOT_ADDED)],
         tool("test", "-k", "render and shadow_is_pasted"), {1}, "reason=failed",
     ),
-    # アプリが、いつも、止まった車の見た目を渡す（ランプも、舵も、揺れも、動かない）。描き直しも、判定も同じ値なので、走る回も通る。守りのテストで拾う。
-    ("test_render_app_always_draws_the_car_at_rest", [APP_LOOK_ALWAYS_AT_REST], tool("test", "-k", "render and takes_the_look"), {1}, "reason=failed"),
-    ("control_run_drive_passes_when_the_car_is_always_at_rest", [APP_LOOK_ALWAYS_AT_REST], RUN_DRIVE, {0}, "run: OK driver=flip input=script"),
+    # 映すものが、いつも、止まった車の見た目になる（ランプも、舵も、揺れも、動かない）。描き直しも、判定も同じ値なので、走る回も通る。テストで拾う。
+    ("test_shown_always_draws_the_car_at_rest", [SHOWN_ALWAYS_AT_REST], tool("test", "-k", "test_shown"), {1}, "reason=failed"),
+    ("control_run_drive_passes_when_the_car_is_always_at_rest", [SHOWN_ALWAYS_AT_REST], RUN_DRIVE, {0}, "run: OK driver=flip input=script"),
     # 巡回が、T4の入口の1枚も、止まった車で撮る（ランプの点いた絵が、道具の回に1枚も無い）。
     ("test_tour_scene_braking_car_is_at_rest", [rep(TOUR_APP_PY, TOUR_LOOK, "REST")], tool("test", "-k", "tour and braking"), {1}, "reason=failed"),
     # 背景の絵を、写さない（遠い地面の色と、画面の上の3行の空だけ）。
@@ -3423,12 +3460,12 @@ CASES = [
     ),
     # 描くのだけ、後方追従。申告と、判定用の絵は、バンパー。保存した絵と、判定用の3枚目が、違う。
     (
-        "tour_scene_bumper_is_drawn_as_chase", [rep(TOUR_APP_PY, TOUR_DRAW_VIEW, TOUR_DRAW_VIEW.replace("view", "CHASE"))],
+        "tour_scene_bumper_is_drawn_as_chase", [rep(TOUR_APP_PY, TOUR_DRAW_VIEW, TOUR_DRAW_VIEW.replace(TOUR_CAMERA, FROM_BEHIND))],
         TOUR_SCENES, {1}, f"scenes={SCENE_COUNT}/{SCENE_COUNT} problems={BUMPER_COUNT} failed=scene_same",
     ),
     # 判定だけ、後方追従。
     (
-        "tour_scene_bumper_is_judged_as_chase", [rep(TOUR_APP_PY, TOUR_JUDGE_VIEW, TOUR_JUDGE_VIEW.replace("view", "CHASE"))],
+        "tour_scene_bumper_is_judged_as_chase", [rep(TOUR_APP_PY, TOUR_JUDGE_VIEW, TOUR_JUDGE_VIEW.replace(TOUR_CAMERA, FROM_BEHIND))],
         TOUR_SCENES, {1}, f"scenes={SCENE_COUNT}/{SCENE_COUNT} problems={5 * BUMPER_COUNT} failed=view,scene3d,mirror,scene_same,car_paint",
     ),
     # 道具の期待だけ、後方追従。
@@ -3811,7 +3848,7 @@ CASES = [
         "test_flow_replay_title_replaces_the_last_run", [rep(FLOW_PY, FLOW_TO_TITLE, FLOW_TO_TITLE + "            self._last_replay = self._recorder.finish() or self._last_replay\n")],
         tool("test", "-k", "flow_title_and_restart"), {1}, "passed=0 failed=1 ",
     ),
-    ("test_flow_replay_short_run_erases_the_last_one", [rep(FLOW_PY, FLOW_LAST_RUN, "self._recorder.finish()")], tool("test", "-k", "flow_the_last_run"), {1}, "passed=0 failed=1 "),
+    ("test_flow_replay_short_run_erases_the_last_one", [rep(FLOW_PY, FLOW_LAST_RUN, "made")], tool("test", "-k", "flow_the_last_run"), {1}, "passed=0 failed=1 "),
     ("test_flow_replay_return_is_not_told", [rep(FLOW_PY, FLOW_TELLS_RETURN, "")], tool("test", "-k", "flow_return_to_track_is_recorded"), {1}, "passed=0 failed=1 "),
     # --- 録ったリプレイの写し：fingerprint、fingerprint --update、test ---
     # 録る値だけが変わる（真偽の印が、録るtickの値だけになる）。世界も、形の表も同じなので、落とすのは、リプレイの写しだけ。問題は、筋書きごとに1件（回分の要約値）。
@@ -3890,7 +3927,7 @@ CASES = [
     ),
     ("test_playback_hint_is_never_given", [rep(PLAYBACK_PY, PLAYBACK_HINT, " if False else None\n")], tool("test", "-k", "playback_asks_the_course"), {1}, "passed=0 failed=1 "),
     ("test_playback_setup_is_ignored", [rep(PLAYBACK_PY, PLAYBACK_SETUP, 'data.entry("cars", car.car_id)')], tool("test", "-k", "playback_uses_the_car"), {1}, "passed=0 failed=1 "),
-    # 画面の状態の積み上げ：ポーズ中も進む、後退と横滑りでも増える、新しい世界で0に戻らない。アプリが、渡さない（車輪が回らない。道具では見えない）。
+    # 画面の状態の積み上げ：ポーズ中も進む、後退と横滑りでも増える、新しい世界で0に戻らない。映すものへ、渡さない（車輪が回らない。道具では見えない）。
     (
         "test_flow_rolled_goes_on_under_the_pause",
         [rep(FLOW_PY, FLOW_WAITS, FLOW_WAITS + "        self._rolled += self.session.car.vx / TICK_HZ if self.session is not None else 0.0\n")],
@@ -3898,11 +3935,89 @@ CASES = [
     ),
     ("test_flow_rolled_never_goes_down", [rep(FLOW_PY, FLOW_ROLLS, FLOW_ROLLS.replace("car.vx", "car.speed"))], tool("test", "-k", "flow_the_rolled_distance and holds_while"), {1}, "passed=0 failed=1 "),
     ("test_flow_rolled_stays_in_a_new_world", [rep(FLOW_PY, FLOW_ROLLED_AGAIN, "        self._forget_the_run()\n")], tool("test", "-k", "flow_the_rolled_distance and new_world"), {1}, "passed=0 failed=1 "),
-    ("test_render_app_loses_the_rolled_distance", [rep(APP_PY, APP_LOOK, APP_LOOK.replace("self.flow.rolled", "0.0"))], tool("test", "-k", "render and takes_the_look"), {1}, "passed=0 failed=1 "),
+    ("test_shown_in_the_race_loses_the_rolled_distance", [rep(FLOW_PY, FLOW_SHOWS_THE_RACE, FLOW_SHOWS_THE_RACE.replace("self._rolled", "0.0"))], tool("test", "-k", "shown_in_the_race"), {1}, "passed=0 failed=1 "),
     # 結論から音を作る口が、縁石の止めを掛けない（再生で、縁石が、効果音を切る）。
     (
         "test_audio_model_request_does_not_hold_the_kerb", [rep(AUDIO_MODEL_PY, KERB_HOLDS, "        if True:\n")],
         tool("test", "-k", "audio_model_request and keeps_the_kerb"), {1}, "passed=0 failed=1 ",
+    ),
+    # --- リプレイの画面（cp_core/replay_screen.py、flow.py、shown.py。段2 区切り3）：test ---
+    # 録れていないのに REPLAY を並べる。いま終えた走りが短くて録れていないのに、前の走りが残っていれば、並べる（別の走りのリザルトから、前の走りが出る）。
+    ("test_replay_screen_is_offered_without_a_recording", [rep(FLOW_PY, FLOW_OFFERS_REPLAY, "replay=True")], tool("test", "-k", "replay_screen_is_offered"), {1}, "passed=0 failed=1 "),
+    (
+        "test_replay_screen_is_offered_for_the_run_before", [rep(FLOW_PY, FLOW_OFFERS_REPLAY, "replay=(made or self._last_replay) is not None")],
+        tool("test", "-k", "replay_screen_is_offered"), {1}, "passed=0 failed=1 ",
+    ),
+    # 抜けた後の、リザルトのカーソルが、始めの項目へ戻る。操作設定を閉じたときに、下の画面のカーソルを残す（決定をくり返しても、操作設定が開き続ける）。
+    ("test_replay_screen_leaves_to_the_first_row", [rep(FLOW_PY, FLOW_CLOSE, FLOW_CLOSE + "        self._point(0)\n")], tool("test", "-k", "replay_screen_goes_back"), {1}, "passed=0 failed=2 "),
+    ("test_flow_options_leave_the_cursor_below", [rep(FLOW_PY, FLOW_POINTS_FIRST, "")], tool("test", "-k", "flow_options_open_over"), {1}, "passed=0 failed=4 "),
+    # リプレイが、下のリザルトを覆わない（リザルトの字の上に、再生の帯が出る）。
+    ("test_flow_replay_does_not_cover_the_result", [rep(FLOW_PY, FLOW_COVERS_REPLAY, FLOW_COVERS_REPLAY.replace("REPLAY: True", "REPLAY: False"))], tool("test", "-k", "flow and from_the_bottom_up"), {1}, "passed=0 failed=1 "),
+    # 操作のメニューを開いても、止まらない。閉じると、等速に替わる（等速だった回だけは、通る）。端でも動き出す。
+    ("test_replay_menu_does_not_stop_the_playback", [rep(FLOW_PY, FLOW_HOLDS_REPLAY, "")], tool("test", "-k", "replay_menu_stops"), {1}, "passed=0 failed=18 "),
+    ("test_replay_menu_goes_on_at_the_normal_speed", [rep(REPLAY_SCREEN_PY, REPLAY_GOES_ON, "            self._playback.toggle()\n")], tool("test", "-k", "replay_menu_stops"), {1}, "passed=3 failed=15 "),
+    ("test_replay_menu_starts_what_stood_still", [rep(REPLAY_SCREEN_PY, "        if self._goes_on:\n", "        if True:\n")], tool("test", "-k", "replay_menu_leaves_what"), {1}, "reason=failed"),
+    ("test_playback_resume_runs_past_the_edge", [rep(PLAYBACK_PY, PLAYBACK_RESUMES, "        self._paused, self._sounding = False, False\n")], tool("test", "-k", "playback_resume"), {1}, "passed=0 failed=6 "),
+    # タブが隠れても、止まらない。
+    ("test_replay_screen_plays_on_in_a_hidden_tab", [rep(FLOW_PY, FLOW_TAB_HOLDS, "        return False\n")], tool("test", "-k", "replay_screen_stops_when or empties_the_press"), {1}, "passed=0 failed=7 "),
+    # Enter が、メニューを開くのと、再生の、両方に効く。順を替えて、再生だけに効く（メニューが、開かない）。
+    (
+        "test_replay_screen_enter_opens_the_menu_and_plays",
+        [rep(FLOW_PY, FLOW_REPLAY_STEP, FLOW_REPLAY_STEP + '            if "confirm" in frame.pressed and self._replay is not None:\n                self._replay.playback.toggle()\n')],
+        tool("test", "-k", "replay_screen_one_press"), {1}, "reason=failed",
+    ),
+    (
+        "test_replay_screen_looks_at_the_play_button_first", [rep(REPLAY_SCREEN_PY, REPLAY_ORDER, '("back", "confirm", "pause", "view", "shift_up")')],
+        tool("test", "-k", "replay_screen_picks or replay_screen_one_press"), {1}, "passed=5 failed=3 ",
+    ),
+    # リプレイのカメラが、走行の視点に入る（次の決定で、保存される）。
+    (
+        "test_replay_screen_camera_becomes_the_viewpoint", [rep(FLOW_PY, FLOW_REPLAY_ACTS, FLOW_REPLAY_ACTS + "            self.viewpoint = self._replay.camera\n")],
+        tool("test", "-k", "replay_screen_touches"), {1}, "passed=0 failed=1 ",
+    ),
+    # 映すもの：DRIFT CAM を見ない。前の走行が残した値（回す角、積み上げ）を読む。走行の視点から描く。どれも、道具では見えない。
+    (
+        "test_shown_in_the_replay_ignores_the_drift_camera", [rep(FLOW_PY, FLOW_SHOWS_THE_REPLAY, FLOW_SHOWS_THE_REPLAY.replace("self._turned(moment.turn)", "moment.turn"))],
+        tool("test", "-k", "shown_in_the_replay_follows"), {1}, "passed=1 failed=1 ",
+    ),
+    (
+        "test_shown_in_the_replay_reads_the_race_before",
+        [rep(FLOW_PY, FLOW_SHOWS_THE_REPLAY, FLOW_SHOWS_THE_REPLAY.replace("self._turned(moment.turn), moment.rolled", "self.view_turn, self._rolled"))],
+        tool("test", "-k", "shown_in_the_replay_follows"), {1}, "passed=0 failed=2 ",
+    ),
+    (
+        "test_shown_in_the_replay_uses_the_viewpoint_of_the_race", [rep(FLOW_PY, FLOW_SHOWS_THE_REPLAY, FLOW_SHOWS_THE_REPLAY.replace("self._replay.camera", "self.viewpoint"))],
+        tool("test", "-k", "shown_in_the_replay_follows"), {1}, "passed=0 failed=2 ",
+    ),
+    # 時点の値が、カメラを回す角を落とす。走行の絵と、画素で比べると、見える（比べが、空振りしていないこと）。
+    ("test_replay_picture_loses_the_turn_of_the_camera", [rep(PLAYBACK_PY, PLAYBACK_TURN, "turn=0.0")], tool("test", "-k", "test_replay_picture"), {1}, "reason=failed"),
+    # 略図が、前のコースのまま。HUDに、終えた周のラップが出ない。
+    ("test_replay_screen_keeps_the_map_of_another_course", [rep(FLOW_PY, FLOW_MAPS_REPLAY, "")], tool("test", "-k", "replay_screen_draws_the_map"), {1}, "passed=0 failed=1 "),
+    ("test_replay_screen_hud_forgets_the_finished_lap", [rep(REPLAY_SCREEN_PY, REPLAY_HUD, REPLAY_HUD.replace("moment.finished", "None"))], tool("test", "-k", "replay_screen_shows_the_hud"), {1}, "passed=2 failed=1 "),
+    # 再生の帯：進みの棒が逆。案内の行が、消えない。境目が、1 ms ずれる。帯が、略図に掛かる。メニューの囲みが、帯に掛かる（どちらも、文字は重ならない）。
+    ("test_screens_replay_bar_runs_backwards", [rep(SCREENS_PY, BAND_FILLED, BAND_FILLED.replace("view.pos_ms", "(view.length_ms - view.pos_ms)"))], tool("test", "-k", "screens_replay_progress"), {1}, "passed=2 failed=4 "),
+    ("test_screens_replay_guide_never_goes_away", [rep(SCREENS_PY, BAND_GUIDED, "    guided = True\n")], tool("test", "-k", "screens_replay_guide"), {1}, "passed=4 failed=2 "),
+    ("test_screens_replay_guide_stays_a_moment_too_long", [rep(SCREENS_PY, BAND_GUIDED, BAND_GUIDED.replace("<", "<="))], tool("test", "-k", "screens_replay_guide"), {1}, "passed=5 failed=1 "),
+    ("test_screens_replay_band_touches_the_map", [rep(SCREENS_PY, "BAND_LEFT, BAND_BOTTOM, BAND_W = 76, 238, 154", "BAND_LEFT, BAND_BOTTOM, BAND_W = 73, 238, 154")], tool("test", "-k", "screens_replay_the_band"), {1}, "passed=0 failed=1 "),
+    ("test_screens_replay_menu_touches_the_band", [rep(SCREENS_PY, "REPLAY_MENU_BOX = (96, 60, 128, 94)", "REPLAY_MENU_BOX = (96, 117, 128, 94)")], tool("test", "-k", "screens_replay_the_band"), {1}, "passed=0 failed=1 "),
+    # アプリが、音の値が無い更新に、前の値を渡す（メニューや一時停止の間も、鳴り続ける）。リプレイの画面も、debug に差し替える。守りのテストで拾う。
+    (
+        "test_screens_app_repeats_the_last_sound_of_the_replay",
+        [rep(APP_PY, APP_ASKS_REPLAY, '            self.last = self.flow.replay_heard() or getattr(self, "last", None)\n            return self.audio_model.request(self.last)\n')],
+        tool("test", "-k", "screens and asks_for_the_sound"), {1}, "passed=0 failed=1 ",
+    ),
+    (
+        "test_app_shows_the_debug_over_the_replay", [rep(APP_PY, DEBUG_IN_PLACE, DEBUG_IN_PLACE.replace("name == SCREEN_RACE", 'name in (SCREEN_RACE, "replay")'))],
+        tool("test", "-k", "screens and every_view_of_the_flow"), {1}, "passed=0 failed=1 ",
+    ),
+    # 描く口が、受けたカメラを使わずに、名と車の姿勢から作る。判定の後に、見え方を戻す所だけが、同じ誤り（いまのカメラでは、同じ値になるので、道具では見えない）。
+    (
+        "test_render_draw_makes_the_camera_from_the_name", [rep(RENDER_PY, DRAW_LAYERS, DRAW_LAYERS + "        eye_pose = self.pose(view, car)\n")],
+        tool("test", "-k", "render_draws_and_judges_from"), {1}, "passed=0 failed=1 ",
+    ),
+    (
+        "test_render_judge_restores_with_the_camera_of_the_name", [rep(RENDER_PY, JUDGE_RESTORE, JUDGE_RESTORE.replace("eye_pose", "self.pose(view, car)"))],
+        tool("test", "-k", "render_draws_and_judges_from"), {1}, "passed=0 failed=1 ",
     ),
 ]
 

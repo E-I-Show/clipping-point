@@ -241,7 +241,8 @@ class FakePyxel:
 
 
 SKY_COL, GROUND_COL = 16, 6  # 偽の場面が塗る色（空と地面）。2Dの画面が使わない色
-PLANNED = [(screen, variant) for screen in (*SCREENS, "race_pause") for variant in fixtures.VARIANTS]  # 回す画面（最後に、重ねた組）× 変種。登録の順
+PAIRS = ("race_pause", "replay_with_menu")  # 重ねた組
+PLANNED = [(screen, variant) for screen in (*SCREENS, *PAIRS) for variant in fixtures.VARIANTS]  # 回す画面（最後に、重ねた組）× 変種。登録の順
 SHOTS = len(PLANNED)
 
 
@@ -260,15 +261,18 @@ class FakeScene:
     def build(self, probes=False, clock=None) -> None:
         self.log.append(("build", probes, clock is not None))
 
-    def draw(self, target, view, car, look, layers=None) -> None:
-        self.log.append(("draw", view, car, look, layers))
+    def pose(self, view, car):
+        return "camera of", view, car  # 本物は、カメラの位置と向き。描くのと判定に、同じ物が渡ることだけを見る
+
+    def draw(self, target, view, eye_pose, car, look, layers=None) -> None:
+        self.log.append(("draw", view, eye_pose, car, look, layers))
         target.cls(GROUND_COL)
         target.rect(0, 0, SCREEN_W, 100, SKY_COL)
         target.pset(int(car.x) % SCREEN_W, 120 + int(car.z) % 100, 7)  # 見本ごとに、違う絵になるように
         self.stats = {**self.stats, "chunks_drawn": 9, "triangles_drawn": 2972}
 
-    def judge(self, shown, rects, view, car, look) -> dict:
-        self.log.append(("judge", view, car, look))
+    def judge(self, shown, rects, view, eye_pose, car, look) -> dict:
+        self.log.append(("judge", view, eye_pose, car, look))
         self.judged.append((shown, tuple(rects), car))
         return {"view": view, "sky": shown.count(SKY_COL), "track": 40000, "car": 5000, "ink_inside": 0, "ink_outside": 0, "probes": {}, "palette": [], "digest": 1}
 
@@ -290,7 +294,7 @@ def test_tour_run_writes_one_entry_per_screen_and_variant(tmp_path):
     _, result = run_tour(tmp_path)
     assert json.loads((tmp_path / "result.json").read_text(encoding="utf-8")) == result
     assert not (tmp_path / "result.json.tmp").exists()
-    assert [(shot["screen"], shot["variant"]) for shot in result["shots"]] == PLANNED and SHOTS == 16
+    assert [(shot["screen"], shot["variant"]) for shot in result["shots"]] == PLANNED and SHOTS == 22
     # debug の命令の数は、ふつうの値で34（文字9、下地の矩形6、縁だけの矩形1、線1、大きい速度とギア「87」「3」の矩形17）。極端な値は47
     # （作動の印の分、文字が3つと下地の矩形が1つ多い。大きい速度とギア「999」「R」の矩形が26）。
     assert {shot["variant"]: shot["commands"] for shot in result["shots"] if shot["screen"] == "debug"} == {"typical": 34, "extreme": 47}
@@ -364,8 +368,9 @@ def test_tour_run_can_be_limited_to_one_screen(tmp_path, monkeypatch):
     monkeypatch.setitem(SCREENS, "other", SCREENS["debug"])
     monkeypatch.setitem(fixtures.BUILDERS, "other", fixtures.BUILDERS["debug"])
     _, result = run_tour(tmp_path)
-    assert [shot["screen"] for shot in result["shots"]] == [screen for screen, _ in PLANNED[:-2]] + ["other", "other", "race_pause", "race_pause"]
-    for only in ("other", "race_pause"):  # 重ねた組も、名を挙げて回せる
+    names = [*SCREENS, *PAIRS]  # 登録に足した画面は、重ねた組の前
+    assert names[-3:] == ["other", *PAIRS] and [shot["screen"] for shot in result["shots"]] == [name for name in names for _ in fixtures.VARIANTS]
+    for only in ("other", *PAIRS):  # 重ねた組も、名を挙げて回せる
         _, result = run_tour(tmp_path, only=only)
         assert [(shot["screen"], shot["variant"]) for shot in result["shots"]] == [(only, "typical"), (only, "extreme")]
 
@@ -415,7 +420,8 @@ def test_tour_run_shoots_every_scene_sample_after_the_screens(tmp_path):
     assert [entry[0] for entry in steps] == ["draw", "judge"] * 3
     for sample, draw, judge, entry in zip(tour.SCENE_SHOTS["test_loop"], steps[0::2], steps[1::2], result["scenes"], strict=True):
         car = tour.scene_pose(scene.track, sample)
-        assert draw == ("draw", "chase", car, REST, None) and judge == ("judge", "chase", car, REST) and entry["scene"]["view"] == "chase"
+        eye_pose = scene.pose("chase", car)  # カメラは、場面の側の口で、見本の視点と、車の姿勢から
+        assert draw == ("draw", "chase", eye_pose, car, REST, None) and judge == ("judge", "chase", eye_pose, car, REST) and entry["scene"]["view"] == "chase"
         assert (entry["x_mm"], entry["z_mm"], entry["heading_mrad"]) == (round(car.x * 1000), round(car.z * 1000), round(car.heading * 1000))
         assert (entry["chunks_drawn"], entry["triangles_drawn"]) == (9, 2972)
     assert result["scene_stats"]["chunks"] == 12
@@ -457,10 +463,10 @@ def test_tour_run_can_be_limited_to_the_scenes_or_to_one_screen(tmp_path):
 
 def test_tour_run_writes_no_result_file_when_a_scene_fails_midway(tmp_path):
     class FailsOnTheSecondJudge(FakeScene):
-        def judge(self, shown, rects, view, car, look):
+        def judge(self, *args):
             if self.judged:
                 raise RuntimeError("planted")
-            return super().judge(shown, rects, view, car, look)
+            return super().judge(*args)
 
     with pytest.raises(RuntimeError):
         run_tour(tmp_path, scene=FailsOnTheSecondJudge())
@@ -502,7 +508,7 @@ def test_tour_run_shoots_the_entry_of_t4_with_the_car_braking_and_turning_in(tmp
     scene = FakeScene(track_id="akane_short")
     run_tour(tmp_path, only=tour.SCENE_ONLY, scene=scene)
     names = [sample[0] for sample in tour.SCENE_SHOTS["akane_short"]]
-    looks = {name: (draw[3], judge[3]) for name, draw, judge in zip(names, scene.log[1::2], scene.log[2::2], strict=True)}
+    looks = {name: (draw[4], judge[4]) for name, draw, judge in zip(names, scene.log[1::2], scene.log[2::2], strict=True)}
     braking = tour.SCENE_LOOKS["t4_entry"]
     assert looks == {name: (braking, braking) if name == "t4_entry" else (REST, REST) for name in names}
     # ランプが点き、前が沈み（前後が負）、右へ切り（舵が負）、左が沈む（左右が負）。揺れは、実物の車の上限の内。

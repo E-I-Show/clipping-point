@@ -13,10 +13,15 @@ import scripted
 from cp_core import race, views
 from cp_core.fixed_loop import TICK_HZ
 from cp_core.input_frame import NEUTRAL
+from cp_core.playback import SPEEDS
+from cp_core.race import FinishedLap
 from cp_core.storage import NOTICES
 from cp_core.track import build_track
 from cp_core.vehicle import REVERSE
-from cp_core.views import CourseMap, FinishedLap, LapRow, LevelRow, MapView, OptionsView, PauseView, RaceView, ResultView, SelectView, TitleView, option_rows, result_view
+from cp_core.views import (
+    CourseMap, LapRow, LevelRow, MapView, OptionsView, PauseView, RaceView, ReplayMenuView, ReplayView, ResultView, SelectView, TitleView, option_rows, result_items,
+    result_view,
+)
 
 ROW = LapRow(number=3, time_ms=75_234, valid=True)
 LEVELS = tuple(LevelRow(name=name, label="STEER CURVE", low="SLOW", high="FAST", level=3) for name in ("steer_curve", "steer_speed", "speed_lock", "counter", "pedal_speed"))
@@ -32,8 +37,10 @@ SAMPLES = {  # 型ごとの、正しい値
     ),
     MapView: SQUARE,
     PauseView: PauseView(cursor="resume"),
-    ResultView: ResultView(cursor="again", best_ms=75_234, laps=(ROW,), recoveries=1, notice=""),
+    ResultView: ResultView(cursor="again", replay=True, best_ms=75_234, laps=(ROW,), recoveries=1, notice=""),
     LapRow: ROW,
+    ReplayView: ReplayView(camera="bumper", speed=-8, paused=False, pos_ms=12_345, length_ms=83_456, lap=3, hud=None),
+    ReplayMenuView: ReplayMenuView(cursor="exit"),
 }
 EVERY = pytest.mark.parametrize("view", SAMPLES.values(), ids=lambda view: type(view).__name__)
 
@@ -61,7 +68,8 @@ def test_views_hold_integers_texts_and_truths_only(view):
     def flat(value):
         return [inner for item in value for inner in flat(item)] if type(value) is tuple else [value]
 
-    assert {type(value) for value in flat(dataclasses.astuple(view))} <= {int, str, bool}
+    kinds = {type(value) for value in flat(dataclasses.astuple(view))}
+    assert kinds <= {int, str, bool} | ({type(None)} if type(view) is ReplayView else set())  # HUDを出さないリプレイは、hud が None
 
 
 @pytest.mark.parametrize("kind, change", [
@@ -81,7 +89,10 @@ def test_views_hold_integers_texts_and_truths_only(view):
     (MapView, {"height": 11.0}),
     (PauseView, {"cursor": None}),
     (ResultView, {"best_ms": 1.5}), (ResultView, {"laps": [ROW]}), (ResultView, {"laps": None}), (ResultView, {"laps": ((3, 75_234, True),)}), (ResultView, {"laps": (ROW, None)}),
-    (ResultView, {"recoveries": 1.0}), (ResultView, {"recoveries": None}), (ResultView, {"notice": 0}),
+    (ResultView, {"recoveries": 1.0}), (ResultView, {"recoveries": None}), (ResultView, {"notice": 0}), (ResultView, {"replay": 1}), (ResultView, {"replay": None}),
+    (ReplayView, {"camera": 0}), (ReplayView, {"camera": None}), (ReplayView, {"speed": 4.0}), (ReplayView, {"speed": True}), (ReplayView, {"speed": "1X"}),
+    (ReplayView, {"paused": 0}), (ReplayView, {"pos_ms": 12.5}), (ReplayView, {"pos_ms": None}), (ReplayView, {"length_ms": 1e5}), (ReplayView, {"lap": None}),
+    (ReplayView, {"hud": False}), (ReplayView, {"hud": SQUARE}), (ReplayMenuView, {"cursor": 0}),
     (LapRow, {"number": "3"}), (LapRow, {"time_ms": None}), (LapRow, {"time_ms": 75.2}), (LapRow, {"valid": 0}),
 ])
 def test_views_reject_values_of_another_type(kind, change):
@@ -102,6 +113,9 @@ def test_views_reject_values_of_another_type(kind, change):
     (RaceView, {"speed_kmh": -1}), (RaceView, {"gear": 0}), (RaceView, {"rev": -1}), (RaceView, {"rev_cue": -1}), (RaceView, {"car_at": (-1, 0)}),
     (MapView, {"points": ((0, -1),)}), (MapView, {"height": 0}),
     (PauseView, {"cursor": "again"}), (ResultView, {"cursor": "resume"}), (ResultView, {"best_ms": -1}), (ResultView, {"recoveries": -1}),
+    (ResultView, {"cursor": "replay", "replay": False}),  # 観返せない走りでは、REPLAY の行が無い
+    (ReplayView, {"camera": "tv"}), (ReplayView, {"speed": 0}), (ReplayView, {"speed": 3}), (ReplayView, {"pos_ms": -1}), (ReplayView, {"length_ms": -1}),
+    (ReplayView, {"pos_ms": 83_457}), (ReplayView, {"lap": 0}), (ReplayMenuView, {"cursor": "again"}), (ReplayMenuView, {"cursor": ""}),
     (LapRow, {"number": 0}), (LapRow, {"time_ms": -1}),
 ])
 def test_views_reject_values_out_of_range(kind, change):
@@ -117,9 +131,20 @@ def test_views_let_a_time_be_missing_and_do_not_raise_on_big_numbers():
     assert big.lap == 10 ** 9
 
 
+def test_views_replay_view_takes_every_speed_and_every_place_up_to_the_end():
+    sample = SAMPLES[ReplayView]
+    assert [dataclasses.replace(sample, speed=speed).speed for speed in SPEEDS] == [-8, 1, 2, 4, 8, 16]
+    for pos_ms, length_ms in ((0, 83_456), (83_456, 83_456), (0, 0), (10 ** 12, 10 ** 12)):  # 上限では、例外にしない
+        assert dataclasses.replace(sample, pos_ms=pos_ms, length_ms=length_ms).pos_ms == pos_ms
+    assert dataclasses.replace(sample, hud=SAMPLES[RaceView]).hud is SAMPLES[RaceView]
+
+
 def test_views_item_lists_start_with_the_item_that_leads_to_the_race():
     assert views.TITLE_ITEMS == ("time_attack", "options") and views.SELECT_ROWS == ("car", "transmission", "assist")
-    assert views.PAUSE_ITEMS == ("resume", "return_to_track", "restart", "options", "finish", "title") and views.RESULT_ITEMS == ("again", "title")
+    assert views.PAUSE_ITEMS == ("resume", "return_to_track", "restart", "options", "finish", "title")
+    # リザルトの REPLAY は、AGAIN の次。観返せない走りでは、並ばない。始めの項目は、どちらでも AGAIN。
+    assert result_items(True) == ("again", "replay", "title") and result_items(False) == ("again", "title")
+    assert views.REPLAY_MENU_ITEMS == ("resume", "exit")  # 走行へ向かう道ではないので、始めの項目は、続けて観る
     # 操作設定は、閉じる BACK から。調整項目は、見せている扱いで意味のあるものだけ。どちらでも、扱いの切り替えは2番目（切り替えても、カーソルが動かない）。
     assert option_rows(True) == ("back", "control", *(row.name for row in LEVELS), "pedals", "sfx_volume", "bgm_volume", "drift_camera", "preset")
     assert option_rows(False) == (
@@ -243,7 +268,7 @@ def test_views_race_view_and_result_view_stop_at_the_widest_values():
     assert (race_view(sim).speed_kmh, race_view(sim).rev) == (999, 1000) == (views.KMH_MAX, views.REV_FULL)
     sim.car.rpm = -1.0
     assert race_view(sim).rev == 0
-    result = result_view(sim, "")
+    result = result_view(sim, "", False)
     assert (result.best_ms, result.recoveries) == (5_999_999, 999)
     assert [(row.number, row.time_ms, row.valid) for row in result.laps] == [(999, 5_999_999, True), (999, 5, False)]
     assert (views.TIME_MAX_MS, views.COUNT_MAX) == ((99 * 60 + 59) * 1000 + 999, 999)
@@ -392,20 +417,22 @@ def test_views_course_map_keeps_the_car_inside_the_figure():
 
 def test_views_result_view_without_a_lap_has_no_rows_and_no_best():
     sim = input_reference.make_sim()
-    assert result_view(sim, NOTICES[1]) == ResultView(cursor="again", best_ms=None, laps=(), recoveries=0, notice=NOTICES[1])
+    for replay in (True, False):  # その走りが録れたかは、受け取った真偽のまま
+        assert result_view(sim, NOTICES[1], replay) == ResultView(cursor="again", replay=replay, best_ms=None, laps=(), recoveries=0, notice=NOTICES[1])
 
 
 def test_views_result_view_numbers_the_last_five_laps_and_marks_the_void_ones():
     sim = input_reference.make_sim()
     history_of(sim, [(80_000, True), (70_000, False)])
     sim.recoveries = 2
-    result = result_view(sim, "")
+    result = result_view(sim, "", False)
     assert result.laps == (LapRow(number=1, time_ms=80_000, valid=True), LapRow(number=2, time_ms=70_000, valid=False))
     assert result.best_ms == 80_000 and result.recoveries == 2  # 無効の周は、速くても、ベストにならない
     history_of(sim, [(79_000 + index, True) for index in range(5)])
-    result = result_view(sim, "")
+    result = result_view(sim, "", False)
     # 5周より多ければ、直近の5周。番号は、終えた順の番号のまま。ベストは、消えた周も含めた、いちばん速いもの。
     assert [(row.number, row.time_ms) for row in result.laps] == [(3 + index, 79_000 + index) for index in range(5)] and len(result.laps) == race.HISTORY_MAX
     only_void = input_reference.make_sim()
     history_of(only_void, [(70_000, False)])
-    assert result_view(only_void, "").best_ms is None and len(result_view(only_void, "").laps) == 1  # 1周は終えているので、NO LAP ではない
+    result = result_view(only_void, "", False)
+    assert result.best_ms is None and len(result.laps) == 1  # 1周は終えているので、NO LAP ではない

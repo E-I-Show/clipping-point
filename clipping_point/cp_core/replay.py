@@ -272,7 +272,7 @@ class Recorder:
         self._track = sim.track_id, data.data_version("tracks", sim.track_id), data.entry("tracks", sim.track_id)["layout"]
         self._grid = grid_of(sim.track.bounds())
         # 割り切り：ポーズの直後の、スキールと接触の鳴り方が、走行中と少し違う（走行の音は、ポーズで判定を始まりに戻す。ここは、戻さず、続きから数える。戻すと、
-        # ポーズした所でスキールが切れたリプレイになる）。見直す時：再生の音を聴く、段2の「リプレイ画面」。
+        # ポーズした所でスキールが切れたリプレイになる）。見直す時：耳で聴いて音を合わせる、段4の「音の仕上げ」。
         self._judge = audio_model.SoundJudge(audio_model.values_from_entry(data.entry("audio", audio_model.DEFAULT_SET)))
         self._buffer = bytearray()  # 残っている回分
         self._first = sim.tick  # 頭の回分の、世界のtick

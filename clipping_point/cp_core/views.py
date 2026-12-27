@@ -10,7 +10,8 @@
 上限では例外にしない（ふつうの起動の、実描画の中で作る。例外になると、ブラウザ版は、エラー表示で止まる）。
 
 走行の値（RaceView。HUD）は、世界のほかに、画面の状態が持つ3つの物から作る：コース略図（CourseMap。世界を作るときに、コースの表から1度だけ作る）、
-直近に終えた周（FinishedLap）、逆向きに走っているか。略図は、小数の縮尺と原点を自分の中に持ち、表示用の値へは、画素の整数だけを渡す。
+直近に終えた周（cp_core.race の FinishedLap）、逆向きに走っているか。リプレイの画面の値（ReplayView。作るのは cp_core.replay_screen）も、HUDを出すときは、
+同じ RaceView を1つ持つ（世界の代わりに、その時点の値から、同じ race_view() で作る）。略図は、小数の縮尺と原点を自分の中に持ち、表示用の値へは、画素の整数だけを渡す。
 
 開発用の表示 debug の値（DebugView と、その中の CarView、PerfView）だけは、アプリが作る（実描画の回数と、処理時間を、ロジックは持たないため）。
 処理時間の値の型（PerfView）は、整数か None（測れていない）だけを持つ。測るのは cp_app（実時間を読むのは、そこだけ）。測った値を、表示の
@@ -18,13 +19,15 @@
 """
 from dataclasses import dataclass
 from math import cos, sin
-from typing import NamedTuple
 
+from cp_core.camera import REPLAY_CAMERAS
 from cp_core.controls import ANALOG_ITEMS, DIGITAL_ITEMS
 from cp_core.fixed_loop import TICK_HZ
 from cp_core.input_frame import InputFrame
 from cp_core.options import LEVEL_MAX, LEVEL_MIN, PEDALS, TRANSMISSIONS
+from cp_core.playback import SPEEDS
 from cp_core.profile import VOLUME_MAX, VOLUME_MIN
+from cp_core.race import FinishedLap
 from cp_core.track import SURFACES
 
 TIME_MAX_MS = 5_999_999  # 表示する時刻の頭打ち（99:59.999）
@@ -41,13 +44,15 @@ TIME_STATES = (TIME_WAIT, TIME_RUN, TIME_VOID, TIME_DONE) = ("wait", "run", "voi
 MAP_POINTS = 48
 MAP_W, MAP_H = 66, 42
 MAP_LINE_HALF = 2  # スタートラインの印の、中心線から片側への長さ（画素）
-# 画面ごとの、項目の名の並び（上から）。始めのカーソルは、いつも頭の項目。頭の項目で決定すれば、走行へ進める並びにする。
+# 画面ごとの、項目の名の並び（上から）。始めのカーソルは、いつも頭の項目。走行へ向かう道の画面（タイトル、選択、操作設定、ポーズ、リザルト）は、頭の項目のまま
+# 決定をくり返せば、走行へ進む並びにする。リザルトの並びは result_items()。
 TITLE_ITEMS = (ITEM_TIME_ATTACK, ITEM_OPTIONS) = ("time_attack", "options")
 SELECT_ROWS = (ROW_CAR, ROW_TRANSMISSION, ROW_ASSIST) = ("car", "transmission", "assist")
 PAUSE_ITEMS = (ITEM_RESUME, ITEM_RETURN, ITEM_RESTART, ITEM_OPTIONS, ITEM_FINISH, ITEM_TITLE) = (
     "resume", "return_to_track", "restart", "options", "finish", "title",
 )
-RESULT_ITEMS = (ITEM_AGAIN, ITEM_TITLE) = ("again", "title")
+ITEM_AGAIN, ITEM_REPLAY = "again", "replay"  # リザルトの項目。もう1つは ITEM_TITLE
+REPLAY_MENU_ITEMS = (ITEM_RESUME, ITEM_EXIT) = ("resume", "exit")  # リプレイの、操作のメニュー
 # 操作設定の行のうち、調整項目でないもの。音量の2つと、滑りに合わせるカメラは、設定（cp_core.profile の Settings）の項目と、同じ名。並びは option_rows()。
 ROW_BACK, ROW_CONTROL, ROW_PEDALS, ROW_SFX, ROW_BGM, ROW_DRIFT, ROW_PRESET = "back", "control", "pedals", "sfx_volume", "bgm_volume", "drift_camera", "preset"
 VOLUME_ROWS = (ROW_SFX, ROW_BGM)
@@ -56,6 +61,11 @@ VOLUME_ROWS = (ROW_SFX, ROW_BGM)
 def option_rows(digital: bool) -> tuple:
     """操作設定の行の並び（上から）。調整項目は、いま見せている扱い（digital が真なら、デジタル操作）で意味のあるものだけ。"""
     return (ROW_BACK, ROW_CONTROL, *(DIGITAL_ITEMS if digital else ANALOG_ITEMS), ROW_PEDALS, *VOLUME_ROWS, ROW_DRIFT, ROW_PRESET)
+
+
+def result_items(replay: bool) -> tuple:
+    """リザルトの項目の並び（上から）。replay は、いま終えた走りを、観返せるか（録れていれば真）。"""
+    return (ITEM_AGAIN, ITEM_REPLAY, ITEM_TITLE) if replay else (ITEM_AGAIN, ITEM_TITLE)
 
 
 # --- 検査 ---
@@ -292,19 +302,55 @@ class LapRow:
 class ResultView:
     """リザルト。終えた走行の値。世界から作るのは result_view()。"""
 
-    cursor: str  # 選んでいる項目。RESULT_ITEMS のどれか
+    cursor: str  # 選んでいる項目。result_items(replay) のどれか
+    replay: bool  # いま終えた走りを、観返せるか。真なら、項目に REPLAY が並ぶ
     best_ms: int | None  # ベスト。有効な周が無ければ None
     laps: tuple  # 直近の周（LapRow）の組。古い順。1周も終えていなければ空（NO LAP と出す）
     recoveries: int  # コース中央へ戻した回数
     notice: str  # 知らせの1行。無ければ空
 
     def __post_init__(self) -> None:
-        _one_of("cursor", self.cursor, RESULT_ITEMS)
+        _truth("replay", self.replay)
+        _one_of("cursor", self.cursor, result_items(self.replay))
         _time("best_ms", self.best_ms)
         if type(self.laps) is not tuple or any(type(row) is not LapRow for row in self.laps):
             raise TypeError(f"laps={self.laps!r} must be a tuple of LapRow")
         _count("recoveries", self.recoveries)
         _text("notice", self.notice)
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class ReplayView:
+    """リプレイの画面。3Dの絵に重ねる、再生の帯と、HUD。作るのは cp_core.replay_screen の ReplayScreen.view()。"""
+
+    camera: str  # カメラの名。cp_core.camera の REPLAY_CAMERAS のどれか
+    speed: int  # 1 tickに進む量。cp_core.playback の SPEEDS のどれか
+    paused: bool  # 止まっているか
+    pos_ms: int  # いまの時刻（ミリ秒。録った頭が0）。length_ms 以下
+    length_ms: int  # 全体の長さ（ミリ秒）
+    lap: int  # いまの周の番号（1から）
+    hud: RaceView | None  # HUDを出すときだけ。逆向きの知らせは、いつも偽
+
+    def __post_init__(self) -> None:
+        _one_of("camera", self.camera, REPLAY_CAMERAS)
+        if _whole("speed", self.speed) not in SPEEDS:
+            raise ValueError(f"speed={self.speed!r} must be one of {SPEEDS}")
+        _truth("paused", self.paused)
+        if _count("pos_ms", self.pos_ms) > _count("length_ms", self.length_ms):
+            raise ValueError(f"pos_ms={self.pos_ms!r} is beyond length_ms={self.length_ms!r}")
+        _number("lap", self.lap)
+        if self.hud is not None and type(self.hud) is not RaceView:
+            raise TypeError(f"hud must be a RaceView or None, got {type(self.hud).__name__}")
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class ReplayMenuView:
+    """リプレイの、操作のメニュー。リプレイの画面の上に重ねる。"""
+
+    cursor: str  # 選んでいる項目。REPLAY_MENU_ITEMS のどれか
+
+    def __post_init__(self) -> None:
+        _one_of("cursor", self.cursor, REPLAY_MENU_ITEMS)
 
 
 # --- 開発用の表示（debug）の型 ---
@@ -484,14 +530,6 @@ class CourseMap:
         return max(0, min(MAP_W - 1, column)), max(0, min(self.view.height - 1, row))
 
 
-class FinishedLap(NamedTuple):
-    """直近に終えた周。画面の状態（cp_core.flow）が、周を終えた出来事で作って、持つ。"""
-
-    tick: int  # 終えたtick（そのtickを数えた後の、世界のtick）
-    time_ms: int  # ラップ
-    valid: bool  # 有効な周か
-
-
 def _shown_lap(sim, finished: FinishedLap | None) -> tuple:
     """HUDに出す時刻。返すのは (時刻の種類, ミリ秒)。周を終えてから DONE_TICKS の間は、終えた周のラップ。その後は、いまの周。
 
@@ -535,11 +573,13 @@ def race_view(sim, course: CourseMap, finished: FinishedLap | None, wrong_way: b
     )
 
 
-def result_view(sim, notice: str) -> ResultView:
-    """世界の、終えた周の値。カーソルは、始めの項目。走行を終えるときに、1度だけ作る（その後、世界は手放す）。"""
+def result_view(sim, notice: str, replay: bool) -> ResultView:
+    """世界の、終えた周の値。カーソルは、始めの項目。走行を終えるときに、1度だけ作る（その後、世界は手放す）。replay は、その走りが録れたか。"""
     laps = sim.laps
     first = laps.laps - len(laps.history) + 1  # 残っている周のうち、いちばん古いものの番号
     rows = tuple(
         LapRow(number=min(first + index, COUNT_MAX), time_ms=_shown_time(time_ms), valid=valid) for index, (time_ms, valid) in enumerate(laps.history)
     )
-    return ResultView(cursor=RESULT_ITEMS[0], best_ms=_shown_time(laps.best_ms), laps=rows, recoveries=min(sim.recoveries, COUNT_MAX), notice=notice)
+    return ResultView(
+        cursor=result_items(replay)[0], replay=replay, best_ms=_shown_time(laps.best_ms), laps=rows, recoveries=min(sim.recoveries, COUNT_MAX), notice=notice,
+    )
