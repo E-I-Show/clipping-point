@@ -1,0 +1,52 @@
+区切り：段2 区切り3「リプレイ画面」の頼みの文
+
+== request
+■ request-1 [中/確かめた] 所：docs/requests/stage2-k3.md:141 と 164（照らす先 tools/rules_guard.py:125-126、docs/requests/stage2-k1.md:116）
+   直し：9節に「根の `CLAUDE.md` の規則ファイルの目次に `replay-view.md` の1行を足す（ほかの行は触らない）」を書き、164行を「根の `CLAUDE.md` の、目次の1行のほか」に直す。
+   場合：141行は「新しい規則 `replay-view.md`」を作らせ、164行は範囲の外に「`docs/`、`spikes/`、根の `CLAUDE.md`」を置く。rules_guard.py の125〜126行は、`.claude/rules/` にあって CLAUDE.md の「規則ファイルの目次」に無いファイルを問題にする。頼みのとおりに作ると、check の rules の節が必ず落ち、156行の `verify.py --all` は合格できない。区切り1の頼みの文（116行、163行）は、同じ場面で「目次に1行足す」を例外にしていた。
+   反証：141行は規則ファイルを1つ増やし、164行は根の CLAUDE.md を例外なしで範囲の外に置く。rules_guard は目次に無い規則ファイルを問題に数えるので、頼みのとおりに作ると check と、156行の verify --all が必ず落ちる。区切り1の頼みの文は目次の1行を例外にしており、直し方の案も正しい。
+■ request-3 [中/確かめた] 所：docs/requests/stage2-k3.md:131（照らす先 tools/fingerprint.py:152-155、docs/design/stage2.md:77 と 363）
+   直し：`drive_900` を `lap_2700` に直す。主が drive_900 で測ったのなら、lap_2700 で測り直した値を添える。
+   場合：同じ項目の中で、描くのは「指紋の筋書き3本（`replay` の印のあるもの）」、空振りの確かめは「`drive_900` と `akane_2400` の中央値が、0.3%を超える」。印（replay=True）があるのは wall_780、lap_2700、akane_2400 で、drive_900 には無い（152行）。そのままでは、測っていない筋書きの中央値を条件にすることになる。drive_900 を別に録って足すか、読み替えるかで実装が割れ、lap_2700 の側の空振りは見ないまま残る。設計363行で、わざとずらした値の対象から外しているのは wall_780 だけ。
+   反証：replay=True の筋書きは wall_780、lap_2700、akane_2400 の3本で、drive_900 には印が無い。同じ項目の中で、描く3本に入らない筋書きの中央値を条件にしており、lap_2700 の空振りは見ないまま残る。設計363行が除いているのは wall_780 だけなので、lap_2700 へ直す案が合う（測った値の確認は主が要る）。
+■ request-4 [中/確かめた] 所：docs/requests/stage2-k3.md:130（照らす先 docs/design/stage2.md:280、tests/test_playback.py:303-311）
+   直し：「周の番号、時刻の種類、ベスト、差、終えた周のラップは `==`。いまの周の時間は1 msまで。車の値の幅は設計5.5」に直す。
+   場合：130行は、録った全tickで「タイムは `==`。ほかの欄の幅は、設計5.5」。設計5.5の280行は「いまの周の時間は1 ms」。test_playback.py の304行も「いまの周の時間だけは、1 msまで（周の始まりを、256分の1 tick へ切り上げて録るため）」として、差1まで許している。周の始まりが最大約0.065 ms遅れるので、ミリ秒に丸めた値は、ときどき1違う。正しい実装でも、周が始まった後の全tickで `==` を求めるテストは落ちる。
+   反証：130行の「タイムは ==」は、設計5.5の「いまの周の時間は1 ms」と、周の始まりを256分の1 tickへ切り上げるため差1まで許す既存のテストに反する。正しい実装でも、周の始まりしだいで1 msずれうる。ずれるかは周の始まりの端数で決まるので「必ず落ちる」は言い過ぎだが、食い違いは事実で、直し方の案も正しい。
+■ request-5 [中/確かめた] 所：docs/requests/stage2-k3.md:118-133 と 146（照らす先 tests/test_flow_scenarios.py:125-129）
+   直し：7節に、1回目の形を書く。例：129行は「まだ通らない画面は `replay` と `replay_menu` の2つだけ」と名指しで比べ、2回目で元の形に戻す。ほかの動く行は一覧で添え、test_flow.py の163行は、一時停止にしてから見ると決める。
+   場合：`replay` と `replay_menu` を FLOW_SCREENS に足すと、test_flow_scenarios.py の129行 `assert set(order) == set(FLOW_SCREENS)`（flow_menu が全部の画面を通る）が落ちる。flow_menu へリプレイの寄り道を足すのは2回目（146行）なので、1回目だけでは満たせない。頼みの文は、1回目でこのテストをどうするかを書いておらず、実装役が見張りを弱めるか、2回目の台本に手を出すことになる。ほかに、画面の名や重ねた組を字で固定していて必ず動くのは、test_flow.py の98、123、163〜165行（押し続ける30 tickの間 view() が変わらないことを見るので、再生中は落ちる）、test_fixtures.py の123、220、228行、test_screens.py の616、792行、test_tour.py の244行。どれも頼みの文に無い。
+   反証：test_flow_scenarios.py:129 は flow_menu が FLOW_SCREENS の全部を通ることを求める。1回目で画面を2つ足し、寄り道は2回目（146行）なので、1回目の verify --all は、見張りを変えるか2回目の台本に触れないと通らないが、頼みの文に扱いが無い。test_flow.py:163-165 も、再生中は表示用の値が動くので落ちる。ほかに挙げた行は字で並びを固定した所で、ふつうの追随の直しで済む。
+■ request-6 [中/確かめた] 所：docs/requests/stage2-k3.md:39 と 64-66（照らす先 clipping_point/cp_core/playback.py:29、clipping_point/cp_core/views.py:3）
+   直し：REPLAY_CAMERAS と SPEEDS を、views.py が読める下の層に置くと決める（例：REPLAY_CAMERAS は camera.py に、`VIEWS` とは別の並びとして。SPEEDS は views.py に置いて playback.py が読む）。または FinishedLap を views.py の外へ移すと書く。
+   場合：ReplayView は `views.py` に置き、camera は「REPLAY_CAMERAS のどれか」、speed は「playback.SPEEDS のどれか」と書いてある。views.py の型は、作るときに範囲を検査する決まり（3行）。ところが playback.py の29行は `from cp_core.views import FinishedLap` で、views.py から SPEEDS を読み込むと循環し、どちらを先に読んでも ImportError になる。REPLAY_CAMERAS を置く replay_screen.py も、ReplayView を作るために views.py を読むので、同じ。値の写しを views.py に書けば、読む口を1つにする決まりを破る。置き場が決まっていない。
+   反証：playback.py は頭で views から FinishedLap を読むので、views が playback の SPEEDS か replay_screen の REPLAY_CAMERAS を頭で読むと循環し、ImportError になる。頼みの文は型を views.py、並びを replay_screen.py と playback.py に置くと決めており、views.py の「作るときに範囲を検査する」決まりと、そのままでは両立しない。値を写せば、読む口が2つになる。
+■ request-7 [中/確かめた] 所：docs/requests/stage2-k3.md:57 と 141（照らす先 .claude/rules/playback.md、.claude/rules/car-look.md、clipping_point/cp_core/playback.py:203）
+   直し：141行の一覧に playback.md と car-look.md を足し、playback.md も余りが約100バイト以下なので、行を替えて直すと書く。playback.py の pause() の注と、audio_model.py の7〜9行の None の説明も、直す所に入れる。
+   場合：57行で Playback に `resume()` を足すと、規則 playback.md の「止まっているのを解くのは、再生（`toggle()`…）と、速さを替えること」と、頭の「画面、操作のボタン、カメラとは、まだつながっていない」が誤りになる。playback.py の203行の注「再開は、toggle()（等速で）か change_speed()」も同じ。車の形を Showing が持つと、car-look.md の値を読む口「場面では `Scene.car.shape`」も古くなる。141行の直す規則の一覧（flow、ui、audio、render、scene-judge）に、この2つが無い。playback.md は7,900バイトを超えていて（上限8,000）、余りが小さいことも書かれていない。古い規則のまま残ると、区切り4と6の実装役が読み違える。
+   反証：resume() を足すと、playback.md の「止まっているのを解くのは toggle() と速さを替えること」と「画面、操作のボタン、カメラとは、まだつながっていない」、playback.py:203 の注が誤りになるのに、141行の直す一覧に playback.md が無い。7,900バイトを超えていることも確かめた。car-look.md のほうは弱い（場面は自分で作った形を持ち続けるので、Scene.car.shape の行は誤りにならず、Showing の口を足すかどうかの話）。
+■ request-9 [低/確かめた] 所：docs/requests/stage2-k3.md:107（照らす先 clipping_point/cp_app/render.py:688、736、739）
+   直し：引数名を `eye_pose` など、モジュールと重ならない名にし、車の姿勢は今の `car` のままにする。judge() の並びも書き、736行も、渡されたカメラの値を使うと書く。
+   場合：決めた署名 `draw(target, view, camera, pose, look, layers=None)` の引数名 camera は、render.py が読み込んでいるモジュール camera を隠す。draw() の中の `camera.pillar_parts(car)`（688行）は、柱を描く回で AttributeError になる。judge() にも同じ名で渡すと、`camera.PILLAR_ROLES`（739行）で落ちる。いまの draw() と show() では pose がカメラの位置の名なのに、新しい署名では車の姿勢の名になり、取り違えやすい。judge() の引数の並びは書かれておらず、終わりの `self.show(normal, view, self.pose(view, car), car)`（736行）を渡された値へ替えることも無い。残すと、区切り4のTVで、判定の後の見え方が別のカメラで決まる。
+   反証：決めた署名の引数名 camera は、render.py が読み込むモジュール camera を隠し、draw() の camera.pillar_parts と judge() の camera.PILLAR_ROLES が、書いたとおりでは AttributeError になる。判定は必ず柱を描くので、起きる場面である。ただし害は小さい：テストですぐ出る。736行の self.pose() は、107行の「judge() も計算済みで受け取る」から直す対象と読め、見え隠れも次の描画で決め直されるので、区切り4の害は言い過ぎ。
+■ request-10 [低/確かめた] 所：docs/requests/stage2-k3.md:118-133 と 137（照らす先 .claude/rules/ui.md の「はみ出しの検査は、文字どうししか見ない」）
+   直し：7節に「画面の組み立て」を足す：帯、HUDの4つの囲み、メニューの囲みが極端な値でも1画素も重ならない、棒の長さ（頭、途中、終わり）、PAUSE と案内の行が出る条件の境目（2,999 と 3,000、停止中）。
+   場合：137行は、壊す件として「進みの棒が逆」「案内の行が消えない」を求めるが、7節のテストの求めに、帯とメニューの組み立てを見るものが1つも無い。はみ出しの検査は、文字どうしの重なりしか数えない。帯の囲みが略図や速度の囲みに掛かっても、メニューの囲みが帯に掛かっても（90行の「重ならない高さ」）、screen-check と tour は通る。
+   反証：7節の求めに、帯とメニューの組み立てを見る項目は無い。はみ出しの検査が文字どうししか見ないことも、ui.md と既存のテストの注のとおりで、74行と90行の「重ならない」を見る求めが抜けている。棒の向きと案内の行は、8節の壊す件を足せばテストも要るので半ば含まれており、本当の穴は、極端な値での囲みどうしの重なり。
+■ request-11 [低/確かめた] 所：docs/requests/stage2-k3.md:34 と 94（照らす先 docs/design/stage2.md:54 と 63、docs/glossary.md:101 と 320）
+   直し：頼む前に主が、設計2.2の表を `replay_screen.py` と `shown.py`（区切り3）、`theater.py`（区切り7）に直す。用語集には「映すもの」を足し、「描く口」の受ける値と、CHASE、BUMPER の表記を直す。
+   場合：設計2.2の表（63行）は、区切り3で足すモジュールを `cp_core/theater.py`（リプレイ画面とシアターの状態）とする。頼みの文は `replay_screen.py` と `shown.py` を作り、表はそのまま。区切り7の実装役は、表を見て theater.py を探す。設計2.1（54行）は「映すもの」を、足す区切りで先に用語集へ足すと決めているが、用語集に行が無い。用語集の「描く口」（101行）は、受ける値にカメラの位置と向きを含まず、320行は後方追従とバンパーの表記を「未定」のままにしている（頼みの文は CHASE、BUMPER に決めた）。実装役は `docs/` に触れない（164行）ので、主が直さないと残る。
+   反証：設計2.2の表は区切り3で theater.py を足すとしたままで、頼みの文の replay_screen.py と shown.py は、設計のどこにも無い。用語集には「映すもの」の行が無く、「描く口」の受ける値と「後方追従、バンパーの表記は未定」も頼みの文と食い違う。実装役は docs/ に触れないので、主が直さなければ残る。設計2.1は、語を先に足すと決めている。
+
+== 退けた指摘
+□ request-2 [中] 引用は正しいが、別プロセスで回すことは tools.md に決めてあり、頼みの文の11行がその規則を先に読ませている。131行もテストのプロセスの中で始めよとは書いていない。「1つのプロセスで15秒以内」は区切り1と2の頼みの文と同じ、組に分けずに測る書き方で、子プロセスと矛盾しない。コースごとに場面が要ることも Scene の引数から分かる（「子の Python で描く」と一言足すのは害が無い）。
+□ request-8 [低] メニューの操作の順（決定 → 戻る → ポーズ）は flow.md と flow.py に決めてあり、いまのポーズも「ポーズのボタンは閉じる」と書いたまま、Enter と START は決定が先に効く形で、テストもある。replay_menu も同じメニューで、専用の順を持つのは replay の画面だけ。EXIT の上で START を押せば EXIT が決まるのはポーズと同じふるまいで、害が無い。
+
+== 役が書いた、見られなかった所
+・request（レビュー役）: 道具もテストも回していない。循環の ImportError、引数名の重なりの AttributeError、`==` で落ちることは、コードを読んで追った結果で、実行はしていない。
+・request（レビュー役）: 規則ファイルの正確なバイト数は、shell が無いので数えられなかった。Grep の長さの条件で、7,600、7,900、7,960、7,980バイト以上かだけを見た（ui.md、audio.md、render.md は7,980以上、playback.md は7,900以上7,960未満、flow.md と scene-judge.md は7,600未満）。
+・request（レビュー役）: 3Dの絵の違いの線（1.0%、中央値0.3%）と、わざとずらした絵の値は、主の測りをそのまま受けた。lap_2700 だけの値は、どの文書にも見つからなかった。
+・request（レビュー役）: selftest_break.py は、app.py、flow.py、playback.py を差し替える件をGrepで見ただけ。形の変更で当たらなくなる件の総数は数えていない。
+・request（レビュー役）: render.py の440行より前、audio.py、input_touch.py、web_smoke.py の筋書きの中身は、Grepで当たった行のほかは読んでいない。
+・request（レビュー役）: 2回目の章（道具 run の結果の replay、音の数え、処理時間の分け方、煙テスト）は、1回目との境目だけを見た。中身の食い違いは調べていない。
+review_summary: OK lenses=1 findings=11 passed=9 rejected=2 unevaluated=0 role_notes=6
