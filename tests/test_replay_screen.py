@@ -4,6 +4,8 @@
 リプレイの間に、世界、直前の走り、設定が動かないこと、音の値、表示用の値と、HUDの値（走行中の値と、録った全tickで比べる）。
 画面の移り変わりの表は tests/test_flow.py、3Dの絵の値は tests/test_shown.py と tests/test_replay_picture.py、再生そのものは tests/test_playback.py。
 """
+import json
+
 import pytest
 
 import input_reference
@@ -375,6 +377,29 @@ def test_replay_screen_shows_the_hud_of_the_race_on_every_tick(name):
     assert gaps.over() == {} and gaps.counts["HUDの周、時刻の種類、ベスト、差"] == run.last and gaps.counts["HUDの略図の点"] == run.last
     if name == "lap_2700":  # 周を終えて、番号が進み、終えた周のラップが出る所まで
         assert {row.view.lap for row in run.rows} == {1, 2} and any(row.done for row in run.rows)
+
+
+# --- 要約（アプリの、検証の結果 replay。道具が、参照と照らす） ---
+def test_replay_screen_sums_up_what_is_open_and_not_the_last_run():
+    made = playing(speed=NORMAL, pos=200)
+    opened, moment = screen_of(made), screen_of(made).playback.moment()
+    assert made.replay_screen is opened and opened.playback.made is made.last_replay
+    seen = opened.summary()
+    assert seen == {
+        "car": "kazane", "track": "akane_short", "count": made.last_replay.count, "content_crc": made.last_replay.content_crc, "pos": 200, "end": opened.playback.end,
+        "speed": 4, "paused": False, "camera": "chase", "hud": False,
+        "x_mm": round(moment.car.x * 1000), "z_mm": round(moment.car.z * 1000), "rolled_mm": round(moment.rolled * 1000),
+    }
+    assert json.loads(json.dumps(seen)) == seen and seen["rolled_mm"] > 0  # JSONに、そのまま書ける（tuple も、数のクラスも、入らない）
+    # 直前の走りが、開いている物と別の物になっても、開いている物の値のまま（写していると、別の物を開いていても、道具の照らしに合う）。
+    made._last_replay = run_of("akane_2400").replay
+    assert opened.summary() == seen
+    # 操作の結果が、出る。速さは、番号でなく、1 tickに進む量。操作のメニューの下でも、読める。抜けると、もう無い。
+    tap(made, "view", "shift_up", "right", "pause")
+    after = made.replay_screen.summary()
+    assert (after["speed"], after["paused"], after["camera"], after["hud"]) == (8, True, "bumper", True) and after["pos"] > 200 and made.screen == "replay_menu"
+    tap(made, "down", "confirm")
+    assert made.screen == "result" and made.replay_screen is None
 
 
 def test_replay_screen_stops_the_lap_number_at_the_widest_value():

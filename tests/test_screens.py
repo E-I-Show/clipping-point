@@ -1012,7 +1012,7 @@ def test_screens_app_asks_for_the_sound_after_every_step_and_listens_to_the_tab(
     # 音の要求は、世界を進めなかった更新なら、リプレイの、録ってある音の値から（無ければ None で、音なし。判定は、し直さない）。進めた更新なら、世界から。
     # 画面の名では決めない。どちらの値も、画面の状態から、そのつど引く（前の更新の値を控えると、メニューや一時停止の間も、鳴り続ける）。
     assert [ast.unparse(node) for node in app_method("sound").body[1:]] == [
-        "if self.flow.held_ticks != held_before:\n    return self.audio_model.request(self.flow.replay_heard())",
+        "if self.flow.held_ticks != held_before:\n    heard = self.flow.replay_heard()\n    self.replay_ticks += heard is not None\n    return self.audio_model.request(heard)",
         "return self.audio_model.step(audio_model.heard_from(self.flow.session, tuple((event for event in self.flow.events if event.kind in GEAR_EVENTS))))",
     ]
     assert order.index("started_s = time.perf_counter()") < at + 1 < order.index("ended_s = time.perf_counter()")

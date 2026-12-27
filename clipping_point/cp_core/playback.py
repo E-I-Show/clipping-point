@@ -108,6 +108,7 @@ class Playback:
 
     def __init__(self, replay: Replay, data) -> None:
         """data は、読み込んだ定義（GameData）。車とコースの項目は、ここで1度だけ引く。開いた直後は、頭、等速、止まっていない。"""
+        self._made = replay  # 受け取ったリプレイ。読むだけ
         car = replay.cars[CAR_SELF]
         self._car_id = car.car_id
         self._spec = vehicle.spec_from_entry(car_setup.apply_setup(data.entry("cars", car.car_id), car.setup))
@@ -159,6 +160,11 @@ class Playback:
         self._lap_heads = sorted({-(-at // AT_PER_POS) for at, event in zip(self._event_ats, events) if event.kind in LAP_STARTS})
 
     # --- 読む口 ---
+    @property
+    def made(self) -> Replay:
+        """再生しているリプレイ（作るときに受け取った物、そのもの）。"""
+        return self._made
+
     @property
     def pos(self) -> int:
         """再生位置（1/240秒）。"""

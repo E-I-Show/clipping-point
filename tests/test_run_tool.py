@@ -7,6 +7,7 @@
 定義データ（結果の data の確かめ、試験用データを重ねて回す口 --pack）は、道具が使う関数（tools/data_reference.py）を、
 道具 run の使い方で見る。数え方と確かめの1つずつは tests/test_data_reference.py。
 名指しした筋書き（--scenario）は、一緒に使えない引数、無い名、アプリへ渡す物を、アプリを回す手前で止めて見る。
+回の終わりの、画面の状態の値（end_checks。世界で終わる回と、リプレイで終わる回）は、結果の値を1つずつ替えて、それぞれの名で落ちること。
 """
 import dataclasses
 import json
@@ -152,6 +153,8 @@ CHOSEN = profile.Settings(transmission="MT", assist=False)  # flow_drive の終�
 def test_run_tool_the_scenarios_hold_what_they_leave_in_the_ordinary_save():
     # 数と字で持つ。flow_drive は、選択の画面で、既定と違う値を決定した設定だけ。flow_menu は、操作設定を閉じた時の、音量と視点（設定）と、段階（操作設定）。
     assert DRIVE_SAVED == {"settings": (2, {"sfx_volume": 8, "bgm_volume": 8, "transmission": "MT", "assist": False, "view": "chase", "race_serial": 0, "drift_camera": True})}
+    # flow_replay は、選択の画面で決定した、アシストのOFFだけ（リプレイのカメラは、保存しない）。
+    assert flow_scenarios.scenario_named("flow_replay").saved == {"settings": (2, {**DRIVE_SAVED["settings"][1], "transmission": "AT"})}
     assert MENU_SAVED == {
         "settings": (2, {"sfx_volume": 7, "bgm_volume": 8, "transmission": "AT", "assist": True, "view": "bumper", "race_serial": 0, "drift_camera": True}),
         "controls": (1, {"analog_levels": [3, 3, 3, 3, 3, 2, 3, 3], "digital_levels": [4, 3, 4, 3, 3, 3, 3, 3], "pedals": "trigger"}),
@@ -303,7 +306,7 @@ def test_run_tool_the_paint_is_that_of_the_car_the_tool_asked_for():
 
 
 def test_run_tool_result_without_a_scene_fails_every_scene_check():
-    for data in ({}, {"scene": None}, {"scene": []}, {"back_ink": 4321}):  # 世界の無い画面で終わった回（null）と、古い形の結果（back_ink が、結果の頭にある）
+    for data in ({}, {"scene": None}, {"scene": []}, {"back_ink": 4321}):  # 3Dの絵の無い画面で終わった回（null）と、古い形の結果（back_ink が、結果の頭にある）
         assert [name for name, (ok, _) in run_tool.scene_checks_of(data, BUDGETS, "kazane", "flip").items() if not ok] == list(run_tool.scene_reference.SCENE_CHECKS)
 
 
@@ -359,7 +362,105 @@ def test_run_tool_app_default_is_not_mixed_with_a_script_or_a_start_given_by_han
     assert stopped.value.code == 2 and f"cannot be used with {'--script' if 'script' in words[0] else '--car'}" in capsys.readouterr().err
 
 
-# --- 画面を進める筋書き（--scenario flow_drive、flow_menu） ---
+# --- 回の終わりの、画面の状態の値（end_checks）。世界で終わる回と、リプレイで終わる回 ---
+START = run_tool.input_reference.tool_start()
+RACE_SIM = {"tick": 120, "shifts": 1, "car": START.car}
+REPLAY = {
+    "car": "tsubame", "track": "akane_short", "count": 161, "content_crc": 7, "pos": 1679, "end": 1920, "speed": 4, "paused": True, "camera": "bumper", "hud": True,
+    "x_mm": 107310, "z_mm": -871, "rolled_mm": 113586,
+}
+WANT_RACE = run_tool.End("race", 14, 120, 0, RACE_SIM, START)
+WANT_REPLAY = run_tool.End("replay", 759, None, None, None, None, REPLAY, {"count": 161, "pos": 1679}, 534)
+ENDED_RACE = {
+    "screen": "race", "held_ticks": 14, "sim": RACE_SIM, "start": START.as_value(), "recoveries": 0, "replay": None, "replay_ticks": 0,
+    "scene_stats": {"car": START.car, "track": START.track},
+}
+ENDED_REPLAY = {
+    "screen": "replay", "held_ticks": 759, "sim": None, "start": None, "recoveries": None, "replay": REPLAY, "replay_ticks": 534,
+    "scene_stats": {"car": "tsubame", "track": "akane_short"},
+}
+
+
+def end_failed(data, want) -> list:
+    return [name for name, (ok, _) in run_tool.end_checks(data, want).items() if not ok]
+
+
+def without(data: dict, name: str) -> dict:
+    return {key: value for key, value in data.items() if key != name}
+
+
+def test_run_tool_a_run_ends_in_the_race_or_in_the_replay():
+    assert end_failed(ENDED_RACE, WANT_RACE) == [] and end_failed(ENDED_REPLAY, WANT_REPLAY) == []
+    names = ["screen", "held_ticks", "sim_tick", "recoveries", "scene_ids", "sim", "sim_ids", "replay", "replay_ticks"]
+    assert list(run_tool.end_checks(ENDED_REPLAY, WANT_REPLAY)) == list(run_tool.end_checks({}, WANT_RACE)) == names
+    # 終わり方を取り違えた回は、どちらの向きでも、落ちる。
+    assert end_failed(ENDED_RACE, WANT_REPLAY) == names and end_failed(ENDED_REPLAY, WANT_RACE) == names
+    assert end_failed({}, WANT_REPLAY) == [name for name in names if name != "sim_tick"]  # 鍵の無い結果は、null と同じに見ない
+
+
+@pytest.mark.parametrize(
+    "changes, names",
+    [
+        ({"screen": "result"}, ["screen"]), ({"screen": "replay_menu"}, ["screen"]), ({"held_ticks": 758}, ["held_ticks"]), ({"held_ticks": 759.0}, ["held_ticks"]),
+        ({"sim": RACE_SIM}, ["sim_tick", "sim"]), ({"start": START.as_value()}, ["sim_ids"]), ({"recoveries": 0}, ["recoveries"]),  # 世界が残っている
+        ({"replay": None}, ["scene_ids", "replay"]), ({"replay_ticks": 535}, ["replay_ticks"]), ({"replay_ticks": 0}, ["replay_ticks"]), ({"replay_ticks": None}, ["replay_ticks"]),
+        ({"scene_stats": {"car": "kazane", "track": "akane_short"}}, ["scene_ids"]),  # 前の世界の車を見せている
+        ({"scene_stats": {"car": "tsubame", "track": "test_loop"}}, ["scene_ids"]),
+    ],
+)
+def test_run_tool_a_replay_ending_each_deviation_fails_under_its_own_name(changes, names):
+    assert end_failed({**ENDED_REPLAY, **changes}, WANT_REPLAY) == names
+
+
+@pytest.mark.parametrize(
+    "name, value",
+    [
+        ("count", 160), ("content_crc", 8), ("pos", 1675), ("end", 1908), ("speed", 8), ("paused", False), ("paused", 1), ("camera", "chase"), ("hud", False), ("x_mm", 107311),
+        ("z_mm", -871.0), ("rolled_mm", 0),
+    ],
+)
+def test_run_tool_every_value_of_the_open_replay_is_compared(name, value):
+    ended = {**ENDED_REPLAY, "replay": {**REPLAY, name: value}}
+    ok, message = run_tool.end_checks(ended, WANT_REPLAY)["replay"]
+    assert end_failed(ended, WANT_REPLAY) == ["replay"] and not ok and f"参照とは ['{name}']" in message
+    assert end_failed({**ENDED_REPLAY, "replay": without(REPLAY, name)}, WANT_REPLAY) == ["replay"]
+    assert end_failed({**ENDED_REPLAY, "replay": {**REPLAY, "more": 1}}, WANT_REPLAY) == ["replay"]
+
+
+def test_run_tool_the_numbers_of_the_scenario_are_compared_beside_the_reference():
+    # 参照も、アプリと同じ録る係と再生で作る。どちらも同じに誤ったとき（回分の数が違う、など）に、筋書きの数で落ちる。
+    shifted = {**REPLAY, "count": 321, "pos": 1000}
+    both = dataclasses.replace(WANT_REPLAY, replay=shifted)
+    assert end_failed({**ENDED_REPLAY, "replay": shifted}, both) == ["replay"]
+    assert end_failed({**ENDED_REPLAY, "replay": shifted}, dataclasses.replace(both, replay_numbers={})) == []
+    # 車の値を合わせた後も、この形になる。どの数を直すかが、文で分かる。
+    assert "参照とは []、数とは ['count', 'pos']" in run_tool.end_checks({**ENDED_REPLAY, "replay": shifted}, both)["replay"][1]
+
+
+@pytest.mark.parametrize(
+    "changes, names",
+    [
+        ({"screen": "pause"}, ["screen"]), ({"held_ticks": 15}, ["held_ticks"]), ({"recoveries": 1}, ["recoveries"]), ({"recoveries": False}, ["recoveries"]),
+        ({"sim": {**RACE_SIM, "tick": 119}}, ["sim_tick", "sim"]), ({"sim": {**RACE_SIM, "shifts": 2}}, ["sim"]), ({"sim": None}, ["sim_tick", "sim"]),
+        ({"start": None}, ["scene_ids", "sim_ids"]), ({"replay": REPLAY}, ["replay"]), ({"replay_ticks": 1}, ["replay_ticks"]),  # 走行の回に、再生の音が混ざる
+    ],
+)
+def test_run_tool_a_race_ending_each_deviation_fails_under_its_own_name(changes, names):
+    assert end_failed({**ENDED_RACE, **changes}, WANT_RACE) == names
+
+
+def test_run_tool_results_of_the_time_before_the_replay_do_not_pass():
+    for name in ("replay", "replay_ticks"):  # 古い形の結果
+        assert end_failed(without(ENDED_RACE, name), WANT_RACE) == [name]
+
+
+def test_run_tool_shows_the_open_replay_in_the_last_line():
+    assert run_tool.replay_words(ENDED_REPLAY) == "replay=161/1679/534" and run_tool.replay_words(ENDED_RACE) == "replay=none"
+    for strange in ({}, {"replay": 5}, {"replay": []}):
+        assert run_tool.replay_words(strange) == "replay=none"
+
+
+# --- 画面を進める筋書き（--scenario flow_drive、flow_replay、flow_menu） ---
 @pytest.mark.parametrize("pack", [(), ("--pack", "extreme")])
 @pytest.mark.parametrize("name", [scenario.name for scenario in flow_scenarios.SCENARIOS])
 def test_run_tool_flow_scenario_starts_at_the_title_with_its_own_script(run_main, name, pack):

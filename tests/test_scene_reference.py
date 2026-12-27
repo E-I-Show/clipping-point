@@ -293,6 +293,10 @@ def test_scene_reference_back_buffer_without_a_limit_does_not_pass():
 def test_scene_reference_scene_ids_are_those_the_world_used(stats, start, ok):
     seen, message = scene_reference.check_scene_ids({"scene_stats": stats, "start": start})
     assert seen is ok and message and scene_reference.check_scene_ids(None)[0] is False
+    # リプレイで終わるはずの回は、開いているリプレイの要約（結果の replay）の id と照らす。どちらで見るかは、呼ぶ側が渡す（世界の値が無いからといって、黙って替えない）。
+    ended = {"scene_stats": stats, "start": None, "replay": start}
+    assert scene_reference.check_scene_ids(ended, "replay")[0] is ok and scene_reference.check_scene_ids(ended)[0] is False
+    assert scene_reference.check_scene_ids({"scene_stats": stats, "start": start, "replay": None}, "replay")[0] is False
 
 
 def test_scene_reference_messages_say_what_was_seen():

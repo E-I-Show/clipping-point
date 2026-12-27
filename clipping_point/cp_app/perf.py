@@ -6,6 +6,7 @@
   処理時間の輪（PerfRing）  直近の決まった回数ぶん（更新は UPDATE_RING 回、実描画は RENDER_RING 回）だけを持つ。ふつうの起動でも回し、
                             画面に出す、平均と最大と、毎秒の回数に使う。上限のないリストに、ためない
   全部をためる測り方（PerfMeter）  検証の口があるときだけ使う。煙テストの線の判定（95%点、毎秒の回数）に使う。要約には、平均と最大も出す。
+                            更新と実描画の時間は、そのときの、いちばん上の画面の名ごとにも分ける（要約の by_screen。重さの違う画面が混ざると、95%点が薄まるため）。
                             draw() の呼び出しごとの記し（on_cycle()。要約の cycles）も残す。毎秒の回数が、アプリのせいで落ちたのか、
                             環境のせいで落ちたのかを、道具（tools/frame_rate.py）が見分けるため
 処理時間の輪の値を、開発用の表示 debug の、処理時間の値（cp_core.views の PerfView）にするのは view_of()。表示の桁（cp_ui.screens の
@@ -47,19 +48,26 @@ def summarize(update_starts_s: list, update_ms: list, render_starts_s: list, ren
     # 実描画は、区間の中で始まったものだけを数える（区間の終わりちょうどは入れない）。
     renders_in_span = sum(1 for start_s in render_starts_s if first_s <= start_s < first_s + span_s)
     return {
-        "updates": updates,
-        "renders": len(render_ms),
+        **summarize_times(update_ms, render_ms),
         "span_s": round(span_s, 3),
         "updates_per_s": round((updates - 1) / span_s, 2) if span_s > 0 else None,
         "renders_per_s": round(renders_in_span / span_s, 2) if span_s > 0 else None,
+        "cycles_over_tick": sum(1 for took_ms in cycle_ms if took_ms > TICK_MS),
+        "cycle_ms_max": _rounded(max(cycle_ms)) if cycle_ms else None,
+    }
+
+
+def summarize_times(update_ms: list, render_ms: list) -> dict:
+    """更新と実描画の、回数と、掛かった時間（95%点、平均、最大）。1回も無ければ、時間は None。全体の要約と、画面ごとの要約（by_screen）の、どちらも、ここで作る。"""
+    return {
+        "updates": len(update_ms),
+        "renders": len(render_ms),
         "update_ms_p95": _rounded(percentile(update_ms, P95)),
         "render_ms_p95": _rounded(percentile(render_ms, P95)),
         "update_ms_mean": _rounded(sum(update_ms) / len(update_ms)) if update_ms else None,
         "render_ms_mean": _rounded(sum(render_ms) / len(render_ms)) if render_ms else None,
         "update_ms_max": _rounded(max(update_ms)) if update_ms else None,
         "render_ms_max": _rounded(max(render_ms)) if render_ms else None,
-        "cycles_over_tick": sum(1 for took_ms in cycle_ms if took_ms > TICK_MS),
-        "cycle_ms_max": _rounded(max(cycle_ms)) if cycle_ms else None,
     }
 
 
@@ -147,23 +155,27 @@ class PerfMeter:
         self._update_ms: list = []
         self._render_starts_s: list = []
         self._render_ms: list = []
+        self._update_screens: list = []  # 更新ごとの、いちばん上の画面の名。並びは _update_ms と同じ
+        self._render_screens: list = []  # 同じく、実描画ごと。並びは _render_ms と同じ
         self._renders_in_warmup = 0  # 慣らしの間の実描画の数
         self._cycle_ms: list = []  # 実描画のある周期の長さ（ms）。直前の更新の始まりから、実描画の終わりまで
         self._draw_calls: list = []  # 慣らしの後の、draw() の呼び出しごとの (渡した時刻, 別に読んだ時刻, 周期の長さ, tick数, 実描画したか)
         self._updates_seen = 0  # 前の draw() の呼び出しまでに数えた、更新の数
         self._renders_seen = 0  # 同じく、実描画の数
 
-    def on_update(self, start_s: float, end_s: float) -> None:
-        """更新1回ごとに呼ぶ。"""
+    def on_update(self, start_s: float, end_s: float, screen: str) -> None:
+        """更新1回ごとに呼ぶ。screen は、その更新の後の、いちばん上の画面の名（画面が替わった更新は、替わった後の画面に入る）。"""
         self._update_starts_s.append(start_s)
         self._update_ms.append((end_s - start_s) * 1000.0)
+        self._update_screens.append(screen)
 
-    def on_render(self, start_s: float, end_s: float) -> None:
-        """実描画1回ごとに呼ぶ。"""
+    def on_render(self, start_s: float, end_s: float, screen: str) -> None:
+        """実描画1回ごとに呼ぶ。screen は、描いたときの、いちばん上の画面の名。"""
         if len(self._update_ms) <= self.warmup_ticks:
             self._renders_in_warmup += 1
         self._render_starts_s.append(start_s)
         self._render_ms.append((end_s - start_s) * 1000.0)
+        self._render_screens.append(screen)
         # 実描画のある周期。更新が1度も無ければ、実描画だけの長さ。
         cycle_start_s = self._update_starts_s[-1] if self._update_starts_s else start_s
         self._cycle_ms.append((end_s - cycle_start_s) * 1000.0)
@@ -197,8 +209,17 @@ class PerfMeter:
             for gate_ms, clock_ms, length_ms, ticks, rendered in self._draw_calls
         ]
 
+    def _by_screen(self) -> dict:
+        """要約の by_screen。慣らしを除いた、画面の名 → その画面の間の、更新と実描画の、回数と時間（summarize_times()）。名は、初めて出た順。"""
+        updates = list(zip(self._update_screens, self._update_ms))[self.warmup_ticks:]
+        renders = list(zip(self._render_screens, self._render_ms))[self._renders_in_warmup:]
+        return {
+            screen: summarize_times([took_ms for name, took_ms in updates if name == screen], [took_ms for name, took_ms in renders if name == screen])
+            for screen in dict.fromkeys(name for name, _ in (*updates, *renders))
+        }
+
     def report(self) -> dict:
-        """要約。頭の慣らしを除いた値と、除かない値（with_warmup）。
+        """要約。頭の慣らしを除いた値と、除かない値（with_warmup）と、慣らしを除いた、画面ごとの値（by_screen）。
 
         cycles は、慣らしの後から、最後のtickの前の周期までの、draw() の呼び出しごとの記し（_cycle_rows()）。最後のtickの周期は、
         入らない（要約は、最後のtickの更新の中で作るので、その周期の draw() は、まだ呼ばれていない）。読むのは tools/frame_rate.py。
@@ -211,5 +232,6 @@ class PerfMeter:
             self._update_starts_s[skip_u:], self._update_ms[skip_u:], self._render_starts_s[skip_r:], self._render_ms[skip_r:], self._cycle_ms[skip_r:],
         )
         measured["with_warmup"] = summarize(self._update_starts_s, self._update_ms, self._render_starts_s, self._render_ms, self._cycle_ms)
+        measured["by_screen"] = self._by_screen()
         measured["cycles"] = self._cycle_rows()
         return measured

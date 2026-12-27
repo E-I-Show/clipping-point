@@ -1,11 +1,11 @@
 """ブラウザ版の煙テスト。出荷するHTMLそのものを、ヘッドレスのChromiumで開く。
 
-  python3 tools/web_smoke.py [--only shipped|probe|script|gamepad|storage_blocked|drive|play|tab|swipe|options|r_stick] [--ticks N] [--timeout 秒]
+  python3 tools/web_smoke.py [--only shipped|probe|script|gamepad|storage_blocked|drive|replay|play|tab|swipe|options|r_stick] [--ticks N] [--timeout 秒]
 
 開くのは、この道具が tools/export.py を回して作らせた dist/clipping_point.html そのもの（同じバイト列）。
 煙テスト用に作り直したHTMLは開かない。ランタイムへの要求は、ランタイムの写し（.cache/pyxel_web/mirror/）へ差し替える。
-筋書きは11本。回す順（run_scenarios()）：
-  1. 処理時間と回数の線を見る2本（TIMED。probe と drive）を、ほかと重ねずに、1本ずつ
+筋書きは12本。回す順（run_scenarios()）：
+  1. 処理時間と回数の線を見る3本（TIMED。probe、drive、replay）を、ほかと重ねずに、1本ずつ
   2. 線を見ない9本を、同時に2本ずつ（budgets の web_side_by_side）
   3. 毎秒の回数か、処理時間だけが外れた筋書きの、測り直し（ほかの筋書きを全部済ませてから、1本ずつ。環境の遅れは、同じ1分ほどの間に固まるので、
      間を空ける）
@@ -56,16 +56,29 @@
            走行の下限（切った長さ用。DRIVE_FLOORS）、アプリの間引きの判断、更新と実描画の毎秒の回数、更新1回と実描画1回の時間（95%点）、
            3Dの絵の確かめ9つと scene_ids（車が、T2の入口まで走った所。向きは約−1.36 rad、z は約−144 m。向きの符号の誤りと、反転の付け忘れを拾う）。
            画面の絵は out/web_smoke/drive.png（目で見る）。
-  play     何も渡さずに開き、実物のキーで、タイトル → 選択（車を2つ右）→ 走行と進め、アクセルを数秒踏む（手の並びは PLAY_STEPS）。ふつうの起動
-           （検証の口が無い）で、キーから走行まで進む、ただ1つの筋書き。見るもの：shipped と同じ、エラーと要求、アプリが始まっていること。
-           途中で撮る7枚（タイトル、選択を開いた直後、右のキーを1度押すたび、踏む前の走行、踏んだ後の走行、F2 を押した後）が、全部撮れている。右のキーを
+  replay   リプレイの場面。window.CP_PROBE に、drive と同じ組の頭の900 tick に、ポーズ → FINISH → REPLAY → 等速の再生 → HUDを出す → 等速の再生、を続けた台本
+           （replay_script()）と、慣らしを置いて開く。見るもの：ブラウザ版であること、回したtick、入力の出どころが台本、終わりの画面がリプレイで、世界が無いこと、
+           開いているリプレイの要約（結果の replay）が、デスクトップ版（同じ台本を渡して回した）と同じ（回分の数、再生位置、速さ、止まっていない、カメラ、HUD、
+           車、コースは完全一致、車の位置と、前へ動いた距離は許容差つき。回分のバイト列の要約値 content_crc は、比べない）で、道具の側に書いた数（REPLAY_END）
+           とも同じ、等速で進んだ再生のtick（結果の replay_ticks。REPLAY_TICKS）、録った走りの車が、実際に走っている（前へ動いた距離の下限）、
+           アプリの間引きの判断、更新と実描画の毎秒の回数、リプレイの画面の間の、更新1回と実描画1回の時間（95%点）、
+           3Dの絵の確かめ9つと scene_ids（場面の車とコースが、再生しているものと同じ。カメラは、開いたときの後方追従のまま）。
+           画面の絵は out/web_smoke/replay.png（目で見る）。
+  play     何も渡さずに開き、実物のキーで、タイトル → 選択（車を2つ右）→ 走行と進め、アクセルを数秒踏み、終えて、走った分を観返して、抜ける（手の並びは
+           PLAY_STEPS）。ふつうの起動（検証の口が無い）で、キーから走行とリプレイまで進む、ただ1つの筋書き。見るもの：shipped と同じ、エラーと要求、アプリが
+           始まっていること。途中で撮る10枚（タイトル、選択を開いた直後、右のキーを1度押すたび、踏む前の走行、踏んだ後の走行、F2 を押した後、観返している間の
+           2枚、抜けた後）が、全部撮れている。右のキーを
            1度押すたびに、選択の画面の、車の行の字（PLAY_REGIONS の car）が替わっている（確かめの名は picked。1度の取りこぼしも、通さない）。
            踏んだ後の絵の、色の数が下限以上（3Dの絵が載っている）。
            踏む前と後の2枚の、画面の左の帯（PLAY_REGIONS の side。3Dの絵だけが写り、ポーズの囲みが掛からない所）の違う画素が、下限以上
            （車が進んでいる）。空の帯（sky。走っても変わらず、ポーズの囲みが掛かる所）の違う画素が、上限以下（ポーズが、重なったまま終わっていない）。
-           最後に F2 を押して、HUDを、開発用の表示 debug に差し替える。その前と後の2枚の、HUDのタイムの囲みの中（panel）の違う画素が、下限以上
+           続けて F2 を押して、HUDを、開発用の表示 debug に差し替える。その前と後の2枚の、HUDのタイムの囲みの中（panel）の違う画素が、下限以上
            （確かめの名は debug。アプリが debug を作って描く道を、実物で通すのは、ここだけ。例外が出れば、エラー表示で落ちる）。
-           絵は out/web_smoke/play_title.png、play_select_1.png〜play_select_3.png、play_start.png、play_race.png、play_debug.png（目で見る）。
+           HUDへ戻し、ポーズ → FINISH → REPLAY と進める。観返している間の2枚の、色の数が、どちらも下限以上（replay_colors）で、2枚の左の帯（side）の違う画素が、
+           下限以上（replay_moved）。X で抜けた後の絵の、色の数が、上限以下（replay_left。3Dの絵が残っていないことだけを見る。
+           リザルトへ戻ったことは、tests/test_replay_screen.py が見る）。
+           絵は out/web_smoke/play_title.png、play_select_1.png〜play_select_3.png、play_start.png、play_race.png、play_debug.png、play_replay_1.png、
+           play_replay_2.png、play_result.png（目で見る）。
            保存は、見ない。
   tab      走行中に、タブが隠れて、戻る。window.CP_PROBE に、アクセルを踏み続ける台本を置き、出音の大きさを控えるスクリプト（tools/web/capture_audio.js）と、
            隠れた形を作るスクリプト（tools/web/hide_tab.js。hidden を差し替え、合図を2つ投げ、画面の更新を 0.5 秒止めて、戻す）を差し込んで開く。
@@ -90,13 +103,14 @@
            budgets の web_stick_ の値）。見るもの：直読みを1度も呼んでいない（回数が0。割り当てが trigger のときだけの口）、予定の区間を境目のtickで
            通った、入力の跡で、上の区間はアクセルのアナログ値だけが、下の区間はブレーキのアナログ値だけが 1000、世界の入力の要約値が入力の跡と同じ、
            車の速さが、上で付き（最高速）、下で落ちた（最高速 − 終わりの速さ）、後退に入っていない。
-script、gamepad、storage_blocked、tab、swipe、options、r_stick は、処理時間と回数の線を見ない（見るのは probe と drive。この2本だけ、窓が小さい。理由は
-TIMED_WINDOW の注）。慣らしは0。
-開始の指定（車、コース、走らせ方）：probe、script、gamepad、drive、tab、swipe、r_stick は、window.CP_PROBE の start で渡し、世界が実際に使った値（結果の
-start）が、渡した値と同じことを見る（確かめの名は sim_ids）。options は、渡さずに、保存した値で走ることを、同じ確かめで見る。storage_blocked は、渡さずに
-開くので、世界が無く、見ない（アプリの既定を照らすのは、デスクトップ版の手順 run-default。既定を作るのは、どちらの版でも、同じ cp_core の関数）。
+script、gamepad、storage_blocked、tab、swipe、options、r_stick は、処理時間と回数の線を見ない（見るのは probe、drive、replay。この3本だけ、窓が小さい。
+理由は TIMED_WINDOW の注）。慣らしは0。
+開始の指定（車、コース、走らせ方）：probe、script、gamepad、drive、replay、tab、swipe、r_stick は、window.CP_PROBE の start で渡し、世界が実際に使った値（結果の
+start）が、渡した値と同じことを見る（確かめの名は sim_ids。replay は、世界の無い画面で終わるので、車とコースを、開いているリプレイの要約で見る）。
+options は、渡さずに、保存した値で走ることを、同じ確かめで見る。storage_blocked は、渡さずに開くので、世界が無く、見ない（アプリの既定を照らすのは、
+デスクトップ版の手順 run-default。既定を作るのは、どちらの版でも、同じ cp_core の関数）。
 shipped と play は、検証の口が無いので、見ない。
-毎秒の回数の判定（probe と drive。中身は tools/frame_rate.py）：
+毎秒の回数の判定（probe、drive、replay。中身は tools/frame_rate.py）：
   コンテナのブラウザは、画面の更新を抜かすことがあり（環境の抜け）、その分だけ、実描画の回数が減る。アプリが draw() の呼び出しごとに残した
   値（結果の perf の cycles）から、アプリの間引きの判断が決まりと1回も違わないこと（gate_mismatch）、間引きへ渡した時刻が正しいこと
   （gate_clock）を見て、抜けを、環境の抜けと、アプリの抜けに分ける。
@@ -106,14 +120,16 @@ shipped と play は、検証の口が無いので、見ない。
   上限まで測っても、全部の線に届く回が無ければ、2（reason=slow_environment）。ほかの確かめ（処理時間のほか）が1つでも外れたら、その場で1。
 処理時間の判定（更新1回と実描画1回の、95%点）：線だけが外れたら、毎秒の回数と同じ道で、合わせて同じ回数まで測り直す。環境の揺れは、
   遅くなる向きにしか効かないため（定義データの読み込みの時間を、最小で見るのと、同じ考え方）。2本のうち、どの回でも外れた線があれば、1（環境のせいとは、言い切れない）。
+  replay の線は、リプレイの画面の間だけの値（結果の perf の by_screen）で見る。確かめの名は、同じ（timed_on()）。走行とメニューの混ざった全体の値は、出すだけ。
 定義データの読み込みの時間（確かめの名は load.data_ms。結果の scene_stats の data_ms）：
   結果を出すページの全部（shipped と play のほか）の値を控え、最後に、いちばん小さい値が、budgets の web_data_ms_max 以内であることを見る。
   起動ごとに1度だけの値で、環境の揺れも、同時に開くことも、遅くなる向きにしか効かないため。どのページも線を超えていたら、ほかと重ねずに、
   短いページを開いて、測り足す（web_load_extra_pages 回まで。add_quiet_loads()）。最後の1行の data_ms_min= が最小、data_ms_all= が、
   結果が読めた順の全部。
 毎秒の回数の、最後の1行：
-  最後の1行の probe_attempts= と drive_attempts= は、測った回数。gate_mismatch=、env_skips=、app_skips=、rates=（更新:実描画の毎秒の回数）は、
-  probe の、回ごとの値（回どうしは「/」で並べる）。測り直したときは、times=（更新1回:実描画1回の時間の95%点）も並べる。drive の値は、頭に drive_ が付く。
+  最後の1行の probe_attempts=、drive_attempts=、replay_attempts= は、測った回数。gate_mismatch=、env_skips=、app_skips=、rates=（更新:実描画の毎秒の回数）は、
+  probe の、回ごとの値（回どうしは「/」で並べる）。測り直したときは、times=（更新1回:実描画1回の時間の95%点）も並べる。drive の値は、頭に drive_、replay の
+  値は、頭に replay_ が付く。
 世界の要約の突き合わせ（デスクトップ版とブラウザ版。probe の sim、script の sim と sim_reference、drive の sim と sim_reference の
 5つとも、同じ関数 summary_check で比べる）：
   浮動小数の結果は、デスクトップ版とブラウザ版で一致しない前提。項目ごとの比べ方は、世界（cp_core/sim.py の SUMMARY_FIELDS）から引く。
@@ -136,6 +152,9 @@ shipped と play は、検証の口が無いので、見ない。
 「平均/95%点/最大」、drive_cycles_over_tick= は、実描画のある周期が、1 tickの長さを超えた回数、drive_gap= は、デスクトップ版との差の最大、
 drive_picture= は、判定用の3枚目の画素の要約値が、デスクトップ版の参照（同じ台本を、同じtick数で回したアプリ）と同じか（same か differs。
 合否には、使わない）、drive_triangles= などは、場面の数と、起動にかかった時間（ms）。
+replay_end= は、録った回分の数/再生位置/等速で進んだ再生のtick、replay_rolled= は、車が前へ動いた距離（mm）。replay_race_update_ms= と replay_race_render_ms= は、
+走行の画面の間の、replay_replay_update_ms= と replay_replay_render_ms= は、リプレイの画面の間の、処理時間（平均/95%点/最大。リプレイを開いた更新の時間は、
+リプレイの更新の最大に出る）。replay_whole_… は、全部の画面を混ぜた値。
 最後の1行の script_changes= は、台本の筋書きの入力の跡の件数。pad_lag= は、偽のコントローラーの筋書きで、
 見えるはずの値が、予定の区間の境目から何tick遅れて見えたかの最大（判定しないtick数の余裕を見るための値）。
 tab_tick= は、隠れた時の更新の数、tab_sound= は、隠れる前の出音の大きさの平均、tab_hidden_peak= は、隠れている間の出音の山（どちらも、16ビットの値の単位）。
@@ -175,7 +194,7 @@ for extra_path in (str(TOOLS / "web"), str(APP)):
 import fetch_runtime  # noqa: E402
 from cp_app import input_touch, input_trace, input_web, storage_select, storage_web, web_bridge  # noqa: E402
 from cp_app.input_pyxel import CROSS_BUTTONS  # noqa: E402
-from cp_core import camera, controls, profile, storage  # noqa: E402
+from cp_core import camera, controls, input_script, profile, storage  # noqa: E402
 from cp_core.input_frame import BUTTONS, QUANTIZED_FIELDS, button_bits  # noqa: E402
 from cp_core.options import PEDALS_R_STICK, PEDALS_TRIGGER  # noqa: E402
 
@@ -186,8 +205,8 @@ FAKE_PAD_JS = TOOLS / "web" / "fake_gamepad.js"
 BLOCK_STORAGE_JS = TOOLS / "web" / "block_storage.js"  # localStorage に触れると例外になるようにする、差し込むスクリプト
 CAPTURE_AUDIO_JS = TOOLS / "web" / "capture_audio.js"  # 出音の大きさを控える、差し込むスクリプト
 HIDE_TAB_JS = TOOLS / "web" / "hide_tab.js"  # タブが隠れた形を作る、差し込むスクリプト
-SCENARIOS = ("shipped", "probe", "script", "gamepad", "storage_blocked", "drive", "play", "tab", "swipe", "options", "r_stick")
-TIMED = ("probe", "drive")  # 処理時間と回数の線を見る筋書き。先に、ほかと重ねずに、1本ずつ回す
+SCENARIOS = ("shipped", "probe", "script", "gamepad", "storage_blocked", "drive", "replay", "play", "tab", "swipe", "options", "r_stick")
+TIMED = ("probe", "drive", "replay")  # 処理時間と回数の線を見る筋書き。先に、ほかと重ねずに、1本ずつ回す
 # 走行の場面の筋書き（drive）。アプリが走るコースの、指紋の筋書き（tools/fingerprint.py）の台本を、頭の DRIVE_TICKS で切って回す（全部を回すと
 # 約32秒かかる）。切った長さ用の、走行の下限を、別に持つ。走る距離が違うので、指紋の筋書きの下限は、そのままでは掛からない。
 DRIVE_SCENARIO = "akane_2400"
@@ -198,6 +217,20 @@ DRIVE_TICKS = 947
 # 仮の値：およそ9割（いまの値：348.4 m、毎秒31.7 m。T2の入口）。指紋の筋書きの下限と、同じ時に置き直す。
 DRIVE_FLOORS = (("odometer_mm", ">=", 316_000), ("top_speed_mm_s", ">=", 28_500), *fingerprint.NO_ACCIDENT)
 DRIVE_SCRIPT_FILE = "drive_script.json"  # その筋書きの台本を、デスクトップ版へ渡すために書く、置き場（WORK）の中のファイルの名
+# リプレイの場面の筋書き（replay）。走行の場面と同じ組の、頭の REPLAY_DRIVE_TICKS を走った後に、下の区間を続ける：ポーズ → 下を4回 → FINISH → リザルト → 下 → REPLAY
+# → 等速で300 tick → HUDを出す → 等速のまま終わる。再生は、走った長さより短くする（端に着くと止まり、止まった絵の軽い更新が、測りに混ざる）。
+REPLAY_DRIVE_TICKS = 900
+REPLAY_SEGMENTS = (
+    {"ticks": 3, "held": ["pause"]}, {"ticks": 7}, *({"ticks": 2, "held": ["down"]}, {"ticks": 4}) * 4, {"ticks": 3, "held": ["confirm"]}, {"ticks": 12},
+    {"ticks": 2, "held": ["down"]}, {"ticks": 4}, {"ticks": 3, "held": ["confirm"]}, {"ticks": 297}, {"ticks": 3, "held": ["shift_up"]}, {"ticks": 307},
+)
+REPLAY_TICKS = 609  # 等速で進む、再生のtick。REPLAY を決めた更新では進まず、その次（決定の残りの2 tick）から、終わりまで
+# 筋書きの終わりの、開いているリプレイの値（結果の replay）。デスクトップ版の同じ回とも照らすが、同じコードで作るので、数でも持つ。回分の数は、900 tick ÷ 3 ＋ 1。
+# 再生位置は、REPLAY_TICKS × 4（1 tickに進む量）。区間を変えたら、数え直す。
+REPLAY_END = {"count": 301, "pos": 2436, "end": 3600, "speed": 4, "paused": False, "camera": camera.CHASE, "hud": True}
+# 結果の replay のうち、デスクトップ版と、許容差つきで比べる項目と、比べない項目（回分のバイト列の要約値。浮動小数の結果は、版で一致しない前提）。ほかは、完全一致。
+REPLAY_NEAR, REPLAY_NOT_COMPARED = ("x_mm", "z_mm", "rolled_mm"), ("content_crc",)
+REPLAY_SCRIPT_FILE = "replay_script.json"  # 台本を、デスクトップ版へ渡すために書く、置き場（WORK）の中のファイルの名
 # 保存の往復が残す値の、localStorage での鍵の頭（clippingpoint/selfcheck.。後ろは settings と controls）と、ふつうの保存の鍵の頭（clippingpoint/main.）。
 SELFCHECK_STORAGE_PREFIX = f"{storage_web.PREFIX}{profile.SELFCHECK_NAMESPACE}{storage.NAMESPACE_SEPARATOR}"
 MAIN_STORAGE_PREFIX = f"{storage_web.PREFIX}{storage.DEFAULT_NAMESPACE}{storage.NAMESPACE_SEPARATOR}"
@@ -218,7 +251,10 @@ TITLE_INK_TOLERANCE = 0
 # 筋書き play の、手の並び（形は tools/web/webrun.js の --steps）。at は、開始のクリックからの時間（ms）。shot は、撮る絵の名（下の PLAY_SHOTS の順）。
 # タイトルを待つ3.5秒と、キーを90 ms押して、次の手まで200 ms以上空ける形は、段1 区切り7の実測（配布物を、キーだけで、リザルトまで進めた）で、
 # 取りこぼしが無かった値。撮るのに100〜200 msかかるので、撮った後の手は、200 ms以上空ける。踏む時間は2.5秒（z は、アクセルのキー。決定にも重なるが、
-# 走行では、決定は使わない）。終わりの F2 は、走行の画面を、HUDから debug に差し替えるキー。
+# 走行では、決定は使わない）。F2 は、走行の画面を、HUDから debug に差し替えるキー（もう1度で、戻る）。
+# その後は、走った分を観返す。キーを90 ms押して、330 ms空ける形（2026-12-27 に、同じ道を手で通して、取りこぼしが無かった）。録るのは、走行へ入ってから
+# （5.6秒）、ポーズを開くまで（10.5秒）の約4.9秒で、車が動き出すのは、約1.1秒から。観返す絵の2枚は、REPLAY を決めてから、約2.6秒と3.4秒（動いている所で、
+# 端に着いて止まる前）。抜けるのも、端に着く前。
 PLAY_STEPS = (
     {"at": 3500, "shot": "play_title"},
     {"at": 3750, "key": "Enter", "hold": 90},  # 選択へ
@@ -233,14 +269,25 @@ PLAY_STEPS = (
     {"at": 9200, "shot": "play_race"},
     {"at": 9450, "key": "F2", "hold": 90},  # HUDの代わりに、debug を出す
     {"at": 9800, "shot": "play_debug"},
+    {"at": 10050, "key": "F2", "hold": 90},  # HUDへ戻す
+    {"at": 10470, "key": "Enter", "hold": 90},  # ポーズ
+    *({"at": 10890 + 420 * index, "key": "ArrowDown", "hold": 90} for index in range(4)),  # FINISH まで
+    {"at": 12570, "key": "Enter", "hold": 90},  # FINISH
+    {"at": 12990, "key": "ArrowDown", "hold": 90},
+    {"at": 13410, "key": "Enter", "hold": 90},  # REPLAY
+    {"at": 16000, "shot": "play_replay_1"},
+    {"at": 16800, "shot": "play_replay_2"},
+    {"at": 17100, "key": "x", "hold": 90},  # 抜ける
+    {"at": 17520, "shot": "play_result"},
 )
 PLAY_SHOTS = tuple(step["shot"] for step in PLAY_STEPS if "shot" in step)
 PLAY_PICKED = ("play_select_2", "play_select_3")  # 右のキーを1度押すたびの絵。どちらも、1つ前の絵と、車の行が違うはず
 PLAY_RACE, PLAY_DEBUG = "play_race", "play_debug"  # アクセルを踏んだ後の絵と、F2 を押した後の絵
+PLAY_REPLAY, PLAY_RESULT = ("play_replay_1", "play_replay_2"), "play_result"  # 観返している間の2枚（続けて撮る）と、抜けた後の、リザルトの絵
 # play の、1つ前の絵と比べる範囲。[x, y, 幅, 高さ]（画面の画素。ブラウザの実行役へは、拡大の分を掛けて渡す）。
 # car は、選択の画面の、車の行の、車名（14字まで）と、何台目かの字（「2/4」など）が入る所。左の印（2台目から出る）と、ほかの行は、入らない。
-# side と sky は、踏む前と後の絵で見る。どちらも、HUDの4つの囲みが無い所。ポーズの囲みは x が96〜224、y が52〜169。逆向きの知らせ（WRONG WAY）は、
-# sky に掛かる（前へ走る筋書きなので、出ないはず。出れば、違う画素が上限を超えて落ちる）。
+# side と sky は、踏む前と後の絵で見る（side は、観返している間の2枚でも。再生の帯にも掛からない）。どちらも、HUDの4つの囲みが無い所。
+# ポーズの囲みは x が96〜224、y が52〜169。逆向きの知らせ（WRONG WAY）は、sky に掛かる（前へ走る筋書きなので、出ないはず。出れば、違う画素が上限を超えて落ちる）。
 # panel は、F2 の前と後の絵で見る。HUDのタイムの囲みの中（黒地に、時刻の大きい字）で、debug では、題の帯の中（紺の1色）。3Dの絵は、F2 が効かなくても
 # 動く（車は、アクセルを離しても進み続ける）ので、暗い矩形を敷く所で見る。
 PLAY_REGIONS = {"car": (124, 82, 88, 11), "side": (0, 44, 96, 126), "sky": (100, 53, 120, 19), "panel": (240, 2, 78, 10)}
@@ -405,23 +452,29 @@ def changed_px(shot: dict, region: str):
 
 
 def play_shots(page: dict) -> tuple:
-    """筋書き play の、途中の絵。返すのは (絵の一覧, 右のキーを押すたびの、車の行の違う画素の数の一覧, アクセルを踏んだ後の絵, F2 を押した後の絵)。
-    絵は、名で引く（並びの場所で引くと、後ろに手を足したときに、別の絵を見る）。無ければ、空の辞書。"""
+    """筋書き play の、途中の絵。返すのは (絵の一覧, 右のキーを押すたびの、車の行の違う画素の数の一覧, アクセルを踏んだ後の絵, F2 を押した後の絵,
+    観返している間の2枚の並び, 抜けた後の絵)。絵は、名で引く（並びの場所で引くと、後ろに手を足したときに、別の絵を見る）。無ければ、空の辞書。"""
     shots = [shot for shot in page.get("shots") or [] if isinstance(shot, dict)]
     by_name = {shot.get("name"): shot for shot in shots}
-    return shots, [changed_px(by_name.get(name, {}), "car") for name in PLAY_PICKED], by_name.get(PLAY_RACE, {}), by_name.get(PLAY_DEBUG, {})
+    return (
+        shots, [changed_px(by_name.get(name, {}), "car") for name in PLAY_PICKED], by_name.get(PLAY_RACE, {}), by_name.get(PLAY_DEBUG, {}),
+        [by_name.get(name, {}) for name in PLAY_REPLAY], by_name.get(PLAY_RESULT, {}),
+    )
 
 
 def judge_play(page: dict, html_sha256: str, budgets: dict) -> list:
-    """何も渡さずに開き、キーで走行まで進んで、アクセルを踏み、F2 で debug へ替える筋書きの確かめ。数えるのは、ブラウザの実行役（結果の shots。
-    tools/web/webrun.js の頭の注）。絵が全部は撮れていなければ、残りの5つも、合格にしない。
+    """何も渡さずに開き、キーで走行まで進んで、アクセルを踏み、F2 で debug へ替え、走った分を観返して、抜ける筋書きの確かめ。数えるのは、ブラウザの実行役
+    （結果の shots。tools/web/webrun.js の頭の注）。絵が全部は撮れていなければ、残りの8つも、合格にしない。
     """
-    shots, picked, race, debug = play_shots(page)
+    shots, picked, race, debug, replays, left = play_shots(page)
     names = tuple(shot.get("name") for shot in shots)
     whole = names == PLAY_SHOTS
     colors, side, sky, panel = race.get("colors"), changed_px(race, "side"), changed_px(race, "sky"), changed_px(debug, "panel")
     colors_min, side_min, sky_max = budgets["web_play_colors_min"], budgets["web_play_moved_min_px"], budgets["web_play_sky_max_px"]
     panel_min = budgets["web_play_debug_min_px"]
+    # 観返している間の2枚の色と、2枚目の、1枚目（すぐ前の絵）との違い。抜けた後の絵の色。
+    watched, passed, menu = [shot.get("colors") for shot in replays], changed_px(replays[-1], "side"), left.get("colors")
+    watched_min, passed_min, menu_max = budgets["web_play_replay_colors_min"], budgets["web_play_replay_moved_min_px"], budgets["web_play_result_colors_max"]
     # 車の行。右のキーを1度押すたびに、車名の字が替わる。範囲の半分より多く違えば、字ではなく、画面か、行の下に敷く帯が替わっている（車を選んだことにしない）。
     car_min, car_max = budgets["web_play_car_min_px"], PLAY_REGIONS["car"][2] * PLAY_REGIONS["car"][3] * CANVAS_SCALE ** 2 // 2
     return page_checks(page, html_sha256) + [
@@ -435,6 +488,15 @@ def judge_play(page: dict, html_sha256: str, budgets: dict) -> list:
         ("moved", whole and type(side) is int and side >= side_min, f"アクセルを踏む前と後で、左の帯の違う画素が {side}（{side_min} 以上のはず）。車が進んでいない"),
         ("no_overlay", whole and type(sky) is int and sky <= sky_max, f"アクセルを踏む前と後で、空の帯の違う画素が {sky}（{sky_max} 以下のはず）。ポーズが重なっているか、別の画面が出ている"),
         ("debug", whole and type(panel) is int and panel >= panel_min, f"F2 を押す前と後で、HUDのタイムの囲みの中の違う画素が {panel}（{panel_min} 以上のはず）。開発用の表示 debug に替わっていない"),
+        (
+            "replay_colors", whole and all(type(count) is int and count >= watched_min for count in watched),
+            f"観返している間の絵の色が {watched} 色（どちらも {watched_min} 以上のはず）。リプレイが開いていないか、3Dの絵が載っていない",
+        ),
+        (
+            "replay_moved", whole and type(passed) is int and passed >= passed_min,
+            f"観返している間の2枚で、左の帯の違う画素が {passed}（{passed_min} 以上のはず）。再生が進んでいないか、キーが届かず、別の画面が出ている",
+        ),
+        ("replay_left", whole and type(menu) is int and menu <= menu_max, f"観返すのを抜けた後の絵の色が {menu} 色（{menu_max} 以下のはず）。リザルトへ戻らず、3Dの絵が残っている"),
     ]
 
 
@@ -500,9 +562,10 @@ def summary_fields_without_rule(*summaries) -> list:
     return input_reference.unknown_summary_fields(*summaries)
 
 
-def scene_checks(result: dict, budgets: dict, car_id: str, want_palette, palette_why: str = "") -> list:
-    """3Dの絵の確かめ9つ（結果の scene。判定の関数は tools/scene_reference.py）と、場面の車とコースの id の確かめ（scene_ids）。probe と drive が、
-    同じ関数で見る。視点の期待は、いつも後方追従。car_id は、期待する車（渡した開始の指定のもの）。
+def scene_checks(result: dict, budgets: dict, car_id: str, want_palette, palette_why: str = "", source: str = "start") -> list:
+    """3Dの絵の確かめ9つ（結果の scene。判定の関数は tools/scene_reference.py）と、場面の車とコースの id の確かめ（scene_ids）。probe、drive、replay が、
+    同じ関数で見る。視点の期待は、いつも後方追従。car_id は、期待する車（渡した開始の指定のもの）。source は、場面の id を照らす、結果の値の名（世界なら
+    start、リプレイなら replay）。
 
     want_palette は、道具が定義データのファイルを自分で読んだ32色（読めなかったら None。palette_why は、その理由）。車体の色も、ここで、道具が自分で読む。
     """
@@ -511,12 +574,29 @@ def scene_checks(result: dict, budgets: dict, car_id: str, want_palette, palette
             result, camera.CHASE, budgets, want_palette, f"（読めなかった：{palette_why}）" if palette_why else "",
             car=(car_id, scene_reference.expected_paints()[0]), stale_max=budgets[scene_reference.BUDGET_STALE],
         ),
-        ("scene_ids", *scene_reference.check_scene_ids(result)),
+        ("scene_ids", *scene_reference.check_scene_ids(result, source)),
     ]
 
 
+def by_screen(result: dict, screen: str) -> dict:
+    """結果の perf の by_screen の、画面 screen の間の、更新と実描画の回数と時間。無ければ、空の辞書。"""
+    perf = result.get("perf") if isinstance(result.get("perf"), dict) else {}
+    screens = perf.get("by_screen") if isinstance(perf.get("by_screen"), dict) else {}
+    return screens.get(screen) if isinstance(screens.get(screen), dict) else {}
+
+
+def timed_on(result: dict, screen: str) -> dict:
+    """処理時間の線で見る値（更新1回と実描画1回の95%点）を、画面 screen の間だけの値に差し替えた、結果の写し。その画面の値が無ければ None（測れていない）。
+
+    確かめの名（update_ms_p95、render_ms_p95）は、変えない。毎秒の回数の判定（tools/frame_rate.py）は、決まった名の確かめだけが外れたときに、測り直すので、
+    新しい名で足すと、環境の遅れだけで落ちる。差し替えた結果を、確かめ、測り直しの判断、値の並びの、全部に渡す（どれも、同じ値で見る）。
+    """
+    perf, seen = result.get("perf") if isinstance(result.get("perf"), dict) else {}, by_screen(result, screen)
+    return {**result, "perf": {**perf, **{name: seen.get(name) for name in frame_rate.TIME_CHECKS}}}
+
+
 def timing_checks(result: dict, budgets: dict) -> list:
-    """アプリの間引きの判断、実描画の回数の一致、処理時間と回数の4本の線の確かめ。probe と drive が、同じ関数で見る。線は tools/budgets.json。
+    """アプリの間引きの判断、実描画の回数の一致、処理時間と回数の4本の線の確かめ。probe、drive、replay が、同じ関数で見る。線は tools/budgets.json。
 
     間引きの判断（gate_mismatch、gate_clock）は、tools/frame_rate.py が、アプリの残した cycles から見る。実描画の回数そのものに幅は置かない
     （環境の抜けで揺れる。アプリの判断が1回も違わず、毎秒の回数が線の上なら、回数は合っている）。
@@ -649,6 +729,68 @@ def judge_drive(
         # 3Dの絵。車は、T2の入口まで走っている（向きが、0、±π/2、π のどれとも違い、z が0でない）。
         *scene_checks(result, budgets, scenario.start.car, want_palette, palette_why),
         *timing_checks(result, budgets),
+    ]
+
+
+def replay_differences(got, want, tolerance: int) -> list:
+    """開いているリプレイの要約（結果の replay）の、ブラウザ版 got と、デスクトップ版 want の違いの、文の一覧（同じなら空）。辞書でなければ、違い。
+
+    位置と、前へ動いた距離（REPLAY_NEAR）は、どちらも整数で、差が tolerance 以下。REPLAY_NOT_COMPARED は、両方にあることだけを見る。ほかは、値と型が同じ。
+    片方にしか無い項目は、違い。
+    """
+    if not isinstance(got, dict) or not isinstance(want, dict):
+        return [f"開いているリプレイの要約が、辞書でない（{type(got).__name__} と {type(want).__name__}）"]
+    lines = []
+    for name in sorted(set(got) | set(want)):
+        a, b = got.get(name), want.get(name)
+        if name not in got or name not in want:
+            lines.append(f"{name}: 片方にしか無い（{a!r} と {b!r}）")
+        elif name in REPLAY_NEAR:
+            if not (type(a) is type(b) is int and abs(a - b) <= tolerance):
+                lines.append(f"{name}: {a!r} と {b!r}（どちらも整数で、差が {tolerance} 以下のはず）")
+        elif name not in REPLAY_NOT_COMPARED and (type(a) is not type(b) or a != b):
+            lines.append(f"{name}: {a!r} と {b!r}（完全一致のはず）")
+    return lines
+
+
+def judge_replay(
+    page: dict, html_sha256: str, result: dict, desktop_replay, start, ticks: int, warmup_ticks: int, budgets: dict, want_palette=None, palette_why: str = "",
+) -> list:
+    """リプレイの場面の筋書きの確かめ。result は、アプリがコンソールへ出した結果。
+
+    desktop_replay は、同じ台本を渡したデスクトップ版の、開いているリプレイの要約。start は、渡した開始の指定、ticks は、回すtick数（台本の合計）。
+    世界の無い画面で終わるので、世界の要約は無い。車が走ったことと、版の違いは、再生位置での車の位置と、前へ動いた距離で見る。
+    処理時間の線は、リプレイの画面の間だけの値で見る（timed_on()。走行とメニューの混ざった、全体の95%点は、線にしない）。
+    """
+    perf = result.get("perf") if isinstance(result.get("perf"), dict) else {}
+    shown = result.get("replay") if isinstance(result.get("replay"), dict) else {}
+    lines = replay_differences(result.get("replay"), desktop_replay, budgets["web_summary_tolerance"])
+    want = {"car": start.car, "track": start.track, **REPLAY_END}
+    wrong = [name for name, value in want.items() if type(shown.get(name)) is not type(value) or shown[name] != value]
+    rolled, rolled_min, watched = shown.get("rolled_mm"), budgets["web_replay_rolled_min_mm"], by_screen(result, "replay").get("updates")
+    return page_checks(page, html_sha256) + input_checks(result, ticks, "script") + [
+        (
+            "measured_ticks",
+            perf.get("updates") == ticks - warmup_ticks,
+            f"測ったtickが {perf.get('updates')}（慣らしの {warmup_ticks} を除いて {ticks - warmup_ticks} のはず）",
+        ),
+        ("screen", result.get("screen") == "replay", f"終わりの画面が {result.get('screen')!r}（'replay' のはず）"),
+        (
+            "no_world", all(name in result and result[name] is None for name in ("sim", "start", "recoveries")),
+            f"リプレイで終わったのに、世界がある（世界の要約 {result.get('sim')!r}。sim、start、recoveries は、どれも null のはず）",
+        ),
+        ("replay", not lines, f"開いているリプレイの要約が、デスクトップ版と違う：{'。'.join(lines)}"),
+        ("replay_end", not wrong, f"開いているリプレイの要約が {result.get('replay')!r}（道具の側の数は {want}。違う項目は {wrong}）"),
+        (
+            "replay_ticks", type(result.get("replay_ticks")) is int and result["replay_ticks"] == REPLAY_TICKS,
+            f"再生の音の値を、鳴らす側へ渡した更新の数が {result.get('replay_ticks')!r}（{REPLAY_TICKS} のはず。等速で1 tick進んだ再生の更新だけ）",
+        ),
+        # 録った走りの車が、実際に走っていること（止まった車を観返しても、回分の数と再生位置は、同じになる）。
+        ("rolled", type(rolled) is int and rolled >= rolled_min, f"終わりの再生位置までに、車が前へ動いた距離が {rolled!r} mm（{rolled_min} 以上のはず）"),
+        *scene_checks(result, budgets, start.car, want_palette, palette_why, "replay"),
+        # 画面ごとの分けが、合っていること。リプレイを開いた更新と、その後の全部が、リプレイに入る（線で見る値が、別の画面の値でないこと）。
+        ("by_screen", watched == REPLAY_TICKS + 1, f"リプレイの画面の間の、時間を測った更新の数が {watched!r}（{REPLAY_TICKS + 1} のはず）"),
+        *timing_checks(timed_on(result, "replay"), budgets),
     ]
 
 
@@ -1078,8 +1220,16 @@ def desktop_reference(name: str, ticks: int, script_path=None):
     return None if data is None else data["sim"]
 
 
-def desktop_result(name: str, ticks: int, script_path=None, start=START):
-    """デスクトップ版を、同じ開始の指定と、同じtick数で、画面なしで回し、結果の全部（辞書）を返す。取れなければ None。script_path があれば、その台本を渡す。"""
+def ended_right(data: dict, in_replay: bool) -> bool:
+    """デスクトップ版の結果が、参照に使える終わり方か。ふつうは、世界の要約がある。リプレイで終わるはずの回（in_replay）は、世界の要約が null で、開いているリプレイの要約がある。"""
+    if in_replay:
+        return "sim" in data and data["sim"] is None and isinstance(data.get("replay"), dict)
+    return isinstance(data.get("sim"), dict)
+
+
+def desktop_result(name: str, ticks: int, script_path=None, start=START, in_replay: bool = False):
+    """デスクトップ版を、同じ開始の指定と、同じtick数で、画面なしで回し、結果の全部（辞書）を返す。取れなければ None。script_path があれば、その台本を渡す。
+    in_replay は、リプレイの画面で終わるはずの回か（ended_right()）。"""
     result_path = WORK / f"desktop_{name}.json"
     env = child_env(CP_SMOKE=result_path, CP_SMOKE_TICKS=ticks, CP_SMOKE_DRIVER="flip", CP_SMOKE_START=json.dumps(start.as_value()))
     if script_path is not None:
@@ -1089,7 +1239,7 @@ def desktop_result(name: str, ticks: int, script_path=None, start=START):
         data = json.loads(result_path.read_text(encoding="utf-8")) if code == 0 else None
     except (OSError, ValueError):
         data = None
-    if not isinstance(data, dict) or data.get("ticks") != ticks or not isinstance(data.get("sim"), dict):
+    if not isinstance(data, dict) or data.get("ticks") != ticks or not ended_right(data, in_replay):
         show_tail(out, err)
         return None
     return data
@@ -1133,14 +1283,16 @@ def play_words() -> list:
 
 
 def scenario_play(args, budgets: dict, html_sha256: str, context: dict) -> tuple:
-    """何も渡さずに開き、実物のキーで、タイトルから走行まで進めて、アクセルを踏む。"""
+    """何も渡さずに開き、実物のキーで、タイトルから走行まで進めて、アクセルを踏み、終えて、観返して、抜ける。"""
     page = open_page("play", args.timeout, play_words())
     if page is None:
         return None, [], "no_runner_result"
-    _, picked, race, debug = play_shots(page)
+    _, picked, race, debug, replays, left = play_shots(page)
     facts = [
         f"play_picked={'/'.join(str(car) for car in picked)}", f"play_colors={race.get('colors')}",
         f"play_moved={changed_px(race, 'side')}", f"play_sky={changed_px(race, 'sky')}", f"play_debug={changed_px(debug, 'panel')}",
+        f"play_replay_colors={'/'.join(str(shot.get('colors')) for shot in replays)}", f"play_replay_moved={changed_px(replays[-1], 'side')}",
+        f"play_result_colors={left.get('colors')}",
     ]
     return judge_play(page, html_sha256, budgets), facts, ""
 
@@ -1592,10 +1744,62 @@ def open_drive(page_name: str, args, budgets: dict, html_sha256: str, context: d
     return checks, result, [fact], ""
 
 
+def replay_script() -> tuple:
+    """リプレイの場面の、(開始の指定, 台本の辞書, 検査済みの台本)。走行の場面と同じ組の、頭の REPLAY_DRIVE_TICKS に、REPLAY_SEGMENTS を続けたもの。台本が作れなければ ValueError。"""
+    whole = drive_scenario()
+    if whole is None:
+        raise ValueError(f"no scenario {DRIVE_SCENARIO!r} to cut")
+    value, _ = fingerprint.script_of(dataclasses.replace(whole, recipe=dataclasses.replace(whole.recipe, ticks=REPLAY_DRIVE_TICKS)))
+    value = {**value, "segments": [*value["segments"], *REPLAY_SEGMENTS]}
+    return whole.start, value, input_script.parse(value)
+
+
+def screen_times(result: dict, screen: str) -> str:
+    """最後の1行に出す、画面 screen の間の処理時間。「平均/95%点/最大」（ms）。"""
+    seen = by_screen(result, screen)
+    return " ".join(f"replay_{screen}_{what}_ms=" + "/".join(str(seen.get(f"{what}_ms_{part}")) for part in ("mean", "p95", "max")) for what in ("update", "render"))
+
+
+def scenario_replay(args, budgets: dict, html_sha256: str, context: dict):
+    """リプレイの場面。走って、終えて、観返す台本を渡して開き、リプレイの間の処理時間と、毎秒の回数の線と、3Dの絵を見る。台本は、main() が先に作って検査したもの。
+    毎秒の回数（環境の抜けで）か、処理時間だけが外れたら、測り直しの控えを返す（Measurement）。"""
+    start, script_value, script = context["replay_script"]
+    script_path = WORK / REPLAY_SCRIPT_FILE  # デスクトップ版へは、ファイルで渡す（置き場は、main() が作り直してある）
+    script_path.write_text(json.dumps(script_value), encoding="utf-8")
+    desktop = desktop_result("replay", script.total_ticks, script_path, start, in_replay=True)
+    if desktop is None:
+        return None, [], "no_desktop_reference"
+    return Measurement("replay", budgets, lambda page_name: open_replay(page_name, args, budgets, html_sha256, context, desktop), "replay_").measure()
+
+
+def open_replay(page_name: str, args, budgets: dict, html_sha256: str, context: dict, desktop: dict) -> tuple:
+    """筋書き replay を1度開いて確かめる。返すのは (確かめ, 結果, 値の並び, 回り切れない理由)。結果は、処理時間の線で見る値を、リプレイの間のものに差し替えたもの
+    （測り直しの判断と、測った回ごとの値の並びも、線と同じ値で見るため）。"""
+    start, script_value, script = context["replay_script"]
+    ticks, warmup_ticks = script.total_ticks, budgets["web_probe_warmup_ticks"]
+    given = {"ticks": ticks, "warmup_ticks": warmup_ticks, "script": script_value, "start": start.as_value()}
+    page, result, checks, reason = open_with_probe(page_name, args.timeout, probe_script(given), html_sha256, TIMED_WINDOW)
+    if result is None:
+        return checks, None, [], reason
+    note_load(context, page_name, result)
+    shown = result.get("replay") if isinstance(result.get("replay"), dict) else {}
+    print(f"  web_smoke: [replay] ブラウザ版 {scene_reference.scene_words(result)} probes={scene_reference.probe_words(result)} replay={result.get('replay')}")
+    print(f"  web_smoke: [replay] デスクトップ版 {scene_reference.scene_words(desktop)} probes={scene_reference.probe_words(desktop)} {screen_times(desktop, 'race')} {screen_times(desktop, 'replay')}")
+    fact = (
+        f"replay_end={shown.get('count')}/{shown.get('pos')}/{result.get('replay_ticks')} replay_rolled={shown.get('rolled_mm')} "
+        f"{screen_times(result, 'race')} {screen_times(result, 'replay')} "
+        + " ".join("replay_whole_" + word for word in scene_reference.perf_words(result).split())
+        + f" replay_picture={picture_word(result, desktop)}"
+    )
+    want_palette, palette_why = scene_reference.expected_palette()
+    checks = judge_replay(page, html_sha256, result, desktop["replay"], start, ticks, warmup_ticks, budgets, want_palette, palette_why)
+    return checks, timed_on(result, "replay"), [fact], ""
+
+
 RUNNERS = {
     "shipped": scenario_shipped, "probe": scenario_probe, "script": scenario_script, "gamepad": scenario_gamepad,
-    "storage_blocked": scenario_storage_blocked, "drive": scenario_drive, "play": scenario_play, "tab": scenario_tab, "swipe": scenario_swipe,
-    "options": scenario_options, "r_stick": scenario_stick,
+    "storage_blocked": scenario_storage_blocked, "drive": scenario_drive, "replay": scenario_replay, "play": scenario_play, "tab": scenario_tab,
+    "swipe": scenario_swipe, "options": scenario_options, "r_stick": scenario_stick,
 }
 
 
@@ -1612,7 +1816,7 @@ def main() -> int:
     if "probe" in names and args.ticks < min_ticks:
         return finish("web_smoke", INCOMPLETE, f"scenarios=0 reason=too_few_ticks min={min_ticks}")
     context = {}
-    if "probe" in names or "drive" in names:
+    if set(names) & set(TIMED):
         # 3Dの絵の判定に要る、下限と余裕（道具の値）。無ければ、判定できない（黙って、外さない）。
         missing_budgets = scene_reference.missing_budgets(budgets)
         if missing_budgets:
@@ -1662,6 +1866,13 @@ def main() -> int:
         total = context["drive_script"].total_ticks
         if scenario.ticks < total or scenario.ticks < min_ticks:
             return finish("web_smoke", INCOMPLETE, f"scenarios=0 reason=ticks_shorter_than_script ticks={scenario.ticks} script_ticks={total} min={min_ticks}")
+    if "replay" in names:
+        # リプレイの場面。車、コース、走らせ方と、走る分の台本は、走行の場面と同じ所から引く。回すtick数は、台本の合計。
+        try:
+            context["replay_script"] = replay_script()
+        except ValueError as exc:
+            print(f"  web_smoke: 観返す台本が作れない：{exc}")
+            return finish("web_smoke", INCOMPLETE, "scenarios=0 reason=script_unreadable")
     if "gamepad" in names:
         # 予定のどの区間にも、判定するtickが1個以上あること。無ければ、何も見ずに合格になる。
         stage_ticks, settle_ticks = budgets["web_pad_stage_ticks"], budgets["web_pad_settle_ticks"]

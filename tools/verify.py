@@ -3,7 +3,8 @@
   python3 tools/verify.py --all [--selftest]                 全体の検証（check → test → selftest-break --plant-only → fingerprint
                                                              → screen-check → run → run --app-default → run --realtime
                                                              → run --pack extreme → run --scenario（drive_900、akane_2400、wall_780、
-                                                             flow_drive、flow_menu）→ drive → audio → tour → export → web-smoke）
+                                                             flow_drive、flow_replay、flow_menu）→ drive → audio → tour → export
+                                                             → web-smoke）
   python3 tools/verify.py --touched [--base REV] [--selftest] 変更したファイルから触れた分野を引いて回す
   python3 tools/verify.py --steps 名,名                      名を挙げた手順だけを、全体の検証の順に回す（名は STEPS の鍵。知らない名は2）
   python3 tools/verify.py --list                             分野ごとの組の表を出す
@@ -65,8 +66,10 @@ STEPS = {
     "run-akane": [PY, TOOLS / "run.py", "--scenario", "akane_2400"],
     "run-wall": [PY, TOOLS / "run.py", "--scenario", "wall_780"],
     # 画面を進める筋書き（tools/flow_scenarios.py）。タイトルから、車、変速、アシストを選んで走り、ポーズ、中央へ戻す、リザルト、始め直しを通る。
-    # 期待する値は、道具の側に、数で持つ。入力で画面を進める確かめは、巡回ではなく、ここで行う。
+    # 期待する値は、道具の側に、数で持つ。入力で画面を進める確かめは、巡回ではなく、ここで行う。run-flow-replay は、走った分を観返して、リプレイの画面のまま
+    # 終わる、ただ1つの回（世界の無い画面の、3Dの絵と、再生の音を、アプリに通す）。
     "run-flow-drive": [PY, TOOLS / "run.py", "--scenario", "flow_drive"],
+    "run-flow-replay": [PY, TOOLS / "run.py", "--scenario", "flow_replay"],
     "run-flow-menu": [PY, TOOLS / "run.py", "--scenario", "flow_menu"],
     # 運転役に、アカネ・ショートを周回させる（短い回。4車種 × アナログとデジタル × 発進の周と1周）。事故が無く、周回を数え、ラップが線の内。
     # 長い回（--long。計画の通過条件。約35秒）は、走りか周回か、コースのファイル（data/tracks/）に触れた区切りの最後に、手で回す。
@@ -189,8 +192,9 @@ AREAS = (
         # メッシュ用の数値とカメラ（どちらも、面の向きの決まりと、色の役割の名を使う）を足した。映すもの（shown。3Dの絵が読む値）と、リプレイの絵を、走行の絵と
         # 画素で比べるテスト（replay_picture）は、段2 区切り3で足した。
         "palette or mesh or car_shape or scenery or camera or render or shown or replay_picture or canvas or screens or ui_check or fixtures or tour or digits",
-        # 計画の表は run、tour、web-smoke。run-flow-drive と run-flow-menu を足した（選んだ車へ替えて描く所と、視点を替えて描く所を、アプリに通す回）。
-        ("run", "run-flow-drive", "run-flow-menu", "tour", "web-smoke"),
+        # 計画の表は run、tour、web-smoke。run-flow-drive、run-flow-replay、run-flow-menu を足した（選んだ車へ替えて描く所、リプレイの絵、視点を替えて描く所を、
+        # アプリに通す回）。
+        ("run", "run-flow-drive", "run-flow-replay", "run-flow-menu", "tour", "web-smoke"),
     ),
     Area(
         # 計画の表の「カメラと画面の状態」。画面の状態（cp_core/flow.py）と、画面ごとの表示用の値（cp_core/views.py。段1 区切り7）と、カメラ
@@ -208,8 +212,8 @@ AREAS = (
         # 画面の登録から予定を作る）。この式が、画面の名を見るテストに当たることは、tests/test_verify.py が見る。
         # リプレイの画面（replay_screen）と、映すもの（shown）は、Flow を通して見るテストなので足した（段2 区切り3）。
         "camera or flow or views or replay_screen or shown or options or fixtures or screens or fingerprint",
-        # 計画の表は run、screen-check。run-default（アプリの既定の開始の指定）と、画面を進める筋書きの2つを足した（段1 区切り7）。
-        ("run", "run-default", "run-flow-drive", "run-flow-menu", "screen-check"),
+        # 計画の表は run、screen-check。run-default（アプリの既定の開始の指定）と、画面を進める筋書きを足した（段1 区切り7。run-flow-replay は、段2 区切り3）。
+        ("run", "run-default", "run-flow-drive", "run-flow-replay", "run-flow-menu", "screen-check"),
     ),
     Area(
         # 計画の表の「リプレイ」（段2 区切り1）。録る係と、回分の形（cp_core/replay.py）。持つのは、上の「カメラと画面の状態」の flow.py。
@@ -224,9 +228,9 @@ AREAS = (
         # 再生の値は、世界の代わりに、車の見た目（car_shape）とHUD（views）の口へ渡すので、再生（playback）と一緒に、その2つも足した。リプレイの画面の組み立て
         # （screens と fixtures）と、映すもの（shown）は、区切り3で足した。
         "replay or playback or shown or storage or fingerprint or audio_model or flow or car_shape or views or screens or fixtures",
-        # 計画の表は run、web-smoke。run-drive（車が走る回）と、run-flow-drive、run-flow-menu（中央へ戻す、終える、始め直す、を、アプリに通す回）を足した。
-        # リプレイの画面の見本データを、はみ出しと画素で見るのは、screen-check と tour。
-        ("run", "run-drive", "run-flow-drive", "run-flow-menu", "screen-check", "tour", "web-smoke"),
+        # 計画の表は run、web-smoke。run-drive（車が走る回）と、run-flow-drive、run-flow-replay、run-flow-menu（中央へ戻す、観返す、終える、始め直す、を、
+        # アプリに通す回）を足した。リプレイの画面の見本データを、はみ出しと画素で見るのは、screen-check と tour。
+        ("run", "run-drive", "run-flow-drive", "run-flow-replay", "run-flow-menu", "screen-check", "tour", "web-smoke"),
     ),
     Area(
         "画面（2D）",
@@ -240,10 +244,10 @@ AREAS = (
         ),
         # 大きい数字（digits）は、段1 区切り3で足した。
         "canvas or screens or ui_check or fixtures or tour or digits",
-        # 計画の表は screen-check と tour だけ。run と、画面を進める筋書きの2つを足した。tour は見本データで描くので、アプリが、画面の状態の名で
-        # 画面の登録を引いて、表示用の値を渡して描く道（app.py の render()）を通すのは、run だけのため。メニューの5つの画面を、アプリに通すのは、
-        # run-flow-menu。入力で画面を進める巡回は、作らない（巡回は、画素を照らすだけ）。
-        ("run", "run-flow-drive", "run-flow-menu", "screen-check", "tour"),
+        # 計画の表は screen-check と tour だけ。run と、画面を進める筋書きを足した。tour は見本データで描くので、アプリが、画面の状態の名で
+        # 画面の登録を引いて、表示用の値を渡して描く道（app.py の render()）を通すのは、run だけのため。全部の画面を、アプリに通すのは、
+        # run-flow-menu（リプレイの、HUDを出した絵は、run-flow-replay）。入力で画面を進める巡回は、作らない（巡回は、画素を照らすだけ）。
+        ("run", "run-flow-drive", "run-flow-replay", "run-flow-menu", "screen-check", "tour"),
     ),
     Area(
         # 計画の表の「音」（段1 区切り9）。音の要求を作る側（cp_core/audio_model.py）と、鳴らす側（cp_app/audio.py）。値（clipping_point/data/audio.json）は、下の

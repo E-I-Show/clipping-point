@@ -43,6 +43,7 @@ import data_reference
 import data_versions
 import drive
 import fingerprint
+import flow_scenarios
 import frame_rate
 import input_reference
 import scene_reference
@@ -126,12 +127,12 @@ STALE_BUMPER_SCENE = {
 # 場面が見せている車とコース（世界の id と照らす）と、三角形の最大。
 STALE_SCENE_STATS = {"car": input_reference.CAR_ID, "track": input_reference.TRACK_ID, "triangles_drawn": 1800, "triangles_max": 1800, "data_ms": 90.0}
 # いまの結果の形に合わせる（入力の出どころ、入力アダプタと直読みを呼んだ回数、種と乱数の流れの状態つきの世界の要約、3Dの絵の判定の値、
-# 鳴らした音の数、保存の往復、定義データ）。読まれたら合格になる形。保存の往復が残したファイル（STALE_SAVES）も、一緒に置く。
+# 鳴らした音の数、開いているリプレイ（無い）、保存の往復、定義データ）。読まれたら合格になる形。保存の往復が残したファイル（STALE_SAVES）も、一緒に置く。
 STALE_LISTENER = audio_reference.Listener()
 STALE_FIELDS = {
     "ticks": 120, "renders": 60,
     "sim": input_reference.sim_summary(input_reference.load_script(input_reference.WORLD_SCRIPT)[1], 120, listener=STALE_LISTENER), "audio": STALE_LISTENER.report(),
-    "screen": "race", "held_ticks": 0, "recoveries": 0, "scene_stats": STALE_SCENE_STATS,
+    "screen": "race", "held_ticks": 0, "recoveries": 0, "replay": None, "replay_ticks": 0, "scene_stats": STALE_SCENE_STATS,
     "scene": STALE_SCENE, "screen_diff": 0, "driver": "flip", "start": input_reference.tool_start().as_value(),
     "input_source": "script", "adapter_reads": 0, "direct_reads": 0,
     "storage": {"backend": "file", "ok": True, "notice": "", "detail": ""},
@@ -156,7 +157,7 @@ STALE_WEB_RESULT = {
     },
     "storage": {"backend": "localstorage", "ok": True, "notice": "", "detail": ""},
     "data": STALE_DATA,
-    "screen": "race", "held_ticks": 0, "recoveries": 0,
+    "screen": "race", "held_ticks": 0, "recoveries": 0, "replay": None, "replay_ticks": 0,
     "scene": STALE_SCENE,
     "scene_stats": STALE_SCENE_STATS,
 }
@@ -329,7 +330,7 @@ def busy_on_web(ms: int, indent: str = "        ") -> str:
 
 FETCH_OUTSIDE = "\nif sys.platform == 'emscripten':\n    import js\n\n    js.fetch('https://example.com/ping')\n"
 RENDER_HEAD = "        canvas = Canvas()\n"  # 実描画の中の、2Dの画面を組み立てる所（picture()）
-METER_RENDER = "                self.meter.on_render(started_s, ended_s)\n"
+METER_RENDER = "                self.meter.on_render(started_s, ended_s, self.flow.screen)\n"
 DRAW_ENDED = "            ended_s = time.perf_counter()\n"  # draw() の中の、実描画の終わりの時刻を読む所（update() の同じ文は、字下げが浅い）
 # 実描画のある周期を、実描画の始まりから31 msたつまで、空回しで延ばす（ブラウザ版でだけ。終わりの時刻を読んだ後に置くので、
 # 測る区間の外。更新と実描画の時間の線には掛からない）。実描画が何 ms でも、周期は約31 msで一定。間引きの実時間の決まり（30 ms）より
@@ -741,8 +742,9 @@ RUN_DRIVE = tool("run", *verify.STEPS["run-drive"][2:])
 RUN_AKANE = tool("run", *verify.STEPS["run-akane"][2:])
 RUN_WALL = tool("run", *verify.STEPS["run-wall"][2:])
 RUN_PACK_DRIVE = tool("run", "--pack", "extreme", *verify.STEPS["run-drive"][2:])  # 試験用データを重ねて、走る筋書きを回す
-# 画面を進める筋書きを、アプリに通す回（全体の検証の run-flow-drive、run-flow-menu と同じ形）。
+# 画面を進める筋書きを、アプリに通す回（全体の検証の run-flow-drive、run-flow-replay、run-flow-menu と同じ形）。
 RUN_FLOW_DRIVE = tool("run", *verify.STEPS["run-flow-drive"][2:])
+RUN_FLOW_REPLAY = tool("run", *verify.STEPS["run-flow-replay"][2:])
 RUN_FLOW_MENU = tool("run", *verify.STEPS["run-flow-menu"][2:])
 # 運転役と、道具 drive の、壊す所。
 DRIVE_PY = "tools/drive.py"
@@ -941,7 +943,8 @@ GROUND_NODE = "        self.ground = self._add(self.root, logic_primitive(cube, 
 WEB_SMOKE_PY = "tools/web_smoke.py"
 TOUR_SCENES = tool("tour", "--only", "scene")  # 3Dの絵だけを回す
 WEB_DRIVE = tool("web_smoke", "--only", "drive")  # 走行の場面の筋書きだけを回す
-WEB_PLAY = tool("web_smoke", "--only", "play")  # キーで走行まで進む筋書きだけを回す
+WEB_REPLAY = tool("web_smoke", "--only", "replay")  # リプレイの場面の筋書きだけを回す
+WEB_PLAY = tool("web_smoke", "--only", "play")  # キーで走行とリプレイまで進む筋書きだけを回す
 # ブラウザ版でだけ、アクセルが、世界へ届かない（入力フレームの、アクセルの2つの値を0にする）。ブラウザ版でだけ、世界のtickが100になったら、ポーズが開く。
 EVERY_TICK_ON_WEB = "        if sys.platform == 'emscripten':\n"
 NO_THROTTLE_ON_WEB = rep(
@@ -1143,7 +1146,6 @@ REPLAY_FORMAT_RAISED = rep(REPLAY_PY, "FORMAT = (0, 1)", "FORMAT = (0, 2)")
 REPLAYS_COMPARED = "    replay_lines = replay_snapshot.compare(recorded_replays, replays, unmade)\n"  # 道具が、録ったリプレイを、写しと照らす所
 SNAPSHOTS_MISSING = "    if missing:\n"  # 道具が、写しが無いときに、照らさずに終える所
 REPLAY_NOT_RAISED = '    if recorded is None or now["format"] > recorded["format"]:\n'  # 形式バージョンの上げ忘れを見ない場合
-# --- リプレイの再生（段2 区切り2） ---
 # --- リプレイの画面（段2 区切り3） ---
 REPLAY_SCREEN_PY = "clipping_point/cp_core/replay_screen.py"
 FLOW_OFFERS_REPLAY = "replay=made is not None"  # FINISH で、リザルトに REPLAY を並べるかを決める所
@@ -1159,10 +1161,40 @@ FLOW_COVERS_REPLAY = "SCREEN_RESULT: True, SCREEN_REPLAY: True"  # リプレイ�
 REPLAY_ORDER = '("back", "pause", "confirm", "view", "shift_up")'  # リプレイの画面で、先に見るボタンの順
 REPLAY_GOES_ON = "            self._playback.resume()\n"  # 操作のメニューを閉じたときに、同じ速さで続ける所
 REPLAY_HUD = "race_view(moment, course, moment.finished, False)"  # リプレイの画面の、HUDの値を作る所
-APP_ASKS_REPLAY = "            return self.audio_model.request(self.flow.replay_heard())\n"  # アプリが、世界を進めなかった更新の、音の値を引く所
+APP_ASKS_REPLAY = "            heard = self.flow.replay_heard()\n"  # アプリが、世界を進めなかった更新の、音の値を引く所
+# アプリが、音の値が無い更新に、前の値を渡す（メニューや一時停止の間も、鳴り続ける）。
+SOUND_OF_THE_REPLAY_GOES_ON = rep(APP_PY, APP_ASKS_REPLAY, '            heard = self.last = self.flow.replay_heard() or getattr(self, "last", None)\n')
+APP_SHOWN = "tuple(canvas.commands), self.flow.shown())"  # アプリが、描くものに、映すものを入れる所
+APP_REPORTS_REPLAY = '"replay": None if opened is None else opened.summary(),'  # アプリが、結果に、開いているリプレイの要約を入れる所
+# 結果の、録った回分の数と要約値を、開いている物からでなく、直前の走りから写す（この筋書きでは、同じ物なので、値は変わらない）。
+REPLAY_COPIED_FROM_THE_LAST_RUN = rep(
+    APP_PY, APP_REPORTS_REPLAY,
+    '"replay": None if opened is None else {**opened.summary(), "count": flow.last_replay.count, "content_crc": flow.last_replay.content_crc},',
+)
+APP_METERS_UPDATE = "            self.meter.on_update(started_s, ended_s, self.flow.screen)"  # アプリが、更新の時間を、画面の名と一緒に渡す所
+# 処理時間を、いつも走行の画面のものとして渡す。
+TIMES_ALL_IN_THE_RACE = (
+    rep(APP_PY, APP_METERS_UPDATE, APP_METERS_UPDATE.replace("self.flow.screen", '"race"')), rep(APP_PY, METER_RENDER, METER_RENDER.replace("self.flow.screen", '"race"')),
+)
+REPLAY_STEPS = '            playback.change_speed(1 if action == "right" else -1)\n        playback.step()\n'  # リプレイの画面の中身が、操作の後に、再生を進める所
+# リプレイの絵を、走行の視点で描く。世界が無ければ、3Dを描かない。
+REPLAY_FROM_THE_VIEWPOINT = rep(FLOW_PY, FLOW_SHOWS_THE_REPLAY, FLOW_SHOWS_THE_REPLAY.replace("self._replay.camera", "self.viewpoint"))
+NO_3D_WITHOUT_A_WORLD = rep(APP_PY, APP_SHOWN, "tuple(canvas.commands), None if self.flow.session is None else self.flow.shown())")
+# ブラウザ版でだけ、リプレイが、開いたとたんに閉じる（リザルトのまま）。
+REPLAY_CLOSES_ON_WEB = rep(APP_PY, IN_UPDATE, IN_UPDATE + EVERY_TICK_ON_WEB + '            if self.flow.screen == "replay":\n                self.flow._leave_replay()\n')
+FLOW_WATCHED = flow_scenarios.scenario_named("flow_replay")  # リプレイで終わる、画面を進める筋書き
+REPLAY_WORDS = f"replay={FLOW_WATCHED.replay_count}/{FLOW_WATCHED.replay_pos}/{FLOW_WATCHED.replay_ticks}"  # その回の、最後の1行にあるはずの語
+SCENARIO_MOVES = "        moves = name not in (OPEN_MENU, CLOSE_MENU)\n"  # 筋書きの参照が、操作のメニューを開け閉めした更新で、再生を進めない所
+SCENARIO_HEARS = "            listener.play(playback.heard() if moves else None)\n"  # 筋書きの参照が、再生の音を、数えさせる所
+SCENARIO_RETURNS = "                    recording.returned(sim)\n"  # 筋書きの参照が、コース中央へ戻したことを、録る係へ伝える所
+RUN_REPLAY_NUMBERS = " and not off,\n"  # 道具 run が、リプレイの値を、筋書きの数とも照らす所
+WEB_TIMES_OF_THE_REPLAY = '*timing_checks(timed_on(result, "replay"), budgets)'  # 煙テストが、リプレイの間の処理時間を、線と照らす所
+WEB_AGAIN_BY_THE_REPLAY = '    return checks, timed_on(result, "replay"), [fact], ""\n'  # 煙テストが、測り直しの判断へ、リプレイの間の値を渡す所
+WEB_ENDED_IN_REPLAY = ' and isinstance(data.get("replay"), dict)\n'  # 煙テストが、デスクトップ版の、リプレイで終わる回を、参照に使ってよいかを見る所
 BAND_GUIDED = "    guided = view.paused or view.pos_ms < GUIDE_MS\n"  # 再生の帯の、案内の行を出す条件
 BAND_FILLED = "BAND_W * view.pos_ms // max(1, view.length_ms)"  # 進みの棒の、塗る長さ
 DRAW_LAYERS = "        layers = self.views[view].layers if layers is None else layers\n"  # 描く口が、受けたカメラの位置を使い始める前の所
+# --- リプレイの再生（段2 区切り2） ---
 PLAYBACK_PY = "clipping_point/cp_core/playback.py"
 PLAYBACK_RESUMES = "        self._paused, self._sounding = self._at_the_edge(), False\n"  # いまの速さのまま、動かす所
 PLAYBACK_TURN = "turn=between(here.turn, there.turn)"  # その時点の、カメラを回す角
@@ -1289,11 +1321,12 @@ BUMPER_COUNT = list(SCENE_SHOT_VIEWS.values()).count("bumper")  # そのうち�
 # 道具 run の確かめの数。道具の側に、数の定数は無い（確かめは、回しながら組み立てる）。確かめを足したら、ここだけを直す。
 # どの回にもある確かめが、CHECKS_PACK。指紋の写しと照らす回は、1つ多い。走行の下限のある筋書きの回も、1つ多い。画面を進める筋書きの回も、1つ多い
 # （変速の回数）。
-CHECKS_PACK = 35  # 試験用データを重ねた回（指紋は照らさない）
+CHECKS_PACK = 37  # 試験用データを重ねた回（指紋は照らさない）
 CHECKS_RUN = CHECKS_PACK + 1  # 既定の回
 CHECKS_DRIVE = CHECKS_PACK + 2  # 車が走る筋書きの回、壁の筋書きの回
 CHECKS_PACK_DRIVE = CHECKS_PACK + 1  # 試験用データを重ねて、走る筋書きを回す回
-CHECKS_FLOW_DRIVE, CHECKS_FLOW_MENU = CHECKS_PACK + 2, CHECKS_PACK + 1  # 画面を進める筋書きの回（flow_drive は、走行の下限も持つ）
+CHECKS_FLOW_DRIVE = CHECKS_FLOW_REPLAY = CHECKS_PACK + 2  # 画面を進める筋書きの回のうち、走行の下限も持つ2つ
+CHECKS_FLOW_MENU = CHECKS_PACK + 1
 
 
 def verify_steps(*names) -> list:
@@ -1573,25 +1606,28 @@ CASES = [
     # ふつうの起動でだけ3Dを描かない誤りは、タイトルでは見えない（拾うのは、下の web_play_… と、守りのテスト）。
     ("web_shipped_draws_the_3d_without_a_world", [SCENE_WITHOUT_A_WORLD], WEB_SHIPPED, {1}, "problems=1 failed=shipped.title_ink"),
     ("web_shipped_shows_the_debug_on_the_title", [DEBUG_ON_THE_TITLE], WEB_SHIPPED, {1}, "problems=1 failed=shipped.title_ink"),
-    # --- web-smoke の筋書き play：ふつうの起動で、実物のキーで、走行まで進む ---
+    # --- web-smoke の筋書き play：ふつうの起動で、実物のキーで、走行とリプレイまで進んで、抜ける ---
     ("control_web_play", [], WEB_PLAY, {0}, "web_smoke: OK scenarios=1 play=ok"),
     # ふつうの起動（検証の口が無い）でだけ、3Dを描かない（黒地に、2Dの文字だけ）。デスクトップ版の道具と、検証の口つきの筋書きは、どれも通る
-    # （control_run_passes_when_the_3d_needs_a_verification_switch）。左の帯に3Dの絵が無いので、車が進んだことも見えない。
-    ("web_play_draws_no_3d", [NO_3D_ON_A_PLAIN_START], WEB_PLAY, {1}, "problems=2 failed=play.colors,play.moved"),
-    # ブラウザ版でだけ、アクセルが、世界へ届かない。絵は出ているが、車は、スタート位置のまま。
-    ("web_play_throttle_does_not_reach_the_world", [NO_THROTTLE_ON_WEB], WEB_PLAY, {1}, "problems=1 failed=play.moved"),
-    # ブラウザ版でだけ、走っている途中で、ポーズが開く。車は進んだ後なので、進んだことだけを見る形では、通る。
-    ("web_play_ends_under_the_pause", [PAUSE_OPENS_ON_WEB], WEB_PLAY, {1}, "problems=1 failed=play.no_overlay"),
+    # （control_run_passes_when_the_3d_needs_a_verification_switch）。左の帯に3Dの絵が無いので、車が進んだことも見えない。観返す絵も、同じ。
+    ("web_play_draws_no_3d", [NO_3D_ON_A_PLAIN_START], WEB_PLAY, {1}, "problems=4 failed=play.colors,play.moved,play.replay_colors,play.replay_moved"),
+    # ブラウザ版でだけ、アクセルが、世界へ届かない。絵は出ているが、車は、スタート位置のまま（観返しても、同じ）。
+    ("web_play_throttle_does_not_reach_the_world", [NO_THROTTLE_ON_WEB], WEB_PLAY, {1}, "problems=2 failed=play.moved,play.replay_moved"),
+    # ブラウザ版でだけ、走っている途中（100 tick）で、ポーズが開く。車は進んだ後なので、進んだことだけを見る形では、通る。録れた走りも100 tickなので、観返す2枚は、
+    # 端に着いて、止まっている。
+    ("web_play_ends_under_the_pause", [PAUSE_OPENS_ON_WEB], WEB_PLAY, {1}, "problems=2 failed=play.no_overlay,play.replay_moved"),
     # ブラウザ版でだけ、右のキーが届かない。既定の車のまま走行へ進むので、走行の絵を見る確かめは、どれも通る。
     ("web_play_right_key_does_not_reach_the_selection", [NO_RIGHT_KEY_ON_WEB], WEB_PLAY, {1}, "problems=1 failed=play.picked"),
     # ブラウザの実行役が、キーを押さない。タイトルのまま終わる。途中の絵を、1枚撮らない（ほかの絵で、代わりにしない）。
-    ("web_play_keys_are_not_pressed", [rep(WEBRUN_JS, KEY_DOWN, "")], WEB_PLAY, {1}, "problems=4 failed=play.picked,play.colors,play.moved,play.debug"),
+    ("web_play_keys_are_not_pressed", [rep(WEBRUN_JS, KEY_DOWN, "")], WEB_PLAY, {1}, "problems=6 failed=play.picked,play.colors,play.moved,play.debug,play.replay_colors,play.replay_moved"),
     (
         "web_play_one_picture_is_not_taken", [rep(WEBRUN_JS, TAKE_SHOT, '      if (step.shot !== "play_select_1") shots.push({ name: step.shot,')],
-        WEB_PLAY, {1}, "problems=6 failed=play.shots,play.picked,play.colors,play.moved,play.no_overlay,play.debug",
+        WEB_PLAY, {1}, "problems=9 failed=play.shots,play.picked,play.colors,play.moved,play.no_overlay,play.debug,play.replay_colors,play.replay_moved,play.replay_left",
     ),
     # F2 を押しても、HUDのまま。3Dの絵は動き続けるので、画面の全体を比べる形では、通る。
     ("web_play_debug_key_does_nothing", [rep(APP_PY, DEBUG_TOGGLE, "            pass\n")], WEB_PLAY, {1}, "problems=1 failed=play.debug"),
+    # ブラウザ版でだけ、リプレイが開かない。その前の、走行までの確かめは、どれも通る。
+    ("web_play_replay_does_not_open", [REPLAY_CLOSES_ON_WEB], WEB_PLAY, {1}, "problems=2 failed=play.replay_colors,play.replay_moved"),
     # アプリが debug の値を作る所で、例外が出る。既定はHUDなので、debug を作って描く道を、実物で通すのは、この筋書きだけ（デスクトップ版の道具は、通る）。
     ("web_play_debug_view_raises", [rep(APP_PY, DEBUG_VIEW_HEAD, "        raise RuntimeError('planted')\n" + DEBUG_VIEW_HEAD)], WEB_PLAY, {1}, "play.error_overlay"),
     ("control_run_passes_when_the_debug_view_raises", [rep(APP_PY, DEBUG_VIEW_HEAD, "        raise RuntimeError('planted')\n" + DEBUG_VIEW_HEAD)], RUN, {0}, "run: OK driver=flip input=script"),
@@ -1621,6 +1657,16 @@ CASES = [
     ("test_web_smoke_play_does_not_look_at_the_pause", [rep(WEB_SMOKE_PY, "type(sky) is int and sky <= sky_max", "True")], tool("test", "-k", "web_smoke_play_each"), {1}, "reason=failed"),
     ("test_web_smoke_play_does_not_look_at_the_debug", [rep(WEB_SMOKE_PY, "type(panel) is int and panel >= panel_min", "True")], tool("test", "-k", "web_smoke_play_without_the_debug"), {1}, "reason=failed"),
     ("test_web_smoke_play_passes_with_a_picture_missing", [rep(WEB_SMOKE_PY, "    whole = names == PLAY_SHOTS\n", "    whole = bool(names)\n")], tool("test", "-k", "web_smoke_play_without"), {1}, "reason=failed"),
+    # 観返している間の、再生が進んだことを見ない。抜けた後に、3Dの絵が残っていても通す。
+    ("test_web_smoke_play_does_not_look_at_the_replay_moving", [rep(WEB_SMOKE_PY, "type(passed) is int and passed >= passed_min", "True")], tool("test", "-k", "web_smoke_play_the_replay_that"), {1}, "reason=failed"),
+    ("test_web_smoke_play_does_not_look_at_the_way_out", [rep(WEB_SMOKE_PY, "type(menu) is int and menu <= menu_max", "True")], tool("test", "-k", "web_smoke_play_the_replay_that"), {1}, "reason=failed"),
+    # 筋書き replay の判定：処理時間を、全部の画面を混ぜた値で見る。測り直しの判断と、値の並びだけが、混ぜた値を見る。大きい窓で開く。道具の側の数を見ない。
+    # デスクトップ版の、リプレイで終わっていない回を、参照に使う。
+    ("test_web_smoke_replay_times_are_those_of_every_screen", [rep(WEB_SMOKE_PY, WEB_TIMES_OF_THE_REPLAY, "*timing_checks(result, budgets)")], tool("test", "-k", "web_smoke_clean_replay"), {1}, "passed=0 failed=1 "),
+    ("test_web_smoke_replay_is_measured_again_by_every_screen", [rep(WEB_SMOKE_PY, WEB_AGAIN_BY_THE_REPLAY, '    return checks, result, [fact], ""\n')], tool("test", "-k", "web_smoke_replay_a_time_line"), {1}, "passed=0 failed=2 "),
+    ("test_web_smoke_replay_opens_the_big_window", [rep(WEB_SMOKE_PY, "probe_script(given), html_sha256, TIMED_WINDOW)", "probe_script(given), html_sha256)")], tool("test", "-k", "web_smoke_replay_scenario_passes"), {1}, "passed=0 failed=1 "),
+    ("test_web_smoke_replay_numbers_of_the_tool_are_not_looked_at", [rep(WEB_SMOKE_PY, '("replay_end", not wrong,', '("replay_end", True,')], tool("test", "-k", "web_smoke_replay_the_numbers"), {1}, "passed=0 failed=1 "),
+    ("test_web_smoke_desktop_run_without_a_replay_is_a_reference", [rep(WEB_SMOKE_PY, WEB_ENDED_IN_REPLAY, "\n")], tool("test", "-k", "web_smoke_desktop_result_that_ended"), {1}, "passed=6 failed=1 "),
     ("web_probe_ticks_short", [rep(APP_PY, "self.ticks >= probe.ticks:", "self.ticks >= probe.ticks - 1:")], WEB_PROBE, {1}, "failed=probe.ticks"),
     ("web_summary_differs_from_desktop", [rep(APP_PY, IN_UPDATE, IN_UPDATE + ONLY_ON_WEB + "            self.flow.step(frame)\n")], WEB_PROBE, {1}, "failed=probe.sim"),
     # 線を見る筋書きを、大きい窓で開く（GPUの無い環境で、窓へ出す時間が、毎秒の回数に混ざる）。偽のページのテストが拾う。ブラウザの実行役が、窓の大きさを
@@ -2769,7 +2815,7 @@ CASES = [
         [rep("tools/input_script_menu.json", '{"ticks": 3, "held": ["confirm"]},\n    {"ticks": 4}', '{"ticks": 3},\n    {"ticks": 4}')],
         RUN_DEFAULT, {1}, "failed=screen,held_ticks",
     ),
-    # --- 画面を進める筋書き：run --scenario flow_drive、flow_menu（全体の検証の run-flow-drive、run-flow-menu） ---
+    # --- 画面を進める筋書き：run --scenario flow_drive、flow_menu（全体の検証の run-flow-drive、run-flow-menu。flow_replay は、下） ---
     ("control_run_flow_drive", [], RUN_FLOW_DRIVE, {0}, f"scenario=flow_drive start=chosen:shirogane/akane_short pack=none namespace=main save=file checks={CHECKS_FLOW_DRIVE} problems=0 fingerprint=skipped"),
     ("control_run_flow_menu", [], RUN_FLOW_MENU, {0}, f"scenario=flow_menu start=chosen:kazane/akane_short pack=none namespace=main save=file checks={CHECKS_FLOW_MENU} problems=0 fingerprint=skipped"),
     # アプリが、いまの世界の車を、場面に見せさせない。車を替えた回なので、前の車（既定の赤い車）のままの絵で落ちる。
@@ -2800,8 +2846,34 @@ CASES = [
     ("run_flow_menu_options_are_not_saved", [rep(FLOW_PY, FLOW_KEEPS, '        notice = ""\n')], RUN_FLOW_MENU, {1}, "problems=1 failed=save_main fingerprint=skipped"),
     # 閉じた時に、いまの視点を入れない。ファイルの名は合っていて、中身の値だけが違う（「ファイルがあれば合格」の道具では、この件だけが通ってしまう）。
     ("run_flow_menu_options_are_saved_without_the_view", [rep(FLOW_PY, FLOW_CLOSES, FLOW_CLOSES.replace(", view=self.viewpoint", ""))], RUN_FLOW_MENU, {1}, "problems=1 failed=save_main fingerprint=skipped"),
+    # --- リプレイで終わる、画面を進める筋書き：run --scenario flow_replay（全体の検証の run-flow-replay） ---
+    ("control_run_flow_replay", [], RUN_FLOW_REPLAY, {0}, f"{REPLAY_WORDS} scenario=flow_replay start=chosen:tsubame/akane_short pack=none namespace=main save=file checks={CHECKS_FLOW_REPLAY} problems=0 fingerprint=skipped"),
+    # リプレイの絵を、走行の視点（後方追従）で描く。視点のボタンが、リプレイで効かない。前の世界の車（既定の車）を見せる（バンパーなので、色では見えず、場面の
+    # id で落ちる。煙テストの replay は、始めの車のまま走るので、この誤りは見えない）。世界が無いので、3Dを描かない。
+    ("run_flow_replay_is_drawn_from_the_viewpoint_of_the_race", [REPLAY_FROM_THE_VIEWPOINT], RUN_FLOW_REPLAY, {1}, "problems=4 failed=view,scene3d,mirror,car_paint fingerprint=skipped"),
+    ("run_flow_replay_view_button_does_nothing", [rep(REPLAY_SCREEN_PY, '        elif action == "view":\n', '        elif action == "no such button":\n')], RUN_FLOW_REPLAY, {1}, "problems=5 failed=view,scene3d,mirror,car_paint,replay fingerprint=skipped"),
+    ("run_flow_replay_app_never_sets_the_car", list(APP_NEVER_SETS_THE_CAR), RUN_FLOW_REPLAY, {1}, "problems=1 failed=scene_ids fingerprint=skipped"),
+    ("run_flow_replay_is_not_drawn_without_a_world", [NO_3D_WITHOUT_A_WORLD], RUN_FLOW_REPLAY, {1}, f"problems={len(scene_reference.SCENE_CHECKS)} failed={','.join(scene_reference.SCENE_CHECKS)} fingerprint=skipped"),
+    # 一時停止が効かない（再生の部品の誤り）。参照も、同じ部品で作るので、同じに誤る。筋書きが数で持つ、終わりの再生位置と、音を渡した更新の数で落ちる。
+    ("run_flow_replay_does_not_pause", [rep(PLAYBACK_PY, "            self._paused = True\n            return\n", "            return\n")], RUN_FLOW_REPLAY, {1}, "problems=2 failed=replay,replay_ticks fingerprint=skipped"),
+    # 再生が進まない。等速の再生で、音を渡さない。止まっている間も、音を渡し続ける。
+    ("run_flow_replay_does_not_move_on", [rep(REPLAY_SCREEN_PY, REPLAY_STEPS, REPLAY_STEPS.split("\n")[0] + "\n")], RUN_FLOW_REPLAY, {1}, "problems=3 failed=replay,replay_ticks,audio fingerprint=skipped"),
+    ("run_flow_replay_sound_is_not_passed", [rep(APP_PY, APP_ASKS_REPLAY, "            heard = None\n")], RUN_FLOW_REPLAY, {1}, "problems=2 failed=replay_ticks,audio fingerprint=skipped"),
+    ("run_flow_replay_sound_goes_on_while_it_stands_still", [SOUND_OF_THE_REPLAY_GOES_ON], RUN_FLOW_REPLAY, {1}, "problems=2 failed=replay_ticks,audio fingerprint=skipped"),
+    ("run_flow_menu_sound_of_the_replay_goes_on_in_the_menus", [SOUND_OF_THE_REPLAY_GOES_ON], RUN_FLOW_MENU, {1}, "problems=2 failed=replay_ticks,audio fingerprint=skipped"),
+    # 対照：結果の値を、直前の走りから写す。この筋書きでは、開いている物と同じなので、通る（拾うのは test_options_app_copies_the_last_run_into_the_result）。
+    ("control_run_flow_replay_passes_when_the_result_is_copied_from_the_last_run", [REPLAY_COPIED_FROM_THE_LAST_RUN], RUN_FLOW_REPLAY, {0}, f"{REPLAY_WORDS} scenario=flow_replay"),
+    # 道具の側：下限を、結果の世界（リプレイで終わる回では null）で見ると、正しい走りでも落ちる。鍵の無い結果を、null と同じに見る。筋書きの数と照らさない。
+    ("run_flow_replay_floor_is_read_from_the_result", [rep(RUN_TOOL_PY, 'last_run if end.sim is None else data.get("sim")', 'data.get("sim")')], RUN_FLOW_REPLAY, {1}, "problems=1 failed=floor fingerprint=skipped"),
+    ("test_run_tool_a_missing_value_passes_as_null", [rep(RUN_TOOL_PY, "return name in data and json.dumps(data[name], sort_keys=True)", "return json.dumps(data.get(name), sort_keys=True)")], tool("test", "-k", "run_tool and ends_in_the_race"), {1}, "passed=0 failed=1 "),
+    ("test_run_tool_numbers_of_the_replay_are_not_compared", [rep(RUN_TOOL_PY, RUN_REPLAY_NUMBERS, ",\n")], tool("test", "-k", "run_tool and numbers_of_the_scenario"), {1}, "passed=0 failed=1 "),
+    ("test_scene_reference_ids_are_always_those_of_the_world", [rep(SCENE_REFERENCE_PY, 'for key in ("scene_stats", source))', 'for key in ("scene_stats", "start"))')], tool("test", "-k", "scene_reference and scene_ids"), {1}, "reason=failed"),
+    # 筋書きの側：参照が、操作のメニューを開け閉めした更新でも、再生を進める。再生の音を、数えさせない。コース中央へ戻したことを、録る係へ伝えない。
+    ("test_flow_scenarios_replay_moves_while_the_menu_opens", [rep(FLOW_SCENARIOS_PY, SCENARIO_MOVES, "        moves = True\n")], tool("test", "-k", "flow_scenarios_numbers"), {1}, "passed=2 failed=1 "),
+    ("test_flow_scenarios_replays_are_not_heard", [rep(FLOW_SCENARIOS_PY, SCENARIO_HEARS, "            listener.skip(1)\n")], tool("test", "-k", "flow_scenarios and every_world"), {1}, "passed=1 failed=2 "),
+    ("test_flow_scenarios_return_is_not_told_to_the_recorder", [rep(FLOW_SCENARIOS_PY, SCENARIO_RETURNS, "                    pass\n")], tool("test", "-k", "flow_scenarios and can_be_watched"), {1}, "passed=0 failed=1 "),
     # 筋書きの側：離すまで0の間を、参照へ入れない。戻す所と、差し替える所を、参照から抜く。どれも、画面の状態と照らすテストで拾う。
-    ("test_flow_scenarios_reference_ignores_the_change", [rep(FLOW_SCENARIOS_PY, "                sim.set_options(scenario.end_start.options)\n", "                pass\n")], tool("test", "-k", "flow_scenarios_numbers"), {1}, "passed=1 failed=1 "),
+    ("test_flow_scenarios_reference_ignores_the_change", [rep(FLOW_SCENARIOS_PY, "                sim.set_options(scenario.end_start.options)\n", "                pass\n")], tool("test", "-k", "flow_scenarios_numbers"), {1}, "passed=2 failed=1 "),
     ("test_flow_scenarios_reference_ignores_the_let_go", [rep(FLOW_SCENARIOS_PY, "if tick < free else frame", "if False else frame")], tool("test", "-k", "flow_scenarios_numbers"), {1}, "reason=failed"),
     ("test_flow_scenarios_reference_ignores_the_return", [rep(FLOW_SCENARIOS_PY, "            sim.return_to_center()\n", "            pass\n")], tool("test", "-k", "flow_scenarios_numbers"), {1}, "reason=failed"),
     # 道具の側：変速の回数を見ない。操作補正が、上げる指示を出さない誤り（run_flow_drive_shift_up_gives_no_order）が、通ってしまう（参照も同じ誤りを写す）。
@@ -3574,6 +3646,13 @@ CASES = [
         "web_drive_script_is_not_passed", [rep(WEB_SMOKE_PY, DRIVE_PROBE, DRIVE_PROBE.replace('"script": script_value, ', ""))],
         WEB_DRIVE, {1}, "failed=drive.input_source,drive.adapter_reads,drive.direct_reads,drive.sim,drive.sim_reference,drive.floor",
     ),
+    # --- リプレイの画面：web-smoke の筋書き replay（走って、終えて、観返す。ブラウザ版） ---
+    ("control_web_replay", [], WEB_REPLAY, {0}, "web_smoke: OK scenarios=1 replay=ok"),
+    # 処理時間が、いつも走行の画面へ入る。リプレイの間の時間が無いので、測れていない（測り直さず、その場で落ちる）。
+    ("web_replay_times_are_all_put_in_the_race", list(TIMES_ALL_IN_THE_RACE), WEB_REPLAY, {1}, "failed=replay.by_screen,replay.update_ms_p95,replay.render_ms_p95"),
+    # ブラウザ版でだけ、リプレイが開かない（リザルトのまま）。デスクトップ版の道具は、どれも通る。ふつうの起動の筋書き play も、同じ誤りを、絵で拾う（上の
+    # web_play_replay_does_not_open）。
+    ("web_replay_does_not_open", [REPLAY_CLOSES_ON_WEB], WEB_REPLAY, {1}, "failed=replay.screen,replay.replay,replay.replay_end,replay.replay_ticks,replay.rolled,replay.view,"),
     # --- 走行音：音の要求（作る側） ---
     ("control_audio", [], AUDIO_CHECK, {0}, "audio: OK parts="),
     # エンジンの高さの符号が、逆（回転数が上がると、下がる）。式のテストと、録った音の両方で拾う。
@@ -4003,9 +4082,15 @@ CASES = [
     # アプリが、音の値が無い更新に、前の値を渡す（メニューや一時停止の間も、鳴り続ける）。リプレイの画面も、debug に差し替える。守りのテストで拾う。
     (
         "test_screens_app_repeats_the_last_sound_of_the_replay",
-        [rep(APP_PY, APP_ASKS_REPLAY, '            self.last = self.flow.replay_heard() or getattr(self, "last", None)\n            return self.audio_model.request(self.last)\n')],
+        [SOUND_OF_THE_REPLAY_GOES_ON],
         tool("test", "-k", "screens and asks_for_the_sound"), {1}, "passed=0 failed=1 ",
     ),
+    # 開いているリプレイの要約：速さを、並びの番号で出す。アプリが、直前の走りから写す（守りのテストで拾う。道具からは見えない）。
+    ("test_replay_screen_sums_up_the_number_of_the_speed", [rep(REPLAY_SCREEN_PY, '"speed": SPEEDS[playback.speed]', '"speed": playback.speed')], tool("test", "-k", "replay_screen_sums_up"), {1}, "passed=0 failed=1 "),
+    ("test_options_app_copies_the_last_run_into_the_result", [REPLAY_COPIED_FROM_THE_LAST_RUN], tool("test", "-k", "options and app_reports_the_start"), {1}, "passed=0 failed=1 "),
+    # 処理時間の分け方：アプリが、いつも走行の名を渡す。慣らしを除かない。
+    ("test_perf_app_names_the_race_on_every_screen", list(TIMES_ALL_IN_THE_RACE), tool("test", "-k", "test_perf and app_passes_the_screen"), {1}, "passed=0 failed=1 "),
+    ("test_perf_times_of_a_screen_hold_the_warmup", [rep(PERF_PY, "zip(self._update_screens, self._update_ms))[self.warmup_ticks:]", "zip(self._update_screens, self._update_ms))")], tool("test", "-k", "test_perf and divided_by_the_screen"), {1}, "passed=0 failed=1 "),
     (
         "test_app_shows_the_debug_over_the_replay", [rep(APP_PY, DEBUG_IN_PLACE, DEBUG_IN_PLACE.replace("name == SCREEN_RACE", 'name in (SCREEN_RACE, "replay")'))],
         tool("test", "-k", "screens and every_view_of_the_flow"), {1}, "passed=0 failed=1 ",

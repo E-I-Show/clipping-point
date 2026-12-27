@@ -8,7 +8,8 @@
               名は、2つの表のどちらか：
                 指紋の筋書き（tools/fingerprint.py の SCENARIOS）      走行から始める。指紋の写しと照らす
                 画面を進める筋書き（tools/flow_scenarios.py の SCENARIOS）  タイトルから始めて、画面の操作で進む（開始の指定を渡さない）。期待する終わりの
-                                                                  画面、視点、止まった更新の数、戻した回数、変速の回数は、筋書きが、数で持つ。指紋は照らさない
+                                                                  画面（走行か、リプレイ）、視点、止まった更新の数、戻した回数、変速の回数、録った回分の数、
+                                                                  再生位置は、筋書きが、数で持つ。指紋は照らさない
   既定        速い経路。アプリ自前のループ（pyxel.flip）で回す。入力は、世界用の台本（tools/input_script_world.json）
   --realtime  本番と同じ経路。pyxel.run で実時間（毎秒60回）で回す。台本を渡さず、入力アダプタを実物のPyxelで毎tick呼ぶ
   --script FILE  この台本（JSON）を渡す。どちらの経路でも使える
@@ -29,9 +30,13 @@ tool_options()）。参照の世界も、同じ車、コース、走らせ方で
 無い、も含む）・--pack の名の試験用データが無い（置き場が無い、
 置き場にファイルが1つも無い、名の字が違う）・参照の世界を作れない（道具が、定義データを読めない）。
 アプリの終了コードが0でも、それだけでは合格にしない。pyxel.quit() は常に0で終わるため。
-失敗にする条件：アプリの終了コード、結果ファイルが無い、回したtickが違う、終わりの画面が走行（race）でない（確かめ screen）、世界を進めなかった更新の数
-（held_ticks。--app-default の回は MENU_TICKS、画面を進める筋書きは筋書きの数、ほかは0）が違う、世界のtick（sim_tick）と、コース中央へ戻した回数
-（recoveries）が違う、画面を進める筋書きの、変速の回数（shifts）が違う、
+失敗にする条件：アプリの終了コード、結果ファイルが無い、回したtickが違う、終わりの画面が走行（race）でない（画面を進める筋書きは、筋書きの画面。確かめ screen）、
+世界を進めなかった更新の数（held_ticks。--app-default の回は MENU_TICKS、画面を進める筋書きは筋書きの数、ほかは0）が違う、世界のtick（sim_tick）と、
+コース中央へ戻した回数（recoveries）が違う、画面を進める筋書きの、変速の回数（shifts）が違う、
+リプレイで終わる筋書きで、世界の値（sim、start、recoveries）が null でない、開いているリプレイの要約（結果の replay。車とコース、録った回分の数と中身の要約値、
+再生位置と終わり、速さ、止まっているか、カメラ、HUD、その時点の車の位置と、前へ動いた距離）が、アプリの外で直に進めた参照と違うか、回分の数と再生位置が、筋書きの数と違う。
+ほかの回で、それが null でない（確かめの名は、どちらも replay）、
+再生の音の値を鳴らす側へ渡した更新の数（結果の replay_ticks）が、筋書きの数（リプレイを開かない回は0）と違う（確かめの名は replay_ticks）、
 実描画の回数が範囲の外（tickの半分の前後）、3Dの絵の判定（下の一覧）が合わない、画面が裏画面と違う、回した経路が違う、
 入力の出どころが違う（台本か入力アダプタか）、入力アダプタを呼んだ回数と、直読みを呼んだ回数が違う
 （どちらも、台本なら0、入力アダプタなら回したtickと同じ。直読みは、デスクトップ版では値を返さないが、呼んだ回数は数える）、
@@ -42,8 +47,9 @@ tool_options()）。参照の世界も、同じ車、コース、走らせ方で
 （確かめの名は sim_ids）、
 世界の要約が、指紋の写し（tests/snapshots/fingerprint.json）の、同じ筋書き（台本の有無と中身、回したtick数、開始の指定が同じもの）の要約と違う、
 同じ筋書き（--scenario の回は、名指しした筋書き）に、走行の下限（tools/fingerprint.py の Scenario.floors）があって、アプリの世界の要約が、それを
-満たさない（確かめの名は floor。指紋を照らさない --pack の回でも、見る）、
-鳴らした音の数（結果の audio。種類ごとの、鳴らしたtickの数、スキールの鳴り始め、効果音の数、外からの合図で止めた回数）が、世界を直に回して数えた参照
+満たさない（確かめの名は floor。指紋を照らさない --pack の回でも、見る。リプレイで終わる回は、アプリの結果に世界が無いので、最後に走った世界の、参照の要約で
+見る。アプリの走りが、参照と同じことは、replay の、中身の要約値が見る）、
+鳴らした音の数（結果の audio。種類ごとの、鳴らしたtickの数、スキールの鳴り始め、効果音の数、外からの合図で止めた回数）が、世界と再生を直に回して数えた参照
 （tools/audio_reference.py）と1つでも違う（確かめの名は audio。音そのものは、道具 audio が見る。音量の試し鳴らしの数だけは、画面を進める筋書きが、数で持つ）、
 鳴らす側が使っている音量（結果の sfx_volume）が、アプリの既定（画面で音量を替える筋書きは、替えた値）でない（確かめの名は sfx_volume）、
 保存の往復が通っていない・保存先の名が file でない、道具が自分で読んだ保存のファイル（設定と操作設定の2つ）が往復の見本と違う、
@@ -55,13 +61,13 @@ tool_options()）。参照の世界も、同じ車、コース、走らせ方で
 保存は、置き場（out/run/saves）を、環境変数 CP_SAVE_DIR でアプリへ渡す。アプリは、検証の口のときだけ、名前空間 selfcheck で
 保存の往復を回して、書いた鍵を残す。道具は、そのファイルを自分で読み、封筒を開けて、往復の見本と比べる（アプリの申告だけに頼らない）。
 ふつうの保存の確かめは、保存の往復が main に触れないこと、起動時に書かないこと、選択の画面で決定した値と、操作設定を閉じた時の値だけが書かれることの確かめ。試験用データを重ねたときの、
-名前空間の切り替えは、結果の data の namespace でも見る（値を替える筋書き2本（flow_drive、flow_menu）のほかは、何も書かないので、ファイルでは分からない）。
+名前空間の切り替えは、結果の data の namespace でも見る（値を替える、画面を進める筋書きのほかは、何も書かないので、ファイルでは分からない）。
 指紋の筋書きに無い回し方（--ticks N、--script FILE、--car ID、--app-default、--pack 名 など）では、指紋の確かめを外して、最後の1行に
 fingerprint=skipped と出す。運転役の台本と、壁とMTの手順の台本（tools/scripted.py）は、道具が作って out/run/script.json に書き、アプリへ渡す。
 最後の1行の scenario= は、名指しした筋書き（無ければ none）。start= は、開始の指定を渡したか（given）、渡さなかったか（app_default）、画面の操作で
 選んだか（chosen）と、期待した車とコース。
 3Dの絵の判定（結果の scene。アプリが、結果を書く直前に、判定用の実描画で数えた値。判定の関数と、値の形は tools/scene_reference.py）：
-  view        描いた視点が、期待するもの（後方追従。画面を進める筋書きは、筋書きが持つ視点。ほかの確かめの期待も、その視点のもので見る）
+  view        描いた視点が、期待するもの（後方追従。画面を進める筋書きは、筋書きが持つ、走行の視点か、リプレイのカメラ。ほかの確かめの期待も、その視点のもので見る）
   backdrop    背景が写っている（空の役割の色の画素が、下限以上）
   scene3d     3Dが描かれている（コースの画素と、車の画素が、どちらも下限以上。車だけの絵、コースだけの絵を、通さない）
   mirror      左右と前後が、正しく写っている（判定用の柱と印の重心）。スタート位置（向き0、z=0）では、向きの符号の誤りと、
@@ -73,10 +79,11 @@ fingerprint=skipped と出す。運転役の台本と、壁とMTの手順の台�
               違わない。それが、速い経路では2回前まで、--realtime では道具の値の回数前までの更新のもの）。
               上の2つは、描き直した後の絵を見るので、周期の中で描いていない回を、通す。ここで拾う
   car_paint   期待する車の色（道具が、定義データの車の paint を自分で読む）が、車の画素の中で、いちばん多く、下限以上
-3Dの場面が見せている車とコース（結果の scene_stats の car と track）が、世界が使ったものと同じ（確かめの名は scene_ids）。
+3Dの場面が見せている車とコース（結果の scene_stats の car と track）が、世界が使ったもの（リプレイで終わる回は、再生しているもの）と同じ（確かめの名は scene_ids）。
 三角形の数（確かめの名は triangles）：その回の実描画の中で、いちばん多く描いた三角形の数（結果の scene_stats の triangles_max）が、上限以下。
 下限、上限、余裕は tools/budgets.json（無ければ2。reason=no_scene_budgets）。
-最後の1行の audio= は、エンジン/スキール:鳴り始め/走行音/縁石/変速/接触 の数。
+最後の1行の audio= は、エンジン/スキール:鳴り始め/走行音/縁石/変速/接触 の数。replay= は、録った回分の数/再生位置/再生の音を渡した更新の数（リプレイで
+終わらなければ none）。
 最後の1行には、3Dの絵の値（sky、track、car、paints、ink、stale、stale_ticks、digest）、処理時間の要約（update_ms と render_ms は「平均/95%点/最大」。
 cycles_over_tick は、実描画のある周期が、1 tickの長さを超えた回数）、場面の数（描いた三角形の数と、その最大、場面を組む時間、メッシュを
 作る時間、直近に作った車1台の時間、起動にかかった時間）も出す。処理時間は、判定に使わない（線の判定は、ブラウザ版の煙テスト）。
@@ -85,6 +92,7 @@ import argparse
 import json
 import shutil
 import sys
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import audio_reference
@@ -98,6 +106,7 @@ from _common import APP, FAIL, INCOMPLETE, OK, OUT, ROOT, child_env, finish, loa
 
 from cp_app import data_files, storage_file, storage_select  # noqa: E402 - cp_app への道は、input_reference が足す。pyxel を読み込まないモジュールだけ
 from cp_core import camera, datadefs, profile, storage  # noqa: E402
+from cp_core.options import StartSpec  # noqa: E402
 
 DEFAULT_TICKS = 120  # 回すtick数の既定
 SCRIPT_FILE = "script.json"  # 名指しした筋書きの台本を書く、置き場の中のファイルの名
@@ -183,6 +192,71 @@ def audio_words(audio) -> str:
         return "audio=None"
 
 
+def replay_words(data: dict) -> str:
+    """最後の1行に出す、開いているリプレイの、録った回分の数/再生位置/再生の音を渡した更新の数。リプレイで終わっていなければ none。"""
+    shown = data.get("replay")
+    return f"replay={shown.get('count')}/{shown.get('pos')}/{data.get('replay_ticks')}" if isinstance(shown, dict) else "replay=none"
+
+
+@dataclass(frozen=True)
+class End:
+    """回の終わりの、画面の状態の値（結果の、アプリの world_report() の分）の期待。リプレイで終わる回では、世界の値が、どれも None（結果では null のはず）。"""
+
+    screen: str  # 終わりの画面
+    held_ticks: int  # 世界を進めなかった、更新の数
+    sim_ticks: int | None  # 世界のtick
+    recoveries: int | None  # コース中央へ戻した回数
+    sim: dict | None  # 世界の要約の、参照
+    start: StartSpec | None  # 世界が使っているはずの、車、コース、走らせ方
+    replay: dict | None = None  # 開いているリプレイの要約の、参照。リプレイで終わらない回は None
+    replay_numbers: dict = field(default_factory=dict)  # そのうち、道具の側が、数でも持つ値 {結果の replay の鍵: 値}
+    replay_ticks: int = 0  # 再生の音の値を、鳴らす側へ渡した更新の数
+
+
+def end_checks(data: dict, want: End) -> dict:
+    """回の終わりの、画面の状態の値の確かめ。返すのは {確かめの名: (合っているか, 合わないときの文)}。data は、アプリの結果。
+
+    None を期待する値は、結果に、その鍵があって、null であること（鍵が無い結果を、合格にしない）。真と1、1と1.0 は、同じに見ない（JSONの文にして比べる）。
+    """
+    def same(name: str, value) -> bool:
+        return name in data and json.dumps(data[name], sort_keys=True) == json.dumps(value, sort_keys=True)
+
+    sim = data.get("sim") if isinstance(data.get("sim"), dict) else {}
+    shown = data.get("replay") if isinstance(data.get("replay"), dict) else {}
+    differing = [name for name in sorted(set(shown) | set(want.replay or {})) if name not in shown or json.dumps(shown[name]) != json.dumps((want.replay or {}).get(name))]
+    off = [name for name, value in want.replay_numbers.items() if shown.get(name) != value]  # 道具の側の数と違う項目（車の値を合わせた後は、ここだけが違うことがある）
+    start_problem = input_reference.start_problem(data, want.start) if want.start is not None else "" if same("start", None) else (
+        f"世界の無い画面で終わったのに、世界が使った車、コース、走らせ方がある（{data.get('start')!r}。null のはず）"
+    )
+    return {
+        # 画面の状態。筋書きの無い回の終わりは、いつも走行。世界は、走行の前の更新のほかは、毎回進む（画面を進める筋書きは、ポーズの間も止まり、始め直しもする）。
+        "screen": (same("screen", want.screen), f"終わりの画面が {data.get('screen')!r}（{want.screen!r} のはず）"),
+        "held_ticks": (same("held_ticks", want.held_ticks), f"世界を進めなかった更新の数が {data.get('held_ticks')!r}（{want.held_ticks} のはず）"),
+        "sim_tick": (
+            sim.get("tick") == want.sim_ticks,
+            f"世界のtickが {sim.get('tick')}（{want.sim_ticks} のはず。世界を進めない {want.held_ticks} 回のほかは、更新1回が1 tick。始め直すと、0から）",
+        ),
+        "recoveries": (same("recoveries", want.recoveries), f"コース中央へ戻した回数が {data.get('recoveries')!r}（{want.recoveries} のはず）"),
+        # 3Dの場面の車とコースが、映している物（世界か、開いているリプレイ）と同じ。
+        "scene_ids": scene_reference.check_scene_ids(data, "start" if want.replay is None else "replay"),
+        "sim": (
+            same("sim", want.sim),
+            f"世界の要約が {data.get('sim')}（参照は {want.sim}。入力フレームが、順のまま世界へ届いていないか、アプリの世界が、別の車かコースで回っている）",
+        ),
+        # アプリの世界が実際に使った、車とコースの id と、走らせ方。期待する値と違えば、参照と、アプリの世界が、別のデータか、別の走らせ方で回っている。
+        "sim_ids": (not start_problem, start_problem),
+        # 開いているリプレイ。録った物、再生位置、操作の結果。道具の側に書いた数でも見る（参照も、同じ録る係と再生を使うため）。
+        "replay": (
+            same("replay", want.replay) and not off,
+            f"開いているリプレイの要約が {data.get('replay')!r}（参照は {want.replay}、道具の側の数は {want.replay_numbers}。違う項目は、参照とは {differing}、数とは {off}）",
+        ),
+        "replay_ticks": (
+            same("replay_ticks", want.replay_ticks),
+            f"再生の音の値を、鳴らす側へ渡した更新の数が {data.get('replay_ticks')!r}（{want.replay_ticks} のはず。等速で1 tick進んだ再生の更新だけ）",
+        ),
+    }
+
+
 def scene_checks_of(data: dict, budgets: dict, car_id: str, driver: str, pack=None, view: str = camera.CHASE) -> dict:
     """3Dの絵の判定。返すのは {確かめの名: (合っているか, 合わないときの文)}。並びは scene_reference.SCENE_CHECKS の順。
 
@@ -248,12 +322,9 @@ def main() -> int:
         start = input_reference.app_start()
     else:
         start = input_reference.tool_start(args.car or input_reference.CAR_ID, args.track or input_reference.TRACK_ID)
-    # 世界を進めないはずの、更新の数。タイトルから始める回は、台本が走行へ進めるまでの数（道具の側に、数で持つ）。終わりの世界のtickと、戻した回数も。
-    if flow is not None:
-        held_ticks, sim_ticks, recoveries, view = flow.held_ticks, flow.sim_ticks, flow.recoveries, flow.view
-    else:
-        held_ticks = input_reference.MENU_TICKS if args.app_default else 0
-        sim_ticks, recoveries, view = args.ticks - held_ticks, 0, camera.CHASE
+    # 世界を進めないはずの、更新の数。タイトルから始める回は、台本が走行へ進めるまでの数（道具の側に、数で持つ）。
+    held_ticks = flow.held_ticks if flow is not None else input_reference.MENU_TICKS if args.app_default else 0
+    view = camera.CHASE if flow is None else flow.scene_view  # 終わりの3Dの絵の、期待する視点
     driver = "run" if args.realtime else "flip"
     if flow is not None:
         script_path = flow.script
@@ -353,38 +424,30 @@ def main() -> int:
     try:
         # 参照。台本なしなら、何も押していない入力。世界は、アプリと同じ読み方で読んだ定義データ（--pack の回は、同じ試験用データを
         # 重ねたもの）と、同じ車、コース、走らせ方から作る。走行の前の更新の分は、流さない。画面を進める筋書きは、筋書きが持つ進み方のとおりに。
-        # 音の要求も、同じ世界から数える（listener）。
+        # 音の要求も、同じ世界（と、リプレイの再生）から数える（listener）。
         listener = audio_reference.Listener(args.pack, 0 if flow is None else flow.samples)
-        want_sim = (
-            input_reference.sim_summary(script, args.ticks, 0, args.pack, start, held_ticks, listener) if flow is None
-            else flow_scenarios.reference(flow, script, args.pack, listener)
-        )
+        if flow is None:
+            want_sim = input_reference.sim_summary(script, args.ticks, 0, args.pack, start, held_ticks, listener)
+            last_run, end = want_sim, End("race", held_ticks, args.ticks - held_ticks, 0, want_sim, start)
+        else:
+            want_sim, last_run, want_replay = flow_scenarios.reference(flow, script, args.pack, listener)
+            # 終わりの世界が使っているはずの値。途中で操作設定を差し替えることがある（保存にも、音量にも、替えた値が残る）。リプレイで終わるなら、世界は無い。
+            end = End(
+                flow.screen, held_ticks, flow.sim_ticks, flow.recoveries, want_sim, None if want_sim is None else flow.end_start, want_replay,
+                {} if want_replay is None else {"count": flow.replay_count, "pos": flow.replay_pos}, flow.replay_ticks,
+            )
     except ValueError as exc:
-        print(f"  run: 参照の世界を作れない（定義データが読めない）：{exc}")
+        print(f"  run: 参照の世界を作れない（定義データが読めない、など）：{exc}")
         return finish("run", INCOMPLETE, f"{head} reason=no_reference")
-    # 終わりの世界が使っているはずの値。画面を進める筋書きは、途中で操作設定を差し替えることがある（保存にも、音量にも、替えた値が残る）。
-    start_problem = input_reference.start_problem(data, start if flow is None else flow.end_start)
+    ends = end_checks(data, end)
     sfx_volume = input_reference.APP_SFX_VOLUME if flow is None else flow.sfx_volume
     seen_sim = data.get("sim") if isinstance(data.get("sim"), dict) else {}
     checks = {  # 名前: (合っているか, 合わないときの文)
         "app_exit": (True, ""),  # ここまで来たら、終了コードは0で、結果ファイルは読めている
         "result_file": (True, ""),
         "ticks": (data.get("ticks") == args.ticks, f"回したtickが {data.get('ticks')}（{args.ticks} のはず）"),
-        # 画面の状態。終わりは、いつも走行。世界は、走行の前の更新のほかは、毎回進む（画面を進める筋書きは、ポーズの間も止まり、始め直しもする）。
-        "screen": (data.get("screen") == "race", f"終わりの画面が {data.get('screen')!r}（'race' のはず）"),
-        "held_ticks": (
-            type(data.get("held_ticks")) is int and data["held_ticks"] == held_ticks,
-            f"世界を進めなかった更新の数が {data.get('held_ticks')!r}（{held_ticks} のはず）",
-        ),
-        "sim_tick": (
-            seen_sim.get("tick") == sim_ticks,
-            f"世界のtickが {seen_sim.get('tick')}（{sim_ticks} のはず。世界を進めない {held_ticks} 回のほかは、更新1回が1 tick。始め直すと、0から）",
-        ),
-        "recoveries": (
-            type(data.get("recoveries")) is int and data["recoveries"] == recoveries,
-            f"コース中央へ戻した回数が {data.get('recoveries')!r}（{recoveries} のはず）",
-        ),
-        # 画面を進める筋書きの、変速の回数。参照（下の sim）も同じ世界の式で作るので、道具の側に書いた数でも見る。
+        **{name: ends[name] for name in ("screen", "held_ticks", "sim_tick", "recoveries")},  # 終わりの、画面の状態（end_checks()）
+        # 画面を進める筋書きの、変速の回数（リプレイで終わるなら None）。参照（下の sim）も同じ世界の式で作るので、道具の側に書いた数でも見る。
         **({} if flow is None else {"shifts": (seen_sim.get("shifts") == flow.shifts, f"変速の回数が {seen_sim.get('shifts')}（{flow.shifts} のはず）")}),
         "renders": (
             isinstance(data.get("renders"), int) and abs(data["renders"] - want_renders) <= tolerance,
@@ -393,7 +456,7 @@ def main() -> int:
         # 3Dの絵の判定（名と順は scene_reference.SCENE_CHECKS）。判定の関数は、道具 tour、web-smoke と同じ。
         # パレットは、道具が、定義データのファイルを自分で読んで照らす（--pack の回は、同じ試験用データを重ねて読む）。
         **scene_checks_of(data, budgets, start.car, driver, args.pack, view),
-        "scene_ids": scene_reference.check_scene_ids(data),  # 3Dの場面の車とコースが、世界と同じ
+        "scene_ids": ends["scene_ids"],
         "triangles": scene_reference.check_triangles(data, budgets),
         "screen_diff": (data.get("screen_diff") == 0, f"画面が裏画面と違う（違う画素が {data.get('screen_diff')}）"),
         "driver": (data.get("driver") == driver, f"回した経路が {data.get('driver')!r}（{driver!r} のはず）"),
@@ -409,15 +472,10 @@ def main() -> int:
             data.get("direct_reads") == want_reads,
             f"直読みを呼んだ回数が {data.get('direct_reads')}（{want_reads} のはず。入力アダプタから読むなら1 tickに1度、台本なら呼ばない）",
         ),
-        "sim": (
-            data.get("sim") == want_sim,
-            f"世界の要約が {data.get('sim')}（参照は {want_sim}。入力フレームが、順のまま世界へ届いていないか、アプリの世界が、別の車かコースで回っている）",
-        ),
-        # アプリの世界が実際に使った、車とコースの id と、走らせ方。期待する値と違えば、参照と、アプリの世界が、別のデータか、別の走らせ方で回っている。
-        "sim_ids": (not start_problem, start_problem),
+        **{name: ends[name] for name in ("sim", "sim_ids", "replay", "replay_ticks")},
         "audio": (
             data.get("audio") == listener.report(),
-            f"鳴らした音の数が {data.get('audio')}（参照は {listener.report()}。音の要求が、鳴らす側へ届いていないか、世界を進めない更新でも鳴らしている）",
+            f"鳴らした音の数が {data.get('audio')}（参照は {listener.report()}。音の要求が、鳴らす側へ届いていないか、世界も再生も進めない更新で鳴らしている）",
         ),
         "sfx_volume": (
             type(data.get("sfx_volume")) is int and data["sfx_volume"] == sfx_volume,
@@ -433,8 +491,9 @@ def main() -> int:
             "意図した変更なら、単独のコミットで python3 tools/fingerprint.py --update）",
         )
     if scenario is not None and scenario.floors:
-        # 走行の下限。アプリを通した回でも、走行が成り立っていること（指紋を照らさない回でも、筋書きが同じなら見る）。
-        below = fingerprint.floor_problems(scenario, data.get("sim"))
+        # 走行の下限。アプリを通した回でも、走行が成り立っていること（指紋を照らさない回でも、筋書きが同じなら見る）。リプレイで終わる回は、アプリの結果に世界が
+        # 無いので、最後に走った世界の、参照の要約で見る。
+        below = fingerprint.floor_problems(scenario, last_run if end.sim is None else data.get("sim"))
         checks["floor"] = (not below, "。".join(below))
     # 保存の往復。アプリの申告（通ったか、保存先の名）と、道具が自分で読んだファイル。
     saved = data.get("storage") if isinstance(data.get("storage"), dict) else {}
@@ -456,7 +515,7 @@ def main() -> int:
     summary = (
         f"driver={driver} input={data.get('input_source')} ticks={data.get('ticks')} renders={data.get('renders')} "
         f"{scene_reference.scene_words(data)} screen_diff={data.get('screen_diff')} wall_s={data.get('wall_s')} "
-        f"{scene_reference.perf_words(data)} {scene_reference.stats_words(data)} {audio_words(data.get('audio'))} "
+        f"{scene_reference.perf_words(data)} {scene_reference.stats_words(data)} {audio_words(data.get('audio'))} {replay_words(data)} "
         f"scenario={args.scenario or 'none'} start={'chosen' if flow is not None else 'app_default' if args.app_default else 'given'}:{start.car}/{start.track} "
         f"pack={'none' if loaded.get('pack') is None else loaded.get('pack')} namespace={loaded.get('namespace')} "
         f"save={saved.get('backend')} checks={len(checks)} problems={len(failed)}"

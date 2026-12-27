@@ -37,7 +37,7 @@ paths:
 ## 値を読む口
 
 - 鳴らした数（結果の `audio`）：`AudioPlayer.report()`。種類ごとの tick 数、スキールの鳴り始め、効果音の数、外から止めた回数（合図1つで1回）
-- その参照：`tools/audio_reference.py` の `Listener`。`input_reference.sim_summary()` と `flow_scenarios.reference()` へ渡す（`samples` は、筋書きが数で持つ）
+- その参照：`tools/audio_reference.py` の `Listener`（走行は `hear()`、再生は `play()`）。`input_reference.sim_summary()` と `flow_scenarios.reference()` へ渡す
 - 音の要求1つ分の式（道具も使う）：`engine_sound()`、`skid_sound()`、`effect_sound()`
 - 音量の設定：`cp_core/profile.py` の `sfx_volume`（0〜10。既定8）。アプリが、更新のたびに `Flow.sfx_volume` を鳴らす側へ渡す（`set_volume()`）。使っている値：`AudioPlayer.volume`（結果の `sfx_volume`）
 - 道具の線：`tools/budgets.json` の `audio_` と `web_tab_`
@@ -47,14 +47,14 @@ paths:
 - 効果音を足したら：`EFFECTS`、`AudioValues`、`MML_PATHS`、表の定義 `AUDIO_FIELDS`、`audio.json`、`AudioModel._effect_of()`（優先）、`tests/test_audio.py` の `MML` と `SECONDS`。
 - MML を変えたら、`ticks` を直す（秒 × 60 の切り上げ）。
 - 音の値か、走りの式を変えたら、合格の線（`test_audio_model_line_…`）を見る。線を緩めず、値を直す。スキールの長さは、運転役の種7つで、ブレーキの時間に対して見る。合格する走りを選ばない。
-- 画面を進める筋書きの台本を変えたら、`flow_scenarios.py` の `earlier`（手放した世界の進み方）も数え直す。
+- 画面を進める筋書きの台本を変えたら、`flow_scenarios.py` の `earlier`、`visits` も数え直す。
 - 重ねて鳴る音を足したら、大きさの合計が1を超えないことを、道具 audio の `clipped` で見る。
 
 ## テストと道具
 
 - テスト `test_audio_model.py`：式、境目のtick、効果音の優先、壁へ当てた世界、筋書きで世界から渡る値（`heard_from()` は参照も使うので、渡し間違いは、道具 run では見えない）、合格の線（筋書き2本の割合、制動と発進の鳴り始め、スピン）。`test_audio.py`：偽の Pyxel で、呼び方。`test_audio_tool.py`：録れた音の調べ方と、参照。`test_web_bridge.py`：隠れた合図。
 - 道具 `python3 tools/audio_check.py`（手順 `audio`。約15秒）：別のプロセスで鳴らし、録れた音の、高さ（1オクターブの違いも）、エンジンの山、スキールの大きさ、音なしの無音、頭打ちを見る。録れていなければ2。
-- 道具 run の確かめ `audio`：鳴らした数が、参照と同じ。
+- 道具 run の確かめ：`audio`（鳴らした数が、参照と同じ）、`replay_ticks`。
 - web-smoke の筋書き `tab`：走行中に隠れた形を作る。隠れる前の音が録れていなければ2。
 - 壊す件：`test_audio_`、`audio_`、`run_audio_`、`run_flow_menu_audio_`、`run_akane_audio_`、`check_data_audio_`、`test_data_audio_`、`test_sim_impact_`、`test_flow_scenarios_earlier_`、`web_tab_`、`test_web_bridge_`。道具 audio の件は、1件ずつ回す。
 

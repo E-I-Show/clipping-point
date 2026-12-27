@@ -58,6 +58,7 @@ trace_max が1以上のときだけ、入力の跡を取り（cp_app/input_trace
 
 検証の口（CP_SMOKE か window.CP_PROBE があること。self.checked）があるときだけ行うこと。ふつうの起動には、効かない。
   全部をためる測り方（cp_app/perf.py の PerfMeter）  更新と実描画の全部の時間をためて、結果の perf に要約を入れる（線の判定は、ブラウザ版だけ）。
+                                                    いちばん上の画面の名も渡し、画面ごとの要約（perf の by_screen）も出す。
                                                     draw() の呼び出しごとに、間引きへ渡した時刻と、同じ時計を別に読んだ値などを残し、
                                                     結果の perf の cycles に入れる（形は cp_app/perf.py。読むのは tools/frame_rate.py）
   保存の往復                                        下の「保存」
@@ -67,11 +68,12 @@ trace_max が1以上のときだけ、入力の跡を取り（cp_app/input_trace
   残っていた裏画面の確かめ（scene_report()）        周期の中の実描画が、直近に描いたもの（Picture）で、もう1度描き、残っていた裏画面との、違う画素の数
                                                     （0のはず）と、それが何回前の更新のものかを、結果の scene の stale と stale_ticks に入れる
 結果の、画面の状態の値（world_report()）：いまの画面の名 screen、世界を進めなかった更新の数 held_ticks、世界の要約 sim、世界が使った開始の指定 start、
-コース中央へ戻した回数 recoveries。世界の無い画面で終わったら、sim、start、recoveries は null。scene が null なのは、3Dの絵の無い画面（メニューと、ポーズから開いた
-操作設定）で終わったとき（リプレイの画面には、世界が無いが、3Dの絵はある）。
+コース中央へ戻した回数 recoveries、開いているリプレイの要約 replay、再生の音の値を鳴らす側へ渡した更新の数 replay_ticks。世界の無い画面で終わったら、sim、start、
+recoveries は null。replay は、リプレイの画面（と、その操作のメニュー）で終わったときだけの辞書（中身は cp_core/replay_screen.py の ReplayScreen.summary()）で、
+ほかは null。scene が null なのは、3Dの絵の無い画面（メニューと、ポーズから開いた操作設定）で終わったとき（リプレイの画面には、世界が無いが、3Dの絵はある）。
 結果の scene_stats には、場面が見せている車とコースの id（car、track）、場面を組んだときの数（三角形の数、塊の数、組むのにかかった時間）、
 直近に描いた数、直近に作った車の時間（car_ms）、起動にかかった時間、定義データを読んで検査するのにかかった時間（data_ms）を入れる
-（id は、道具が、世界の id と照らす。ほかは、報告のための値。線で見るのは、三角形の最大と、ブラウザ版の data_ms だけ）。
+（id は、道具が、世界か、開いているリプレイの id と照らす。ほかは、報告のための値。線で見るのは、三角形の最大と、ブラウザ版の data_ms だけ）。
 
 保存。保存先は、起動時に main() が選ぶ（cp_app/storage_select.py）。ブラウザ版は localStorage（試し書きが通らなければメモリ）。
 デスクトップ版は、どの起動でも次の環境変数を読む。相対パスは、起動時に ValueError。
@@ -250,6 +252,7 @@ class App:
         self.back = pyxel.Image(SCREEN_W, SCREEN_H)  # 裏画面。3Dと2Dは、ここへ描く。最初の実描画までは、色の番号0（黒）
         self.ticks = 0  # 回した更新の数
         self.renders = 0  # 実描画の回数
+        self.replay_ticks = 0  # 再生の音の値を、鳴らす側へ渡した更新の数。結果に出すだけ
         self.done = False
         self.loop = ""  # 実際に入ったループ（"flip" か "run"）。結果ファイルに書く
         self.started_s = time.perf_counter()
@@ -288,17 +291,23 @@ class App:
 
     # --- 画面の状態と、世界 ---
     def world_report(self) -> dict:
-        """結果に足す、いまの画面の名、世界を進めなかった更新の数、世界の要約、世界が実際に使った、車、コース、走らせ方、コース中央へ戻した回数。
+        """結果に足す、いまの画面の名、世界を進めなかった更新の数、世界の要約、世界が実際に使った、車、コース、走らせ方、コース中央へ戻した回数、
+        開いているリプレイの要約、再生の音の値を鳴らす側へ渡した更新の数。
 
         start は、開始の指定と同じ形。渡された値を写さない（写すと、使っていなくても通る）。世界が無ければ、sim、start、recoveries は None。
+        replay は、リプレイの画面（と、その操作のメニュー）で終わったときだけ。開いている再生から作る（直前の走り Flow.last_replay を写さない。別の物を
+        開いていても、合ってしまう）。replay_ticks は、どの画面で終わっても出す（開かなければ0）。
         """
         flow, session = self.flow, self.flow.session
+        opened = flow.replay_screen
         return {
             "screen": flow.screen,
             "held_ticks": flow.held_ticks,
             "sim": None if session is None else session.summary(),
             "start": None if session is None else StartSpec(session.car_id, session.track_id, session.options).as_value(),
             "recoveries": None if session is None else session.recoveries,
+            "replay": None if opened is None else opened.summary(),
+            "replay_ticks": self.replay_ticks,
         }
 
     # --- 音 ---
@@ -308,9 +317,12 @@ class App:
 
         画面の名では決めない（ポーズを閉じた更新は、画面は走行でも、世界は進まない。前の接触の速さが残っているので、鳴り直す）。
         出来事のうち、渡すのは、変速だけ（周回の出来事も、同じ並びに入っている）。
+        リプレイの音の値を渡した更新は、数えておく（結果の replay_ticks。等速で1 tick進んだ再生のtick）。
         """
         if self.flow.held_ticks != held_before:
-            return self.audio_model.request(self.flow.replay_heard())
+            heard = self.flow.replay_heard()
+            self.replay_ticks += heard is not None
+            return self.audio_model.request(heard)
         return self.audio_model.step(audio_model.heard_from(self.flow.session, tuple(event for event in self.flow.events if event.kind in GEAR_EVENTS)))
 
     def follow_volume(self) -> None:
@@ -366,7 +378,7 @@ class App:
         ended_s = time.perf_counter()
         self.update_ring.add(started_s, ended_s)
         if self.meter is not None:
-            self.meter.on_update(started_s, ended_s)
+            self.meter.on_update(started_s, ended_s, self.flow.screen)  # 画面の名は、進めた後の、いちばん上（リプレイを開いた更新は、リプレイに入る）
             if self.cycle_start_s is None:
                 self.cycle_start_s = started_s  # 前の draw() の後の、最初の更新
         config = self.run_config
@@ -391,7 +403,7 @@ class App:
             ended_s = time.perf_counter()
             self.render_ring.add(started_s, ended_s)
             if self.meter is not None:
-                self.meter.on_render(started_s, ended_s)
+                self.meter.on_render(started_s, ended_s, self.flow.screen)
         # 裏画面を画面へ写すのは毎回。描かない周期でも、Pyxelが性能表示とカーソルを画面に描き足すため。
         pyxel.blt(0, 0, self.back, 0, 0, SCREEN_W, SCREEN_H)
         if self.meter is not None:

@@ -255,6 +255,11 @@ class Flow:
         """
         return self._last_replay
 
+    @property
+    def replay_screen(self) -> ReplayScreen | None:
+        """開いているリプレイの画面の中身。リプレイの画面（と、その操作のメニュー）のほかでは None。読むだけ（アプリの、検証の結果 replay のための口）。"""
+        return self._replay
+
     def view(self) -> tuple:
         """描く画面。下から順の、(画面の名, 表示用の値) の並び。いちばん上の、覆う画面から、上だけ（操作設定を開いている間は、それだけ。下の画面は、積み重ねに残すが、描かない）。"""
         return tuple((name, self._view_of(name, cursor)) for name, cursor in self._drawn())

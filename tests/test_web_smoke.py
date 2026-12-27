@@ -54,7 +54,7 @@ SELFCHECK_BLOB = storage.wrap(profile.encode(profile.SELFCHECK_SETTINGS), 2)
 SELFCHECK_CONTROLS_BLOB = storage.wrap(profile.encode(profile.SELFCHECK_CONTROLS), 1)
 # 道具が、定義データのファイルを自分で読んで数えた、表ごとの項目の数（実物）。probe の筋書きが、結果の data と照らす。
 DATA_TABLES = web_smoke.data_reference.expected_tables()[0]
-# 道具が、定義データのファイルを自分で読んだ、パレットの32色（実物）。probe と drive の筋書きが、結果の scene と照らす。
+# 道具が、定義データのファイルを自分で読んだ、パレットの32色（実物）。probe、drive、replay の筋書きが、結果の scene と照らす。
 WANT_PALETTE = web_smoke.scene_reference.expected_palette()[0]
 # 正しく写った、判定用の実描画の値（実物のアプリの、スタート位置の値）。
 SCENE = {
@@ -615,7 +615,7 @@ def test_web_smoke_probe_data_that_the_tool_could_not_count_does_not_pass():
     assert "cars.json: ValueError" in next(message for name, _, message in checks if name == "data_tables")
 
 
-# --- 3Dの絵（probe と drive の筋書き）：結果の scene の確かめ9つと、場面の車とコースの id。判定の関数は tools/scene_reference.py ---
+# --- 3Dの絵（probe、drive、replay の筋書き）：結果の scene の確かめ9つと、場面の車とコースの id。判定の関数は tools/scene_reference.py ---
 def test_web_smoke_probe_scene_checks_come_right_after_the_data_checks_and_before_the_lines():
     names = [name for name, _, _ in web_smoke.judge_probe(probe_page(), SHA, result(), {"tick": TICKS}, TICKS, WARMUP, BUDGETS, DATA_TABLES)]
     at, count = names.index("data_namespace"), len(SCENE_CHECKS)
@@ -668,6 +668,10 @@ def test_web_smoke_scene_budgets_are_in_the_tool_values():
     # （20,520）を通さない値。
     assert 15 + 4 < BUDGETS["web_play_colors_min"] < 28 - 4 and "web_shipped_colors_min" not in BUDGETS
     assert 6_021 < BUDGETS["web_play_moved_min_px"] < 30_000 and 72 < BUDGETS["web_play_sky_max_px"] < 20_520 // 2
+    # 観返している間の線。色の数の下限は、3Dを描かない画面（12色）と、リザルト（10色）を通さず、実測（27色）を通す値。左の帯の下限は、止まった絵（0）を通さず、
+    # 実測の最小（42,435）を、余裕を持って通す値。抜けた後の色の数の上限は、リザルト（10色）を通し、3Dの絵が残った画面を通さない値。
+    assert 12 + 4 < BUDGETS["web_play_replay_colors_min"] < 27 - 4 and 5_000 < BUDGETS["web_play_replay_moved_min_px"] < 42_435 // 2
+    assert 10 < BUDGETS["web_play_result_colors_max"] < BUDGETS["web_play_replay_colors_min"]
 
 
 # --- 保存先に触れると例外になるようにして開く筋書き ---
@@ -796,8 +800,9 @@ def test_web_smoke_every_scenario_with_a_world_checks_what_the_world_used():
         "tab": (tab_failed, tab_result), "swipe": (swipe_failed, swipe_result), "options": (options_failed, options_result), "r_stick": (stick_failed, stick_result),
     }
     wants = {"drive": DRIVE.start, "options": web_smoke.OPTIONS_WANT, "r_stick": web_smoke.STICK_START}  # 走行の場面は、筋書きの車とコース。操作設定は、替えた値
-    # shipped と storage_blocked は、開始の指定を渡さず、タイトルのまま終わる。play は、検証の口が無いので、世界の値を読めない（絵で見る）。
-    assert set(judged) == set(web_smoke.SCENARIOS) - {"shipped", "storage_blocked", "play"}
+    # shipped と storage_blocked は、開始の指定を渡さず、タイトルのまま終わる。play は、検証の口が無いので、世界の値を読めない（絵で見る）。replay は、世界の無い
+    # 画面で終わるので、車とコースを、開いているリプレイの要約で見る。
+    assert set(judged) == set(web_smoke.SCENARIOS) - {"shipped", "storage_blocked", "play", "replay"}
     for name, (failed_of, result_of) in judged.items():
         want = wants[name].as_value() if name in wants else GIVEN_START
         # 3Dの絵を見る筋書きでは、場面の id とも食い違う。
@@ -827,9 +832,9 @@ def test_web_smoke_desktop_reference_starts_from_the_same_start(monkeypatch, tmp
 
 # --- 筋書きの並びと、直読みの警告（どの筋書きでも見る） ---
 def test_web_smoke_scenarios_come_in_the_fixed_order():
-    assert web_smoke.SCENARIOS == ("shipped", "probe", "script", "gamepad", "storage_blocked", "drive", "play", "tab", "swipe", "options", "r_stick")
+    assert web_smoke.SCENARIOS == ("shipped", "probe", "script", "gamepad", "storage_blocked", "drive", "replay", "play", "tab", "swipe", "options", "r_stick")
     assert tuple(web_smoke.RUNNERS) == web_smoke.SCENARIOS
-    assert set(web_smoke.TIMED) == {"probe", "drive"} < set(web_smoke.SCENARIOS) and BUDGETS["web_side_by_side"] == 2
+    assert set(web_smoke.TIMED) == {"probe", "drive", "replay"} < set(web_smoke.SCENARIOS) and BUDGETS["web_side_by_side"] == 2
 
 
 def test_web_smoke_input_warning_fails_the_shipped_and_the_probe_scenario():
@@ -2115,7 +2120,8 @@ def fake_drive_openings(monkeypatch, res, desktop) -> list:
         seen = res[len(pages) - 1] if isinstance(res, list) else res
         return (page(untilAt=20000), seen, None, "") if seen is not None else (None, None, None, "no_runner_result")
 
-    def desktop_result(name, ticks, script_path=None, start=None):
+    def desktop_result(name, ticks, script_path=None, start=None, in_replay=False):
+        assert in_replay is (name == "replay")  # リプレイで終わるはずの回だけ、世界の要約の無い結果を、参照に使う
         opened.append(("desktop", name, ticks, script_path, start))
         return desktop
 
@@ -2312,6 +2318,201 @@ def test_web_smoke_probe_is_measured_again_under_its_own_name(monkeypatch, capsy
     capsys.readouterr()
 
 
+# --- リプレイの場面の筋書き（走って、終えて、観返す。リプレイの間の処理時間、開いているリプレイの要約、3Dの絵） ---
+REPLAY_START, REPLAY_VALUE, REPLAY_SCRIPT = web_smoke.replay_script()
+REPLAY_ALL_TICKS = REPLAY_SCRIPT.total_ticks
+REPLAY_CYCLES = frame_rate.steady_cycles(WARMUP + 1, REPLAY_ALL_TICKS - 1)
+
+
+
+def replay_flow() -> tuple:
+    """リプレイの場面の台本を、画面の状態に流す。返すのは (画面の状態, 再生の音の値があった更新の数)。"""
+    flow, heard = input_reference.make_flow(REPLAY_START), 0
+    for tick in range(REPLAY_ALL_TICKS):
+        flow.step(REPLAY_SCRIPT.frame_at(tick))
+        heard += flow.replay_heard() is not None
+    return flow, heard
+
+
+REPLAY_FLOW, REPLAY_HEARD = replay_flow()
+REPLAY_SHOWN = REPLAY_FLOW.replay_screen.summary()  # 開いているリプレイの要約（参照）。車の値を合わせるたびに変わる項目があるので、数では持たない
+REPLAY_DESKTOP = {"ticks": REPLAY_ALL_TICKS, "sim": None, "replay": REPLAY_SHOWN, "scene": dict(DRIVE_SCENE)}
+
+
+def screen_perf(updates: int, renders: int, update_ms: float, render_ms: float) -> dict:
+    """結果の perf の by_screen の、画面1つの値。"""
+    times = {f"{name}_ms_{part}": value for name, value in (("update", update_ms), ("render", render_ms)) for part in ("p95", "mean", "max")}
+    return {"updates": updates, "renders": renders, **times}
+
+
+def replay_result(shown=None, watched=None, **changes) -> dict:
+    """問題の無い、リプレイの場面の筋書きの結果。shown は、開いているリプレイの要約の、違えた値。watched は、リプレイの画面の間の処理時間の、違えた値。"""
+    count = REPLAY_ALL_TICKS - WARMUP
+    # 全部の画面を混ぜた95%点は、どちらも線の外にしておく（線で見るのは、リプレイの間だけ）。
+    measured = {"updates": count, "renders": sum(row[4] for row in REPLAY_CYCLES), "updates_per_s": 60.0, "renders_per_s": 29.97, "update_ms_p95": 9.0, "render_ms_p95": 30.0}
+    screens_seen = {
+        "race": screen_perf(840, 420, 9.0, 30.0), "pause": screen_perf(34, 17, 0.1, 0.5), "result": screen_perf(20, 10, 0.1, 0.5),
+        "replay": {**screen_perf(610, 305, 0.4, 6.5), **(watched or {})},
+    }
+    base = drive_result(
+        ticks=REPLAY_ALL_TICKS, renders=measured["renders"] + 30, screen="replay", held_ticks=REPLAY_FLOW.held_ticks, sim=None, start=None, recoveries=None,
+        replay={**REPLAY_SHOWN, **(shown or {})}, replay_ticks=609,
+        perf={**measured, "with_warmup": {**measured, "renders": measured["renders"] + 30}, "cycles": REPLAY_CYCLES, "by_screen": screens_seen},
+    )
+    return {**base, **changes}
+
+
+def replay_failed(res, desktop_replay=REPLAY_SHOWN, want_palette=WANT_PALETTE) -> list:
+    return failed(web_smoke.judge_replay(page(untilAt=30000), SHA, res, desktop_replay, REPLAY_START, REPLAY_ALL_TICKS, WARMUP, BUDGETS, want_palette))
+
+
+def test_web_smoke_clean_replay_passes_with_the_checks_in_a_fixed_order():
+    assert replay_failed(replay_result()) == []
+    checks = web_smoke.judge_replay(page(untilAt=30000), SHA, replay_result(), REPLAY_SHOWN, REPLAY_START, REPLAY_ALL_TICKS, WARMUP, BUDGETS, WANT_PALETTE)
+    names = [name for name, _, _ in checks]
+    assert names[names.index("platform"):] == [
+        "platform", "ticks", "input_source", "adapter_reads", "direct_reads", "measured_ticks", "screen", "no_world", "replay", "replay_end", "replay_ticks", "rolled",
+        *SCENE_CHECKS, "scene_ids", "by_screen", *DRIVE_LINES,
+    ]
+    assert len(set(names)) == len(names)
+
+
+def test_web_smoke_replay_script_runs_the_head_of_the_drive_and_ends_while_it_is_played():
+    # 走る分は、走行の場面と同じ組の、頭の900 tick。その後の手を、画面の状態に流した値が、道具の側に書いた数と同じ。
+    head = web_smoke.REPLAY_DRIVE_TICKS
+    assert REPLAY_START == DRIVE.start and REPLAY_VALUE["segments"][-len(web_smoke.REPLAY_SEGMENTS):] == list(web_smoke.REPLAY_SEGMENTS)
+    assert all(input_reference.frame_at(REPLAY_SCRIPT, tick) == input_reference.frame_at(DRIVE_SCRIPT, tick) for tick in range(head))
+    seen = REPLAY_SHOWN
+    assert (REPLAY_FLOW.screen, REPLAY_FLOW.held_ticks, REPLAY_HEARD) == ("replay", REPLAY_ALL_TICKS - head, web_smoke.REPLAY_TICKS)
+    assert (seen["car"], seen["track"]) == (REPLAY_START.car, REPLAY_START.track)
+    assert {name: seen[name] for name in web_smoke.REPLAY_END} == web_smoke.REPLAY_END and set(seen) - set(web_smoke.REPLAY_END) == {
+        "car", "track", *web_smoke.REPLAY_NEAR, *web_smoke.REPLAY_NOT_COMPARED,
+    }
+    # 等速の再生を、600 tick以上測る。端に着かない（着くと止まり、止まった絵の軽い更新が、測りに混ざる）。
+    assert web_smoke.REPLAY_TICKS >= 600 and seen["pos"] == 4 * web_smoke.REPLAY_TICKS < seen["end"]
+    assert 0.88 * seen["rolled_mm"] <= BUDGETS["web_replay_rolled_min_mm"] <= 0.92 * seen["rolled_mm"]
+
+
+def test_web_smoke_replay_script_without_the_scenario_to_cut_is_an_error(monkeypatch):
+    monkeypatch.setattr(fingerprint, "SCENARIOS", ())
+    with pytest.raises(ValueError, match="no scenario"):
+        web_smoke.replay_script()
+
+
+@pytest.mark.parametrize(
+    "res, names",
+    [
+        (replay_result(platform="linux"), ["platform"]),
+        (replay_result(ticks=REPLAY_ALL_TICKS - 1), ["ticks"]),
+        (replay_result(screen="result"), ["screen"]),
+        (replay_result(sim=dict(DRIVE_SIM)), ["no_world"]), (replay_result(recoveries=0), ["no_world"]), (replay_result(start=REPLAY_START.as_value()), ["no_world"]),
+        ({key: value for key, value in replay_result().items() if key != "sim"}, ["no_world"]),  # 古い形の結果
+        (replay_result({"count": 300}), ["replay", "replay_end"]), (replay_result({"end": 3588}), ["replay", "replay_end"]),
+        (replay_result({"pos": 2432}), ["replay", "replay_end"]), (replay_result({"speed": 8}), ["replay", "replay_end"]),
+        (replay_result({"paused": True}), ["replay", "replay_end"]), (replay_result({"paused": 0}), ["replay", "replay_end"]),
+        (replay_result({"camera": "bumper"}), ["replay", "replay_end"]), (replay_result({"hud": False}), ["replay", "replay_end"]),
+        (replay_result({"car": "kazane"}), ["replay", "replay_end", "scene_ids"]), (replay_result({"track": "test_loop"}), ["replay", "replay_end", "scene_ids"]),
+        (replay_result({"content_crc": 1}), []),  # 回分のバイト列の要約値は、版で一致しない前提
+        (replay_result({"x_mm": REPLAY_SHOWN["x_mm"] + SIM_TOLERANCE, "z_mm": REPLAY_SHOWN["z_mm"] - SIM_TOLERANCE}), []),
+        (replay_result({"x_mm": REPLAY_SHOWN["x_mm"] + SIM_TOLERANCE + 1}), ["replay"]),
+        (replay_result({"z_mm": float(REPLAY_SHOWN["z_mm"])}), ["replay"]), (replay_result({"rolled_mm": 0}), ["replay", "rolled"]),  # 止まった車を観返している
+        (replay_result(replay=None), ["replay", "replay_end", "rolled", "scene_ids"]),
+        (replay_result(replay={key: value for key, value in REPLAY_SHOWN.items() if key != "content_crc"}), ["replay"]),
+        (replay_result(replay_ticks=608), ["replay_ticks"]), (replay_result(replay_ticks=None), ["replay_ticks"]), (replay_result(replay_ticks=609.0), ["replay_ticks"]),
+        (replay_result(scene_stats={**drive_result()["scene_stats"], "car": "kazane"}), ["scene_ids"]),
+        (replay_result(scene={**DRIVE_SCENE, "paints": {"red": 1461, "yellow": 0, "silver": 0, "blue": 0}}), ["car_paint"]),  # 前の世界の車を見せている
+        (replay_result(scene={**DRIVE_SCENE, "view": "bumper"}), ["view"]), (replay_result(scene=None), SCENE_CHECKS),  # 世界が無いので、3Dを描かない
+        # 処理時間は、リプレイの間だけを見る（ほかの画面と、全体の95%点は、いつも線の外の見本）。
+        (replay_result(watched={"update_ms_p95": 4.1}), ["update_ms_p95"]), (replay_result(watched={"render_ms_p95": 12.1}), ["render_ms_p95"]),
+        (replay_result(watched={"update_ms_p95": 4, "render_ms_p95": 12, "update_ms_max": 40.0}), []),
+        (replay_result(watched={"updates": 609}), ["by_screen"]),
+        (replay_result(perf={key: value for key, value in replay_result()["perf"].items() if key != "by_screen"}), ["by_screen", "update_ms_p95", "render_ms_p95"]),
+        # 画面ごとの分けが、いつも走行へ入る形。
+        (replay_result(perf={**replay_result()["perf"], "by_screen": {"race": screen_perf(1505, 752, 0.4, 6.5)}}), ["by_screen", "update_ms_p95", "render_ms_p95"]),
+    ],
+)
+def test_web_smoke_replay_each_deviation_fails_under_its_own_name(res, names):
+    assert replay_failed(res) == names
+
+
+def test_web_smoke_replay_the_numbers_of_the_tool_are_looked_at_even_when_the_desktop_agrees():
+    # デスクトップ版も、同じコードで、同じに誤る。再生が半分の速さで進む、など。
+    half = {**REPLAY_SHOWN, "pos": 1218}
+    assert replay_failed(replay_result({"pos": 1218}), desktop_replay=half) == ["replay_end"]
+    assert replay_failed(replay_result(), desktop_replay=None) == ["replay"]  # 比べる相手が無い
+    assert replay_failed(replay_result(), want_palette=None) == ["palette"]
+
+
+def run_replay_scenario() -> tuple:
+    args = argparse.Namespace(timeout=30, ticks=TICKS)
+    context = {"replay_script": (REPLAY_START, REPLAY_VALUE, REPLAY_SCRIPT)}
+    return decided("replay", lambda: web_smoke.scenario_replay(args, BUDGETS, SHA, context))
+
+
+def test_web_smoke_replay_scenario_passes_the_script_and_the_warmup_and_shows_the_times_of_each_screen(monkeypatch, tmp_path):
+    opened = fake_drive_openings(monkeypatch, replay_result(), REPLAY_DESKTOP)
+    checks, facts, reason = run_replay_scenario()
+    assert reason == "" and failed(checks) == []
+    assert opened[0] == ("desktop", "replay", REPLAY_ALL_TICKS, tmp_path / "replay_script.json", REPLAY_START) and len(opened) == 2
+    assert input_reference.load_script(tmp_path / "replay_script.json")[0] == REPLAY_VALUE
+    name, init_script = opened[1]
+    value = json.loads(init_script[len(f"window.{web_bridge.PROBE_NAME} = "):-1])
+    assert name == "replay" and value == {
+        "ticks": REPLAY_ALL_TICKS, "warmup_ticks": BUDGETS["web_probe_warmup_ticks"], "script": REPLAY_VALUE, "start": REPLAY_START.as_value(),
+    }
+    assert facts[0] == "replay_attempts=1 replay_gate_mismatch=0 replay_env_skips=0 replay_app_skips=0 replay_rates=60.0:29.97" and len(facts) == 2
+    words = dict(word.split("=", 1) for word in " ".join(facts).split())
+    assert (words["replay_end"], words["replay_rolled"], words["replay_picture"]) == ("301/2436/609", str(REPLAY_SHOWN["rolled_mm"]), "same")
+    assert (words["replay_race_render_ms"], words["replay_replay_update_ms"], words["replay_replay_render_ms"]) == ("30.0/30.0/30.0", "0.4/0.4/0.4", "6.5/6.5/6.5")
+    assert words["replay_whole_render_ms"] == "None/30.0/None" and all(word.startswith("replay_") for word in words)
+
+
+def test_web_smoke_replay_scenario_is_incomplete_without_the_desktop_reference_or_the_runner_result(monkeypatch):
+    fake_drive_openings(monkeypatch, replay_result(), None)
+    assert run_replay_scenario() == (None, [], "no_desktop_reference")
+    fake_drive_openings(monkeypatch, None, REPLAY_DESKTOP)
+    assert run_replay_scenario() == (None, [], "no_runner_result")
+
+
+@pytest.mark.parametrize("name, slow", [("render_ms_p95", 12.1), ("update_ms_p95", 4.1)])
+def test_web_smoke_replay_a_time_line_missed_by_a_slow_machine_is_measured_again(monkeypatch, capsys, name, slow):
+    # リプレイの間の線だけが外れたら、測り直しに入る（確かめの名が、決まった名のまま。新しい名だと、環境の遅れだけで、1回目で落ちる）。値の並びも、リプレイの間のもの。
+    slow_one = replay_result(watched={name: slow})
+    opened = fake_drive_openings(monkeypatch, [slow_one, replay_result()], REPLAY_DESKTOP)
+    checks, facts, reason = run_replay_scenario()
+    assert reason == "" and failed(checks) == [] and pages_of(opened) == ["replay", "replay_2"] and facts[0].startswith("replay_attempts=2 ")
+    pair = {"update_ms_p95": 0.4, "render_ms_p95": 6.5}
+    assert facts[0].endswith(f" replay_times={':'.join(str({**pair, name: slow}[key]) for key in pair)}/0.4:6.5")
+    # 何回測っても外れるなら、1（重くなっている）。測れていなければ、測り直さずに、その場で1。
+    fake_drive_openings(monkeypatch, [slow_one] * 3, REPLAY_DESKTOP)
+    checks, _, reason = run_replay_scenario()
+    assert reason == "" and failed(checks) == [name]
+    opened = fake_drive_openings(monkeypatch, [replay_result(watched={name: None}), replay_result()], REPLAY_DESKTOP)
+    checks, _, reason = run_replay_scenario()
+    assert reason == "" and failed(checks) == [name] and pages_of(opened) == ["replay"]
+    capsys.readouterr()
+
+
+@pytest.mark.parametrize(
+    "data, in_replay, ok",
+    [
+        ({"sim": {"tick": 60}}, False, True), ({"sim": None, "replay": {"count": 1}}, False, False),
+        ({"sim": None, "replay": {"count": 1}}, True, True), ({"sim": None, "replay": None}, True, False), ({"replay": {"count": 1}}, True, False),
+        ({"sim": {"tick": 60}, "replay": {"count": 1}}, True, False), ({"sim": {"tick": 60}, "replay": None}, True, False),
+    ],
+)
+def test_web_smoke_desktop_result_that_ended_in_another_way_is_not_a_reference(monkeypatch, tmp_path, data, in_replay, ok):
+    # リプレイで終わる回は、世界の要約が null で、リプレイの要約がある。条件を外すだけにすると、走行かメニューで終わった回を、参照に使う。
+    def fake_run(cmd, timeout=None, env=None, cwd=None):
+        (tmp_path / "desktop_replay.json").write_text(json.dumps({"ticks": 60, **data}), encoding="utf-8")
+        return 0, "", ""
+
+    monkeypatch.setattr(web_smoke, "WORK", tmp_path)
+    monkeypatch.setattr(web_smoke, "run", fake_run)
+    seen = web_smoke.desktop_result("replay", 60, None, REPLAY_START, in_replay=in_replay)
+    assert (seen is not None) is ok
+
+
 # --- 回す順：線を見る筋書きを1本ずつ → 残りを同時に → 測り直し ---
 class FakeMeasurement(web_smoke.Measurement):
     """決まるまでに、times 回測る控え。測るたびに、記録へ書く。"""
@@ -2334,7 +2535,7 @@ def test_web_smoke_timed_scenarios_run_first_and_alone_and_are_measured_again_af
     def run_one(name):
         if name in web_smoke.TIMED:
             assert not running, "線を見る筋書きを、ほかと重ねた"
-            return FakeMeasurement(name, {"probe": 3, "drive": 2}[name], log).measure()
+            return FakeMeasurement(name, {"probe": 3, "drive": 2, "replay": 1}[name], log).measure()
         running.append(name)
         most.append(len(running))
         if name in ("shipped", "script"):  # 始めの2本は、同時に開いている（片方だけでは、先へ進まない）
@@ -2345,8 +2546,8 @@ def test_web_smoke_timed_scenarios_run_first_and_alone_and_are_measured_again_af
 
     done = web_smoke.run_scenarios(list(web_smoke.SCENARIOS), run_one, 2)
     # 1回目 → 線を見ない筋書きの全部 → 2回目を1本ずつ → 3回目。
-    assert log[:2] == ["probe#1", "drive#1"] and log[-3:] == ["probe#2", "drive#2", "probe#3"]
-    assert sorted(log[2:-3]) == sorted(set(web_smoke.SCENARIOS) - set(web_smoke.TIMED)) and max(most) <= 2
+    assert log[:3] == ["probe#1", "drive#1", "replay#1"] and log[-3:] == ["probe#2", "drive#2", "probe#3"]
+    assert sorted(log[3:-3]) == sorted(set(web_smoke.SCENARIOS) - set(web_smoke.TIMED)) and max(most) <= 2
     # 並びは、回した順によらず、渡した名の順。
     assert tuple(done) == web_smoke.SCENARIOS and all(checks == [(name, True, "")] for name, (checks, _, _) in done.items())
 
@@ -2389,15 +2590,21 @@ PLAY_LAST = {"name": "play_race", "t": 8010, "file": "play_race.png", "colors": 
 
 PLAY_CARS = (495, 621)  # 右のキーを1度押すたびの、車の行の違う画素の数（実測）
 PLAY_PANEL = 7_020  # F2 を押す前と後の、HUDのタイムの囲みの中の、違う画素の数（実測。範囲の全部）
+PLAY_WATCHED, PLAY_PASSED, PLAY_LEFT = (27, 28), 44_883, 10  # 観返している間の2枚の色の数、2枚の左の帯の違う画素の数、抜けた後の絵の色の数（実測）
 
 
-def play_page(last=None, names=web_smoke.PLAY_SHOTS, cars=PLAY_CARS, panel=PLAY_PANEL, **changes) -> dict:
-    """筋書き play の結果。last は、アクセルを踏んだ後の絵（play_race）の、違えた値。panel は、F2 を押した後の絵の、範囲 panel の違う画素の数。"""
+def play_page(last=None, names=web_smoke.PLAY_SHOTS, cars=PLAY_CARS, panel=PLAY_PANEL, watched=PLAY_WATCHED, passed=PLAY_PASSED, left=PLAY_LEFT, **changes) -> dict:
+    """筋書き play の結果。last は、アクセルを踏んだ後の絵（play_race）の、違えた値。panel は、F2 を押した後の絵の、範囲 panel の違う画素の数。
+    watched、passed、left は、観返している間の2枚の色の数、2枚目の、範囲 side の違う画素の数、抜けた後の絵の色の数。"""
     changed = {name: {"car": car, "side": 0, "sky": 0} for name, car in zip(web_smoke.PLAY_PICKED, cars)}
     # F2 を押した後の絵は、ほかの確かめには使わない（空の帯にも、debug の囲みは掛からないが、数を、上限の外にしておく）。
     changed[web_smoke.PLAY_DEBUG] = {"car": 0, "side": 0, "sky": 20_520, "panel": panel}
+    # 観返している間の1枚目と、抜けた後の絵の、違う画素の数は、使わない（1枚目を見る形に取り違えると、0なので、落ちる）。
+    changed.update(zip(web_smoke.PLAY_REPLAY, ({"car": 0, "side": 0, "sky": 0}, {"car": 0, "side": passed, "sky": 0})))
+    colors = {**dict(zip(web_smoke.PLAY_REPLAY, watched)), web_smoke.PLAY_RESULT: left}
     shots = [
-        {**PLAY_LAST, "name": name, **(last or {})} if name == web_smoke.PLAY_RACE else {**PLAY_LAST, "name": name, "colors": 5, "changed": changed.get(name)}
+        {**PLAY_LAST, "name": name, **(last or {})} if name == web_smoke.PLAY_RACE
+        else {**PLAY_LAST, "name": name, "colors": colors.get(name, 5), "changed": changed.get(name)}
         for name in names
     ]
     return shipped_page(**{"shots": shots, "localStorage": None, **changes})
@@ -2405,7 +2612,9 @@ def play_page(last=None, names=web_smoke.PLAY_SHOTS, cars=PLAY_CARS, panel=PLAY_
 
 def test_web_smoke_clean_play_scenario_passes_without_looking_at_the_storage():
     checks = web_smoke.judge_play(play_page(), SHA, BUDGETS)
-    assert failed(checks) == [] and [name for name, _, _ in checks][-7:] == ["started", "shots", "picked", "colors", "moved", "no_overlay", "debug"]
+    assert failed(checks) == [] and [name for name, _, _ in checks][-10:] == [
+        "started", "shots", "picked", "colors", "moved", "no_overlay", "debug", "replay_colors", "replay_moved", "replay_left",
+    ]
     entries = {"clippingpoint/main.settings": stored()}
     assert failed(web_smoke.judge_play(play_page(localStorage=local_storage(entries)), SHA, BUDGETS)) == []  # 選択の画面で決定すると、設定を書くことがある
 
@@ -2448,6 +2657,24 @@ def test_web_smoke_play_without_the_debug_after_the_key_fails(panel):
     assert failed(web_smoke.judge_play(play_page(panel=panel), SHA, BUDGETS)) == ["debug"]
 
 
+@pytest.mark.parametrize(
+    "changes, names",
+    [
+        ({"watched": (10, 10), "passed": 0}, ["replay_colors", "replay_moved"]),  # REPLAY のキーが届かず、リザルトのまま
+        ({"watched": (12, 12)}, ["replay_colors"]),  # リプレイの画面で、3Dの絵を描いていない（世界が無いので、など）
+        ({"watched": (27, 10)}, ["replay_colors"]), ({"watched": (10, 28)}, ["replay_colors"]),  # 片方だけ
+        ({"passed": 0}, ["replay_moved"]),  # 再生が進まない。AGAIN で、止まった車の走行が始まった
+        ({"left": 27}, ["replay_left"]),  # 抜けるキーが、効かない
+        ({"watched": (None, 28)}, ["replay_colors"]), ({"passed": None}, ["replay_moved"]), ({"left": None}, ["replay_left"]),  # 数えていない
+        ({"watched": (True, "28"), "passed": "44883", "left": False}, ["replay_colors", "replay_moved", "replay_left"]),
+        ({"watched": (BUDGETS["web_play_replay_colors_min"],) * 2, "passed": BUDGETS["web_play_replay_moved_min_px"], "left": BUDGETS["web_play_result_colors_max"]}, []),
+        ({"passed": BUDGETS["web_play_replay_moved_min_px"] - 1, "left": BUDGETS["web_play_result_colors_max"] + 1}, ["replay_moved", "replay_left"]),  # 線の、すぐ外
+    ],
+)
+def test_web_smoke_play_the_replay_that_is_not_watched_or_not_left_fails_under_its_own_name(changes, names):
+    assert failed(web_smoke.judge_play(play_page(**changes), SHA, BUDGETS)) == names
+
+
 def test_web_smoke_play_the_line_for_the_debug_lies_between_the_moving_digits_and_the_whole_box():
     x, y, w, h = web_smoke.PLAY_REGIONS["panel"]
     assert w * h * web_smoke.CANVAS_SCALE ** 2 == PLAY_PANEL and 396 * 2 < BUDGETS["web_play_debug_min_px"] <= PLAY_PANEL // 2
@@ -2475,7 +2702,7 @@ def test_web_smoke_play_the_line_for_the_picked_car_lies_between_the_number_and_
 
 
 def test_web_smoke_play_without_all_the_pictures_does_not_pass():
-    want = ["shots", "picked", "colors", "moved", "no_overlay", "debug"]
+    want = ["shots", "picked", "colors", "moved", "no_overlay", "debug", "replay_colors", "replay_moved", "replay_left"]
     for names in ((), web_smoke.PLAY_SHOTS[:-1], web_smoke.PLAY_SHOTS[1:], tuple(reversed(web_smoke.PLAY_SHOTS))):
         assert failed(web_smoke.judge_play(play_page(names=names), SHA, BUDGETS)) == want, names
     assert failed(web_smoke.judge_play(play_page(shots=None), SHA, BUDGETS)) == want
@@ -2490,10 +2717,14 @@ def test_web_smoke_play_steps_go_forward_with_room_between_them():
     assert all(step["at"] - end >= 50 for step, end in zip(web_smoke.PLAY_STEPS[1:], ends))
     # 絵を撮った後は、200 ms 以上空ける（撮るのに100〜200 msかかる）。
     assert all(after["at"] - step["at"] >= 200 for step, after in zip(web_smoke.PLAY_STEPS, web_smoke.PLAY_STEPS[1:]) if "shot" in step)
-    assert web_smoke.PLAY_SHOTS == ("play_title", "play_select_1", "play_select_2", "play_select_3", "play_start", "play_race", "play_debug")
-    assert (web_smoke.PLAY_RACE, web_smoke.PLAY_DEBUG) == web_smoke.PLAY_SHOTS[-2:] and web_smoke.PLAY_PICKED == ("play_select_2", "play_select_3")
-    # 終わりは、F2 を1度押して、撮る。2つの絵の間の手は、それだけ（違いは、HUDから debug への差し替えと、進んだ分だけ）。
-    race, key, debug = web_smoke.PLAY_STEPS[-3:]
+    assert web_smoke.PLAY_SHOTS == (
+        "play_title", "play_select_1", "play_select_2", "play_select_3", "play_start", "play_race", "play_debug", "play_replay_1", "play_replay_2", "play_result",
+    )
+    assert (web_smoke.PLAY_RACE, web_smoke.PLAY_DEBUG) == web_smoke.PLAY_SHOTS[5:7] and web_smoke.PLAY_PICKED == ("play_select_2", "play_select_3")
+    assert (*web_smoke.PLAY_REPLAY, web_smoke.PLAY_RESULT) == web_smoke.PLAY_SHOTS[7:]
+    # F2 を1度押して、撮る。2つの絵の間の手は、それだけ（違いは、HUDから debug への差し替えと、進んだ分だけ）。
+    shot_at = {step["shot"]: index for index, step in enumerate(web_smoke.PLAY_STEPS) if "shot" in step}
+    race, key, debug = web_smoke.PLAY_STEPS[shot_at["play_race"]:shot_at["play_debug"] + 1]
     assert (race.get("shot"), key.get("key"), debug.get("shot")) == ("play_race", "F2", "play_debug") and key["at"] - race["at"] >= 250
     assert f"KEY_{key['key']}" == input_pyxel.DEBUG_KEY
     # 車を選んだ絵の、1つ前の絵との間の手は、右のキーを1度押すことだけ。
@@ -2503,7 +2734,30 @@ def test_web_smoke_play_steps_go_forward_with_room_between_them():
         assert before.get("shot", "").startswith("play_select_") and key["key"] == "ArrowRight"
     # 踏む時間は、踏む前と後の絵の間で、いちばん長い手。
     (gas,) = [step for step in web_smoke.PLAY_STEPS if step.get("hold", 0) >= 1000]
-    assert gas["key"] == "z" and web_smoke.PLAY_STEPS.index(gas) == len(web_smoke.PLAY_STEPS) - 4
+    assert gas["key"] == "z" and web_smoke.PLAY_STEPS.index(gas) == shot_at["play_race"] - 1
+
+
+def test_web_smoke_play_the_replay_is_opened_by_the_keys_and_the_two_pictures_are_taken_while_the_car_moves():
+    # 走行の絵の後の手は、画面の状態に、更新の数へ直して流すと、FINISH → REPLAY と進み、2枚の絵は、再生中（端に着く前）の、車が動いている所に当たる。
+    keys = {"Enter": {"pause", "confirm"}, "ArrowDown": {"down"}, "ArrowRight": {"right"}, "x": {"back"}, "z": {"confirm"}}
+    flow, frames, seen = input_reference.make_flow(), [NEUTRAL] * (web_smoke.PLAY_STEPS[-1]["at"] * 60 // 1000 + 1), {}
+    for step in (step for step in web_smoke.PLAY_STEPS if step.get("key") in keys):
+        first, held = step["at"] * 60 // 1000, step["hold"] * 60 // 1000
+        for tick in range(first, first + held):
+            frames[tick] = InputFrame(
+                held=frozenset(keys[step["key"]]), pressed=frozenset(keys[step["key"]] if tick == first else ()), throttle_digital=int(step["key"] == "z"),
+            )
+    shots = {step["at"] * 60 // 1000: step["shot"] for step in web_smoke.PLAY_STEPS if "shot" in step}
+    for tick, frame in enumerate(frames):
+        if tick in shots:
+            opened = flow.replay_screen
+            seen[shots[tick]] = (flow.screen, None if opened is None else opened.summary())
+        flow.step(frame)
+    assert [seen[name][0] for name in ("play_title", "play_select_3", "play_race", "play_debug", "play_result")] == ["title", "select", "race", "race", "result"]
+    (first, before), (second, after) = (seen[name] for name in web_smoke.PLAY_REPLAY)
+    assert first == second == "replay" and not before["paused"] and not after["paused"] and before["pos"] < after["pos"] < after["end"] - 240
+    assert before["rolled_mm"] > 1_000 and after["rolled_mm"] - before["rolled_mm"] > 3_000  # もう動き出していて、2枚の間に、3 m以上進む
+    assert flow.last_replay is not None and flow.screen == "result"
 
 
 def test_web_smoke_play_regions_are_clear_of_the_2d_screens():
@@ -2545,7 +2799,10 @@ def test_web_smoke_play_scenario_hands_the_steps_and_the_scaled_regions_to_the_b
     monkeypatch.setattr(web_smoke, "open_page", lambda name, timeout_s, extra: asked.append((name, timeout_s, extra)) or play_page())
     args = argparse.Namespace(timeout=7.0)
     checks, facts, reason = web_smoke.scenario_play(args, BUDGETS, SHA, {})
-    assert failed(checks) == [] and reason == "" and facts == ["play_picked=495/621", "play_colors=29", "play_moved=38103", "play_sky=0", "play_debug=7020"]
+    assert failed(checks) == [] and reason == "" and facts == [
+        "play_picked=495/621", "play_colors=29", "play_moved=38103", "play_sky=0", "play_debug=7020",
+        "play_replay_colors=27/28", "play_replay_moved=44883", "play_result_colors=10",
+    ]
     ((name, timeout_s, extra),) = asked
     words = dict(zip(extra[::2], extra[1::2]))
     assert (name, timeout_s) == ("play", 7.0) and set(words) == {"--steps", "--shot-dir", "--regions"}  # 外から渡す値（--init-script）は、無い
@@ -2674,7 +2931,7 @@ def test_web_smoke_a_load_over_the_line_on_every_page_is_measured_again_alone(mo
 def test_web_smoke_every_page_with_a_result_notes_its_load_time():
     # 結果が読めたページの全部で控える。控え忘れた筋書きがあっても、ほかのページの値で通ってしまうため、呼ぶ所の数を、ソースで見る。
     source = (ROOT / "tools" / "web_smoke.py").read_text(encoding="utf-8")
-    assert source.count(" = open_with_probe(") == source.count("    note_load(context, ") == 10
+    assert source.count(" = open_with_probe(") == source.count("    note_load(context, ") == 11
 
 
 def test_web_smoke_desktop_reference_is_the_summary_of_the_desktop_result(monkeypatch):

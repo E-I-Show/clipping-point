@@ -1,6 +1,6 @@
 """毎秒の回数の判定。ブラウザ版の実描画の回数が落ちたとき、アプリのせいか、環境のせいかを見分ける。
 
-tools/web_smoke.py（筋書き probe と drive）が使う。純Python。Pyxelもブラウザも要らない。時計も読まない（値は、アプリの結果から受ける）。
+tools/web_smoke.py（筋書き probe、drive、replay）が使う。純Python。Pyxelもブラウザも要らない。時計も読まない（値は、アプリの結果から受ける）。
 
 元になる値は、アプリの結果の perf の cycles（作るのは clipping_point/cp_app/perf.py の PerfMeter）。慣らしの後から、最後のtickの前の周期までの、
 draw() の呼び出しごとに1件：
@@ -241,7 +241,7 @@ def time_words(tries: list, prefix: str = "", at_least: int = 2) -> str:
 def attempt_words(name: str, tries: list, prefix: str = "") -> str:
     """最後の1行に出す、測った回数と、全部の回の値。tries は、回ごとの (結果, Reading)。回どうしは「/」で並べる。
 
-    prefix は、値の名の頭に付ける語（走行の場面は drive_）。<筋書き>_attempts=、gate_mismatch=、env_skips=、app_skips=、
+    prefix は、値の名の頭に付ける語（走行の場面は drive_、リプレイの場面は replay_）。<筋書き>_attempts=、gate_mismatch=、env_skips=、app_skips=、
     rates=（更新の毎秒の回数:実描画の毎秒の回数）。
     """
     def joined(values) -> str:

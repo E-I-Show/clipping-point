@@ -772,10 +772,11 @@ END = 12 * 299  # made_of() の、最後の回分の再生位置
 
 
 def test_playback_opens_at_the_head_at_the_normal_speed():
-    playback = Playback(made_of(), DATA)
+    made = made_of()
+    playback = Playback(made, DATA)
     assert state_of(playback) == (NORMAL, 0, False) and playback.end == END and playback.heard() is None
-    assert (POS_PER_TICK, SPEEDS, NORMAL) == (4, (-8, 1, 2, 4, 8, 16), 3)
-    for name in ("pos", "end", "speed", "paused"):
+    assert (POS_PER_TICK, SPEEDS, NORMAL) == (4, (-8, 1, 2, 4, 8, 16), 3) and playback.made is made  # 受け取ったリプレイ、そのもの
+    for name in ("pos", "end", "speed", "paused", "made"):
         with pytest.raises(AttributeError):
             setattr(playback, name, 1)
 

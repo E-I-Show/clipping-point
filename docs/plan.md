@@ -282,7 +282,7 @@ game-dev-pilotの初日のチェックリストは、次のように区切りへ
 |  | 絞った検証 | 全体の検証 |
 | --- | --- | --- |
 | いつ | ふつうの区切り | 段の仕上げ、土台に触れたとき、絞った検証を3回重ねたとき |
-| 中身 | check、触れた分野のテスト、その分野に決めた手順 | check、test、selftest-plants（壊す所が当たるかだけを見る）、fingerprint、screen-check、run（既定の回のほかに、run-default、run-realtime、run-pack、run-drive、run-akane、run-wall、run-flow-drive、run-flow-menu）、drive（短い版）、audio（音の回帰）、tour、export、web-smokeを、この順に全部。race-sim（短い版）は、段3で足す。段の仕上げではselftest-breakも回す |
+| 中身 | check、触れた分野のテスト、その分野に決めた手順 | check、test、selftest-plants（壊す所が当たるかだけを見る）、fingerprint、screen-check、run（既定の回のほかに、run-default、run-realtime、run-pack、run-drive、run-akane、run-wall、run-flow-drive、run-flow-replay、run-flow-menu）、drive（短い版）、audio（音の回帰）、tour、export、web-smokeを、この順に全部。race-sim（短い版）は、段3で足す。段の仕上げではselftest-breakも回す |
 | 報告 | 回したもの（各道具の最後の1行）と、回せなかったものを分けて書く | 同じ |
 
 運転役の周回（drive）とAIだけのレース（race-sim）には、短い版と長い版を持たせます。短い版は全体の検証に入れます。通過条件を測る長い版は、全体の検証に入りません。driveの長い版（`python3 tools/drive.py --long`）は、走りか周回か、コースのファイル（`clipping_point/data/tracks/`）に触れた区切りの最後と、段の仕上げで、手で回します。race-simの長い版を回す時は、段3の設計で決めます。

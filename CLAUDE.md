@@ -10,7 +10,7 @@ Pyxel 3.0の3D機能（Pyxel Cube）で作る、初代PS時代風ローポリゴ
 
 - Claudeのモデル：人が最後に選んだモデルでだけ進める。セッションの情報の `session_context.model` と `last_served_model` が同じことを見る。人の切り替えではなく、枠切れなどで自動で替わっていたら、何も進めずに待機する（未コミットの変更にも触れない。コミットもpushもしない）。見分け方は `docs/worklog.md` の「週の使用率の推移」。
 - 線を見る枠：セッションの情報に `seven_day_overage_included` が出ていればそれ、出ていなければ `seven_day`。90%を超えたら、新しいサブエージェントとワークフローを始めない。95%を超えたら、控えと作業記録を書いてコミットとpushをし、待機する。
-- 始めてよい条件：区切りか重い作業を始めてよいのは、使用率＋見込みが、週の経過の割合＋30ポイント以下で、かつ90%以下のとき。満たさなければ始めず、始められる見込みの時刻を添えて人に知らせる。始めた区切りの途中は、90%と95%の線だけで見る。（2026-12-22 に人の了承をいただいた）
+- 始めてよい条件：区切りか重い作業（実装役、レビュー、ワークフロー）を始めてよいのは、使用率＋見込みが、週の経過の割合以下で、かつ90%以下のとき。満たさなければ始めず、始められる見込みの時刻を添えて人に知らせる。重い作業は1度に1つ、レビューの観点は1〜2つ。使用率が読めなければ、人に伺うか、重い作業1つごとに止める。（2026-12-27 の人の指示「途中で使い切らないくらいのペースで」。週の枠が戻った後は、余裕を10ポイントまで）
 - 見込み（いまのモデルで、`seven_day` で見た実績。2026-12-22 に測り直した）：100万トークンで約0.3ポイント。実装役1体、レビュー8体、直しは、どれも1ポイント以下。1区切りは、レビュー、直し、主の確かめ、次の準備まで入れて約3〜5ポイント（段1の区切り5と6の実績。3回に分けた区切り7は、区切り8〜11の準備も入れて約10ポイント）。値が整数の%でしか出ないので、区切りごとに確かめる。
 - 枠を使い切ったら待機し、人の再開の指示を待つ。自動で再開する予約は置かない。
 - 読んだ値は `python3 tools/claude/usage_row.py` に渡し、出た1行を `docs/worklog.md` の表に足す。
@@ -55,7 +55,7 @@ Pyxel 3.0の3D機能（Pyxel Cube）で作る、初代PS時代風ローポリゴ
 
 | すること | コマンド |
 | --- | --- |
-| 全体の検証（約4分。check → test → selftest-break --plant-only → fingerprint → screen-check → run → run --app-default → run --realtime → run --pack extreme → run --scenario（drive_900 → akane_2400 → wall_780 → flow_drive → flow_menu）→ drive → audio → tour → export → web-smoke。`--selftest` を付けると約2時間） | `python3 tools/verify.py --all [--selftest]` |
+| 全体の検証（約4分。check → test → selftest-break --plant-only → fingerprint → screen-check → run → run --app-default → run --realtime → run --pack extreme → run --scenario（drive_900 → akane_2400 → wall_780 → flow_drive → flow_replay → flow_menu）→ drive → audio → tour → export → web-smoke。`--selftest` を付けると約2時間） | `python3 tools/verify.py --all [--selftest]` |
 | 絞った検証。`--touched` は、変更したファイルから触れた分野を引いて回す（基点の既定は、直近の区切りのコミット）。`--steps` は、名を挙げた手順だけを回す（途中の確かめ用。区切りの検証には使わない）。`--list` は、分野ごとの組の表を出す | `python3 tools/verify.py --touched [--base REV]`、`--steps 名,名`、`--list` |
 | 静的な検査（構文、層の分離、規則ファイルの見張り、正本の見張り、分野の見張り、定義データの読み込み検査、データの版の見張り） | `python3 tools/check.py [--only syntax\|arch\|rules\|canon\|areas\|data\|versions]` |
 | テスト（ファイルを組に分けて、同時に回す） | `python3 tools/test.py [-k "語 or 語"] [--jobs N]` |
@@ -63,11 +63,11 @@ Pyxel 3.0の3D機能（Pyxel Cube）で作る、初代PS時代風ローポリゴ
 | 2Dの全画面を、見本データで組み立てて、はみ出しを数える | `python3 tools/screen_check.py [--only 画面の名]` |
 | 各画面と、3Dの絵の画像を保存し、描画命令と画素を照らし、3Dの絵を判定する（画像は `out/tour/`。目で見る。`scene` は、3Dの絵だけ） | `python3 tools/tour.py [--only 画面の名\|scene]` |
 | 画面なしで回す（速い経路。道具の台本と、道具の走らせ方を渡す。`--pack` は、試験用データを重ねる。`--app-default` は、開始の指定を渡さず、タイトルから、決定を2度押す台本で走行まで進めて、アプリの既定で回す。台本、車、コースの引数とは、一緒に使えない）。`--realtime` は、本番と同じ経路で、入力アダプタから読む | `python3 tools/run.py [--ticks N] [--script FILE\|--no-script] [--car ID] [--track ID] [--app-default] [--pack 名]`、`--realtime [--ticks N]` |
-| 車が走る筋書きと、画面を進める筋書きを、アプリに通す（全体の検証の run-drive、run-akane、run-wall、run-flow-drive、run-flow-menu。台本、tick数、車、コースは筋書きから引く。前の3つは、指紋の写しと走行の下限、後の2つは、タイトルから始めて、終わりの画面と回数を照らす） | `python3 tools/run.py --scenario drive_900\|akane_2400\|wall_780\|flow_drive\|flow_menu [--pack 名]` |
+| 車が走る筋書きと、画面を進める筋書きを、アプリに通す（全体の検証の run-drive、run-akane、run-wall、run-flow-drive、run-flow-replay、run-flow-menu。台本、tick数、車、コースは筋書きから引く。前の3つは、指紋の写しと走行の下限、後の3つは、タイトルから始めて、終わりの画面と回数を照らす。`flow_replay` は、走った分を観返したまま終わる） | `python3 tools/run.py --scenario drive_900\|akane_2400\|wall_780\|flow_drive\|flow_replay\|flow_menu [--pack 名]` |
 | 運転役に周回させて、事故とラップを数える（短い回は約6秒。`--long` は段1の通過条件で、約35秒。引数で絞った回は、測れても2） | `python3 tools/drive.py [--long] [--car ID] [--input analog\|digital] [--seed N] [--laps N] [--grip X] [--set 鍵=値]` |
 | 配布物のHTMLを作って検査する | `python3 tools/export.py` |
 | 音の回帰（約15秒。決めた音の要求を、実時間で鳴らして録り、高さ、大きさ、ポーズ中の無音、頭打ちを見る。録れていなければ2。音の良し悪しは見ない） | `python3 tools/audio_check.py` |
-| ブラウザ版の煙テスト（約110秒。`drive` は、走行の場面。`play` は、キーで、タイトルから走行まで。`tab` は、走行中にタブが隠れて戻る形。`swipe` は、スマホの形で、指で舵を切る。`options` は、操作設定を替えて読み直す。`r_stick` は、右スティックで踏む。画面の絵は `out/web_smoke/` の `drive.png` と `play_….png`） | `python3 tools/web_smoke.py [--only shipped\|probe\|script\|gamepad\|storage_blocked\|drive\|play\|tab\|swipe\|options\|r_stick]` |
+| ブラウザ版の煙テスト（約135秒。`drive` は、走行の場面。`replay` は、走った分を観返す場面。`play` は、キーで、タイトルから走行とリプレイまで。`tab` は、走行中にタブが隠れて戻る形。`swipe` は、スマホの形で、指で舵を切る。`options` は、操作設定を替えて読み直す。`r_stick` は、右スティックで踏む。画面の絵は `out/web_smoke/` の `drive.png`、`replay.png`、`play_….png`） | `python3 tools/web_smoke.py [--only shipped\|probe\|script\|gamepad\|storage_blocked\|drive\|replay\|play\|tab\|swipe\|options\|r_stick]` |
 | 道具をわざと壊して確かめる（全件で約2時間。`--part 1/2` は、2つに分けた1番目だけを回す。時間に頼らない件は、同時に4件ずつ回す）。`--plant-only` は、壊す所が当たるかだけを見る（数秒。全体の検証の selftest-plants） | `python3 tools/selftest_break.py [--only 名前の頭] [--part I/N] [--jobs N] [--plant-only]` |
 | 環境のセットアップ（新しいコンテナで1度。環境に登録してある）と、ランタイムの写しの取得と照合 | `bash tools/setup_env.sh`、`python3 tools/web/fetch_runtime.py [--check]` |
 | テストの件数の下限を下げる。正本の要約値の写しを取り直す（採られた改訂案を当てるコミットでだけ） | `python3 tools/test.py --update-floor`、`python3 tools/claude/canon_digest.py --update` |

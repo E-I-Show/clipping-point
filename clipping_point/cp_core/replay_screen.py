@@ -21,6 +21,7 @@ from cp_core.replay import Replay
 from cp_core.views import COUNT_MAX, CourseMap, ReplayView, race_view
 
 POS_PER_S = POS_PER_TICK * TICK_HZ  # 再生位置の、1秒ぶん
+MM = 1000  # 要約の、長さ（m）の倍率。mm の整数にする
 ACTIONS = ("back", "pause", "confirm", "view", "shift_up")  # 先に見るボタン。並びは、選ぶ順
 
 
@@ -77,6 +78,19 @@ class ReplayScreen:
     def heard(self) -> Sounds | None:
         """直近の更新の、音の値。等速で、続きとして1 tick進んだ更新だけ。ほかは None（音なし）。"""
         return self._playback.heard()
+
+    def summary(self) -> dict:
+        """いまの値の要約。整数、文字列、真偽だけの辞書（JSONに、そのまま書ける）。検証の口（アプリの結果の replay）だけが読む。
+
+        録った物の値は、再生が受け取ったリプレイそのもの（Playback.made）から引く。画面の状態の「直前の走り」から写さない（別の物を開いていても、合ってしまう）。
+        """
+        playback, made = self._playback, self._playback.made
+        moment = playback.moment()
+        return {
+            "car": moment.car_id, "track": made.track_id, "count": made.count, "content_crc": made.content_crc,
+            "pos": playback.pos, "end": playback.end, "speed": SPEEDS[playback.speed], "paused": playback.paused, "camera": self._camera, "hud": self._hud,
+            "x_mm": round(moment.car.x * MM), "z_mm": round(moment.car.z * MM), "rolled_mm": round(moment.rolled * MM),
+        }
 
     # --- 進める口 ---
     def step(self, action: str | None) -> None:

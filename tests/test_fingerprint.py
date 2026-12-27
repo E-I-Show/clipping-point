@@ -163,9 +163,9 @@ def test_fingerprint_driven_and_wall_scenarios_are_run_through_the_app_by_the_fu
     assert steps == {
         "run-drive": ["--scenario", "drive_900"], "run-akane": ["--scenario", "akane_2400"], "run-wall": ["--scenario", "wall_780"],
         # 画面を進める筋書き（tools/flow_scenarios.py）。指紋の筋書きではない（写しに無い名）。
-        "run-flow-drive": ["--scenario", "flow_drive"], "run-flow-menu": ["--scenario", "flow_menu"],
+        "run-flow-drive": ["--scenario", "flow_drive"], "run-flow-replay": ["--scenario", "flow_replay"], "run-flow-menu": ["--scenario", "flow_menu"],
     }
-    assert fingerprint.scenario_named("flow_drive") is None and fingerprint.scenario_named("flow_menu") is None
+    assert [fingerprint.scenario_named(name) for name in ("flow_drive", "flow_replay", "flow_menu")] == [None] * 3
 
 
 def test_fingerprint_every_scenario_runs_with_the_start_of_its_recipe():

@@ -188,13 +188,15 @@ def test_options_app_reports_the_start_the_world_used_not_the_one_it_was_given()
     # 守りのテスト。結果の start は、世界（画面の状態の session）から取る。渡された値を、そのまま写すと、世界が使っていなくても、道具の確かめ（sim_ids）が
     # 通る。世界の無い画面では、どれも None（作り物の値で埋めない）。
     report = app_method("world_report")
-    assert [ast.unparse(node) for node in report.body[1:2]] == ["flow, session = (self.flow, self.flow.session)"]
+    assert [ast.unparse(node) for node in report.body[1:3]] == ["flow, session = (self.flow, self.flow.session)", "opened = flow.replay_screen"]
     returned = next(node.value for node in ast.walk(report) if isinstance(node, ast.Return))
     assert {key.value: ast.unparse(value) for key, value in zip(returned.keys, returned.values)} == {
         "screen": "flow.screen", "held_ticks": "flow.held_ticks",
         "sim": "None if session is None else session.summary()",
         "start": "None if session is None else StartSpec(session.car_id, session.track_id, session.options).as_value()",
         "recoveries": "None if session is None else session.recoveries",
+        # 開いているリプレイの値は、開いている物から取る（直前の走り flow.last_replay を写すと、別の物を開いていても通る）。
+        "replay": "None if opened is None else opened.summary()", "replay_ticks": "self.replay_ticks",
     }
     # 結果の2つの口が、どちらも、これを入れる。
     for name in ("finish_run", "finish_probe"):

@@ -27,7 +27,7 @@ paths:
 
 ## 値を読む口
 
-- 再生：`Playback(リプレイ, 読み込んだ定義)`。`pos`、`end`、`speed`（`SPEEDS` の番号。等速は `NORMAL`）、`paused`
+- 再生：`Playback(リプレイ, 読み込んだ定義)`。`made`、`pos`、`end`、`speed`（`SPEEDS` の番号。等速は `NORMAL`）、`paused`
 - 進める口と操作：`step()`（1 tickに1回）、`toggle()`、`pause()`、`resume()`、`change_speed(−1か+1)`、`seek(pos)`、`lap_back()`、`lap_ahead()`
 - 時点の値：`moment()`、`moment_at(at)`。画面の状態が持つ値に当たるものは、`Moment.turn`（DRIFT CAM の入り切りを見る前）、`rolled`、`finished`
 - 音：`heard()` → `audio_model.Sounds`（`AudioModel.request()` へ）

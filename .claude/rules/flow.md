@@ -31,7 +31,7 @@ paths:
 ## 値を読む口
 
 - 画面の名：`cp_core/flow.py` の `FLOW_SCREENS` と、`SCREEN_NAMES`（`debug` を足した、描く画面の全部）
-- 結果に出す値（`screen`、`held_ticks`、`sim`、`start`、`recoveries`）：`cp_app/app.py` の `world_report()`。世界が無い画面で終わると、あとの3つは null
+- 結果に出す値（`screen`、`held_ticks`、`sim`、`start`、`recoveries`、`replay`、`replay_ticks`）：`cp_app/app.py` の `world_report()`。世界が無い画面で終わると、`sim`、`start`、`recoveries` は null。`replay` は、リプレイ（と、その操作のメニュー）で終わったときだけの辞書（`replay-view.md`）で、開いている物（`Flow.replay_screen`）から作る。`last_replay` から写さない
 - いまの画面、下から順の表示用の値、視点、入力アダプタへ渡す割り当て、進めなかった更新の数（リプレイの更新も、全部入る）、前へ動いた距離：`Flow` の `screen`、`view()`、`viewpoint`、`pedals`、`held_ticks`、`rolled`
 - 3Dの絵が読む値と、再生の音の値：`Flow` の `shown()`、`replay_heard()`（`replay-view.md`）
 - 画面ごとの項目の名と並び：`cp_core/views.py` の `TITLE_ITEMS`、`SELECT_ROWS`、`option_rows()`、`PAUSE_ITEMS`、`result_items()`、`REPLAY_MENU_ITEMS`
@@ -41,5 +41,5 @@ paths:
 
 - 壊す件は `test_flow_`、`test_views_`、`run_default_`。
 - 道具 `python3 tools/run.py --app-default`（手順 `run-default`）：決定を2度押す台本（`tools/input_script_menu.json`）で、タイトルから走行まで進める。
-- ブラウザ版で、ポーズが世界を止めることは、web-smoke の筋書き `script`。実物のキーで走行まで進むことは、`play`（`web-smoke.md`）。
+- ブラウザ版で、ポーズが世界を止めることは、web-smoke の筋書き `script`。実物のキーで走行とリプレイまで進むことは、`play`（`web-smoke.md`）。
 - テスト：`test_flow.py`（画面の移り変わりの全部、離すまで0、世界を進めるtick）、`test_views.py`。

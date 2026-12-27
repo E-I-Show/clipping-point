@@ -18,9 +18,9 @@ tools/run.py、tools/tour.py、tools/web_smoke.py が使う。同じ判定を、
     "palette"      当てたパレットを読み戻した32色（0xRRGGBB の整数）
     "digest"       3枚目の画素の要約値（デスクトップ版とブラウザ版の絵の違いを、報告に書くための値。合否には、使わない）
   }
-  値は、視点の名のほかは、どれも整数（bool と小数は、受けない）。世界の無い画面で終わった回では、scene は null（どの確かめも、合格にしない）。
+  値は、視点の名のほかは、どれも整数（bool と小数は、受けない）。3Dの絵の無い画面（メニューなど）で終わった回では、scene は null（どの確かめも、合格にしない）。
 期待は、視点ごとに違う（VIEW_WANTS）。どの視点の期待で見るかは、呼ぶ側（道具）が、名で渡す（既定は無い）：run と web-smoke は、後方追従
-（run の、画面を進める筋書きだけは、筋書きの view）、tour は、見本の視点の欄。結果の view では、引かない（結果の申告だけで引くと、バンパーの見本を、描くのも判定も後方追従で行った絵を、通す）。
+（run の、画面を進める筋書きだけは、筋書きの scene_view：走行の視点か、リプレイのカメラ）、tour は、見本の視点の欄。結果の view では、引かない（結果の申告だけで引くと、バンパーの見本を、描くのも判定も後方追従で行った絵を、通す）。
 確かめ（SCENE_CHECKS）：
   view        結果の view が、道具の側の視点と同じ（知らない視点の名は、通さない）
   backdrop    sky が、下限以上（背景を写していない絵を、通さない）
@@ -39,7 +39,7 @@ tools/run.py、tools/tour.py、tools/web_smoke.py が使う。同じ判定を、
               車の写らない視点なら、どの色も、ちょうど0。前の車のままの絵を、通さない。2台とも見えている絵は、前の車が、比べる2枚の両方に写って、
               差に出ないので、ここでは見えない（tests/test_render.py が見る）
 巡回の3Dの絵（2Dの描画命令を重ねず、周期の中の実描画も無い）では、back_ink と back_live を外す（NOT_FOR_SHOTS）。scene_same は、回す。
-場面の車とコースの id（check_scene_ids）は、結果の scene_stats の car と track を、世界が使った id（結果の start）と照らす。
+場面の車とコースの id（check_scene_ids）は、結果の scene_stats の car と track を、世界が使った id（結果の start。リプレイで終わるはずの回は、結果の replay）と照らす。
 三角形の数（check_triangles）は、結果の scene ではなく、scene_stats の triangles_max（その回の実描画の中で、いちばん多かった数）を、上限と照らす。
 見るのは道具 run だけ（数は、時計にも環境にも頼らないので、ブラウザ版では見ない）。見えない塊を隠していない絵を、通さない。
 下限、上限、余裕は tools/budgets.json（BUDGET_KEYS）。値は、実測してから置く。
@@ -268,11 +268,14 @@ def check_car_paint(scene: dict, view: str, car, budgets: dict) -> tuple:
     return ok, f"選んだ車（{car_id!r}）が、描かれていない（車の画素の中の、車体の色ごとの数が {seen!r}。{wanted}）"
 
 
-def check_scene_ids(result) -> tuple:
-    """場面が見せている車とコースの id（結果の scene_stats の car と track）が、世界が使ったもの（結果の start）と同じか。世界が無ければ、合格にしない。"""
-    stats, start = ((result.get(key) if isinstance(result, dict) and isinstance(result.get(key), dict) else {}) for key in ("scene_stats", "start"))
-    seen, want = (stats.get("car"), stats.get("track")), (start.get("car"), start.get("track"))
-    return None not in want and seen == want, f"3Dの場面の車とコースが {seen!r}（世界は {want!r}）"
+def check_scene_ids(result, source: str = "start") -> tuple:
+    """場面が見せている車とコースの id（結果の scene_stats の car と track）が、映している物のもの（結果の source）と同じか。その値が無ければ、合格にしない。
+
+    source は、世界なら start（世界が使ったもの）、リプレイで終わるはずの回なら replay（再生している物）。どちらで終わるはずかは、道具の側が知っている（結果からは、選ばない）。
+    """
+    stats, shown = ((result.get(key) if isinstance(result, dict) and isinstance(result.get(key), dict) else {}) for key in ("scene_stats", source))
+    seen, want = (stats.get("car"), stats.get("track")), (shown.get("car"), shown.get("track"))
+    return None not in want and seen == want, f"3Dの場面の車とコースが {seen!r}（結果の {source} では {want!r}）"
 
 
 def check_triangles(result: dict, budgets: dict) -> tuple:

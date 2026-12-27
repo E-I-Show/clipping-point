@@ -1,0 +1,99 @@
+区切り：段2 区切り3「リプレイ画面」の2回目（道具と筋書き）
+
+== catch
+■ catch-2 [低/確かめた] 所：/home/user/clipping-point/tools/web_smoke.py 498行（replay_left）、78行の注、/home/user/clipping-point/tools/budgets.json の web_play_result_colors_max の注
+   直し：色の数に下限も置く（リザルトの実測は10、タイトルは5なので、8など）。置かないなら、web_smoke.py 78行と budgets.json の注を「3Dの絵が残っていないことだけを見る。どの画面へ戻ったかは見ない」に直す。
+   場合：clipping_point/cp_core/flow.py 487行の、戻るで抜ける所を「self._replay = None; self._open(SCREEN_TITLE)」に壊す（X で抜けると、リザルトでなくタイトルへ出る）。play の replay_left は、色の数が14以下かだけを見る。タイトルは5色（budgets.json の web_play_colors_min の注「タイトルのままなら5」）なので、合格する。真っ黒な画面でも通る。壊す件 web_play_keys_are_not_pressed（selftest_break.py 1622行。タイトルのまま終わる）の期待の語に、replay_left が無いことも、これを示す。戻るボタンでリプレイを抜ける道を通るのは、道具では play だけ（flow_menu は、メニューの EXIT で抜ける）。拾うのは tests/test_replay_screen.py 84〜90行だけ。注と失敗の文は「リザルトへ戻っていることを見る」と書いていて、見ているものより強い。
+   反証：replay_left が見るのは色の数の上限（14）だけで、タイトル（5色）でも通る。それなのに web_smoke.py 78行と budgets.json の注は「リザルトへ戻っていることを見る」と書いていて、見ているものより強い（頼みの文 89行が求めたのは「3Dの絵でないこと」だけ）。直し方は注を弱めるほうが安全：下限を足すと、web_play_keys_are_not_pressed などの期待の語も変わる。下限 8 で選択の画面（リプレイが開かずに X を押したときの行き先）を分けられるかは、確かめていない。
+■ catch-3 [低/確かめた] 所：/home/user/clipping-point/tools/run.py 226行（differing）と248〜251行（確かめ replay の文）
+   直し：differing に、want.replay_numbers と違う鍵も足す（または「数と違う項目」を別に出す）。flow_scenarios.py の replay_pos の所に「ラインを越えた位置（393）＋1286。車の値を合わせたら、数え直す」と書く。
+   場合：車の加速の値を合わせて、ラインを越える時刻が変わり、頭出しの先が 393 から 389 になった場合。アプリも参照も pos=1675 で一致し、筋書きの数 1679 とだけ違う。確かめ replay は正しく落ちるが、differing は、結果と参照しか比べないので、文は「…道具の側の数は {'count': 161, 'pos': 1679}。違う項目は []」になる。落ちたのに、違う項目が無いと読める。replay_pos は、content_crc と同じく、車の値を合わせるたびに動きうる（終わりの位置は、ラインの位置＋1286）。そのことは、flow_scenarios.py 35行の「車の値を合わせるたびに変わるので、数では持たない」にも、replay_pos の行にも書いていない。段4で車の値を合わせるときに出る。
+   反証：differing は結果と参照しか比べないので、アプリと参照が一致して筋書きの数とだけ違うと、確かめ replay は落ちるのに、文は「違う項目は []」になる。終わりの位置 1679 はラインを越えた位置 393＋1286 で、車の加速を変えると動くが、数え直しの注（35行、39行）は content_crc と「台本を変えたら」しか挙げていないので、段4で読み違える。
+■ catch-4 [低/確かめた] 所：/home/user/clipping-point/tools/selftest_break.py 2857行の注
+   直し：playback.py の toggle() の、止める枝を外す件を足す（参照も同じに誤るので、筋書きの数だけで拾う件になる。期待の語は failed=replay,replay_ticks の見込みなので、1度回して確かめる）。足さないなら、注から、一時停止の文を消す。
+   場合：注は「再生が進まない。等速の再生で、音を渡さない。止まっている間も、音を渡し続ける。一時停止が効かない（後の頭出しで、終わりの位置は同じになり、音の数だけが違う）」と、4つの壊し方を挙げる。続く件は、does_not_move_on、sound_is_not_passed、sound_goes_on_while_it_stands_still と、flow_menu の1件で、一時停止が効かない件は無い。かっこの中の説明も、いまの台本とは合わない。Playback.toggle() が止めなくなると、終わりの 1216 の一時停止も効かないので、再生位置は 1679＋23×4＝1771、paused は偽になり、確かめ replay も落ちる。注を読むと、この誤りの件があると取り違える。
+   反証：2857行の注は「一時停止が効かない」壊し方を挙げるが、続く4件（2858〜2861行）にも、ファイルのほかの所にも、その件は無い。かっこの中も、いまの台本と合わない：toggle() が止めなくなると 1216 の一時停止も効かず、終わりは 1771 になり、音の数だけでなく再生位置も違う。
+
+== flaky
+■ flaky-1 [中/確かめた] 所：tests/test_web_smoke.py:2326-2329（REPLAY_SHOWN）、2381（seen == REPLAY_SHOWN）、2410-2411、2458
+   直し：REPLAY_SHOWN を、DRIVE_SIM と同じく、モジュールの頭で台本を Flow に1度流した summary() から作る。2381行は REPLAY_END と rolled_mm の下限との照らしだけにし、2410、2411、2458行は REPLAY_SHOWN[…] から引く。
+   場合：破る行：tests/test_web_smoke.py:2327 が「"content_crc": 1164357778」と、x_mm 201023、z_mm -17379、rolled_mm 211474 を数で持ち、2381行が、いまの車とコースの定義データで Flow を回した要約と完全一致で比べる。同じ数の写しが 2410行、2411行、2458行にもある。決まりの文：.claude/rules/tour.md:24「`content_crc` は、数で持たず、参照だけと照らす」、頼みの文 stage2-k3b.md:52「車の値を合わせるたびに変わるので、数では持たない」。起きる場合：車の値、操作補正、運転役、コースのどれかを合わせる（段4など）と、アプリも道具も正しいのに test が落ち、4つの数と写し5か所を手で書き直すことになる。同じファイルの DRIVE_SIM（1987行）は参照を回して作っているので、落ちない。
+   反証：2381行は、いまの定義データで Flow を回した要約と、手書きの REPLAY_SHOWN（content_crc、x_mm、z_mm、rolled_mm）を完全一致で比べるので、車の値を合わせると、正しくても落ちて手で書き直すことになる。頼みの文52行の「車の値を合わせるたびに変わるので、数では持たない」と逆で、同じファイルの DRIVE_SIM は参照を回して作っている。tour.md 24行は flow_scenarios の決まりなので、根拠は頼みの文のほうが近い。直し方の案（頭で1度流して作り、2381行は REPLAY_END と下限だけにする）で、別の食い違いは生まれない。
+■ flaky-2 [低/確かめた] 所：tools/run.py:226、249-250、tools/flow_scenarios.py:145-155
+   直し：differing に、want.replay_numbers と違う鍵も入れる（「筋書きの数と違う：pos」のように分けて出す）。flow_scenarios.py の replay_pos の注に「ラインを越えた位置（いま393）＋1286。車の値を合わせたら数え直す」と書く。
+   場合：flow_replay の終わりの再生位置 1679 は、「次の周」で飛ぶ先（ラインを越えた再生位置 393）＋ 1286 で決まる。393 はツバメの発進の速さで変わる。車の値を合わせると、アプリも参照も正しく同じ値（たとえば 1655）になるが、筋書きの数だけが違って run-flow-replay が落ちる。そのときの文は、differing を want.replay（参照）とだけ比べて作る（226行）ので、「違う項目は []」と出る。どの数を直すのかが読めない。flow_scenarios.py で「車の値を合わせて…置き直す」と書いてあるのは下限の行（146行）だけで、replay_pos には無い。
+   反証：differing は want.replay とだけ比べるので、筋書きの数（replay_numbers）だけが違う回では、いつも「違う項目は []」と出る。replay_pos はラインを越えた位置（393）に決まった量を足した値で、車の値で動くのに、注は「車の値を合わせるたびに変わるので数では持たない」を content_crc にだけ書いているため、段4で誤りと読み違えうる。ただし文には「道具の側の数」も並び、手順 test も先に落ちるので、「どの数か読めない」は言い過ぎで、重さは低のまま。
+■ flaky-5 [低/確かめた] 所：tools/budgets.json:16、20、39
+   直し：3つの注に replay の分（1回約30秒、時間切れ90秒に対する余裕、10ページ）を足す。
+   場合：道具の値の注が、時間を測る筋書きが2本だったころのまま。16行（web_rate_attempts_max）は「1回につき、probe が約15秒、drive が約20秒延びる」。20行（web_timeout_s）は「筋書きが約15秒（走行の場面の筋書き drive は、約25秒）」。39行（web_load_extra_pages）は「全部の筋書きを回すと9ページ」。replay は 1,565 tick を実時間で回すので、1回が約26秒＋読み込み約3秒で、いちばん長い。測り直しが2回入ると、全体の検証は約1分延びる。結果を出すページも10に増えた。遅い時間帯に verify が300秒を超えたとき、この注を根拠に見積もると外れる。
+   反証：note_load() を呼ぶページは、probe、script、gamepad、storage_blocked、drive、replay、tab、swipe、options、r_stick の10で、39行の「全部の筋書きを回すと9ページ」は、いまは誤り。16行と20行の時間の根拠にも、いちばん長い replay が無い。値（3回、90秒、4ページ）は変えなくてよく、害は見積もりの読み違えだけなので、重さは低。「300秒」という線は決まりには無い。
+■ flaky-7 [低/確かめた] 所：docs/plan.md:285
+   直し：plan.md:285 の並びに run-flow-replay を足す（290行の例の並びにも）。または、手順の名を並べずに「STEPS の順」と書いて、写しを減らす。
+   場合：手順の並びを手で写した所が古い。plan.md:285 の全体の検証の欄は「run-wall、run-flow-drive、run-flow-menu）、drive（短い版）…を、この順に全部」で、run-flow-replay が無い。tools/verify.py:71-73 の STEPS では、run-flow-drive と run-flow-menu の間に run-flow-replay がある。主が並行して直すものの一覧に、plan.md は入っていない。
+   反証：plan.md 285行は「この順に全部」と言い切って手順を並べているのに、run-flow-replay が無く、tools/verify.py の STEPS と食い違う。差分にも、主が並行して直すものの一覧にも、plan.md は入っていない。290行は「など」付きの例で、正は --list と書いてあるので、直すのは285行だけで足りる。
+
+== docs
+■ docs-1 [中/確かめた] 所：/home/user/clipping-point/.claude/rules/web-smoke.md 23行
+   直し：23行の「ほかが渡し」の後に、「`replay` だけは、世界の無い画面で終わるので、車とコースを、結果の `replay` で見る（`replay_end`）」を足す。バイト数が足りなければ、同じ行の括弧の説明を縮める。
+   場合：破る行：web-smoke.md 23行「開始の指定（車、コース、走らせ方）は、`shipped`、`play`、`storage_blocked`（…）、`options` のほかが渡し、世界が使った値（結果の `start`）と同じことを見る（確かめ `sim_ids`）」。実物：足した筋書き replay は、開始の指定を渡すが、世界の無い画面で終わるので、結果の start は null のはず（judge_replay() の確かめ no_world）で、sim_ids という確かめは無い。車とコースは replay_end と scene_ids で見て、走らせ方は見ていない。tools/web_smoke.py の頭の注（107〜108行）は直してあるが、規則の側だけ、前のまま。→ 規則だけを読んだ人は、replay でも走らせ方まで照らしていると読む。
+   反証：23行の「ほかが渡し、結果の start と同じことを見る（sim_ids）」は replay に当てはまらない。judge_replay() は start が null であること（no_world）を条件にし、start_check() を呼ばない。道具の頭の注108行だけが直っていて、規則だけを読むと誤る。走らせ方は、デスクトップ版との位置の照らしで間接には見えているので、重さは低寄り。
+■ docs-2 [中/確かめた] 所：/home/user/clipping-point/.claude/rules/tour.md 24行と35行、/home/user/clipping-point/tools/flow_scenarios.py 35行、39行、147行、155行
+   直し：tour.md 35行を「台本か、車の値、操作補正を変えたら」に広げ、「flow_replay の再生位置は、ラインを越えた時刻で動く。変速とスキールが再生に入ることも見直す」を足す。flow_scenarios.py の155行の近くにも、393 が車の値で動くことを1行書く。
+   場合：flow_replay の replay_pos=1679 は、台本だけでは決まらない。748 の「次の周」が、最初にラインを越えた所（再生位置 393）へ飛び、そこから数えるため（393＋1000＋12＋6−320＋412＋176＝1679）。393 は、スタートからラインまでの加速で決まる。→ ツバメの車の値か、アクセルの踏む速さを変えると、台本を1行も変えていないのに、run-flow-replay の確かめ replay と、test_flow_scenarios の数の照らしが落ちる。ところが、書いてあるのは「台本を変えたら、数え直す」（tour.md 35行、flow_scenarios.py 39行）だけ。flow_scenarios.py 35行は、content_crc だけを「車の値を合わせるたびに変わるので、数では持たない」と書くので、数で持つ値は動かないと読める。vehicle.md 49行の「車の値を変えたら」にも、画面を進める筋書きは無い。段4で値を一度に合わせるときに、再生が壊れたと読み違える。同じ走りに頼る「再生の間に、変速と、スキールの鳴り始めが1回以上」のテストも、同じ。
+   反証：台本を数え直すと、393＋1000＋12＋6−320＋412＋176＝1679 で合い、393 はラインを越えた時刻（車の加速）で決まる。車の値を変えれば、台本が同じでも数の照らしが落ちる。書いてあるのは「台本を変えたら」だけで、35行の content_crc の理由は、ほかの数は動かないと読ませる。段4で値を合わせるときに必ず当たる（flow_drive の変速の回数2も同じ種類）。
+■ docs-3 [中/確かめた] 所：/home/user/clipping-point/.claude/rules/replay-view.md 37〜39行（Xを足したらYも）、/home/user/clipping-point/.claude/rules/tour.md 23行
+   直し：tour.md 23行に「2つは、違う値で終わらせる（同じだと、走行の視点で描く誤りが見えない）」を足す。replay-view.md 37行に `flow_scenarios.py` の `camera` と台本、`REPLAY_END`、煙テストの視点の期待を足し、「ポーズ、リザルト、操作のメニューの項目を足したら」の行（台本、`REPLAY_SEGMENTS`、`PLAY_STEPS`）を1つ足す。
+   場合：決めたのに、規則に無い約束と、連動先の漏れ。(1)「走行の視点と、リプレイのカメラを、違う値で終わらせる」は、flow_scenarios.py の頭の注（12行）と、テストの `scene_view == camera != view` にしか無く、tour.md 23行は、欄が2つあることしか書いていない。(2) replay-view.md 37行の「リプレイのカメラを足したら」に、flow_replay の台本と欄 camera、煙テストの REPLAY_END の camera（いまは CHASE）、web_smoke.py の scene_checks()（いつも CHASE で見る）が無い。(3) 項目の並びに頼る手の置き場が、どこにも無い：flow_*.json、web_smoke.py の REPLAY_SEGMENTS と PLAY_STEPS（どちらも、下を4回で FINISH）。→ 設計 stage2.md 327行のとおり、区切り4で始めのカメラがTVになると、台本の「視点を1度」は後方追従になり、走行の視点と同じになってテストが落ちる。理由を知らずに、テストの `!=` を外して後方追従で終わらせると、走行の視点で描く誤りが、道具 run で見えなくなる。区切り6で操作のメニューに SAVE REPLAY が入ると（同 305行）、flow_menu の「下 → 決定」が EXIT でなくなる。
+   反証：tour.md 23行には欄が2つあることだけで「違う値で終わらせる」が無い。replay-view.md 37行の一覧にも、flow_replay の台本と camera、REPLAY_END が無く、項目の並びに頼る台本と手（flow_*.json、REPLAY_SEGMENTS、PLAY_STEPS）の連動先は、どの規則にも無い。設計の327行と548行で、区切り4と6に必ず当たる。ただし、理由は flow_scenarios.py の12行にあり、漏れはテストが拾い、区切り4の分は頼みの文に書いてあるので、重さは低が妥当。
+■ docs-4 [低/確かめた] 所：/home/user/clipping-point/tools/flow_scenarios.py 143行
+   直し：「309 から」を「311 から」に直す。
+   場合：破る行：「28 で選択を決めて、走行。309 から舵を切る（右、左、右）」。実物の台本 tools/input_script_flow_replay.json は、決定が28〜30、踏むだけの区間が280 tick（31〜310）で、舵の区間（steer_digital が −1）は 311 から始まる（311＋40＋60＋44＋54＝509 で、次のポーズとは合う）。同じファイルの39行は「番号は、台本を、1つずつ数えて書いた」。→ この番号を元に走りを作り直す人が、2 tickずれる。
+   反証：台本を頭から数えると、決定が28〜30、踏むだけの区間が31〜310、舵の始まりが311で、311＋40＋60＋44＋54＝509 が次のポーズと合う。「309 から」は、決定の残り2 tickを足し忘れた誤り。
+■ docs-5 [低/確かめた] 所：/home/user/clipping-point/tools/budgets.json 15行、16行、20行、39行（_notes）
+   直し：39行を10ページに直し（増えた筋書きの並びに replay を足す）、15行、16行、20行に replay を足す。秒数は、主の測った値を書く。
+   場合：時間を測る筋書き replay を足した後も、注が前の数のまま。39行（web_load_extra_pages）「全部の筋書きを回すと9ページ」：結果を出すページは、12本から shipped と play を除いた10ページ。20行（web_timeout_s）「筋書きが約15秒（走行の場面の筋書き drive は、約25秒）」：いちばん長いのは、いまは replay（1,565 tick。毎秒60回で約26秒と、読み込み。drive は947 tick）。16行（web_rate_attempts_max）「1回につき、probe が約15秒、drive が約20秒延びる」と、15行（web_probe_warmup_ticks）「走行の場面の筋書き（drive）も、同じ値を使う」に、replay が無い。→ 時間切れや測り直しの値を合わせる人が、短いほうの筋書きを基準にする。
+   反証：note_load() を呼ぶページは probe、script、gamepad、storage_blocked、drive、replay、tab、swipe、options、r_stick の10で、39行の「9ページ」は古い。いちばん長い筋書きも、947 tick の drive ではなく1,565 tick の replay になったのに、15行、16行、20行に replay が無い。値そのものは動かないので低。
+■ docs-6 [低/確かめた] 所：/home/user/clipping-point/docs/plan.md 285行と290行、/home/user/clipping-point/docs/design/overview.md 906行、910行、929行
+   直し：plan.md 285行（と290行の例）に run-flow-replay を足す。overview.md 906行を3本に、910行と929行に replay と、play がリプレイまで進むことを足し、1,034 を 947 に直す。
+   場合：主が直している文書の一覧に無い、古い書き方。plan.md 285行は、全体の検証の手順を「…run-wall、run-flow-drive、run-flow-menu）…を、この順に全部」と並べ、run-flow-replay が無い（tools/verify.py の STEPS には、2つの間にある）。overview.md 906行「画面を進める筋書き2本も、タイトルから通す」は、いまは3本。910行と929行の煙テストの説明は、キーで進める筋書きを「走行まで」と書き、観返す筋書き replay が無い（910行の「1,034 tick」も、前からの古い数で、いまは947）。→ 計画か実装設計から手順を引いた人が、1手順と1筋書きを落とす。
+   反証：plan.md 285行は手順を「この順に全部」と並べて run-flow-replay を欠き、overview.md 906行は「2本」、910行と929行には観返す筋書きが無く、910行の「1,034 tick」は実物の947と違う。主が直す一覧にも入っていない。290行は「など」の例で、verify --list が正とあるので、直さなくても誤りではない。
+■ docs-8 [低/確かめた] 所：/home/user/clipping-point/docs/design/stage2.md 354行、/home/user/clipping-point/.claude/rules/replay-view.md 31行、/home/user/clipping-point/tools/run.py 36〜37行
+   直し：設計354行を「数で持つのは、回分の数と再生位置（カメラとHUDは、筋書きの表）。ほかは、参照と照らす」に直す。replay-view.md 31行に「終わり、止まっているか」を、run.py 37行に「終わり」を足す。
+   場合：結果の replay の中身と、照らし方の書き方が、3か所で違う。設計6.6の354行は「録った回分の数、再生位置、速さ、カメラ、HUD、回分の要約値」を「筋書きが数で持つ値と、…参照の、両方と照らす」と書くが、実物が数で持つのは回分の数と再生位置だけ（run.py 436行）。カメラとHUDは筋書きの表の値、速さと要約値は参照だけで、tour.md 24行は「`content_crc` は、数で持たず、参照だけと照らす」と逆を言う。また、ReplayScreen.summary() の13個の値のうち、replay-view.md 31行の並びには end と paused が無く、run.py 36〜37行の並びには end が無い。
+   反証：設計354行は、回分の要約値まで「数で持つ値と、参照の、両方と照らす」と読め、tour.md 24行と flow_scenarios.py 35行の「content_crc は数で持たず、参照だけ」と食い違う。実物が数で持つのも、回分の数と再生位置だけ。後半の、replay-view.md 31行と run.py 36〜37行の項目の漏れ（end、paused）は、summary() を見れば分かり、害はほとんど無い。
+■ docs-9 [低/確かめた] 所：/home/user/clipping-point/tools/selftest_break.py 1609行と3651〜3652行、/home/user/clipping-point/tests/test_web_smoke.py 57行と618行、/home/user/clipping-point/tests/test_run_tool.py 309行、/home/user/clipping-point/tools/frame_rate.py 244行
+   直し：それぞれ、「上の」、「走行とリプレイまで進んで、抜ける」、「probe、drive、replay」、「3Dの絵の無い画面で終わった回」、「drive_、replay_」に直す。
+   場合：注に残った古い書き方と、逆の向き。selftest_break.py 3651行「（下の web_play_replay_does_not_open）」：その件は1630行で、上にある。1609行の見出し「実物のキーで、走行まで進む」：いまは、観返して抜けるまで。test_web_smoke.py 57行と618行「probe と drive の筋書き」：3Dの絵の確かめは replay も通る。test_run_tool.py 309行は、scene が null の結果を「世界の無い画面で終わった回（null）」と書くが、リプレイの画面は世界が無くても scene がある（scene_reference.py の同じ文は、この差分で「3Dの絵の無い画面」に直してある）。frame_rate.py 244行「走行の場面は drive_」に、replay_ が無い。
+   反証：引用は実物のとおり。3651行の「下の」件は、上の1630行にある。test_run_tool.py 309行の「世界の無い画面で終わった回（null）」は、世界が無くても scene のあるリプレイができて誤りになり、同じ趣旨の文は scene_reference.py と app.py で直してある。見出しと「probe と drive」も replay の分が古い。注だけなので低で、frame_rate.py 244行は例示なので、直すのは任意。
+
+== 退けた指摘
+□ catch-1 [低] 2倍と4倍の量だけの誤りが run-flow-replay で見えないのは事実（728 で 393 へ飛び、終わりは 1679、replay_ticks は 534 のまま）。ただし replay-view.md 52行と flow_scenarios.py 11行が言うのは「操作（押したこと）」が届くかで、どの1押しが欠けても落ちることは test_flow_scenarios.py 310〜317行が示している。進む量は test_playback.py 778行が字で書いた表で固定していて、壊せばすぐ落ちるので、読み違えや手戻りにならない。
+□ catch-5 [低] 画面の状態は両方の版で同じ cp_core の flow.py なので、ブラウザ版でだけポーズが1更新遅れる場面は考えにくい。進めなかった更新の数は、ブラウザ版では筋書き script（SCRIPT_END の held_ticks）、デスクトップ版では run-flow-replay が数で見ていて、頼みの文 79行の replay の確かめにも入っていない。見本の held_ticks=664 と result の 20 が、数えた値（665 と 21）と違うのは事実だが、どの判定も読まない値で害は無い（ついでに直すのはよい）。
+□ catch-6 [低] verify.py 247〜249行の注は、どの手順がその絵を「アプリに通す」（画面の登録を引いて描く道を通る）かを書いたもので、HUDが描かれたことを確かめるとは書いていない。HUDの値は test_replay_screen.py が3本の筋書きの録った全tickで走行中の値と比べ、壊す件（4073行）もあるので、放っておいても読み違えや手戻りにならない。
+□ flaky-3 [低] いまは起きない。始めのカメラがTVになるのは区切り4で、設計7.6が、柱と印の期待と画素の下限をカメラごとに持つ形へ直すと決めているので、scene_checks() の期待もそのとき必ず直す。REPLAY_END だけを直しても、確かめ view がその場で落ちて分かり、黙って通る形ではない。
+□ flaky-4 [低] 札が推測で、replay の抜けの実測が無く、起きる見込みを示せていない。引かれた「drive が5回」は窓を小さくする前の1例で、そのときに「線も、許す数も、変えない」と決めてある（worklog 1541行）。記録にあるほかの回は、アプリの抜けが0〜2回。上限を長さに比例させる案は、アプリの重さを見る線を緩めることになる。
+□ flaky-6 [低] AudioModel.step() は、判定の後に同じ request() を呼ぶので、audio_model.py か audio.py だけを変えたときの変速とスキールの鳴らし方は、「音」の組の run-akane がアプリに通す。再生に固有の所のうち、App.sound() は「全部」の分野、Playback.heard() は run-flow-replay を含む「リプレイ」の分野に当たる。頼みの文6章も、足す分野をリプレイ、カメラと画面の状態、描画と決めており、FOCUS_ENABLED も False。
+□ flaky-8 [低] 札が推測で、秒数を測っていない。HEAVY の注に「順が古くなっても、合否は変わらず、組の時間が偏るだけ」と、承知の上の扱いが書いてあり、起きても test の手順が数秒延びるだけで、読み違えも手戻りも生まない。
+□ docs-7 [低] どちらの文も、すぐ後に「リプレイの（画面の）まま終わる」と続くので、抜ける操作を通っていないことは文の中で分かる。抜けるほうは、replay-view.md 45行の run-flow-menu（EXIT）と、web-smoke.md 26行の play（観返して、抜ける）に別に書いてあり、誤りは play の X とテストが拾う。言い回しの問題で、害が無い。
+□ docs-10 [低] 直す先の docs/glossary.md は、主が並行して直すと断ってある文書で、277行には「走った分を観返す場面で同じ線を見る replay」がもう入っている。「リプレイの場面」は、表にある語の組み合わせで意味が取れ、web_smoke.py 59行と219行に中身の説明もあるので、読み違えは起きない。主が表を直すついでに、103行へ replay を足せば済む。
+□ docs-11 [低] どちらも「約」の付いた目安で、差は5秒。煙テストの長さは環境の抜けと測り直しで回ごとに変わり、判定にも使わないので、害が無い。CLAUDE.md の秒数は、主が並行して直すと断ってある。
+□ docs-12 [低] 数えると held_ticks は665、result の更新は21で、見本が1ずつ違うのは事実。ただし、どの確かめもこの2つを見ず、実物の値は台本のテスト（2381行）が別に照らしている。困るのは、将来この値の確かめを足したときだけで、その場で落ちて分かるので、いま起きる害が無い。
+
+== 役が書いた、見られなかった所
+・catch（レビュー役）: 道具もテストも壊す件も回していない（頼みの決まり）。足した件の期待の語と、件数（passed=、failed=、problems=）は、コードを追って合うと見ただけ。実際の出力は、主の全件の回で確かめる必要がある。
+・catch（レビュー役）: 煙テストの絵（out/web_smoke/ の PNG）と、色の数、違う画素の実測は、見ていない。タイトルの5色、リザルトの10色、観返す絵の27〜28色は、budgets.json の注の値を使った。
+・catch（レビュー役）: 観返す2枚の時刻（REPLAY の約2.6秒後と3.4秒後）が、ブラウザが遅いときや、ほかの筋書きと同時に開いたときにも、端に着く前に収まるかは、読むだけでは確かめられない。
+・catch（レビュー役）: tests/test_flow_scenarios.py、test_run_tool.py、test_perf.py、test_verify.py などは、差分に出た所だけを読み、変わっていない部分は通して読んでいない。
+・catch（レビュー役）: 差分の .claude/rules の部分（1〜240行）は、差分としては読まず、規則ファイルのいまの中身だけを読んだ。消えた行の是非は見ていない。
+・catch（レビュー役）: 主が並行して直している文書（根の CLAUDE.md、stage2.md の6.6の parts の書き方、packs.md、glossary.md、worklog.md）は、対象から外した。
+・flaky（レビュー役）: 道具とテストは回していない。play の余裕、replay の1回の長さ、増えたテストの時間は、台本の数え上げと、作業記録と budgets.json の実測値からの見積もり。
+・flaky（レビュー役）: out/ の結果（主の verify --all の239.5秒の内訳、replay の抜けの数、リプレイを開いた更新の時間）は、見ない約束なので見ていない。そのため、縮める余地（観点7）は、手順ごとの秒数では評価できていない。
+・flaky（レビュー役）: 混み合った2本同時の回で、画面の更新が90 ms を超えて止まったときに、Pyxel のブラウザ版が、押して離す短いキーを落とさないか（btnp が真になるか）は、コードでは追えない。決まりの注（input_pyxel.py の頭）に頼った。
+・flaky（レビュー役）: 区切り4のTVカメラで、play の左の帯の違う画素が 15,000 を超えるか、flow_replay の終わり（舵を切っている途中の位置）が、バンパー以外のカメラの判定に耐えるかは、カメラの実装がまだ無いので見ていない。
+・flaky（レビュー役）: tools/selftest_break.py は差分の所だけを読んだ。足した件の期待の語が実際の出力と合うかは、主の全件の回で見る。
+・docs（レビュー役）: 規則ファイルのバイト数（8,000まで）：読むだけの道具では数えられず、見られなかった。主の verify --all の check（rules の節）が見ている。docs-1、2、3、7、8 の直しで行を足すと、残りの少ないファイル（web-smoke.md など）は超えるおそれがある。
+・docs（レビュー役）: 報告に無い変更：実装役の報告を受け取っていないので、突き合わせられなかった。頼みの文に名の無い変更は、差分で見た範囲では、verify.py の画面（2D）の分野にも run-flow-replay を足したこと、cp_app/tour.py と tools/frame_rate.py と input_reference.py の注の直し、web-smoke.md の行の縮め。どれも、頼みの趣旨の内と読んだ。
+・docs（レビュー役）: scene-judge.md 48行「いまの筋書きは、終わりが約1度まで」が、煙テスト replay の終わり（録った走りの609 tickの所。後方追従で、録った回す角を使う）でも成り立つか：滑り角の値が要り、道具を回さないと分からない。主の回で mirror が通っているので、約11度の線の内ではある。
+・docs（レビュー役）: 足したテストが、1つのプロセスで10秒以内か（とくに、押した瞬間を1つずつ抜いて32回流すテスト）と、budgets.json の新しい線の実測値（27、28、46,500 など）が本当に測った値か：回していないので、確かめていない。
+・docs（レビュー役）: tools/web_smoke.py の330行から後と、tools/selftest_break.py の残りは、差分に出た所と Grep で当たった行だけを読んだ。変えていない注に、ほかの古い書き方が残っているかは、探した語（筋書きの名、本数、秒数、「まだ無い」など）の範囲でしか見ていない。
+review_summary: OK lenses=3 findings=26 passed=15 rejected=11 unevaluated=0 role_notes=16
