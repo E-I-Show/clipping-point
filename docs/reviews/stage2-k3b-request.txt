@@ -1,0 +1,49 @@
+区切り：段2 区切り3の2回目「道具と筋書き」の、実装役への頼みの文（作る前の点検）
+
+== request
+■ request-1 [中/確かめた] 所：docs/requests/stage2-k3b.md 36行（前の周 → 次の周）と39行（端に着いて止まる所を作らない）、clipping_point/cp_core/playback.py 223〜233行
+   直し：36行に「前の周を、続けて2度押して（2度目は、周の頭から0.5秒以内）、録った頭へ戻してから、次の周で、最初のラインの頭へ飛ぶ。周の頭は1つしか無いので、ラインより後で次の周を押すと、終わりへ飛んで止まる」と書き足す。
+   場合：約8秒の走行では1周を終えないので、周の頭は start の1つだけ。start の時刻は、同じコースの筋書き akane_2400 の写し（tests/snapshots/replay.json）で tick 102、再生位置で約411。等速1.5秒（360）に、一時停止、2倍、4倍、等速を挟むと、再生位置は 411＋120（LAP_BACK_POS）を超えやすい。超えていると「前の周」は411へ戻り、続けて1 tick進む。次の「次の周」は、先に周の頭が無いので _end へ飛び、step() の端の判定で一時停止になる。36行の順のとおりに作ると、39行の禁止に当たる。「前の周」で0へ戻れるのは、周の頭より前か、頭から0.5秒以内で押したときだけ。
+   反証：約8秒の走行では周の頭が start の1つだけで、「前の周」を押した時の再生位置が頭から0.5秒（120）を超えていると、start の頭へ戻って4進む。続く「次の周」は終わりへ飛んで止まり、36行の順が39行の禁止に当たる。押す位置を532以下に収めれば避けられるが、文に書かれていないので数え直しが起きやすい。直し方の案（前の周を2度）は、コードを追うと成り立つ。
+■ request-2 [中/確かめた] 所：docs/requests/stage2-k3b.md 36行（カメラを2度替える）、38行、96行（視点が効かなければ、どれかが違う）、clipping_point/cp_core/camera.py 33行、tests/test_flow_scenarios.py 54行
+   直し：1章に、結果の world_report() へ走行の視点（viewpoint）を足すと書く。2章に、筋書きの表は「走行の視点（bumper）」と「終わりに描くカメラ（chase）」を別の欄で持ち、run とテストが両方を照らす、と書く。
+   場合：REPLAY_CAMERAS は (CHASE, BUMPER) の2つなので、2度替えると始めの後方追従に戻る。視点のボタンがまったく効かなくても、走行の視点は chase のまま、リプレイのカメラも chase のままで、結果の replay.camera、scene.view、参照は全部合う。96行の「視点のボタンが効かなければ、数か参照のどれかが違う」は果たせない。走行の視点は結果のどこにも出ない（world_report() に無い）ので、38行の前提（走行の視点がバンパー）が崩れて、走行の視点で描く誤りを拾えなくなっても、道具 run は気づかない。加えて、FlowScenario の view は1つで、run は3Dの判定の期待に使い、テストの54行は flow.viewpoint と比べる。この筋書きでは2つの値が違うので、どちらかが必ず合わない。
+   反証：REPLAY_CAMERAS は2つなので、2度替えると始めの後方追従に戻る。視点のボタンが全く効かなくても、道具 run が見る値は全部合い、走行の視点は結果に出ない。さらに筋書きの view は1つで、run は3Dの判定の期待に、テストの54行は flow.viewpoint との比較に使うので、この筋書きでは必ずどちらかが合わない。なお、案の viewpoint を足しても、リプレイ側だけ視点が効かない誤りは見えない。
+■ request-3 [中/確かめた] 所：docs/requests/stage2-k3b.md 73〜74行、tools/frame_rate.py 205〜219行（why_not_again）、227〜229行、tools/web_smoke.py 1161〜1195行
+   直し：5章に「replay の処理時間の線は、確かめの名を update_ms_p95 と render_ms_p95 のままにし、値だけを by_screen の replay から取る（または、frame_rate.py の TIME_CHECKS の扱いを広げる）。この線だけが外れたら、測り直しに入ることをテストで見る」と書く。
+   場合：74行は by_screen の replay の95%点を線と照らし、73行は測り直しを Measurement と同じにすると書く。why_not_again() は、外れた確かめの名が RATE_CHECKS と TIME_CHECKS の4つのほかに1つでもあれば「ほかの確かめも外れた」として測り直さない。by_screen の線を新しい名（replay_render_ms_p95 など）で足すと、環境が遅い時間帯（同じコードが約1.8倍になる状態がある、と frame_rate.py の頭の注にある）に線を外しただけで、1回目で終了コード1になる。全体の検証が、アプリと関係なく落ちる。frame_rate.py は、頼みの文の直す所に挙がっていない。全体の95%点も線で見るのかも、書かれていない。
+   反証：why_not_again() は、RATE_CHECKS と TIME_CHECKS の4つの名のほかが外れると測り直しを断る。by_screen の線を新しい名で足すと、73行の「測り直しの決まりも同じ」が成り立たず、環境の遅れだけで1になる。名の縛りも frame_rate.py も、頼みの文に出てこない。名を保って値だけ替える案は、いまの Measurement と times_always_missed() のままで動く。
+■ request-4 [中/確かめた] 所：docs/requests/stage2-k3b.md 74行（録った走りが実際に走っていること）と、19〜26行の表、tools/web_smoke.py 633〜648行
+   直し：1章の表に、再生位置での車の位置（x_mm、z_mm）と、前へ動いた距離（Moment.rolled を mm に丸めた整数）を足す。74行は、距離の下限と、デスクトップ版との差が web_summary_tolerance の内、で見ると書く。
+   場合：リプレイで終わる回は sim が null なので、drive が使う走行の下限（floor_problems に sim を渡す）も、要約の突き合わせも使えない。結果の replay の欄は、id、回分の数、要約値、再生位置、速さ、止まっているか、カメラ、HUD だけで、走った距離も位置も無い。content_crc は比べないと決めてある。車が1 mも動かない走りでも、count=301、pos、replay_ticks はデスクトップ版と同じになる。74行の確かめは値の出どころが無く、作ると、デスクトップ版か参照の世界だけを見る、落ちようの無い確かめになりやすい（間接に見えるのは、audio の変速の数くらい）。
+   反証：リプレイで終わる回は sim が null で、1章の表の値にも、車が動いたことを示すものが無い。content_crc は74行で比べないと決めてあるので、「録った走りが実際に走っていること」は値の出どころが無い。結果の audio の変速の数で間接に見る道はあるが、文に無いので、実装役が迷う。
+■ request-6 [中/確かめた] 所：docs/requests/stage2-k3b.md 46行と48行、tools/run.py 358〜361行、435〜438行
+   直し：46行を「返すものは3つ：結果の sim の期待（リプレイで終わるなら None）、最後に走った世界の要約（いつも辞書。下限はこれで見る）、結果の replay の期待」に書き替える。
+   場合：46行は、reference() が返す終わりの世界の要約を「リプレイで終わる筋書きでは None」とする。48行は「走った距離の下限は、参照の世界の要約で見る」とする。None を返すと、下限を見る相手が無い。いまの run の floor は data.get("sim")（null）を floor_problems() へ渡すので、正しい実装でも全部の下限で落ちる。実装役は、下限を外すか、返す形を勝手に決めることになり、テストと壊す件が使う reference() の形が後で変わる。
+   反証：46行は、リプレイで終わる筋書きの世界の要約を None とし、48行は、走った距離の下限を参照の世界の要約で見るとする。同じ文の中で食い違い、いまの run の下限も結果の sim（null）を読むので、そのままでは全部の下限が落ちる。返す形を実装役が勝手に決めることになる。
+■ request-7 [中/確かめた] 所：docs/requests/stage2-k3b.md 17行（直すファイル）、24行（content_crc）、28行、clipping_point/cp_core/playback.py 109〜123行、145〜159行
+   直し：28行を「ReplayScreen が、作るときに受け取った Replay を、読むだけの口（made など）で持ち、count、content_crc、車、コースはそこから、pos、end、速さ、止まっているかは Playback から読む」に書き替える。Playback に口を足すなら、17行に playback.py を足す。
+   場合：28行は、値を ReplayScreen の Playback から読み、last_replay から写すなと書く。Playback は Replay を持たない：残すのは回分のバイト列と時刻の表だけで、出来事（events）は捨てる。content_crc は回分と出来事から作るので、Playback からは作れない。回分の数と車とコースの id にも、公開の口が無い。17行の直すファイルに playback.py は無い。口が見つからない実装役は、禁じられた last_replay に頼るか、範囲外のファイルに手を入れることになる。
+   反証：content_crc は回分と出来事から作るが、Playback は出来事そのものも Replay も残さない。回分の数にも公開の口が無いので、28行の「Playback から読む」では表の値を作れない。17行の直すファイルに playback.py も無い。案の ReplayScreen が Replay を持つ形で作れるが、Playback が別の物を再生していても count と content_crc は合うので、Playback 側に口を足すほうが28行の狙いに近い。
+■ request-8 [中/確かめた] 所：docs/requests/stage2-k3b.md 97〜102行、107〜108行、tools/selftest_break.py 1292〜1296行、1580〜1591行、2804行、131〜138行
+   直し：7章か「回す検証」に、直した上で回す既存の件を名指しで足す：control_run_、run_flow_、run_default_、test_flow_scenarios_、web_play_、control_web_play。CHECKS_PACK などと、STALE_FIELDS（replay と replay_ticks を足す）を直すことも書く。
+   場合：新しい確かめで、いまある件の期待の語が変わる。どの回にも replay と replay_ticks が足されるので、CHECKS_PACK（35）と、それを使う全部の件が動く。play の延長で、web_play_draws_no_3d（problems=2）、web_play_throttle_does_not_reach_the_world（problems=1）、web_play_keys_are_not_pressed（problems=4）、web_play_one_picture_is_not_taken（problems=6）は、リプレイの絵の確かめも一緒に落ちる。-k flow_scenarios_numbers の passed=1 failed=1 も、筋書きが3本になって変わる。--plant-only は、壊す所が当たるかしか見ないので、期待の語のずれは見えない。頼みの文は「触れた件だけ」としか書かないので、実装役が新しい件だけを回すと、主の約2時間の全件で初めて外れる。
+   反証：CHECKS_PACK を直すことは、先に読む verify.md の24行にもう決めてある。しかし、web_play_ の4件の problems の数と、flow_scenarios_numbers の passed=1 は、play の延長と3本目の筋書きで確かにずれる。これは --plant-only でも verify --all でも見えず、頼みの文は「触れた件だけ」としか書かないので、主の約2時間の全件で初めて外れる。
+■ request-12 [低/確かめた] 所：docs/requests/stage2-k3b.md 10行と89行、.claude/rules/flow.md 34行、scene-judge.md 19行と21行、verify.md 29行、input.md 43行
+   直し：89行の一覧に flow.md、scene-judge.md、verify.md、input.md を足し、10行に replay.md を足す。
+   場合：89行で直す規則は5つだけ。ほかにも、古くなる文がある：flow.md 34行（結果に出す値の一覧に、replay と replay_ticks が無い）、scene-judge.md 19行（scene_ids は「世界のものと同じ」）と21行（後方追従と決める筋書きは probe と drive）、verify.md 29行（run-flow- の手順は2つ）、input.md 43行（筋書きの台本は2本）。10行の、先に読む規則にも、参照で録る係を回すのに、replay.md が無い。
+   反証：89行は直す規則を5つに限っているが、挙がった4つの文は、この区切りで実際に古くなる。特に scene-judge.md の19行（scene_ids は世界のものと同じ）は、57行の決めと食い違う。実装役の型にも、規則を直す決まりは無い。replay.md は replay.py を読めば読み込まれるので、10行へ足す分の効きは小さい。
+
+== 退けた指摘
+□ request-5 [中] 1092行の条件は事実だが、最初の1回で no_desktop_reference の2になって必ず見え、先に読むコードの drive の組み立ての中で直せるので、読み違えも手戻りも残らない。「条件を外すと穴ができる」も当たらない。sim が無ければ、desktop_reference() は None を返し、summary_check() は相手が None なら不合格にする。
+□ request-9 [中] 滑っていない所で終わらせることは、10行で先に読ませる scene-judge.md の48行に決めてあり、破れば run の mirror ですぐ落ちる。変速とスキールが等速の区間に入らないという部分は、走らせていない推測。入らなくても、音を渡さない誤りと渡し続ける誤りは、エンジンの数と replay_ticks で拾える。
+□ request-10 [低] 画面が替わった更新（開いた、抜けた、メニューの開け閉め）で再生を進めず音も無いことは、先に読む replay-view.md の19行に決めてあり、誤れば96行の Flow との照らしで落ちる。RETURN のある世界に visits を付ける場面は、flow_replay にも flow_menu の寄り道にも無く、起きない。
+□ request-11 [低] 既存の件 run_flow_drive_app_never_sets_the_car の注が、「前の車（既定の赤い車）のままの絵で落ちる」という同じ壊し方を示しており、98行はそのまま APP_NEVER_SETS_THE_CAR で作れる。別の壊し方を選んで落ちなければ、足した件を --only で回した時にすぐ分かるので、害が残らない。
+
+== 役が書いた、見られなかった所
+・request（レビュー役）: flow_replay の走りの実際の値（変速の時刻、滑り角、アシストONでスキールが鳴るか）。道具もテストも回さない決まりのため、筋書き akane_2400 の写しの start の時刻と、式だけで見積もった。
+・request（レビュー役）: 煙テスト replay の終わりの所（録った走りの、約600〜650 tick目）の滑り角と、mirror の余裕。台本の運転役の走りを回していないので、確かめていない。
+・request（レビュー役）: ブラウザ版での、リプレイを開いた更新の時間と、実描画の95%点が、線の内に収まるか。実測が要る。
+・request（レビュー役）: 各規則ファイルの、いまのバイト数（上限の8,000バイトまでの残り）。読むだけの道具では測れなかった。
+・request（レビュー役）: tests/test_perf.py、test_run_tool.py、test_screen_tools.py、test_selftest_tool.py の全文。呼び方の行だけを Grep で見た。
+review_summary: OK lenses=1 findings=12 passed=8 rejected=4 unevaluated=0 role_notes=5
