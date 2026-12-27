@@ -2322,7 +2322,13 @@ def test_web_smoke_probe_is_measured_again_under_its_own_name(monkeypatch, capsy
 REPLAY_START, REPLAY_VALUE, REPLAY_SCRIPT = web_smoke.replay_script()
 REPLAY_ALL_TICKS = REPLAY_SCRIPT.total_ticks
 REPLAY_CYCLES = frame_rate.steady_cycles(WARMUP + 1, REPLAY_ALL_TICKS - 1)
-
+# 開いているリプレイの要約の見本。項目は実物と同じで、道具の側に書いていない値（位置、距離、要約値）は、作り物。
+# 台本を画面の状態に流して作らない。このファイルを読み込む時に回すと、画面の進み方の誤りで、煙テストの全部のテストが読めなくなる（回すのは、下の replay_flow() を呼ぶテストの中）。
+REPLAY_SHOWN = {
+    "car": REPLAY_START.car, "track": REPLAY_START.track, **web_smoke.REPLAY_END,
+    "x_mm": 120_345, "z_mm": -67_890, "rolled_mm": BUDGETS["web_replay_rolled_min_mm"] + 20_000, "content_crc": 3_141_592_653,
+}
+REPLAY_DESKTOP = {"ticks": REPLAY_ALL_TICKS, "sim": None, "replay": REPLAY_SHOWN, "scene": dict(DRIVE_SCENE)}
 
 
 def replay_flow() -> tuple:
@@ -2332,11 +2338,6 @@ def replay_flow() -> tuple:
         flow.step(REPLAY_SCRIPT.frame_at(tick))
         heard += flow.replay_heard() is not None
     return flow, heard
-
-
-REPLAY_FLOW, REPLAY_HEARD = replay_flow()
-REPLAY_SHOWN = REPLAY_FLOW.replay_screen.summary()  # 開いているリプレイの要約（参照）。車の値を合わせるたびに変わる項目があるので、数では持たない
-REPLAY_DESKTOP = {"ticks": REPLAY_ALL_TICKS, "sim": None, "replay": REPLAY_SHOWN, "scene": dict(DRIVE_SCENE)}
 
 
 def screen_perf(updates: int, renders: int, update_ms: float, render_ms: float) -> dict:
@@ -2355,7 +2356,7 @@ def replay_result(shown=None, watched=None, **changes) -> dict:
         "replay": {**screen_perf(610, 305, 0.4, 6.5), **(watched or {})},
     }
     base = drive_result(
-        ticks=REPLAY_ALL_TICKS, renders=measured["renders"] + 30, screen="replay", held_ticks=REPLAY_FLOW.held_ticks, sim=None, start=None, recoveries=None,
+        ticks=REPLAY_ALL_TICKS, renders=measured["renders"] + 30, screen="replay", held_ticks=REPLAY_ALL_TICKS - web_smoke.REPLAY_DRIVE_TICKS, sim=None, start=None, recoveries=None,
         replay={**REPLAY_SHOWN, **(shown or {})}, replay_ticks=609,
         perf={**measured, "with_warmup": {**measured, "renders": measured["renders"] + 30}, "cycles": REPLAY_CYCLES, "by_screen": screens_seen},
     )
@@ -2382,8 +2383,10 @@ def test_web_smoke_replay_script_runs_the_head_of_the_drive_and_ends_while_it_is
     head = web_smoke.REPLAY_DRIVE_TICKS
     assert REPLAY_START == DRIVE.start and REPLAY_VALUE["segments"][-len(web_smoke.REPLAY_SEGMENTS):] == list(web_smoke.REPLAY_SEGMENTS)
     assert all(input_reference.frame_at(REPLAY_SCRIPT, tick) == input_reference.frame_at(DRIVE_SCRIPT, tick) for tick in range(head))
-    seen = REPLAY_SHOWN
-    assert (REPLAY_FLOW.screen, REPLAY_FLOW.held_ticks, REPLAY_HEARD) == ("replay", REPLAY_ALL_TICKS - head, web_smoke.REPLAY_TICKS)
+    flow, heard = replay_flow()
+    assert (flow.screen, flow.held_ticks, heard) == ("replay", REPLAY_ALL_TICKS - head, web_smoke.REPLAY_TICKS)
+    seen = flow.replay_screen.summary()
+    assert {name: type(value) for name, value in seen.items()} == {name: type(value) for name, value in REPLAY_SHOWN.items()}  # 見本の項目と型が、実物と同じ
     assert (seen["car"], seen["track"]) == (REPLAY_START.car, REPLAY_START.track)
     assert {name: seen[name] for name in web_smoke.REPLAY_END} == web_smoke.REPLAY_END and set(seen) - set(web_smoke.REPLAY_END) == {
         "car", "track", *web_smoke.REPLAY_NEAR, *web_smoke.REPLAY_NOT_COMPARED,

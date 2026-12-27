@@ -1700,7 +1700,7 @@ CASES = [
     ("test_frame_rate_rule_without_the_30ms_part", [rep(FRAME_RATE_PY, "(ticks >= 1 and waited_ms >= RENDER_AFTER_MS)", "False")], TEST_FRAME_RATE, {1}, "reason=failed"),
     ("test_web_smoke_slow_environment_passes", [rep(WEB_SMOKE_PY, "        return None, facts, SLOW_ENVIRONMENT\n", '        return [], facts, ""\n')], tool("test", "-k", "web_smoke_rates"), {1}, "reason=failed"),
     # 処理時間の線だけが外れたときに、測り直さない（機械が遅い時に、合格するアプリを落とす）。何回測っても外れるのに、環境のせいにして終わる。
-    ("test_frame_rate_does_not_measure_the_time_again", [rep(FRAME_RATE_PY, "if name not in RATE_CHECKS + TIME_CHECKS]", "if name not in RATE_CHECKS]")], tool("test", "-k", "frame_rate and every_condition or web_smoke and missed_by_a_slow_machine"), {1}, "passed=0 failed=3 "),
+    ("test_frame_rate_does_not_measure_the_time_again", [rep(FRAME_RATE_PY, "if name not in RATE_CHECKS + TIME_CHECKS]", "if name not in RATE_CHECKS]")], tool("test", "-k", "frame_rate and every_condition or web_smoke and missed_by_a_slow_machine"), {1}, "passed=0 failed=5 "),
     ("test_web_smoke_heavy_app_is_blamed_on_the_environment", [rep(WEB_SMOKE_PY, "        if always:\n", "        if False:\n")], tool("test", "-k", "web_smoke and a_time_line_missed_every_time"), {1}, "passed=0 failed=1 "),
     # 終わり方を、最後の回だけで決める（線の内の回があったアプリを、重いと言う。逆の順なら、環境のせいにする）。測り直す元になった処理時間が、最後の1行に残らない。
     ("test_web_smoke_only_the_last_attempt_decides", [rep(WEB_SMOKE_PY, "times_always_missed(self.missed)", "times_always_missed(self.missed[-1:])")], tool("test", "-k", "web_smoke and different_lines_missed"), {1}, "passed=0 failed=1 "),
